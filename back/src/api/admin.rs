@@ -15,6 +15,8 @@ pub fn routes() -> Router<AppState> {
         .route("/stats", get(handlers::get_instance_stats))
         // ── Consistency check ─────────────────────────────────────────────────
         .route("/consistency", get(handlers::get_consistency))
+        // ── ML analyses (feature 40) ──────────────────────────────────────────
+        .route("/ml", get(handlers::get_ml))
         // ── User management ───────────────────────────────────────────────────
         .route(
             "/users",

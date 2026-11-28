@@ -363,6 +363,19 @@ breakdown, and the upload preflight.
 
 ---
 
+#### `GET /api/authenticated/ml/status`
+
+The caller's untrashed pictures per ML analysis status (feature 40 §5.1, §17) — the "N pictures
+awaiting analysis" indicator.
+
+**Response `200`:**
+
+```ts
+{ pending: number; analyzed: number; unsupported: number; failed: number }
+```
+
+---
+
 ### 6.2 Pictures — Upload
 
 Upload is a three-step process for each file: begin (get a presigned S3 URL), PUT directly to S3, then complete. For batch uploads, step 1 can be
@@ -2210,6 +2223,28 @@ Consistency check — identifies stuck/broken system state.
 
 ---
 
+### `GET /api/admin/ml`
+
+ML analysis backlog and storage (feature 40 §15).
+
+**Response `200`:**
+
+```ts
+{
+    enabled: boolean;                 // ml_enabled
+    faces_enabled: boolean;           // ml_faces_enabled
+    model_set: string;
+    status: { pending: number; analyzed: number; unsupported: number; failed: number };  // untrashed rows
+    live_jobs: number;                // ml_analyze jobs pending or processing
+    analyses: number;
+    faces: number;
+    storage_bytes: number;            // ml_analyses + ml_faces, indexes included
+    oldest_pending_at: string | null; // ingest time of the oldest pending row
+}
+```
+
+---
+
 ### `GET /api/admin/users`
 
 List all users with storage usage.
@@ -2788,8 +2823,11 @@ All require a worker JWT (`WORKER_JWT_SECRET`, 300s TTL).
 ```
 
 An `ml_analyze` claim (feature 40 §5.2) binds `config.ml_key` / `config.orientation` to the picture's
-live state (persisted on the job) and sets `presigned_read` to the **`large` thumbnail** (`mime_type` is
-`null`), or `null` when there is none or it cannot be presigned. Its product is kept in the job result only (recording lands in phase 2):
+live state and `config.faces` to the instance `ml_faces_enabled` (persisted on the job), and sets
+`presigned_read` to the **`large` thumbnail** (`mime_type` is `null`), or `null` when there is none or it
+cannot be presigned. The product is recorded for the bound key (every row carrying it turns `analyzed`);
+an analysis from another model set, with wrong dimensions or non-finite values is a `400`, and a dead
+job fails the key's pending rows:
 
 ```ts
 type MlAnalysis = { model_set: string; embedding: number[] /* 768 */; faces: MlFace[] };

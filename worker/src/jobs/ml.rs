@@ -21,7 +21,7 @@ pub async fn handle(
 
     let analysis = tokio::task::spawn_blocking(move || {
         let img = archypix_ml::preprocess::decode(&std::fs::read(tmp.path())?)?;
-        archypix_ml::analyse(&engines, &img, config.orientation)
+        archypix_ml::analyse(&engines, &img, config.orientation, config.faces)
     })
     .await
     .map_err(|e| WorkerError::Model(e.to_string()))?

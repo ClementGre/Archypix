@@ -30,6 +30,7 @@ pub mod group {
     pub const OBSERVABILITY: &str = "Observability";
     pub const RATE_LIMITS: &str = "Rate Limits & Caps";
     pub const REGISTRATION: &str = "Registration";
+    pub const ML: &str = "ML";
 }
 
 /// Typed field handles. The `name` is the snapshot key; the env var is its UPPER_SNAKE.
@@ -183,6 +184,13 @@ pub mod keys {
         SettingKey::new("public_upload_rate_window_secs");
     pub const PUBLIC_SHARE_SESSION_TTL_SECS: SettingKey<i64> =
         SettingKey::new("public_share_session_ttl_secs");
+
+    // ── ML (feature 40 §17) ──
+    pub const ML_ENABLED: SettingKey<bool> = SettingKey::new("ml_enabled");
+    pub const ML_FACES_ENABLED: SettingKey<bool> = SettingKey::new("ml_faces_enabled");
+    pub const ML_DRAIN_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_drain_interval_secs");
+    pub const ML_DRAIN_BATCH: SettingKey<i64> = SettingKey::new("ml_drain_batch");
+    pub const ML_GC_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_gc_interval_secs");
 
     // ── Registration ──
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
@@ -346,6 +354,18 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(PUBLIC_UPLOAD_RATE_MAX, group::RATE_LIMITS).default("60").doc("Max anonymous public-share upload requests per IP+share per window.", "60"),
         SettingSpec::new(PUBLIC_UPLOAD_RATE_WINDOW_SECS, group::RATE_LIMITS).default("3600").doc("Window (seconds) for the anonymous public-share upload rate limit.", "3600"),
         SettingSpec::new(PUBLIC_SHARE_SESSION_TTL_SECS, group::RATE_LIMITS).default("3600").doc("Lifetime (seconds) of the JWT minted when a viewer unlocks a password-gated public share.", "3600"),
+
+        // ── ML (feature 40 §17) ──
+        SettingSpec::new(ML_ENABLED, group::ML).default("true").routine("ml_drain")
+            .doc("Analyse pictures (image embedding + faces). Off: the drain enqueues nothing.", "true"),
+        SettingSpec::new(ML_FACES_ENABLED, group::ML).default("true")
+            .doc("Detect faces. Off: analyses carry no faces, instance-wide (bound when a job is claimed).", "true"),
+        SettingSpec::new(ML_DRAIN_INTERVAL_SECS, group::ML).default("60").routine("ml_drain")
+            .doc("Backstop period of the ML drain (reuse, unsupported, stale, enqueue).", "60"),
+        SettingSpec::new(ML_DRAIN_BATCH, group::ML).default("500").routine("ml_drain")
+            .doc("Rows per drain step, and the cap on live ml_analyze jobs the drain tops up to.", "500"),
+        SettingSpec::new(ML_GC_INTERVAL_SECS, group::ML).default("86400").routine("ml_gc")
+            .doc("Period of the sweep deleting analyses no picture carries.", "86400"),
 
         // ── Registration ──
         SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open")

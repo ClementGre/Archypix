@@ -1118,7 +1118,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 ### Checklist
 
-- [x] Phase 1  - [ ] Phase 2  - [ ] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
+- [x] Phase 1  - [x] Phase 2  - [ ] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
 - [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
@@ -1146,6 +1146,34 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   `#[ignore]` test passed on a group selfie (55 faces, eligible ones found, unit-norm vectors).
 - `ml_faces_enabled` is not carried to the worker yet: it always computes faces (phase 2 decides how the switch
   reaches the job).
+
+**Phase 2.**
+- Faces switch: `MlAnalyzeConfig.faces` (absent → `true`), bound at claim from the instance `ml_faces_enabled` like
+  the key; `archypix_ml::analyse(…, faces)` skips detection when off. An analysis recorded with faces off stays
+  faceless when the switch is turned back on (the key is `(ml_key, model_set)`): re-analysis is left open.
+- Settings: `ml_enabled`, `ml_faces_enabled`, `ml_drain_interval_secs`, `ml_drain_batch`, `ml_gc_interval_secs`
+  (group *ML*). The rest of §17 lands with its consumer: `ml_faces_default_for_new_users` with the user
+  `faces_enabled` (phase 6), `ml_models_dir` / `ml_text_idle_unload_secs` / `ml_concepts_default_list` with the
+  backend text encoder (phase 3).
+- Enqueue **tops up** the live `ml_analyze` jobs to `ml_drain_batch` instead of adding a batch per pass: a burst
+  enqueued at once shares one `created_at`, so round-robin only holds if the queue stays short. Every ML response
+  re-triggers the drain. Live jobs are found by idempotency key **across owners** (new partial index
+  `idx_jobs_live_idempotency`): the unique live index is per owner, and rows of one key may belong to several users.
+- Stale also returns an `unsupported` row that gained a thumbnail (an admin regeneration) to `pending`.
+- `failed`: a dead job (response or watchdog) sets the bound key's `pending` rows `failed`. Nothing retries them yet.
+  An invalid analysis is a `400` (the transaction rolls back; the job is left to the watchdog).
+- Triggers: thumbnail and edit completions, ML responses, and the cross-instance announce handler. Same-backend
+  deliveries (inside the pipeline) rely on the interval backstop; they usually share the owner's key, which
+  recording already covers.
+- `ml_gc` deletes in batches of 1000 (pin remapping comes with phase 6). Only `ml_faces` gets the HNSW index;
+  phase 9 adds what semantic search needs on `ml_analyses`.
+- The backend depends on `archypix-ml` (without `onnx`) for `MODEL_SET` and the dimensions; `pgvector =0.4.2`
+  (`sqlx`, `halfvec`), vector writes use runtime-checked queries.
+- Verified end to end on the docker stack (thumbnailed uploads reach `analyzed`, ~1 s per job on CPU). That run
+  found a phase-1 worker bug: an idle claim loop held the single ML slot through its sleep, so two backend loops
+  polling in lockstep starved each other. The slot is now released before idling.
+- Every status flip bumps `pictures.updated_at` (the row trigger), so a tracked picture is re-announced once per
+  analysis. Harmless (idempotent) but wasted traffic; worth excluding the ML columns from the trigger later.
 
 ---
 

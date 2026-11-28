@@ -53,6 +53,7 @@ domain/
   predicate.rs      # feature 13: rule predicate engine (Predicate/Field/Condition + parsing)
   segmentation.rs   # feature 20: SegmentationConfig (band-list parse/validate/resolve)
   routine.rs        # routine trigger payloads (Unannounce/TagRename/ExifRecheck inputs, RecheckScope)
+  ml.rs             # feature 40: MlStatus, analysis validation, the ml_analyze idempotency key
                     # — here, not in routines/, so services can schedule work (see §B key rules)
 
 repository/
@@ -74,6 +75,7 @@ repository/
   public_share.rs # feature 27: public-share CRUD, find_by_token, live coverage queries (find_covered_picture/
                   # filter_covered_ids), contribution_ids, tag-rename rewrite
   pipeline.rs     # dirty-picture queries, atomic per-source pipeline tag reconcile
+  ml.rs           # feature 40: ml_analyses / ml_faces (pgvector halfvec) + the ml_status transitions
   dedup.rs        # feature 11: content-dedup group queries (candidate keys, group rows, survivor/
                   # promote/boomerang mutations)
 
@@ -95,6 +97,7 @@ services/
   selection.rs      # feature 14: PictureSelection/PictureFilter → ResolvedSelection (membership term)
   aggregate.rs      # feature 14: type-aware summary/tags/exif aggregation + dry-run shape
   dedup.rs          # feature 11: classify_arrival (boomerang guard) — the inline, non-routine half
+  ml.rs             # feature 40: record_analysis, the drain pass, GC, status reads
   pictures.rs       # the shared types (PictureVariant/ThumbnailSize, list params/items); the
                     #   functions live in pictures/
   pictures/
@@ -144,6 +147,9 @@ routines.rs          # re-exports the generic runtime from archypix_common::rout
 routines/            # the concrete routines — application work, above services
   pipeline.rs        # Pipeline routine: per-user tag/announce reconcile; sweep = recovery/poll fallback
   exif_drain.rs      # feature 14: ExifDrain routine (deferred-EXIF-job drain)
+  ml_drain.rs        # feature 40: MlDrain routine (reuse / unsupported / stale / enqueue)
+  ml_gc.rs           # feature 40: MlGc routine (sweep-only): delete analyses no row carries
+  models.rs          # feature 40: ModelRoutines wake hook (no models before phase 3)
   tag_rename.rs      # TagRename routine (trigger-only; run is todo!)
   unannounce.rs      # Unannounce routine (trigger-only; revocation-cascade tail)
   job_watchdog.rs    # JobWatchdogTask + JobCleanupTask routines (sweep-only)
@@ -170,7 +176,7 @@ pub struct AppState {
     pub storage: StorageClient,
     pub federation: FederationClient,
     pub resolver: ResolverClient,
-   pub routines: Routines,   // feature 17: pipeline / exif_drain / tag_rename / unannounce trigger handles
+   pub routines: Routines,   // feature 17: pipeline / exif_drain / tag_rename / unannounce / ml_drain handles + models hook
 }
 ```
 
@@ -198,7 +204,7 @@ config changes. Dirty = `last_pipeline_run_at IS NULL OR last_pipeline_run_at < 
 tagging-relevant input re-NULLs `last_pipeline_run_at` in the same statement: manual-tag mutations
 (`TagRepository::batch_assign`/`batch_remove`/`promote_service_tags_to_manual`) and the EXIF/metadata
 writes (`update_from_worker` extraction, `write_exif_snapshot` / batch EXIF write-through,
-`set_filename`, revert-to-file). Service callers only need to *trigger* the wake (the sweep is the backstop if a
+`set_filename`, revert-to-file) and the ML status flips (`MlRepository`, feature 40). Service callers only need to *trigger* the wake (the sweep is the backstop if a
 trigger is dropped). This closes the gaps where a path mutated tags/EXIF but forgot to invalidate —
 notably WebDAV write-back (`vfs` add/remove ops route through `batch_assign`/`batch_remove`) and worker
 EXIF extraction landing after the first pipeline pass.
@@ -337,6 +343,22 @@ through the `exif_sync` histogram, not per-picture job ids. The reconcile target
 claim-time** from the live row and persisted on the job (feature 31), so a job never carries a stale
 delta and a mid-flight edit re-enters the drain instead of being lost. See
 `doc/features/14_better_batch_editing.md` and `doc/features/31_robust_exif_sync.md`.
+
+**ML analyses (40)** — analyses are content-keyed (`ml_analyses` / `ml_faces`, pgvector `halfvec`,
+keyed by the generated `pictures.ml_key`) and shared by every row carrying the key. The pipeline never
+computes one. `respond_job` records an `ml_analyze` product through `services::ml::record_analysis`
+for the key bound at claim: every row with that key turns `analyzed` and is invalidated in the same
+statement, then the pipeline (debounced) and the `ModelRoutines` hook are woken for each affected user;
+a dead job fails the key's `pending` rows (also from the watchdog). The `ml_drain` routine (`()`-keyed,
+triggered after thumbnail / edit / ML responses and inbound announcements, `ml_drain_interval_secs`
+backstop) runs, in bounded batches: **reuse** (a pending row whose key has an analysis),
+**unsupported** (owned, no thumbnail, no thumbnail job in flight), **stale** (an `analyzed` row whose key
+lost its analysis, or an `unsupported` row that gained a thumbnail → `pending`, invalidated), then
+**enqueue**, topping the live `ml_analyze` jobs up to `ml_drain_batch`, one per distinct key
+(idempotency key `ml:{ml_key}:{MODEL_SET}`, checked across owners), round-robin across users; owned rows
+need `thumbnails_generated_at`. Trashed rows are skipped and keep their analysis; `ml_enabled = false`
+stops the drain. The daily `ml_gc` sweep deletes analyses no row carries. See
+`doc/features/40_ml_workers.md` §5.
 
 **Physical copy & content dedup (11)** — `POST /pictures/{id}/copy` copies a received (or owned)
 picture's bytes into the caller's library as a new owned identity with root-resolved `copy_source_*`
@@ -531,8 +553,9 @@ the inputs needing a run (default: `trigger(Default)`, right for `()`-keyed rout
 overrides it to enumerate dirty/dedup-needing users).
 
 `AppState.routines: Routines` holds the trigger handles (`pipeline`, `exif_drain`, `exif_recheck`,
-`tag_rename`, `unannounce`); the sweep-only routines (job watchdog/cleanup, purge sweep) expose no
-handle. `exif_recheck` (feature 33 §8) is trigger-only: the admin recheck endpoint hands it a scope
+`tag_rename`, `unannounce`, `ml_drain`) and the `models` wake hook (feature 40, a no-op until phase 3
+registers model routines); the sweep-only routines (job watchdog/cleanup, purge sweep, `ml_gc`) expose
+no handle. `exif_recheck` (feature 33 §8) is trigger-only: the admin recheck endpoint hands it a scope
 and it drains that stale-verdict worklist in bounded batches, so an allowlist bump cannot enqueue a
 million jobs at once.
 `routine::spawn` spawns each runtime onto the Tokio runtime and returns its handle plus a

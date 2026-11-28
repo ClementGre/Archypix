@@ -14,6 +14,7 @@ use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::pipeline::PipelineRepository;
 use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::user_settings::UserSettingsRepository;
+use crate::services;
 use crate::services::pictures::{self, PictureVariant, PresignFor};
 use crate::state::AppState;
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -206,19 +207,20 @@ pub async fn claim_next_job(
     })))
 }
 
-/// Bind an `ml_analyze` job to the picture's live `ml_key` / orientation and presign its `large`
-/// thumbnail (feature 40 §5.2). `None` when there is nothing to read — no thumbnail, or a presign
+/// Bind an `ml_analyze` job to the picture's live `ml_key` / orientation and the faces switch, and
+/// presign its `large` thumbnail (feature 40 §5.2). `None` when there is nothing to read — no thumbnail, or a presign
 /// refused for good — so the worker fails the job; a transient presign error is returned.
 async fn bind_ml_analyze(
     state: &AppState,
     picture: &Picture,
     ml: &mut MlAnalyzeConfig,
 ) -> Result<Option<String>, AppError> {
-    ml.ml_key = picture.ml_key.clone();
-    ml.orientation = picture
-        .orientation
-        .and_then(|o| u8::try_from(o).ok())
-        .unwrap_or(1);
+    *ml = services::ml::analyze_config(
+        picture.id,
+        picture.ml_key.clone(),
+        picture.orientation,
+        &state.settings,
+    );
     let presigned = pictures::presign_variant_for_picture(
         &state.db,
         state.cache.as_ref(),
@@ -304,6 +306,8 @@ pub async fn respond_job(
     // mistaken for an edit's read-back — a distinction the old `(job_type, exif)` match had to make.
     let mut reannounce_owner: Option<Uuid> = None;
     let mut needs_exif_drain = false;
+    let mut needs_ml_drain = false;
+    let mut ml_readers: Vec<Uuid> = Vec::new();
     if let Some(pid) = picture_id {
         match (&body.product, &config) {
             (JobProduct::GenThumbnail(work), JobConfig::GenThumbnail(cfg)) => {
@@ -316,13 +320,20 @@ pub async fn respond_job(
                         PipelineRepository::invalidate(&mut *tx, &[pid]).await?;
                     }
                     reannounce_owner = Some(job.owner_id);
+                    // Thumbnails may have landed: the drain can now enqueue the analysis.
+                    needs_ml_drain = true;
                 }
             }
             (JobProduct::EditPicture(work), JobConfig::EditPicture(cfg)) => {
                 needs_exif_drain = record_edit(&mut tx, pid, work, cfg, dead).await?;
+                needs_ml_drain = !dead;
             }
-            // Kept in the job result only until analyses are recorded (feature 40 phase 2).
-            (JobProduct::Ml { .. }, JobConfig::MlAnalyze(_)) => {}
+            (JobProduct::Ml { analysis }, JobConfig::MlAnalyze(cfg)) => {
+                let analysis = analysis.as_ref().filter(|_| !dead);
+                ml_readers = services::ml::record_analysis(&mut tx, cfg, analysis).await?;
+                // A slot freed up: top the live jobs up again.
+                needs_ml_drain = true;
+            }
             (product, _) => {
                 tx.rollback().await.ok();
                 return Err(AppError::BadRequest(format!(
@@ -344,6 +355,14 @@ pub async fn respond_job(
     if needs_exif_drain {
         state.routines.exif_drain.trigger(());
         state.routines.pipeline.trigger_debounced(job.owner_id);
+    }
+    services::ml::wake_readers(
+        &state.routines.pipeline,
+        &state.routines.models,
+        &ml_readers,
+    );
+    if needs_ml_drain {
+        state.routines.ml_drain.trigger_debounced(());
     }
 
     Ok(StatusCode::NO_CONTENT)

@@ -208,6 +208,9 @@ pub async fn message(
                 p.pictures,
             )
                 .await?;
+            if registered > 0 {
+                state.routines.ml_drain.trigger_debounced(());
+            }
             FederationResponse::PicturesAnnounce(
                 crate::clients::federation::models::PicturesAnnouncementResponse { registered },
             )

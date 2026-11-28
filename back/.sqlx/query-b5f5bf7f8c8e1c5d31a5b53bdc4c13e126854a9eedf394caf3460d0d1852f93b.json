@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ml_analyses WHERE id IN (\n                 SELECT a.id FROM ml_analyses a\n                  WHERE NOT EXISTS (SELECT 1 FROM pictures p WHERE p.ml_key = a.ml_key)\n                  LIMIT $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5f5bf7f8c8e1c5d31a5b53bdc4c13e126854a9eedf394caf3460d0d1852f93b"
+}

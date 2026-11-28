@@ -2,6 +2,7 @@ mod auth;
 mod hierarchies;
 pub mod invites;
 mod jobs;
+mod ml;
 mod pictures;
 mod public_shares;
 mod public_view;
@@ -53,6 +54,7 @@ pub fn authenticated_routes() -> Router<AppState> {
     Router::new()
         .route("/users/me", patch(users::update_me))
         .route("/me/storage", get(users::get_storage))
+        .route("/ml/status", get(ml::status))
         // Invites + invitation graph (feature 23 §6)
         .route(
             "/invites",

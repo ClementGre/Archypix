@@ -80,6 +80,14 @@ impl Routine for JobWatchdogRoutine {
                     )
                     .await?;
                 }
+                JobType::MlAnalyze => {
+                    if let Ok(JobConfig::MlAnalyze(cfg)) =
+                        serde_json::from_value(job.config.clone())
+                    {
+                        let mut conn = self.db.acquire().await?;
+                        crate::services::ml::record_analysis(&mut conn, &cfg, None).await?;
+                    }
+                }
                 _ => {}
             }
         }

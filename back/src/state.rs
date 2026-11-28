@@ -7,6 +7,7 @@ use crate::domain::routine::ExifRecheckInput;
 use crate::domain::routine::TagRenameInput;
 use crate::domain::routine::UnannounceInput;
 use crate::infra::s3::Storage;
+use crate::routines::models::ModelRoutines;
 use archypix_common::routine::{RoutineStatus, TriggerAny};
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
@@ -30,6 +31,11 @@ pub struct Routines {
     pub tag_rename: RoutineHandle<TagRenameInput>,
     /// Best-effort downstream unannounce (revocation cascade).
     pub unannounce: RoutineHandle<UnannounceInput>,
+    /// ML drain (feature 40 §5.3). Trigger after thumbnail completions, ML responses and received
+    /// pictures.
+    pub ml_drain: RoutineHandle<()>,
+    /// Per-model routine wake hook (feature 40 §3).
+    pub models: ModelRoutines,
 }
 
 /// One monitored routine for the admin Routines tab (feature 23 §5.2): live status + a type-erased

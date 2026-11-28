@@ -1,0 +1,130 @@
+//! ML analysis state (feature 40 §5).
+
+use archypix_common::transfer::MlAnalysis;
+use archypix_ml::{FACE_EMBEDDING_DIM, IMAGE_EMBEDDING_DIM, MODEL_SET};
+use serde::{Deserialize, Serialize};
+
+/// `pictures.ml_status`: analysed iff an `ml_analyses` row exists for `(ml_key, MODEL_SET)` (§5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "ml_status", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum MlStatus {
+    Pending,
+    Analyzed,
+    Unsupported,
+    Failed,
+}
+
+/// Picture counts per [`MlStatus`] (trashed rows excluded).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MlStatusCounts {
+    pub pending: i64,
+    pub analyzed: i64,
+    pub unsupported: i64,
+    pub failed: i64,
+}
+
+impl MlStatusCounts {
+    pub fn from_rows(rows: impl IntoIterator<Item = (MlStatus, i64)>) -> Self {
+        let mut c = Self::default();
+        for (status, n) in rows {
+            *match status {
+                MlStatus::Pending => &mut c.pending,
+                MlStatus::Analyzed => &mut c.analyzed,
+                MlStatus::Unsupported => &mut c.unsupported,
+                MlStatus::Failed => &mut c.failed,
+            } += n;
+        }
+        c
+    }
+}
+
+/// The idempotency key of the `ml_analyze` job for `ml_key` (§5.3).
+pub fn job_key(ml_key: &str) -> String {
+    format!("ml:{ml_key}:{MODEL_SET}")
+}
+
+/// Reject an analysis from another model set, with wrong dimensions or non-finite values (§5.2).
+pub fn validate(a: &MlAnalysis) -> Result<(), String> {
+    if a.model_set != MODEL_SET {
+        return Err(format!("model set {} is not {MODEL_SET}", a.model_set));
+    }
+    if a.embedding.len() != IMAGE_EMBEDDING_DIM {
+        return Err(format!(
+            "image embedding has {} dimensions",
+            a.embedding.len()
+        ));
+    }
+    if a.faces.len() > i16::MAX as usize {
+        return Err(format!("{} faces", a.faces.len()));
+    }
+    if let Some(f) = a
+        .faces
+        .iter()
+        .find(|f| f.embedding.len() != FACE_EMBEDDING_DIM)
+    {
+        return Err(format!(
+            "face embedding has {} dimensions",
+            f.embedding.len()
+        ));
+    }
+    let finite = a.embedding.iter().all(|v| v.is_finite())
+        && a.faces.iter().all(|f| {
+            f.score.is_finite()
+                && f.bbox
+                    .iter()
+                    .chain(&f.landmarks)
+                    .chain(&f.embedding)
+                    .all(|v| v.is_finite())
+        });
+    if !finite {
+        return Err("non-finite value".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archypix_common::transfer::MlFace;
+
+    fn analysis() -> MlAnalysis {
+        MlAnalysis {
+            model_set: MODEL_SET.into(),
+            embedding: vec![0.0; IMAGE_EMBEDDING_DIM],
+            faces: vec![MlFace {
+                bbox: [0.1, 0.1, 0.2, 0.2],
+                landmarks: [0.5; 10],
+                score: 0.9,
+                eligible: true,
+                embedding: vec![0.0; FACE_EMBEDDING_DIM],
+            }],
+        }
+    }
+
+    #[test]
+    fn validate_checks_set_dimensions_and_finiteness() {
+        assert!(validate(&analysis()).is_ok());
+        let mut a = analysis();
+        a.model_set = "1999.1".into();
+        assert!(validate(&a).is_err());
+        let mut a = analysis();
+        a.embedding.pop();
+        assert!(validate(&a).is_err());
+        let mut a = analysis();
+        a.faces[0].embedding.push(0.0);
+        assert!(validate(&a).is_err());
+        let mut a = analysis();
+        a.faces[0].landmarks[3] = f32::NAN;
+        assert!(validate(&a).is_err());
+        let mut a = analysis();
+        a.embedding[7] = f32::INFINITY;
+        assert!(validate(&a).is_err());
+    }
+
+    #[test]
+    fn counts_fold_rows() {
+        let c = MlStatusCounts::from_rows([(MlStatus::Pending, 3), (MlStatus::Failed, 1)]);
+        assert_eq!((c.pending, c.analyzed, c.failed), (3, 0, 1));
+    }
+}

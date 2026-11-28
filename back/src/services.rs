@@ -4,6 +4,7 @@ pub mod dedup;
 pub mod federation;
 pub mod hierarchy;
 pub mod jobs;
+pub mod ml;
 pub mod pictures;
 pub mod selection;
 pub mod shares;

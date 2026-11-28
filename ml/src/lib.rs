@@ -67,14 +67,20 @@ pub struct Engines {
 }
 
 /// Analyse one raw-pixel image stored with EXIF `orientation`: faces are detected upright, then
-/// mapped back to the raw frame, normalised to [0, 1] (§4.4).
-pub fn analyse(engines: &Engines, image: &RgbImage, orientation: u8) -> Result<MlAnalysis> {
+/// mapped back to the raw frame, normalised to [0, 1] (§4.4). `faces = false` skips detection (§17).
+pub fn analyse(
+    engines: &Engines,
+    image: &RgbImage,
+    orientation: u8,
+    faces: bool,
+) -> Result<MlAnalysis> {
     let upright = preprocess::orient(image.clone(), orientation);
     let (w, h) = (upright.width() as f32, upright.height() as f32);
     let embedding = engines.image.embed(&upright)?;
 
+    let detections = if faces { engines.detector.detect(&upright)? } else { Vec::new() };
     let mut faces = Vec::new();
-    for d in engines.detector.detect(&upright)? {
+    for d in detections {
         if d.score < thresholds::FACE_MIN_SCORE {
             continue;
         }
@@ -129,9 +135,12 @@ mod tests {
     fn analyse_with_stubs_is_deterministic_and_unit_norm() {
         let img = RgbImage::from_fn(200, 100, |x, y| image::Rgb([x as u8, y as u8, 7]));
         let engines = stub::engines(vec![face(20.0, 10.0, 60.0, 0.9)]);
-        let a = analyse(&engines, &img, 1).unwrap();
-        let b = analyse(&engines, &img, 1).unwrap();
+        let a = analyse(&engines, &img, 1, true).unwrap();
+        let b = analyse(&engines, &img, 1, true).unwrap();
         assert_eq!(a, b);
+        let faceless = analyse(&engines, &img, 1, false).unwrap();
+        assert!(faceless.faces.is_empty());
+        assert_eq!(faceless.embedding, a.embedding);
         assert_eq!(a.model_set, MODEL_SET);
         assert_eq!(a.embedding.len(), IMAGE_EMBEDDING_DIM);
         assert_eq!(a.faces.len(), 1);
@@ -154,7 +163,7 @@ mod tests {
             face(0.0, 150.0, 20.0, 0.95),    // kept, too small to be eligible
             face(150.0, 150.0, 100.0, 0.50), // below FACE_MIN_SCORE: dropped
         ]);
-        let a = analyse(&engines, &img, 1).unwrap();
+        let a = analyse(&engines, &img, 1, true).unwrap();
         let eligible: Vec<bool> = a.faces.iter().map(|f| f.eligible).collect();
         assert_eq!(eligible, [true, false, false]);
     }
@@ -163,7 +172,7 @@ mod tests {
     fn edge_faces_are_clamped_to_the_image() {
         let img = RgbImage::new(100, 100);
         let engines = stub::engines(vec![face(-20.0, 80.0, 40.0, 0.9)]);
-        let f = &analyse(&engines, &img, 1).unwrap().faces[0];
+        let f = &analyse(&engines, &img, 1, true).unwrap().faces[0];
         for (got, want) in f.bbox.iter().zip([0.0, 0.8, 0.2, 0.2]) {
             assert!((got - want).abs() < 1e-6, "{:?}", f.bbox);
         }
@@ -175,7 +184,7 @@ mod tests {
         // Stored rotated (orientation 6): the 100×200 upright image is 200×100 raw.
         let raw = RgbImage::new(200, 100);
         let engines = stub::engines(vec![face(10.0, 20.0, 50.0, 0.9)]);
-        let a = analyse(&engines, &raw, 6).unwrap();
+        let a = analyse(&engines, &raw, 6, true).unwrap();
         let [x, y, w, h] = a.faces[0].bbox;
         // upright [0.1, 0.1, 0.5, 0.25] → raw: x = y_u, y = 1 - (x_u + w_u)
         for (got, want) in [x, y, w, h].into_iter().zip([0.1, 0.4, 0.25, 0.5]) {

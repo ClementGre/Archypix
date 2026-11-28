@@ -1,0 +1,192 @@
+//! Analyses in the backend (feature 40 §5): recording a worker's product, the drain pass, and the
+//! status reads.
+
+use crate::domain::job::{JobConfig, MlAnalyzeConfig};
+use crate::domain::ml::{self, MlStatusCounts};
+use crate::infra::settings::keys;
+use crate::repository::job::JobRepository;
+use crate::repository::ml::{Flipped, MlCandidate, MlInstanceStats, MlOrigin, MlRepository};
+use crate::routines::RoutineHandle;
+use crate::routines::models::ModelRoutines;
+use archypix_common::error::{AppError, map_sqlx_error};
+use archypix_common::settings::Settings;
+use archypix_common::transfer::MlAnalysis;
+use archypix_ml::MODEL_SET;
+use serde::Serialize;
+use sqlx::{PgConnection, PgPool};
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+/// The config of an `ml_analyze` job for a picture's current state (§5.2).
+pub fn analyze_config(
+    picture_id: Uuid,
+    ml_key: String,
+    orientation: Option<i16>,
+    settings: &Settings,
+) -> MlAnalyzeConfig {
+    MlAnalyzeConfig {
+        picture_id,
+        ml_key,
+        orientation: orientation.and_then(|o| u8::try_from(o).ok()).unwrap_or(1),
+        faces: settings.get(keys::ML_FACES_ENABLED),
+    }
+}
+
+/// Record an `ml_analyze` outcome for the key the job was bound to (§5.2). `None` (the job died)
+/// fails the key's pending rows. Returns the users to wake once the transaction commits.
+pub async fn record_analysis(
+    conn: &mut PgConnection,
+    cfg: &MlAnalyzeConfig,
+    analysis: Option<&MlAnalysis>,
+) -> Result<Vec<Uuid>, AppError> {
+    let Some(analysis) = analysis else {
+        MlRepository::mark_failed(&mut *conn, &cfg.ml_key).await?;
+        return Ok(Vec::new());
+    };
+    ml::validate(analysis).map_err(AppError::BadRequest)?;
+    let inserted =
+        MlRepository::insert_analysis(conn, &cfg.ml_key, MlOrigin::Local, analysis).await?;
+    Ok(users(
+        &MlRepository::mark_analyzed(&mut *conn, &cfg.ml_key, inserted).await?,
+    ))
+}
+
+/// Wake what reads analyses for `users` (post-commit): the pipeline, debounced, and the models.
+pub fn wake_readers(pipeline: &RoutineHandle<Uuid>, models: &ModelRoutines, users: &[Uuid]) {
+    for &user_id in users {
+        pipeline.trigger_debounced(user_id);
+        models.wake_user(user_id);
+    }
+}
+
+/// What one drain pass did.
+#[derive(Debug, Default)]
+pub struct DrainReport {
+    pub reused: i64,
+    pub unsupported: i64,
+    pub stale: i64,
+    pub enqueued: usize,
+    /// Users with rows invalidated by reuse or staleness.
+    pub users: Vec<Uuid>,
+}
+
+/// One `ml_drain` pass (§5.3): reuse, unsupported, stale, then top the live `ml_analyze` jobs up to
+/// `ml_drain_batch`, round-robin across users. Nothing when ML is off.
+pub async fn drain(db: &PgPool, settings: &Settings) -> Result<DrainReport, AppError> {
+    if !settings.get(keys::ML_ENABLED) {
+        return Ok(DrainReport::default());
+    }
+    let batch = settings.get(keys::ML_DRAIN_BATCH);
+    let reused = until_drained(batch, || MlRepository::reuse_pending(db, MODEL_SET, batch)).await?;
+    let unsupported = until_drained(batch, || MlRepository::mark_unsupported(db, batch)).await?;
+    let stale = until_drained(batch, || MlRepository::reset_stale(db, MODEL_SET, batch)).await?;
+
+    let room = batch - MlRepository::count_live_jobs(db).await?;
+    let enqueued = if room > 0 {
+        let candidates = MlRepository::pending_candidates(db, MODEL_SET, room).await?;
+        enqueue(db, settings, &candidates).await?
+    } else {
+        0
+    };
+    Ok(DrainReport {
+        reused: count(&reused),
+        unsupported: count(&unsupported),
+        stale: count(&stale),
+        enqueued,
+        users: users(reused.iter().chain(&stale)),
+    })
+}
+
+async fn enqueue(
+    db: &PgPool,
+    settings: &Settings,
+    candidates: &[MlCandidate],
+) -> Result<usize, AppError> {
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    let mut created = 0;
+    for c in candidates {
+        let config = JobConfig::MlAnalyze(analyze_config(
+            c.picture_id,
+            c.ml_key.clone(),
+            c.orientation,
+            settings,
+        ));
+        let job = JobRepository::create_idempotent(
+            &mut *tx,
+            c.user_id,
+            Some(c.picture_id),
+            &config,
+            &ml::job_key(&c.ml_key),
+        )
+        .await?;
+        created += job.created as usize;
+    }
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(created)
+}
+
+/// The `ml_gc` sweep (§5.4): delete analyses no picture row carries, in bounded batches.
+pub async fn collect_garbage(db: &PgPool, batch: i64) -> Result<u64, AppError> {
+    let mut deleted = 0;
+    loop {
+        let n = MlRepository::delete_orphans(db, batch).await?;
+        deleted += n;
+        if (n as i64) < batch {
+            return Ok(deleted);
+        }
+    }
+}
+
+/// `GET /ml/status`: the user's pictures per status.
+pub async fn user_status(db: &PgPool, user_id: Uuid) -> Result<MlStatusCounts, AppError> {
+    MlRepository::status_counts(db, Some(user_id)).await
+}
+
+/// `GET /admin/ml`.
+#[derive(Debug, Serialize)]
+pub struct MlAdminStatus {
+    pub enabled: bool,
+    pub faces_enabled: bool,
+    pub model_set: &'static str,
+    pub status: MlStatusCounts,
+    pub live_jobs: i64,
+    #[serde(flatten)]
+    pub stats: MlInstanceStats,
+}
+
+pub async fn admin_status(db: &PgPool, settings: &Settings) -> Result<MlAdminStatus, AppError> {
+    Ok(MlAdminStatus {
+        enabled: settings.get(keys::ML_ENABLED),
+        faces_enabled: settings.get(keys::ML_FACES_ENABLED),
+        model_set: MODEL_SET,
+        status: MlRepository::status_counts(db, None).await?,
+        live_jobs: MlRepository::count_live_jobs(db).await?,
+        stats: MlRepository::instance_stats(db).await?,
+    })
+}
+
+/// Repeat a bounded drain step until a pass flips fewer than `batch` rows.
+async fn until_drained<F, Fut>(batch: i64, mut step: F) -> Result<Flipped, AppError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Flipped, AppError>>,
+{
+    let mut all = Flipped::new();
+    loop {
+        let flipped = step().await?;
+        let n = count(&flipped);
+        all.extend(flipped);
+        if n < batch {
+            return Ok(all);
+        }
+    }
+}
+
+fn count(flipped: &Flipped) -> i64 {
+    flipped.iter().map(|(_, n)| n).sum()
+}
+
+fn users<'a>(flipped: impl IntoIterator<Item = &'a (Uuid, i64)>) -> Vec<Uuid> {
+    let set: BTreeSet<Uuid> = flipped.into_iter().map(|(u, _)| *u).collect();
+    set.into_iter().collect()
+}

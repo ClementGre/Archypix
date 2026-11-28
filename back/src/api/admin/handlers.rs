@@ -581,3 +581,14 @@ pub async fn get_consistency(
     let stats = AdminRepository::consistency_stats(&state.db).await?;
     Ok(Json(stats))
 }
+
+/// `GET /api/admin/ml` — analysis backlog, counts and storage (feature 40 §15).
+#[tracing::instrument(skip(_auth, state))]
+pub async fn get_ml(
+    _auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<services::ml::MlAdminStatus>, AppError> {
+    Ok(Json(
+        services::ml::admin_status(&state.db, &state.settings).await?,
+    ))
+}

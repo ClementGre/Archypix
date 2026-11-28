@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod hierarchy;
 pub mod job;
+pub mod ml;
 pub mod picture;
 pub mod pipeline;
 pub mod predicate;

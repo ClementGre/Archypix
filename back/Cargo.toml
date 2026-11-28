@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 archypix-common = { path = "../common", features = ["sqlx", "auth", "routine", "settings", "registration", "error"] }
+archypix-ml = { path = "../ml" }
 arc-swap = "1"
 strum = { version = "0.26", features = ["derive"] }
 tokio = { version = "1.42", features = ["full"] }
@@ -42,6 +43,7 @@ futures-util = "0.3.32"
 async-trait = "0.1"
 tempfile = "3.27.0"
 regex = "1"
+pgvector = { version = "=0.4.2", features = ["sqlx", "halfvec"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -1169,6 +1169,7 @@ async fn enqueue_ml(db: &PgPool, owner_id: Uuid, pic_id: Uuid) -> Uuid {
         picture_id: pic_id,
         ml_key: String::new(),
         orientation: 1,
+        faces: false,
     });
     JobRepository::create(db, owner_id, Some(pic_id), &config)
         .await
@@ -1189,11 +1190,8 @@ async fn claim_ml(app: &axum::Router, token: &str) -> Value {
 /// Seed alice with an owned, thumbnailed picture (`content_hash` c0ffee, orientation 6).
 async fn seed_ml_owner(db: &PgPool) -> (Uuid, Uuid) {
     let alice_id = common::seed_user(db, "alice", "pass").await;
-    let owned = common::seed_picture(db, alice_id).await;
-    sqlx::query(
-        "UPDATE pictures SET content_hash = 'c0ffee', orientation = 6,
-                thumbnails_generated_at = now() WHERE id = $1",
-    )
+    let owned = common::seed_thumbnailed_picture(db, alice_id, "c0ffee").await;
+    sqlx::query("UPDATE pictures SET orientation = 6 WHERE id = $1")
     .bind(owned)
     .execute(db)
     .await
@@ -1220,6 +1218,7 @@ async fn claim_and_record_ml(
     );
     assert_eq!(body["config"]["ml_key"], ml_key);
     assert_eq!(body["config"]["orientation"], orientation);
+    assert_eq!(body["config"]["faces"], true, "ml_faces_enabled is bound at claim");
     let persisted = JobRepository::find_by_id(db, job_id)
         .await
         .unwrap()
@@ -1235,17 +1234,7 @@ async fn claim_and_record_ml(
                 "claim_token": body["claim_token"],
                 "outcome": "done",
                 "job": "ml",
-                "analysis": {
-                    "model_set": "2026.1",
-                    "embedding": [1.0, 0.0],
-                    "faces": [{
-                        "bbox": [0.1, 0.2, 0.3, 0.4],
-                        "landmarks": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
-                        "score": 0.9,
-                        "eligible": true,
-                        "embedding": [0.0, 1.0],
-                    }],
-                },
+                "analysis": common::stub_analysis(1),
             }),
         ))
         .await
@@ -1258,6 +1247,16 @@ async fn claim_and_record_ml(
     assert_eq!(done.status, JobStatus::Completed);
     let result = done.result.unwrap().0;
     assert_eq!(result["product"]["analysis"]["faces"][0]["eligible"], true);
+    let (status, faces): (String, i64) = sqlx::query_as(
+        "SELECT p.ml_status::text, (SELECT count(*) FROM ml_faces f
+                JOIN ml_analyses a ON a.id = f.analysis_id WHERE a.ml_key = p.ml_key)
+           FROM pictures p JOIN jobs j ON j.picture_id = p.id WHERE j.id = $1",
+    )
+    .bind(job_id)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!((status.as_str(), faces), ("analyzed", 1), "the analysis is recorded");
 }
 
 /// The claim binds the live `ml_key` / orientation, hands out the `large` thumbnail through the
@@ -1335,6 +1334,30 @@ async fn ml_analyze_without_a_thumbnail_has_no_read_url(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // The worker's permanent failure fails the picture's analysis.
+    let resp = app
+        .clone()
+        .oneshot(post_json(
+            &format!("/api/worker/jobs/{job_id}/respond"),
+            &token,
+            &serde_json::json!({
+                "claim_token": body["claim_token"],
+                "outcome": "failed",
+                "error": "no thumbnail",
+                "job": "ml",
+                "analysis": null,
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let status: String = sqlx::query_scalar("SELECT ml_status::text FROM pictures WHERE id = $1")
+        .bind(pic_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(status, "failed");
 }
 
 /// `ml_analyze` (priority 10) waits behind older-or-newer interactive work (priority 0).

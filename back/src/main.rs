@@ -7,6 +7,9 @@ use archypix_back::routines;
 use archypix_back::routines::exif_drain::ExifDrainRoutine;
 use archypix_back::routines::exif_recheck::ExifRecheckRoutine;
 use archypix_back::routines::job_watchdog::{JobCleanupRoutine, JobWatchdogRoutine};
+use archypix_back::routines::ml_drain::MlDrainRoutine;
+use archypix_back::routines::ml_gc::MlGcRoutine;
+use archypix_back::routines::models::ModelRoutines;
 use archypix_back::routines::pipeline::PipelineRoutine;
 use archypix_back::routines::purge_sweep::PurgeSweepRoutine;
 use archypix_back::routines::resolver_heartbeat::ResolverHeartbeatRoutine;
@@ -279,6 +282,36 @@ fn start_routines(
         trigger: Arc::new(exif_drain_handle.clone()),
     });
 
+    // ML drain + GC (feature 40 §5.3–§5.4). The drain wakes the pipeline and the model routines.
+    let models = ModelRoutines::default();
+    let (ml_drain_handle, ml_drain_status, ml_drain_join) = routines::spawn_with_status(
+        MlDrainRoutine::new(
+            db.clone(),
+            settings.clone(),
+            pipeline_handle.clone(),
+            models.clone(),
+        ),
+        RoutineStatus::default(),
+        shutdown_rx.clone(),
+    );
+    routine_joins.push(ml_drain_join);
+    routine_entries.push(RoutineEntry {
+        name: "ml_drain",
+        status: ml_drain_status,
+        trigger: Arc::new(ml_drain_handle.clone()),
+    });
+    let (ml_gc_handle, ml_gc_status, ml_gc_join) = routines::spawn_with_status(
+        MlGcRoutine::new(db.clone(), settings.clone()),
+        RoutineStatus::default(),
+        shutdown_rx.clone(),
+    );
+    routine_joins.push(ml_gc_join);
+    routine_entries.push(RoutineEntry {
+        name: "ml_gc",
+        status: ml_gc_status,
+        trigger: Arc::new(ml_gc_handle),
+    });
+
     // Admin EXIF recheck sweep (trigger-only, feature 33 §8).
     let (exif_recheck_handle, exif_recheck_status, exif_recheck_join) = routines::spawn_with_status(
         ExifRecheckRoutine::new(db.clone(), settings.clone()),
@@ -402,6 +435,8 @@ fn start_routines(
         exif_recheck: exif_recheck_handle,
         tag_rename: tag_rename_handle,
         unannounce: unannounce_handle,
+        ml_drain: ml_drain_handle,
+        models,
     };
     let routine_registry = RoutineRegistry {
         entries: Arc::new(routine_entries),

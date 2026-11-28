@@ -271,7 +271,7 @@ mod tests {
         let img = preprocess::decode(&std::fs::read(path).unwrap()).unwrap();
 
         let engines = load_vision(&dir).unwrap();
-        let a = crate::analyse(&engines, &img, 1).unwrap();
+        let a = crate::analyse(&engines, &img, 1, true).unwrap();
         let unit = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() < 1e-3;
         assert!(unit(&a.embedding));
         assert!(a.faces.iter().any(|f| f.eligible), "{:?}", a.faces);

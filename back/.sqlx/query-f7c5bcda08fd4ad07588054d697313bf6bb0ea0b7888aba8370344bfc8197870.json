@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH u AS (\n                   UPDATE pictures SET ml_status = 'pending', last_pipeline_run_at = NULL\n                    WHERE id IN (\n                        SELECT p.id FROM pictures p\n                         WHERE p.deleted_at IS NULL\n                           AND ((p.ml_status = 'analyzed'\n                                 AND NOT EXISTS (SELECT 1 FROM ml_analyses a\n                                                  WHERE a.ml_key = p.ml_key AND a.model_set = $1))\n                             OR (p.ml_status = 'unsupported'\n                                 AND p.thumbnails_generated_at IS NOT NULL))\n                         LIMIT $2)\n                   RETURNING local_user_id)\n               SELECT local_user_id AS \"user_id!\", count(*) AS \"n!\" FROM u GROUP BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "local_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "f7c5bcda08fd4ad07588054d697313bf6bb0ea0b7888aba8370344bfc8197870"
+}

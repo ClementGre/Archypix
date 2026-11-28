@@ -112,6 +112,13 @@ pub struct MlAnalyzeConfig {
     pub ml_key: String,
     /// EXIF orientation (1–8) of the raw-pixel thumbnail.
     pub orientation: u8,
+    /// Detect faces: the instance `ml_faces_enabled`, bound at claim (§17).
+    #[serde(default = "default_true")]
+    pub faces: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Config for `gen_thumbnail` jobs.
@@ -580,6 +587,7 @@ mod tests {
             picture_id: Uuid::nil(),
             ml_key: "abc:6".into(),
             orientation: 6,
+            faces: false,
         });
         round_trip(&cfg);
         assert_eq!(serde_json::to_value(&cfg).unwrap()["type"], "ml_analyze");

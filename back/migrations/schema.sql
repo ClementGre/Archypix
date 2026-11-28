@@ -343,6 +343,35 @@ CREATE TABLE public.jobs (
     priority smallint DEFAULT 0 NOT NULL
 );
 
+CREATE TABLE public.ml_analyses (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    ml_key text NOT NULL,
+    model_set text NOT NULL,
+    origin text DEFAULT 'local'::text NOT NULL,
+    embedding public.halfvec(768) NOT NULL,
+    analyzed_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    CONSTRAINT ml_analyses_origin_check CHECK ((origin = ANY (ARRAY['local'::text, 'remote'::text])))
+);
+
+CREATE TABLE public.ml_faces (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    analysis_id uuid NOT NULL,
+    face_index smallint NOT NULL,
+    bbox real[] NOT NULL,
+    landmarks real[] NOT NULL,
+    score real NOT NULL,
+    eligible boolean NOT NULL,
+    embedding public.halfvec(512) NOT NULL,
+    CONSTRAINT ml_faces_bbox_check CHECK ((cardinality(bbox) = 4)),
+    CONSTRAINT ml_faces_landmarks_check CHECK ((cardinality(landmarks) = 10))
+);
+
+CREATE TABLE public.ml_text_embeddings (
+    model_set text NOT NULL,
+    text text NOT NULL,
+    embedding public.halfvec(768) NOT NULL
+);
+
 CREATE TABLE public.outgoing_shares (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     owner_id uuid NOT NULL,
@@ -558,6 +587,21 @@ ALTER TABLE ONLY public.invites
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.ml_analyses
+    ADD CONSTRAINT ml_analyses_ml_key_model_set_key UNIQUE (ml_key, model_set);
+
+ALTER TABLE ONLY public.ml_analyses
+    ADD CONSTRAINT ml_analyses_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.ml_faces
+    ADD CONSTRAINT ml_faces_analysis_id_face_index_key UNIQUE (analysis_id, face_index);
+
+ALTER TABLE ONLY public.ml_faces
+    ADD CONSTRAINT ml_faces_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.ml_text_embeddings
+    ADD CONSTRAINT ml_text_embeddings_pkey PRIMARY KEY (model_set, text);
+
 ALTER TABLE ONLY public.outgoing_shares
     ADD CONSTRAINT outgoing_shares_pkey PRIMARY KEY (id);
 
@@ -628,6 +672,8 @@ CREATE INDEX idx_incoming_shares_status ON public.incoming_shares USING btree (s
 
 CREATE INDEX idx_jobs_created ON public.jobs USING btree (created_at);
 
+CREATE INDEX idx_jobs_live_idempotency ON public.jobs USING btree (idempotency_key) WHERE ((idempotency_key IS NOT NULL) AND (status = ANY (ARRAY['pending'::public.job_status, 'processing'::public.job_status])));
+
 CREATE INDEX idx_jobs_owner ON public.jobs USING btree (owner_id);
 
 CREATE INDEX idx_jobs_pending_claim ON public.jobs USING btree (priority, created_at) WHERE (status = 'pending'::public.job_status);
@@ -637,6 +683,8 @@ CREATE INDEX idx_jobs_picture ON public.jobs USING btree (picture_id) WHERE (pic
 CREATE INDEX idx_jobs_status ON public.jobs USING btree (status);
 
 CREATE INDEX idx_jobs_type ON public.jobs USING btree (job_type);
+
+CREATE INDEX idx_ml_faces_embedding ON public.ml_faces USING hnsw (embedding public.halfvec_cosine_ops);
 
 CREATE INDEX idx_outgoing_shares_owner ON public.outgoing_shares USING btree (owner_id);
 
@@ -665,6 +713,8 @@ CREATE INDEX idx_pictures_local_user ON public.pictures USING btree (local_user_
 CREATE INDEX idx_pictures_metadata ON public.pictures USING gin (metadata);
 
 CREATE INDEX idx_pictures_ml_key ON public.pictures USING btree (ml_key);
+
+CREATE INDEX idx_pictures_ml_status ON public.pictures USING btree (ml_status, local_user_id) WHERE (deleted_at IS NULL);
 
 CREATE INDEX idx_pictures_owned_trashed ON public.pictures USING btree (deleted_at) WHERE ((deleted_at IS NOT NULL) AND (remote_picture_id IS NULL));
 
@@ -762,6 +812,9 @@ ALTER TABLE ONLY public.jobs
 
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.ml_faces
+    ADD CONSTRAINT ml_faces_analysis_id_fkey FOREIGN KEY (analysis_id) REFERENCES public.ml_analyses(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.outgoing_shares
     ADD CONSTRAINT outgoing_shares_derived_from_public_share_id_fkey FOREIGN KEY (derived_from_public_share_id) REFERENCES public.public_shares(id) ON DELETE SET NULL;

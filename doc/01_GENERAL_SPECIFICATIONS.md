@@ -173,6 +173,15 @@ Because tags are stored per-source, dropping one source's deep tag never disturb
 - **Deleting** a service promotes its tags to `manual` (pre-existing manual tag for the same path wins, redundant row dropped), or removes them —
   controlled by a `promote_tags` flag.
 
+### 3.6 ML analyses
+
+Each picture gets one **analysis** (an image embedding plus detected faces), computed by a worker from
+its `large` thumbnail. It is keyed by content and orientation (`ml_key`), so copies, dedup siblings and
+received duplicates share it, and an orientation or content change re-analyses. A picture's
+`ml_status` is `pending`, `analyzed`, `unsupported` (no thumbnail) or `failed`. Analyses never become
+tags by themselves: grouping services project what models conclude from them. See
+[`doc/features/40_ml_workers.md`](features/40_ml_workers.md) §5.
+
  --- 
 
 ## 4. Hierarchies (Bidirectional WebDAV)

@@ -8,6 +8,9 @@
 pub mod exif_drain;
 pub mod exif_recheck;
 pub mod job_watchdog;
+pub mod ml_drain;
+pub mod ml_gc;
+pub mod models;
 pub mod pipeline;
 pub mod purge_sweep;
 pub mod resolver_heartbeat;

@@ -5,7 +5,8 @@ One line per item. Details live in the matching `doc/features/NN_*.md`.
 ## Next
 
 -    **ML workers & grouping models** — analyses, concepts, people, federation, semantic search, timeline. Spec ready in `features/40_ml_workers.md`, 12 phases (§19).
-    -    *Phase 1 done:* `archypix-ml` crate (pinned SigLIP 2 / YuNet / AuraFace set, preprocessing, ONNX + stub engines) and the worker `ml_analyze` job (claim priority, `ml_key` / `ml_status` columns, large-thumbnail claim, `/health` ML capability). Next: phase 2, recording analyses in the backend.
+    -    *Phase 1 done:* `archypix-ml` crate (pinned SigLIP 2 / YuNet / AuraFace set, preprocessing, ONNX + stub engines) and the worker `ml_analyze` job (claim priority, `ml_key` / `ml_status` columns, large-thumbnail claim, `/health` ML capability).
+    -    *Phase 2 done:* pgvector `ml_analyses` / `ml_faces` / `ml_text_embeddings`, `record_analysis` on the worker response, the `ml_drain` (reuse / unsupported / stale / round-robin enqueue) and `ml_gc` routines, the faces switch carried to the worker, ML instance settings, `GET /ml/status` and `GET /admin/ml`, the `ModelRoutines` wake hook. Next: phase 3, the models framework and concepts. Open: re-analysis when faces are turned back on, retrying `failed` rows, ML columns re-announcing tracked pictures.
 
 ## Toward a real product (adoption, mobile, hosting)
 

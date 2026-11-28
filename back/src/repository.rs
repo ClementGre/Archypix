@@ -5,6 +5,7 @@ pub mod dedup;
 pub mod hierarchy;
 pub mod invite;
 pub mod job;
+pub mod ml;
 pub mod picture;
 pub mod picture_version;
 pub mod pipeline;

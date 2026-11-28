@@ -158,6 +158,15 @@ pub fn federation_jwt(settings: &Arc<Settings>, authenticated_as: &str) -> Strin
 
 /// Issue a user access JWT accepted by a server running `settings`.
 pub fn user_jwt(settings: &Settings, username: &str, user_id: Uuid) -> String {
+    access_jwt(settings, username, user_id, false)
+}
+
+/// [`user_jwt`] for an instance admin.
+pub fn admin_jwt(settings: &Settings, username: &str, user_id: Uuid) -> String {
+    access_jwt(settings, username, user_id, true)
+}
+
+fn access_jwt(settings: &Settings, username: &str, user_id: Uuid, is_admin: bool) -> String {
     let jwt = JwtService::new(
         &settings.get(keys::JWT_SECRET),
         &settings.get(keys::BACK_DOMAIN),
@@ -167,7 +176,7 @@ pub fn user_jwt(settings: &Settings, username: &str, user_id: Uuid) -> String {
         Some(user_id),
         &settings.get(keys::GLOBAL_DOMAIN),
         TokenType::User,
-        false,
+        is_admin,
         &settings.get(keys::BACK_DOMAIN),
         900,
     )

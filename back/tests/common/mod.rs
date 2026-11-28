@@ -351,6 +351,8 @@ pub fn test_app_state_with_storage(
         exif_recheck: RoutineHandle::disconnected(),
         tag_rename: RoutineHandle::disconnected(),
         unannounce,
+        ml_drain: RoutineHandle::disconnected(),
+        models: Default::default(),
     };
 
     AppState::new(
@@ -430,6 +432,44 @@ pub async fn seed_picture(db: &PgPool, user_id: Uuid) -> Uuid {
     .await
     .unwrap();
     id
+}
+
+/// Insert an owned picture with its thumbnails generated and `content_hash` set (so its `ml_key` is
+/// `{content_hash}:1`).
+pub async fn seed_thumbnailed_picture(db: &PgPool, user_id: Uuid, content_hash: &str) -> Uuid {
+    let id = seed_picture(db, user_id).await;
+    sqlx::query(
+        "UPDATE pictures SET content_hash = $2, thumbnails_generated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(content_hash)
+    .execute(db)
+    .await
+    .unwrap();
+    id
+}
+
+/// A valid analysis under the current model set, with `faces` eligible faces (unit vectors).
+pub fn stub_analysis(faces: usize) -> archypix_common::transfer::MlAnalysis {
+    use archypix_common::transfer::{MlAnalysis, MlFace};
+    let unit = |dim: usize, i: usize| {
+        let mut v = vec![0.0; dim];
+        v[i % dim] = 1.0;
+        v
+    };
+    MlAnalysis {
+        model_set: archypix_ml::MODEL_SET.into(),
+        embedding: unit(archypix_ml::IMAGE_EMBEDDING_DIM, 0),
+        faces: (0..faces)
+            .map(|i| MlFace {
+                bbox: [0.1, 0.2, 0.3, 0.4],
+                landmarks: [0.5; 10],
+                score: 0.9,
+                eligible: true,
+                embedding: unit(archypix_ml::FACE_EMBEDDING_DIM, i),
+            })
+            .collect(),
+    }
 }
 
 /// Insert a picture for `user_id` and assign it `tag` (ltree format, e.g. `"vacation"`).

@@ -99,7 +99,9 @@ pub async fn run_job_loop(
 
         match client.claim_next_job(&types).await {
             Ok(None) => {
-                drop(permit);
+                // Release the ML slot before idling: held through the sleep, it starves the other
+                // backend loops polling in lockstep.
+                drop((permit, ml_slot));
                 sleep(Duration::from_millis(config.poll_interval_ms)).await;
             }
             Ok(Some(job)) => {
@@ -120,7 +122,7 @@ pub async fn run_job_loop(
             }
             Err(e) => {
                 warn!(error = ?e, backend = %client.back_domain(), "error polling for jobs");
-                drop(permit);
+                drop((permit, ml_slot));
                 sleep(Duration::from_millis(config.poll_interval_ms * 5)).await;
             }
         }
