@@ -6,10 +6,12 @@ mod common;
 use archypix_back::domain::job::MlAnalyzeConfig;
 use archypix_back::domain::ml::{MlStatusCounts, job_key};
 use archypix_back::infra::settings::{keys, test_settings_with};
+use archypix_back::repository::job::JobRepository;
 use archypix_back::services::ml;
 use archypix_common::settings::Settings;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use chrono::NaiveDateTime;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -35,22 +37,25 @@ async fn record(db: &PgPool, picture_id: Uuid, ml_key: &str, faces: usize) -> Ve
         .unwrap()
 }
 
-/// `(ml_status, dirty)` of a picture.
-async fn state(db: &PgPool, picture_id: Uuid) -> (String, bool) {
-    sqlx::query_as(
-        "SELECT ml_status::text, last_pipeline_run_at IS NULL FROM pictures WHERE id = $1",
-    )
-    .bind(picture_id)
-    .fetch_one(db)
-    .await
-    .unwrap()
+async fn status(db: &PgPool, picture_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT ml_status::text FROM pictures WHERE id = $1")
+        .bind(picture_id)
+        .fetch_one(db)
+        .await
+        .unwrap()
 }
 
-async fn mark_clean(db: &PgPool) {
-    sqlx::query("UPDATE pictures SET last_pipeline_run_at = now()")
-        .execute(db)
+/// `(last_pipeline_run_at, updated_at)`: what an ML-only flip must leave alone.
+async fn stamps(db: &PgPool, picture_id: Uuid) -> (Option<NaiveDateTime>, NaiveDateTime) {
+    sqlx::query_as("SELECT last_pipeline_run_at, updated_at FROM pictures WHERE id = $1")
+        .bind(picture_id)
+        .fetch_one(db)
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn exec(db: &PgPool, sql: &'static str, id: Uuid) {
+    sqlx::query(sql).bind(id).execute(db).await.unwrap();
 }
 
 async fn seed_received(db: &PgPool, user_id: Uuid, content_hash: &str) -> Uuid {
@@ -85,19 +90,23 @@ async fn count(db: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
 }
 
-fn settings(batch: &str) -> Arc<Settings> {
-    test_settings_with(&[("ML_DRAIN_BATCH", batch)])
+fn settings() -> Arc<Settings> {
+    test_settings_with(&[])
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn recording_sets_every_sharing_row_analyzed_and_dirty(db: PgPool) {
+async fn recording_sets_every_sharing_row_analyzed(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
     let bob = common::seed_user_bare(&db).await;
     let owned = common::seed_thumbnailed_picture(&db, alice, "aa").await;
     let copy = common::seed_thumbnailed_picture(&db, alice, "aa").await;
     let received = seed_received(&db, bob, "aa").await;
     let other = common::seed_thumbnailed_picture(&db, alice, "bb").await;
-    mark_clean(&db).await;
+    sqlx::query("UPDATE pictures SET last_pipeline_run_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    let before = stamps(&db, owned).await;
 
     let mut woken = record(&db, owned, "aa:1", 2).await;
     woken.sort();
@@ -105,10 +114,12 @@ async fn recording_sets_every_sharing_row_analyzed_and_dirty(db: PgPool) {
     expected.sort();
     assert_eq!(woken, expected);
     for id in [owned, copy, received] {
-        assert_eq!(state(&db, id).await, ("analyzed".into(), true));
+        assert_eq!(status(&db, id).await, "analyzed");
     }
-    assert_eq!(state(&db, other).await, ("pending".into(), false));
+    assert_eq!(status(&db, other).await, "pending");
     assert_eq!(count(&db, "SELECT count(*) FROM ml_faces").await, 2);
+    // Neither dirty (no grouping service before phase 3) nor re-announced.
+    assert_eq!(stamps(&db, owned).await, before);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -116,19 +127,17 @@ async fn a_second_job_for_the_same_key_reuses(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
     let pic = common::seed_thumbnailed_picture(&db, alice, "aa").await;
     record(&db, pic, "aa:1", 2).await;
-    mark_clean(&db).await;
 
-    // A concurrent job lost the race: the stored analysis is kept and nothing is re-dirtied.
+    // A concurrent job lost the race: the stored analysis is kept and nothing flips.
     assert!(record(&db, pic, "aa:1", 5).await.is_empty());
     assert_eq!(count(&db, "SELECT count(*) FROM ml_faces").await, 2);
-    assert_eq!(state(&db, pic).await, ("analyzed".into(), false));
 
     // A new row with the same content is reused by the drain, without a job.
     let dup = common::seed_thumbnailed_picture(&db, alice, "aa").await;
-    let report = ml::drain(&db, &settings("500")).await.unwrap();
+    let report = ml::drain(&db, &settings()).await.unwrap();
     assert_eq!((report.reused, report.enqueued), (1, 0));
     assert_eq!(report.users, [alice]);
-    assert_eq!(state(&db, dup).await, ("analyzed".into(), true));
+    assert_eq!(status(&db, dup).await, "analyzed");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -136,22 +145,31 @@ async fn an_orientation_change_makes_the_row_stale_then_pending(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
     let pic = common::seed_thumbnailed_picture(&db, alice, "aa").await;
     record(&db, pic, "aa:1", 0).await;
-    sqlx::query("UPDATE pictures SET orientation = 6 WHERE id = $1")
-        .bind(pic)
-        .execute(&db)
-        .await
-        .unwrap();
-    mark_clean(&db).await;
+    exec(
+        &db,
+        "UPDATE pictures SET orientation = 6 WHERE id = $1",
+        pic,
+    )
+    .await;
 
-    let report = ml::drain(&db, &settings("500")).await.unwrap();
+    let report = ml::drain(&db, &settings()).await.unwrap();
     assert_eq!((report.stale, report.enqueued), (1, 1));
-    assert_eq!(state(&db, pic).await, ("pending".into(), true));
+    assert_eq!(status(&db, pic).await, "pending");
     assert_eq!(ml_jobs(&db).await, [(alice, pic, "aa:6".to_string())]);
     let key: String = sqlx::query_scalar("SELECT idempotency_key FROM jobs")
         .fetch_one(&db)
         .await
         .unwrap();
     assert_eq!(key, job_key("aa:6"));
+    // Rotating back finds the first analysis again.
+    exec(
+        &db,
+        "UPDATE pictures SET orientation = 1 WHERE id = $1",
+        pic,
+    )
+    .await;
+    ml::drain(&db, &settings()).await.unwrap();
+    assert_eq!(status(&db, pic).await, "analyzed");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -164,40 +182,70 @@ async fn rows_without_thumbnails_become_unsupported_until_they_get_one(db: PgPoo
         .unwrap();
     let received = seed_received(&db, alice, "cc").await;
 
-    let report = ml::drain(&db, &settings("500")).await.unwrap();
+    let report = ml::drain(&db, &settings()).await.unwrap();
     assert_eq!(report.unsupported, 1);
-    assert_eq!(state(&db, finished).await.0, "unsupported");
-    assert_eq!(state(&db, in_flight).await.0, "pending");
+    assert_eq!(status(&db, finished).await, "unsupported");
+    assert_eq!(status(&db, in_flight).await, "pending");
     // Received rows need no local thumbnail: the claim reads the owner's.
     assert_eq!(ml_jobs(&db).await, [(alice, received, "cc:1".to_string())]);
 
-    sqlx::query("UPDATE pictures SET thumbnails_generated_at = now() WHERE id = $1")
-        .bind(finished)
-        .execute(&db)
-        .await
-        .unwrap();
-    let report = ml::drain(&db, &settings("500")).await.unwrap();
+    exec(
+        &db,
+        "UPDATE pictures SET thumbnails_generated_at = now() WHERE id = $1",
+        finished,
+    )
+    .await;
+    let report = ml::drain(&db, &settings()).await.unwrap();
     assert_eq!((report.stale, report.enqueued), (1, 1));
-    assert_eq!(state(&db, finished).await.0, "pending");
+    assert_eq!(status(&db, finished).await, "pending");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn a_dead_job_fails_its_pending_rows(db: PgPool) {
+async fn a_dead_job_fails_only_its_eligible_rows_and_failed_rows_recover(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
-    let pic = common::seed_thumbnailed_picture(&db, alice, "aa").await;
+    let received = seed_received(&db, alice, "aa").await;
+    // An owned sibling still waiting for its thumbnails is not what the job was for.
+    let waiting = common::seed_picture(&db, alice).await;
+    exec(
+        &db,
+        "UPDATE pictures SET content_hash = 'aa' WHERE id = $1",
+        waiting,
+    )
+    .await;
     let mut conn = db.acquire().await.unwrap();
-    ml::record_analysis(&mut conn, &cfg(pic, "aa:1"), None)
+    ml::record_analysis(&mut conn, &cfg(received, "aa:1"), None)
         .await
         .unwrap();
-    assert_eq!(state(&db, pic).await.0, "failed");
+    assert_eq!(status(&db, received).await, "failed");
+    assert_eq!(status(&db, waiting).await, "pending");
+
     // An invalid analysis is refused outright.
     let mut bad = common::stub_analysis(1);
     bad.faces[0].score = f32::NAN;
     assert!(
-        ml::record_analysis(&mut conn, &cfg(pic, "aa:1"), Some(&bad))
+        ml::record_analysis(&mut conn, &cfg(received, "aa:1"), Some(&bad))
             .await
             .is_err()
     );
+
+    // A failed row whose key changes is re-analysed…
+    exec(
+        &db,
+        "UPDATE pictures SET orientation = 3 WHERE id = $1",
+        received,
+    )
+    .await;
+    ml::drain(&db, &settings()).await.unwrap();
+    assert_eq!(status(&db, received).await, "pending");
+    // …and one whose key gains an analysis elsewhere reuses it.
+    let other = seed_received(&db, alice, "bb").await;
+    ml::record_analysis(&mut conn, &cfg(other, "bb:1"), None)
+        .await
+        .unwrap();
+    assert_eq!(status(&db, other).await, "failed");
+    let owned = common::seed_thumbnailed_picture(&db, alice, "bb").await;
+    record(&db, owned, "bb:1", 0).await;
+    assert_eq!(status(&db, other).await, "analyzed");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -208,16 +256,13 @@ async fn gc_deletes_analyses_no_row_carries(db: PgPool) {
     record(&db, kept, "aa:1", 1).await;
     record(&db, gone, "bb:1", 3).await;
     // Trash keeps the analysis; only a row's disappearance orphans it.
-    sqlx::query("UPDATE pictures SET deleted_at = now() WHERE id = $1")
-        .bind(kept)
-        .execute(&db)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM pictures WHERE id = $1")
-        .bind(gone)
-        .execute(&db)
-        .await
-        .unwrap();
+    exec(
+        &db,
+        "UPDATE pictures SET deleted_at = now() WHERE id = $1",
+        kept,
+    )
+    .await;
+    exec(&db, "DELETE FROM pictures WHERE id = $1", gone).await;
 
     assert_eq!(ml::collect_garbage(&db, 1).await.unwrap(), 1);
     let keys: Vec<String> = sqlx::query_scalar("SELECT ml_key FROM ml_analyses")
@@ -229,50 +274,70 @@ async fn gc_deletes_analyses_no_row_carries(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn drain_interleaves_users_and_caps_live_jobs(db: PgPool) {
+async fn drain_interleaves_users_in_claim_order(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
     let bob = common::seed_user_bare(&db).await;
     for hash in ["a1", "a2", "a3"] {
         common::seed_thumbnailed_picture(&db, alice, hash).await;
     }
-    let b = common::seed_thumbnailed_picture(&db, bob, "b1").await;
+    common::seed_thumbnailed_picture(&db, bob, "b1").await;
     // Trashed rows are skipped; a duplicate key is enqueued once.
     let trashed = common::seed_thumbnailed_picture(&db, bob, "b2").await;
-    sqlx::query("UPDATE pictures SET deleted_at = now() WHERE id = $1")
-        .bind(trashed)
-        .execute(&db)
-        .await
-        .unwrap();
+    exec(
+        &db,
+        "UPDATE pictures SET deleted_at = now() WHERE id = $1",
+        trashed,
+    )
+    .await;
     common::seed_thumbnailed_picture(&db, bob, "a1").await;
 
-    let s = settings("2");
-    assert_eq!(ml::drain(&db, &s).await.unwrap().enqueued, 2);
-    let first = ml_jobs(&db).await;
-    let mut keys: Vec<&str> = first.iter().map(|j| j.2.as_str()).collect();
-    keys.sort();
-    assert_eq!(
-        keys,
-        ["a1:1", "b1:1"],
-        "one job per user before alice's second"
-    );
-    assert!(first.iter().any(|j| j.1 == b));
-
-    // Two live jobs = the cap: nothing more until they finish.
-    assert_eq!(ml::drain(&db, &s).await.unwrap().enqueued, 0);
-    for (_, pic, key) in &first {
-        record(&db, *pic, key, 0).await;
+    // One burst: the claim order still alternates users.
+    assert_eq!(ml::drain(&db, &settings()).await.unwrap().enqueued, 4);
+    let mut owners = Vec::new();
+    while let Some(job) = JobRepository::claim_next(&db, "w", &[]).await.unwrap() {
+        owners.push(job.owner_id);
     }
-    sqlx::query("UPDATE jobs SET status = 'completed'")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert_eq!(ml::drain(&db, &s).await.unwrap().enqueued, 2);
-    let mut keys: Vec<String> = ml_jobs(&db).await.into_iter().map(|j| j.2).collect();
-    keys.sort();
+    assert_eq!(owners.len(), 4);
+    assert_ne!(owners[0], owners[1], "{owners:?}: one job per user first");
+    assert_eq!(owners[2..], [alice, alice]);
+    assert!(owners[..2].contains(&bob));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn drain_tops_up_once_half_the_queue_is_done(db: PgPool) {
+    let alice = common::seed_user_bare(&db).await;
+    let mut pics = Vec::new();
+    for hash in ["a1", "a2", "a3", "a4", "a5"] {
+        pics.push(common::seed_thumbnailed_picture(&db, alice, hash).await);
+    }
+    let s = test_settings_with(&[("ML_QUEUE_CAP", "4")]);
+    assert_eq!(ml::drain(&db, &s).await.unwrap().enqueued, 4);
+
+    let finish = |n: usize| {
+        let db = db.clone();
+        async move {
+            for (_, pic, key) in ml_jobs(&db).await.into_iter().take(n) {
+                record(&db, pic, &key, 0).await;
+                exec(
+                    &db,
+                    "UPDATE jobs SET status = 'completed' WHERE picture_id = $1",
+                    pic,
+                )
+                .await;
+            }
+        }
+    };
+    finish(1).await;
     assert_eq!(
-        keys,
-        ["a1:1", "a2:1", "a3:1", "b1:1"],
-        "every live key once, b2 trashed"
+        ml::drain(&db, &s).await.unwrap().enqueued,
+        0,
+        "3 of 4 still live"
+    );
+    finish(3).await;
+    assert_eq!(
+        ml::drain(&db, &s).await.unwrap().enqueued,
+        1,
+        "the last key"
     );
 }
 

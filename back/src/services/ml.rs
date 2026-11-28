@@ -5,7 +5,7 @@ use crate::domain::job::{JobConfig, MlAnalyzeConfig};
 use crate::domain::ml::{self, MlStatusCounts};
 use crate::infra::settings::keys;
 use crate::repository::job::JobRepository;
-use crate::repository::ml::{Flipped, MlCandidate, MlInstanceStats, MlOrigin, MlRepository};
+use crate::repository::ml::{Flip, Flipped, MlCandidate, MlInstanceStats, MlOrigin, MlRepository};
 use crate::routines::RoutineHandle;
 use crate::routines::models::ModelRoutines;
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -40,14 +40,13 @@ pub async fn record_analysis(
     analysis: Option<&MlAnalysis>,
 ) -> Result<Vec<Uuid>, AppError> {
     let Some(analysis) = analysis else {
-        MlRepository::mark_failed(&mut *conn, &cfg.ml_key).await?;
+        MlRepository::mark_failed(&mut *conn, &cfg.ml_key, MODEL_SET).await?;
         return Ok(Vec::new());
     };
     ml::validate(analysis).map_err(AppError::BadRequest)?;
-    let inserted =
-        MlRepository::insert_analysis(conn, &cfg.ml_key, MlOrigin::Local, analysis).await?;
+    MlRepository::insert_analysis(conn, &cfg.ml_key, MlOrigin::Local, analysis).await?;
     Ok(users(
-        &MlRepository::mark_analyzed(&mut *conn, &cfg.ml_key, inserted).await?,
+        &MlRepository::mark_analyzed(&mut *conn, &cfg.ml_key).await?,
     ))
 }
 
@@ -66,23 +65,25 @@ pub struct DrainReport {
     pub unsupported: i64,
     pub stale: i64,
     pub enqueued: usize,
-    /// Users with rows invalidated by reuse or staleness.
+    /// Users whose rows changed status for reuse or staleness.
     pub users: Vec<Uuid>,
 }
 
-/// One `ml_drain` pass (§5.3): reuse, unsupported, stale, then top the live `ml_analyze` jobs up to
-/// `ml_drain_batch`, round-robin across users. Nothing when ML is off.
+/// One `ml_drain` pass (§5.3): stale, reuse, unsupported, then, once the live `ml_analyze` jobs fall
+/// below half of `ml_queue_cap`, top them up to it round-robin across users. Nothing when ML is off.
 pub async fn drain(db: &PgPool, settings: &Settings) -> Result<DrainReport, AppError> {
     if !settings.get(keys::ML_ENABLED) {
         return Ok(DrainReport::default());
     }
     let batch = settings.get(keys::ML_DRAIN_BATCH);
+    let stale = until_drained(batch, || MlRepository::reset_stale(db, batch)).await?;
     let reused = until_drained(batch, || MlRepository::reuse_pending(db, MODEL_SET, batch)).await?;
     let unsupported = until_drained(batch, || MlRepository::mark_unsupported(db, batch)).await?;
-    let stale = until_drained(batch, || MlRepository::reset_stale(db, MODEL_SET, batch)).await?;
 
-    let room = batch - MlRepository::count_live_jobs(db).await?;
-    let enqueued = if room > 0 {
+    let cap = settings.get(keys::ML_QUEUE_CAP);
+    let live = MlRepository::count_live_jobs(db).await?;
+    let room = cap - live;
+    let enqueued = if 2 * live < cap && room > 0 {
         let candidates = MlRepository::pending_candidates(db, MODEL_SET, room).await?;
         enqueue(db, settings, &candidates).await?
     } else {
@@ -183,10 +184,10 @@ where
 }
 
 fn count(flipped: &Flipped) -> i64 {
-    flipped.iter().map(|(_, n)| n).sum()
+    flipped.iter().map(|f| f.n).sum()
 }
 
-fn users<'a>(flipped: impl IntoIterator<Item = &'a (Uuid, i64)>) -> Vec<Uuid> {
-    let set: BTreeSet<Uuid> = flipped.into_iter().map(|(u, _)| *u).collect();
+fn users<'a>(flipped: impl IntoIterator<Item = &'a Flip>) -> Vec<Uuid> {
+    let set: BTreeSet<Uuid> = flipped.into_iter().map(|f| f.user_id).collect();
     set.into_iter().collect()
 }

@@ -204,7 +204,7 @@ config changes. Dirty = `last_pipeline_run_at IS NULL OR last_pipeline_run_at < 
 tagging-relevant input re-NULLs `last_pipeline_run_at` in the same statement: manual-tag mutations
 (`TagRepository::batch_assign`/`batch_remove`/`promote_service_tags_to_manual`) and the EXIF/metadata
 writes (`update_from_worker` extraction, `write_exif_snapshot` / batch EXIF write-through,
-`set_filename`, revert-to-file) and the ML status flips (`MlRepository`, feature 40). Service callers only need to *trigger* the wake (the sweep is the backstop if a
+`set_filename`, revert-to-file). Service callers only need to *trigger* the wake (the sweep is the backstop if a
 trigger is dropped). This closes the gaps where a path mutated tags/EXIF but forgot to invalidate —
 notably WebDAV write-back (`vfs` add/remove ops route through `batch_assign`/`batch_remove`) and worker
 EXIF extraction landing after the first pipeline pass.
@@ -347,18 +347,22 @@ delta and a mid-flight edit re-enters the drain instead of being lost. See
 **ML analyses (40)** — analyses are content-keyed (`ml_analyses` / `ml_faces`, pgvector `halfvec`,
 keyed by the generated `pictures.ml_key`) and shared by every row carrying the key. The pipeline never
 computes one. `respond_job` records an `ml_analyze` product through `services::ml::record_analysis`
-for the key bound at claim: every row with that key turns `analyzed` and is invalidated in the same
-statement, then the pipeline (debounced) and the `ModelRoutines` hook are woken for each affected user;
-a dead job fails the key's `pending` rows (also from the watchdog). The `ml_drain` routine (`()`-keyed,
-triggered after thumbnail / edit / ML responses and inbound announcements, `ml_drain_interval_secs`
-backstop) runs, in bounded batches: **reuse** (a pending row whose key has an analysis),
-**unsupported** (owned, no thumbnail, no thumbnail job in flight), **stale** (an `analyzed` row whose key
-lost its analysis, or an `unsupported` row that gained a thumbnail → `pending`, invalidated), then
-**enqueue**, topping the live `ml_analyze` jobs up to `ml_drain_batch`, one per distinct key
-(idempotency key `ml:{ml_key}:{MODEL_SET}`, checked across owners), round-robin across users; owned rows
-need `thumbnails_generated_at`. Trashed rows are skipped and keep their analysis; `ml_enabled = false`
-stops the drain. The daily `ml_gc` sweep deletes analyses no row carries. See
-`doc/features/40_ml_workers.md` §5.
+for the key bound at claim: every row with that key turns `analyzed`, then the pipeline (debounced) and
+the `ModelRoutines` hook are woken for each affected user; a dead job (also from the watchdog) fails
+the key's rows that were analysable (received, or owned with thumbnails). Every status flip records
+the key it was decided for in `pictures.ml_status_key`; ML-only updates do not bump `updated_at` (the
+trigger skips them, so analyses never re-announce shared pictures), and they do not invalidate the
+pipeline until phase 3 brings grouping services. The `ml_drain` routine (`()`-keyed, triggered after
+thumbnail / edit / ML responses, dead ML jobs and inbound announcements, `ml_drain_interval_secs`
+backstop) runs, in `ml_drain_batch` steps: **stale** (a status decided for another key, through the
+partial index `idx_pictures_ml_stale`, or an `unsupported` row that gained a thumbnail → `pending`),
+**reuse** (a `pending` or `failed` row whose key has an analysis), **unsupported** (owned, no thumbnail,
+no thumbnail job in flight), then **enqueue**: once fewer than half of `ml_queue_cap` `ml_analyze`
+jobs are live, top them up to it, one per distinct key (idempotency key `ml:{ml_key}:{MODEL_SET}`,
+checked across owners), round-robin across users (`jobs.created_at` is `clock_timestamp()`, so a burst
+keeps its order); owned rows need `thumbnails_generated_at`. Trashed rows are skipped and keep their
+analysis; `ml_enabled = false` stops the drain. The daily `ml_gc` sweep deletes analyses no row
+carries. See `doc/features/40_ml_workers.md` §5.
 
 **Physical copy & content dedup (11)** — `POST /pictures/{id}/copy` copies a received (or owned)
 picture's bytes into the caller's library as a new owned identity with root-resolved `copy_source_*`

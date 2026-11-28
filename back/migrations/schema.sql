@@ -336,7 +336,7 @@ CREATE TABLE public.jobs (
     picture_id uuid,
     claimed_by text,
     claim_token uuid,
-    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    created_at timestamp without time zone DEFAULT (clock_timestamp() AT TIME ZONE 'utc'::text) NOT NULL,
     started_at timestamp without time zone,
     completed_at timestamp without time zone,
     trace_context jsonb,
@@ -444,7 +444,8 @@ CREATE TABLE public.pictures (
     file_modified_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     gps_accuracy_m double precision,
     ml_key text GENERATED ALWAYS AS (((COALESCE(content_hash, file_hash, ('pic:'::text || (id)::text)) || ':'::text) || (COALESCE((orientation)::integer, 1))::text)) STORED,
-    ml_status public.ml_status DEFAULT 'pending'::public.ml_status NOT NULL
+    ml_status public.ml_status DEFAULT 'pending'::public.ml_status NOT NULL,
+    ml_status_key text
 );
 
 CREATE TABLE public.public_shares (
@@ -714,6 +715,8 @@ CREATE INDEX idx_pictures_metadata ON public.pictures USING gin (metadata);
 
 CREATE INDEX idx_pictures_ml_key ON public.pictures USING btree (ml_key);
 
+CREATE INDEX idx_pictures_ml_stale ON public.pictures USING btree (id) WHERE ((deleted_at IS NULL) AND (ml_status <> 'pending'::public.ml_status) AND ((ml_status_key IS DISTINCT FROM ml_key) OR ((ml_status = 'unsupported'::public.ml_status) AND (thumbnails_generated_at IS NOT NULL))));
+
 CREATE INDEX idx_pictures_ml_status ON public.pictures USING btree (ml_status, local_user_id) WHERE (deleted_at IS NULL);
 
 CREATE INDEX idx_pictures_owned_trashed ON public.pictures USING btree (deleted_at) WHERE ((deleted_at IS NOT NULL) AND (remote_picture_id IS NULL));
@@ -786,7 +789,7 @@ CREATE TRIGGER update_hierarchies_updated_at BEFORE UPDATE ON public.hierarchies
 
 CREATE TRIGGER update_pictures_file_modified_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN ((new.file_hash IS DISTINCT FROM old.file_hash)) EXECUTE FUNCTION public.update_file_modified_at_column();
 
-CREATE TRIGGER update_pictures_updated_at BEFORE UPDATE ON public.pictures FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_pictures_updated_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN (((NOT (old.ml_status IS DISTINCT FROM new.ml_status)) AND (NOT (old.ml_status_key IS DISTINCT FROM new.ml_status_key)))) EXECUTE FUNCTION public.update_updated_at_column();
 
 CREATE TRIGGER update_refresh_tokens_updated_at BEFORE UPDATE ON public.refresh_tokens FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 

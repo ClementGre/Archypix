@@ -208,8 +208,9 @@ pub async fn claim_next_job(
 }
 
 /// Bind an `ml_analyze` job to the picture's live `ml_key` / orientation and the faces switch, and
-/// presign its `large` thumbnail (feature 40 §5.2). `None` when there is nothing to read — no thumbnail, or a presign
-/// refused for good — so the worker fails the job; a transient presign error is returned.
+/// presign its `large` thumbnail (feature 40 §5.2). `None` when there is nothing to read — no
+/// thumbnail, or a presign refused for good — so the worker fails the job; a transient presign
+/// error is returned.
 async fn bind_ml_analyze(
     state: &AppState,
     picture: &Picture,

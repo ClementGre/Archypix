@@ -16,6 +16,12 @@ pub struct StaleReset {
     pub config: serde_json::Value,
 }
 
+impl StaleReset {
+    pub fn typed_config(&self) -> Result<JobConfig, serde_json::Error> {
+        serde_json::from_value(self.config.clone())
+    }
+}
+
 /// Outcome of [`JobRepository::create_idempotent`]: the live job for the key, and whether this call
 /// is the one that enqueued it (`false` means an equivalent job was already in flight).
 pub struct IdempotentJob {

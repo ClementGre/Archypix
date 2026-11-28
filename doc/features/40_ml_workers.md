@@ -1151,17 +1151,27 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - Faces switch: `MlAnalyzeConfig.faces` (absent → `true`), bound at claim from the instance `ml_faces_enabled` like
   the key; `archypix_ml::analyse(…, faces)` skips detection when off. An analysis recorded with faces off stays
   faceless when the switch is turned back on (the key is `(ml_key, model_set)`): re-analysis is left open.
-- Settings: `ml_enabled`, `ml_faces_enabled`, `ml_drain_interval_secs`, `ml_drain_batch`, `ml_gc_interval_secs`
-  (group *ML*). The rest of §17 lands with its consumer: `ml_faces_default_for_new_users` with the user
+- Settings: `ml_enabled`, `ml_faces_enabled`, `ml_drain_interval_secs`, `ml_drain_batch` (step size),
+  `ml_queue_cap` (live-job cap, new, 500), `ml_gc_interval_secs` (group *ML*). The rest of §17 lands with its consumer: `ml_faces_default_for_new_users` with the user
   `faces_enabled` (phase 6), `ml_models_dir` / `ml_text_idle_unload_secs` / `ml_concepts_default_list` with the
   backend text encoder (phase 3).
-- Enqueue **tops up** the live `ml_analyze` jobs to `ml_drain_batch` instead of adding a batch per pass: a burst
-  enqueued at once shares one `created_at`, so round-robin only holds if the queue stays short. Every ML response
-  re-triggers the drain. Live jobs are found by idempotency key **across owners** (new partial index
+- Enqueue **tops up** the live `ml_analyze` jobs to `ml_queue_cap` once fewer than half are live, instead of
+  adding a batch per pass, so the candidate query does not run every pass of a backlog. `jobs.created_at` defaults
+  to `clock_timestamp()` (migration 0026), so a burst inserted in one transaction keeps its round-robin claim
+  order. Every ML response and dead ML job re-triggers the drain. Step order is stale → reuse → unsupported. Live jobs are found by idempotency key **across owners** (new partial index
   `idx_jobs_live_idempotency`): the unique live index is per owner, and rows of one key may belong to several users.
-- Stale also returns an `unsupported` row that gained a thumbnail (an admin regeneration) to `pending`.
-- `failed`: a dead job (response or watchdog) sets the bound key's `pending` rows `failed`. Nothing retries them yet.
-  An invalid analysis is a `400` (the transaction rolls back; the job is left to the watchdog).
+- Stale is index-driven: every flip writes `pictures.ml_status_key` (the `ml_key` the status was decided for);
+  stale = not `pending` and `ml_status_key IS DISTINCT FROM ml_key`, or `unsupported` with a thumbnail (an admin
+  regeneration), under the partial index `idx_pictures_ml_stale`. `ml_status_key` holds the key only, not
+  `MODEL_SET` (a partial index cannot take the parameter): the model-set upgrade (§20) resets statuses in its
+  migration.
+- `failed`: a dead job (response or watchdog) fails the bound key's `pending` rows that were analysable (received,
+  or owned with thumbnails) and still have no analysis. Reuse also takes `failed` rows, and a key change makes them
+  stale, so they recover; a received row failed by an owner outage with no other route to an analysis stays failed
+  (phase 8's owner pull is the retry). An invalid analysis is a `400` (the transaction rolls back; the job is left
+  to the watchdog).
+- Claim-time rebinding leaves the job's idempotency key on the enqueue-time key: a redundant job for the new key is
+  possible, and harmless (the recording keeps the first analysis, `ON CONFLICT`).
 - Triggers: thumbnail and edit completions, ML responses, and the cross-instance announce handler. Same-backend
   deliveries (inside the pipeline) rely on the interval backstop; they usually share the owner's key, which
   recording already covers.
@@ -1172,8 +1182,12 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - Verified end to end on the docker stack (thumbnailed uploads reach `analyzed`, ~1 s per job on CPU). That run
   found a phase-1 worker bug: an idle claim loop held the single ML slot through its sleep, so two backend loops
   polling in lockstep starved each other. The slot is now released before idling.
-- Every status flip bumps `pictures.updated_at` (the row trigger), so a tracked picture is re-announced once per
-  analysis. Harmless (idempotent) but wasted traffic; worth excluding the ML columns from the trigger later.
+- ML-only flips do not bump `pictures.updated_at` (the trigger skips updates that change `ml_status` /
+  `ml_status_key`), so analyses never re-announce shared pictures; the tag-rename cascade's invalidation is
+  unaffected.
+- **No pipeline invalidation yet:** status flips leave `last_pipeline_run_at` alone (the pipeline reads no
+  analysis before phase 3), so the "sets every row dirty" test checks the opposite. **Phase 3** must invalidate in
+  the flips for users with a grouping service (`TODO(phase 3)` in `repository/ml.rs`, §3 invariant 7).
 
 ---
 

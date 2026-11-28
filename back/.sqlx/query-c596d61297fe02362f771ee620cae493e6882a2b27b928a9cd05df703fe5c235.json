@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pictures p SET ml_status = 'failed', ml_status_key = p.ml_key\n              WHERE p.ml_key = $1 AND p.ml_status = 'pending'\n                AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)\n                AND NOT EXISTS (SELECT 1 FROM ml_analyses a\n                                 WHERE a.ml_key = p.ml_key AND a.model_set = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c596d61297fe02362f771ee620cae493e6882a2b27b928a9cd05df703fe5c235"
+}

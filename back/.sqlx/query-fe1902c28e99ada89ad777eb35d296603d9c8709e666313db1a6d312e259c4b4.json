@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH u AS (\n                   UPDATE pictures SET ml_status = 'analyzed', last_pipeline_run_at = NULL\n                    WHERE ml_key = $1 AND ($2 OR ml_status <> 'analyzed')\n                   RETURNING local_user_id)\n               SELECT local_user_id AS \"user_id!\", count(*) AS \"n!\" FROM u GROUP BY 1",
+  "query": "WITH u AS (\n                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key\n                    WHERE ml_key = $1\n                      AND (ml_status <> 'analyzed' OR ml_status_key IS DISTINCT FROM ml_key)\n                   RETURNING local_user_id)\n               SELECT local_user_id AS \"user_id!\", count(*) AS \"n!\" FROM u GROUP BY 1",
   "describe": {
     "columns": [
       {
@@ -23,8 +23,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Bool"
+        "Text"
       ]
     },
     "nullable": [
@@ -32,5 +31,5 @@
       null
     ]
   },
-  "hash": "61b10a726f357d9151bd7e320a908f6dcddb18f3976f539a20850a6fcb712712"
+  "hash": "fe1902c28e99ada89ad777eb35d296603d9c8709e666313db1a6d312e259c4b4"
 }

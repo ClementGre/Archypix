@@ -1,7 +1,8 @@
 //! `ml_analyses` / `ml_faces` and the `pictures.ml_status` transitions (feature 40 §5–§6).
 //!
-//! Status flips that change what the pipeline would read also re-NULL `last_pipeline_run_at`
-//! (§3 invariant 7) and return the affected `(user, rows)` pairs for the caller to wake.
+//! Every status flip records the key it was decided for (`ml_status_key`) and returns the affected
+//! users for the caller to wake. TODO(phase 3): invalidate `last_pipeline_run_at` for users with a
+//! grouping service (§3 invariant 7); nothing reads analyses in the pipeline before then.
 
 use crate::domain::ml::{MlStatus, MlStatusCounts};
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -46,8 +47,14 @@ pub struct MlInstanceStats {
     pub oldest_pending_at: Option<NaiveDateTime>,
 }
 
-/// `(user, rows flipped)` per affected user.
-pub type Flipped = Vec<(Uuid, i64)>;
+/// Rows flipped for one user.
+#[derive(Debug, Clone)]
+pub struct Flip {
+    pub user_id: Uuid,
+    pub n: i64,
+}
+
+pub type Flipped = Vec<Flip>;
 
 // Face rows per INSERT, well under the 65535 bind-parameter limit.
 const FACE_INSERT_CHUNK: usize = 1000;
@@ -102,37 +109,42 @@ impl MlRepository {
         Ok(true)
     }
 
-    /// Set every row carrying `ml_key` `analyzed` and dirty. With `all = false` only the rows not
-    /// yet `analyzed` are touched (the analysis already existed and was read before).
+    /// Set every row carrying `ml_key` `analyzed` for that key (those not already so).
     #[tracing::instrument(skip(ex))]
-    pub async fn mark_analyzed<'e, E>(ex: E, ml_key: &str, all: bool) -> Result<Flipped, AppError>
+    pub async fn mark_analyzed<'e, E>(ex: E, ml_key: &str) -> Result<Flipped, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        let rows = sqlx::query!(
+        sqlx::query_as!(
+            Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'analyzed', last_pipeline_run_at = NULL
-                    WHERE ml_key = $1 AND ($2 OR ml_status <> 'analyzed')
+                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key
+                    WHERE ml_key = $1
+                      AND (ml_status <> 'analyzed' OR ml_status_key IS DISTINCT FROM ml_key)
                    RETURNING local_user_id)
                SELECT local_user_id AS "user_id!", count(*) AS "n!" FROM u GROUP BY 1"#,
             ml_key,
-            all,
         )
         .fetch_all(ex)
         .await
-        .map_err(map_sqlx_error)?;
-        Ok(rows.into_iter().map(|r| (r.user_id, r.n)).collect())
+        .map_err(map_sqlx_error)
     }
 
-    /// Set the `pending` rows carrying `ml_key` `failed` (their job died).
+    /// Set `failed` the `pending` rows carrying `ml_key` that its job was for: still without an
+    /// analysis, and analysable (received, or owned with thumbnails).
     #[tracing::instrument(skip(ex))]
-    pub async fn mark_failed<'e, E>(ex: E, ml_key: &str) -> Result<u64, AppError>
+    pub async fn mark_failed<'e, E>(ex: E, ml_key: &str, model_set: &str) -> Result<u64, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         let r = sqlx::query!(
-            "UPDATE pictures SET ml_status = 'failed' WHERE ml_key = $1 AND ml_status = 'pending'",
+            "UPDATE pictures p SET ml_status = 'failed', ml_status_key = p.ml_key
+              WHERE p.ml_key = $1 AND p.ml_status = 'pending'
+                AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)
+                AND NOT EXISTS (SELECT 1 FROM ml_analyses a
+                                 WHERE a.ml_key = p.ml_key AND a.model_set = $2)",
             ml_key,
+            model_set,
         )
         .execute(ex)
         .await
@@ -140,7 +152,8 @@ impl MlRepository {
         Ok(r.rows_affected())
     }
 
-    /// Up to `limit` live `pending` rows whose key already has an analysis → `analyzed`, dirty.
+    /// Up to `limit` live `pending` or `failed` rows whose key already has an analysis →
+    /// `analyzed`.
     #[tracing::instrument(skip(ex))]
     pub async fn reuse_pending<'e, E>(
         ex: E,
@@ -150,12 +163,13 @@ impl MlRepository {
     where
         E: Executor<'e, Database = Postgres>,
     {
-        let rows = sqlx::query!(
+        sqlx::query_as!(
+            Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'analyzed', last_pipeline_run_at = NULL
+                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key
                     WHERE id IN (
                         SELECT p.id FROM pictures p
-                         WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL
+                         WHERE p.ml_status IN ('pending', 'failed') AND p.deleted_at IS NULL
                            AND EXISTS (SELECT 1 FROM ml_analyses a
                                         WHERE a.ml_key = p.ml_key AND a.model_set = $1)
                          LIMIT $2)
@@ -166,8 +180,7 @@ impl MlRepository {
         )
         .fetch_all(ex)
         .await
-        .map_err(map_sqlx_error)?;
-        Ok(rows.into_iter().map(|r| (r.user_id, r.n)).collect())
+        .map_err(map_sqlx_error)
     }
 
     /// Up to `limit` live, owned `pending` rows with no thumbnail and no thumbnail job in flight
@@ -177,9 +190,10 @@ impl MlRepository {
     where
         E: Executor<'e, Database = Postgres>,
     {
-        let rows = sqlx::query!(
+        sqlx::query_as!(
+            Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'unsupported'
+                   UPDATE pictures SET ml_status = 'unsupported', ml_status_key = ml_key
                     WHERE id IN (
                         SELECT p.id FROM pictures p
                          WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL
@@ -195,38 +209,35 @@ impl MlRepository {
         )
         .fetch_all(ex)
         .await
-        .map_err(map_sqlx_error)?;
-        Ok(rows.into_iter().map(|r| (r.user_id, r.n)).collect())
+        .map_err(map_sqlx_error)
     }
 
-    /// Up to `limit` live rows back to `pending`, dirty: `analyzed` with no analysis for their
-    /// current key (orientation or content changed), or `unsupported` that gained a thumbnail.
+    /// Up to `limit` live rows back to `pending`: their status was decided for another key
+    /// (orientation or content changed), or they are `unsupported` and gained a thumbnail.
     #[tracing::instrument(skip(ex))]
-    pub async fn reset_stale<'e, E>(ex: E, model_set: &str, limit: i64) -> Result<Flipped, AppError>
+    pub async fn reset_stale<'e, E>(ex: E, limit: i64) -> Result<Flipped, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        let rows = sqlx::query!(
+        // The predicate is `idx_pictures_ml_stale`'s.
+        sqlx::query_as!(
+            Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'pending', last_pipeline_run_at = NULL
+                   UPDATE pictures SET ml_status = 'pending', ml_status_key = NULL
                     WHERE id IN (
-                        SELECT p.id FROM pictures p
-                         WHERE p.deleted_at IS NULL
-                           AND ((p.ml_status = 'analyzed'
-                                 AND NOT EXISTS (SELECT 1 FROM ml_analyses a
-                                                  WHERE a.ml_key = p.ml_key AND a.model_set = $1))
-                             OR (p.ml_status = 'unsupported'
-                                 AND p.thumbnails_generated_at IS NOT NULL))
-                         LIMIT $2)
+                        SELECT id FROM pictures
+                         WHERE deleted_at IS NULL AND ml_status <> 'pending'
+                           AND (ml_status_key IS DISTINCT FROM ml_key
+                                OR (ml_status = 'unsupported'
+                                    AND thumbnails_generated_at IS NOT NULL))
+                         LIMIT $1)
                    RETURNING local_user_id)
                SELECT local_user_id AS "user_id!", count(*) AS "n!" FROM u GROUP BY 1"#,
-            model_set,
             limit,
         )
         .fetch_all(ex)
         .await
-        .map_err(map_sqlx_error)?;
-        Ok(rows.into_iter().map(|r| (r.user_id, r.n)).collect())
+        .map_err(map_sqlx_error)
     }
 
     /// Up to `limit` distinct pending keys with no live job, interleaving users (round-robin by

@@ -14,7 +14,7 @@
 
 use crate::domain::job::{JobConfig, JobStatus, JobType};
 use crate::domain::picture::ExifSyncStatus;
-use crate::routines::Routine;
+use crate::routines::{Routine, RoutineHandle};
 use crate::infra::settings::keys;
 use crate::repository::job::{JobRepository, StaleReset};
 use crate::repository::picture::PictureRepository;
@@ -28,11 +28,16 @@ use tracing::info;
 pub struct JobWatchdogRoutine {
     db: PgPool,
     settings: Arc<Settings>,
+    ml_drain: RoutineHandle<()>,
 }
 
 impl JobWatchdogRoutine {
-    pub fn new(db: PgPool, settings: Arc<Settings>) -> Self {
-        Self { db, settings }
+    pub fn new(db: PgPool, settings: Arc<Settings>, ml_drain: RoutineHandle<()>) -> Self {
+        Self {
+            db,
+            settings,
+            ml_drain,
+        }
     }
 }
 
@@ -81,12 +86,11 @@ impl Routine for JobWatchdogRoutine {
                     .await?;
                 }
                 JobType::MlAnalyze => {
-                    if let Ok(JobConfig::MlAnalyze(cfg)) =
-                        serde_json::from_value(job.config.clone())
-                    {
+                    if let Ok(JobConfig::MlAnalyze(cfg)) = job.typed_config() {
                         let mut conn = self.db.acquire().await?;
                         crate::services::ml::record_analysis(&mut conn, &cfg, None).await?;
                     }
+                    self.ml_drain.trigger_debounced(());
                 }
                 _ => {}
             }
@@ -102,7 +106,7 @@ impl Routine for JobWatchdogRoutine {
 /// thumbnail regeneration reports nothing about the read direction.
 fn is_extraction(job: &StaleReset) -> bool {
     matches!(
-        serde_json::from_value::<JobConfig>(job.config.clone()),
+        job.typed_config(),
         Ok(JobConfig::GenThumbnail(cfg)) if cfg.is_initial
     )
 }

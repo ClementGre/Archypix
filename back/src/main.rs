@@ -363,7 +363,7 @@ fn start_routines(
 
     // Sweep-only routines: job watchdog, job cleanup, purge sweep, storage reconcile.
     let (jw_handle, jw_status, job_watchdog_join) = routines::spawn_with_status(
-        JobWatchdogRoutine::new(db.clone(), settings.clone()),
+        JobWatchdogRoutine::new(db.clone(), settings.clone(), ml_drain_handle.clone()),
         RoutineStatus::default(),
         shutdown_rx.clone(),
     );

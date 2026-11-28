@@ -190,6 +190,7 @@ pub mod keys {
     pub const ML_FACES_ENABLED: SettingKey<bool> = SettingKey::new("ml_faces_enabled");
     pub const ML_DRAIN_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_drain_interval_secs");
     pub const ML_DRAIN_BATCH: SettingKey<i64> = SettingKey::new("ml_drain_batch");
+    pub const ML_QUEUE_CAP: SettingKey<i64> = SettingKey::new("ml_queue_cap");
     pub const ML_GC_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_gc_interval_secs");
 
     // ── Registration ──
@@ -363,7 +364,9 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(ML_DRAIN_INTERVAL_SECS, group::ML).default("60").routine("ml_drain")
             .doc("Backstop period of the ML drain (reuse, unsupported, stale, enqueue).", "60"),
         SettingSpec::new(ML_DRAIN_BATCH, group::ML).default("500").routine("ml_drain")
-            .doc("Rows per drain step, and the cap on live ml_analyze jobs the drain tops up to.", "500"),
+            .doc("Rows per ML drain step (reuse, unsupported, stale).", "500"),
+        SettingSpec::new(ML_QUEUE_CAP, group::ML).default("500").routine("ml_drain")
+            .doc("Live ml_analyze jobs the drain tops up to, once fewer than half remain.", "500"),
         SettingSpec::new(ML_GC_INTERVAL_SECS, group::ML).default("86400").routine("ml_gc")
             .doc("Period of the sweep deleting analyses no picture carries.", "86400"),
 

@@ -1063,7 +1063,11 @@ async fn watchdog_exhaustion_marks_the_extraction_failed(db: PgPool) {
 
     let settings = test_settings_with(&[]);
     archypix_back::routines::Routine::run(
-        &archypix_back::routines::job_watchdog::JobWatchdogRoutine::new(db.clone(), settings),
+        &archypix_back::routines::job_watchdog::JobWatchdogRoutine::new(
+            db.clone(),
+            settings,
+            archypix_back::routines::RoutineHandle::disconnected(),
+        ),
         (),
     )
     .await
@@ -1335,7 +1339,8 @@ async fn ml_analyze_without_a_thumbnail_has_no_read_url(db: PgPool) {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
-    // The worker's permanent failure fails the picture's analysis.
+    // The job dies; an owned row without thumbnails was never eligible, so it is left for the
+    // drain to settle as `unsupported`.
     let resp = app
         .clone()
         .oneshot(post_json(
@@ -1357,7 +1362,7 @@ async fn ml_analyze_without_a_thumbnail_has_no_read_url(db: PgPool) {
         .fetch_one(&db)
         .await
         .unwrap();
-    assert_eq!(status, "failed");
+    assert_eq!(status, "pending");
 }
 
 /// `ml_analyze` (priority 10) waits behind older-or-newer interactive work (priority 0).
