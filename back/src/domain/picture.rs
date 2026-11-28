@@ -78,6 +78,8 @@ pub struct Picture {
     /// Last change of the **stored bytes** — the WebDAV `getlastmodified` (feature 32). Stamped by a
     /// DB trigger on `file_hash` transitions, so tagging never moves it.
     pub file_modified_at: NaiveDateTime,
+    /// Generated content + orientation key of its ML analysis (feature 40 §5.1).
+    pub ml_key: String,
 }
 
 /// Why a picture was soft-deleted (set with `deleted_at`). Feature 09 only produces `Manual`; the
@@ -426,6 +428,7 @@ mod tests {
             creator_override: None,
             original_file_created_at: None,
             file_modified_at: now,
+            ml_key: String::new(),
         }
     }
 

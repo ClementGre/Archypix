@@ -45,6 +45,20 @@ pub enum AppError {
     Custom(u16, serde_json::Value),
 }
 
+impl AppError {
+    /// Whether retrying the same request later may succeed (5xx-class and throttling).
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::InternalServerError(_)
+            | Self::DatabaseError(..)
+            | Self::TooManyRequests(_)
+            | Self::ServiceUnavailable(_) => true,
+            Self::BackendError(code, _) | Self::Custom(code, _) => *code >= 500 || *code == 429,
+            _ => false,
+        }
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {

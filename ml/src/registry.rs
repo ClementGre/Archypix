@@ -101,8 +101,15 @@ fn hex(bytes: &[u8]) -> String {
 pub async fn ensure_files(dir: &Path, files: &[ModelFile]) -> crate::Result<()> {
     use crate::MlError;
     use futures_util::StreamExt;
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
 
+    // No total timeout (1 GB files), but a stalled connect or read fails the download.
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| MlError::Download(e.to_string()))?;
     for file in files {
         let (dir2, f) = (dir.to_path_buf(), *file);
         let valid = tokio::task::spawn_blocking(move || f.is_valid(&dir2))
@@ -115,7 +122,9 @@ pub async fn ensure_files(dir: &Path, files: &[ModelFile]) -> crate::Result<()> 
         let parent = path.parent().expect("model path has a parent");
         tokio::fs::create_dir_all(parent).await?;
         tracing::info!(file = file.name, size = file.size, "downloading model file");
-        let resp = reqwest::get(file.url)
+        let resp = client
+            .get(file.url)
+            .send()
             .await
             .and_then(|r| r.error_for_status())
             .map_err(|e| MlError::Download(format!("{}: {e}", file.name)))?;

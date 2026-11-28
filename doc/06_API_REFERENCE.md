@@ -2788,8 +2788,8 @@ All require a worker JWT (`WORKER_JWT_SECRET`, 300s TTL).
 ```
 
 An `ml_analyze` claim (feature 40 §5.2) binds `config.ml_key` / `config.orientation` to the picture's
-live state (persisted on the job) and sets `presigned_read` to the **`large` thumbnail**, or `null` when
-the picture has none. Its product is kept in the job result only (recording lands in phase 2):
+live state (persisted on the job) and sets `presigned_read` to the **`large` thumbnail** (`mime_type` is
+`null`), or `null` when there is none or it cannot be presigned. Its product is kept in the job result only (recording lands in phase 2):
 
 ```ts
 type MlAnalysis = { model_set: string; embedding: number[] /* 768 */; faces: MlFace[] };

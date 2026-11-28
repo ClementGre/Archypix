@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT p.id, p.local_user_id, p.remote_picture_id, p.owner_username,\n                      p.owner_instance_domain, p.filename, p.mime_type, p.file_size,\n                      p.width, p.height, p.exif_data as \"exif_data: _\", p.metadata as \"metadata: _\",\n                      p.deleted_at, p.deleted_reason as \"deleted_reason: _\",\n                      p.owner_deleted_at, p.owner_purge_at,\n                      p.remote_exif_data as \"remote_exif_data: _\",\n                      p.local_exif_overrides as \"local_exif_overrides: _\",\n                      p.captured_at, p.ingested_at, p.updated_at, p.remote_updated_at,\n                      p.blurhash, p.gps_lat, p.gps_lng, p.gps_alt, p.gps_accuracy_m, p.orientation,\n                      p.thumbnails_generated_at, p.file_hash,\n                      p.exif_sync_status as \"exif_sync_status: _\", p.file_exif as \"file_exif: _\",\n                      p.content_hash, p.copy_source_owner_username,\n                      p.copy_source_owner_instance, p.copy_source_picture_id,\n                      p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at\n               FROM pictures p\n               JOIN tags t ON t.picture_id = p.id\n               WHERE p.local_user_id = $1\n                 AND p.remote_picture_id IS NULL\n                 AND p.deleted_at IS NULL\n                 AND t.tag_path <@ $2::text::ltree",
+  "query": "INSERT INTO pictures\n                   (local_user_id, remote_picture_id, owner_username, owner_instance_domain,\n                    filename, mime_type, file_size, width, height, metadata,\n                    blurhash, file_hash, content_hash, thumbnails_generated_at,\n                    remote_exif_data, owner_deleted_at, owner_purge_at, creator, remote_updated_at,\n                    exif_sync_status)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}'::jsonb,\n                       $10, $11, $16, $12, $13, $14, $15, $17, $18,\n                       -- Inert for a received row: no local original, never reaches the write path.\n                       'synced'::picture_exif_sync_status)\n               ON CONFLICT (local_user_id, remote_picture_id)\n               WHERE remote_picture_id IS NOT NULL\n               DO UPDATE SET\n                   filename  = COALESCE(EXCLUDED.filename,  pictures.filename),\n                   mime_type = COALESCE(EXCLUDED.mime_type, pictures.mime_type),\n                   file_size = COALESCE(EXCLUDED.file_size, pictures.file_size),\n                   width     = COALESCE(EXCLUDED.width,     pictures.width),\n                   height    = COALESCE(EXCLUDED.height,    pictures.height),\n                   blurhash  = COALESCE(EXCLUDED.blurhash,  pictures.blurhash),\n                   file_hash   = COALESCE(EXCLUDED.file_hash, pictures.file_hash),\n                   content_hash = COALESCE(EXCLUDED.content_hash, pictures.content_hash),\n                   thumbnails_generated_at = COALESCE(EXCLUDED.thumbnails_generated_at,\n                                                      pictures.thumbnails_generated_at),\n                   -- Owner-authoritative state is refreshed; local_exif_overrides + creator_override\n                   -- (the recipient's own relabel) are preserved. The stale-announce guard (§7) is\n                   -- applied by the caller before this upsert; here we just stamp the new value.\n                   remote_exif_data = EXCLUDED.remote_exif_data,\n                   owner_deleted_at = EXCLUDED.owner_deleted_at,\n                   owner_purge_at   = EXCLUDED.owner_purge_at,\n                   creator          = EXCLUDED.creator,\n                   remote_updated_at = COALESCE(EXCLUDED.remote_updated_at, pictures.remote_updated_at)\n               RETURNING id, local_user_id, remote_picture_id, owner_username, owner_instance_domain,\n                         filename, mime_type, file_size, width, height,\n                         exif_data as \"exif_data: _\", metadata as \"metadata: _\",\n                         deleted_at, deleted_reason as \"deleted_reason: _\",\n                         owner_deleted_at, owner_purge_at,\n                         remote_exif_data as \"remote_exif_data: _\",\n                         local_exif_overrides as \"local_exif_overrides: _\",\n                         captured_at, ingested_at, updated_at, remote_updated_at,\n                         blurhash, gps_lat, gps_lng, gps_alt, gps_accuracy_m, orientation, thumbnails_generated_at,\n                         file_hash, exif_sync_status as \"exif_sync_status: _\", file_exif as \"file_exif: _\",\n                         content_hash, copy_source_owner_username,\n                         copy_source_owner_instance, copy_source_picture_id,\n                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS \"ml_key!\" ",
   "describe": {
     "columns": [
       {
@@ -469,12 +469,39 @@
             "name": "file_modified_at"
           }
         }
+      },
+      {
+        "ordinal": 40,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_key"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Text"
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Int8",
+        "Int4",
+        "Int4",
+        "Text",
+        "Text",
+        "Timestamp",
+        "Jsonb",
+        "Timestamp",
+        "Timestamp",
+        "Text",
+        "Text",
+        "Timestamp"
       ]
     },
     "nullable": [
@@ -517,8 +544,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "ec9d16f87876db95bff6dc914161a357c43ff4fde74a77cdf69db63044763a94"
+  "hash": "2fa9a3ca87ae78499f64efb89546645a9ebd959f0fadced1456b64eb9ff08ff2"
 }

@@ -1186,27 +1186,107 @@ async fn claim_ml(app: &axum::Router, token: &str) -> Value {
     json_body(resp).await
 }
 
-/// The claim binds the live `ml_key` / orientation, hands out the owner's `large` thumbnail through
-/// the worker endpoint (owned and same-backend received alike), and the `Ml` product is accepted.
-#[sqlx::test(migrator = "MIGRATOR")]
-async fn ml_analyze_claims_the_large_thumbnail_and_accepts_an_analysis(db: PgPool) {
-    let settings = test_settings_with(&[]);
-    let token = worker_token(&settings);
-    let alice_id = common::seed_user(&db, "alice", "pass").await;
-    let bob_id = common::seed_user(&db, "bob", "pass").await;
-    let app = archypix_back::api::routes(settings.clone())
-        .with_state(common::test_app_state(db.clone(), &settings));
-    let large = settings.get(keys::S3_BUCKET_LARGE);
-
-    let owned = common::seed_picture(&db, alice_id).await;
+/// Seed alice with an owned, thumbnailed picture (`content_hash` c0ffee, orientation 6).
+async fn seed_ml_owner(db: &PgPool) -> (Uuid, Uuid) {
+    let alice_id = common::seed_user(db, "alice", "pass").await;
+    let owned = common::seed_picture(db, alice_id).await;
     sqlx::query(
         "UPDATE pictures SET content_hash = 'c0ffee', orientation = 6,
                 thumbnails_generated_at = now() WHERE id = $1",
     )
     .bind(owned)
-    .execute(&db)
+    .execute(db)
     .await
     .unwrap();
+    (alice_id, owned)
+}
+
+/// Claim `job_id`, check its binding and read URL, then respond with an `Ml` product.
+async fn claim_and_record_ml(
+    app: &axum::Router,
+    db: &PgPool,
+    token: &str,
+    job_id: Uuid,
+    ml_key: &str,
+    orientation: u8,
+    read_url: &str,
+) {
+    let body = claim_ml(app, token).await;
+    assert_eq!(body["job_id"], job_id.to_string());
+    assert_eq!(body["presigned_read"], read_url);
+    assert!(
+        body["mime_type"].is_null(),
+        "the read is the WebP thumbnail"
+    );
+    assert_eq!(body["config"]["ml_key"], ml_key);
+    assert_eq!(body["config"]["orientation"], orientation);
+    let persisted = JobRepository::find_by_id(db, job_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.config.0["ml_key"], ml_key, "binding persisted");
+
+    let resp = app
+        .clone()
+        .oneshot(post_json(
+            &format!("/api/worker/jobs/{job_id}/respond"),
+            token,
+            &serde_json::json!({
+                "claim_token": body["claim_token"],
+                "outcome": "done",
+                "job": "ml",
+                "analysis": {
+                    "model_set": "2026.1",
+                    "embedding": [1.0, 0.0],
+                    "faces": [{
+                        "bbox": [0.1, 0.2, 0.3, 0.4],
+                        "landmarks": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+                        "score": 0.9,
+                        "eligible": true,
+                        "embedding": [0.0, 1.0],
+                    }],
+                },
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let done = JobRepository::find_by_id(db, job_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+    let result = done.result.unwrap().0;
+    assert_eq!(result["product"]["analysis"]["faces"][0]["eligible"], true);
+}
+
+/// The claim binds the live `ml_key` / orientation, hands out the `large` thumbnail through the
+/// worker endpoint, and the `Ml` product is accepted.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ml_analyze_claims_the_large_thumbnail_and_accepts_an_analysis(db: PgPool) {
+    let settings = test_settings_with(&[]);
+    let token = worker_token(&settings);
+    let app = archypix_back::api::routes(settings.clone())
+        .with_state(common::test_app_state(db.clone(), &settings));
+    let large = settings.get(keys::S3_BUCKET_LARGE);
+    let (alice_id, owned) = seed_ml_owner(&db).await;
+
+    let job_id = enqueue_ml(&db, alice_id, owned).await;
+    let url = format!("http://mock-s3-worker/{large}/{alice_id}/{owned}?sig=get");
+    claim_and_record_ml(&app, &db, &token, job_id, "c0ffee:6", 6, &url).await;
+}
+
+/// A picture received from a user of this same backend reads the **owner's** thumbnail, still
+/// through the worker endpoint, keyed by the recipient row's own `ml_key`.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ml_analyze_claim_of_a_same_backend_received_picture(db: PgPool) {
+    let settings = test_settings_with(&[]);
+    let token = worker_token(&settings);
+    let app = archypix_back::api::routes(settings.clone())
+        .with_state(common::test_app_state(db.clone(), &settings));
+    let large = settings.get(keys::S3_BUCKET_LARGE);
+    let (alice_id, owned) = seed_ml_owner(&db).await;
+    let bob_id = common::seed_user(&db, "bob", "pass").await;
     let received = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO pictures (id, local_user_id, remote_picture_id, owner_username,
@@ -1221,59 +1301,9 @@ async fn ml_analyze_claims_the_large_thumbnail_and_accepts_an_analysis(db: PgPoo
     .await
     .unwrap();
 
-    for (pic_id, owner_id, ml_key, orientation) in [
-        (owned, alice_id, "c0ffee:6", 6),
-        (received, bob_id, "f11e:1", 1),
-    ] {
-        let job_id = enqueue_ml(&db, owner_id, pic_id).await;
-        let body = claim_ml(&app, &token).await;
-        assert_eq!(body["job_id"], job_id.to_string());
-        assert_eq!(
-            body["presigned_read"],
-            format!("http://mock-s3-worker/{large}/{alice_id}/{owned}?sig=get"),
-            "the owner's large thumbnail, through the worker endpoint"
-        );
-        assert_eq!(body["config"]["ml_key"], ml_key);
-        assert_eq!(body["config"]["orientation"], orientation);
-        let persisted = JobRepository::find_by_id(&db, job_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(persisted.config.0["ml_key"], ml_key, "binding persisted");
-
-        let resp = app
-            .clone()
-            .oneshot(post_json(
-                &format!("/api/worker/jobs/{job_id}/respond"),
-                &token,
-                &serde_json::json!({
-                    "claim_token": body["claim_token"],
-                    "outcome": "done",
-                    "job": "ml",
-                    "analysis": {
-                        "model_set": "2026.1",
-                        "embedding": [1.0, 0.0],
-                        "faces": [{
-                            "bbox": [0.1, 0.2, 0.3, 0.4],
-                            "landmarks": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
-                            "score": 0.9,
-                            "eligible": true,
-                            "embedding": [0.0, 1.0],
-                        }],
-                    },
-                }),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-        let done = JobRepository::find_by_id(&db, job_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(done.status, JobStatus::Completed);
-        let result = done.result.unwrap().0;
-        assert_eq!(result["product"]["analysis"]["faces"][0]["eligible"], true);
-    }
+    let job_id = enqueue_ml(&db, bob_id, received).await;
+    let url = format!("http://mock-s3-worker/{large}/{alice_id}/{owned}?sig=get");
+    claim_and_record_ml(&app, &db, &token, job_id, "f11e:1", 1, &url).await;
 }
 
 /// No thumbnail → no read URL (the worker fails the job), and a mismatched product is refused.

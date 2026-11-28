@@ -104,9 +104,9 @@ saturates all `MAX_CONCURRENT_JOBS` slots as fast as the backend can issue claim
 loop backs off to `poll_interval_ms` to avoid hammering the backend.
 
 Each claim sends an explicit `types` list (`claim_types()`): the configured `JOB_TYPES` (empty = all),
-minus `ml_analyze` while the ML engines are not loaded or the `MAX_CONCURRENT_ML_JOBS` slots are
-full. An `ml_analyze` job also takes an ML slot inside `dispatch`, so a claim race between two
-backend loops waits rather than overrunning the limit. The backend hands out pending jobs by
+minus `ml_analyze` unless the loop took one of the `MAX_CONCURRENT_ML_JOBS` slots (`try_acquire`, engines
+loaded) **before** claiming. The slot moves into the spawned job if it is an `ml_analyze` and is released
+otherwise, so the cap can never be overrun. The backend hands out pending jobs by
 `priority` (0 for `gen_thumbnail` / `edit_picture`, 10 for `ml_analyze`), then age.
 
 ## ML analysis (`ml_analyze`, feature 40)
@@ -122,7 +122,9 @@ the worker; ONNX Runtime linked statically) and deterministic `stub` engines for
   until restart. `/health` reports `ml`.
 - **Claim:** the backend binds `ml_key` / `orientation` to the picture's live state and persists them
   on the job, and presigns the **`large` thumbnail** (raw-pixel; owned and same-backend received through
-  the worker endpoint, cross-instance received through the owner's presign). No thumbnail → no read URL.
+  the worker endpoint, cross-instance received through the owner's presign). No thumbnail, or a presign
+  refused for good → no read URL (the worker fails the job); a transient presign error re-queues the job
+  while its retry budget lasts.
 - **Job:** decode, rotate upright, embed (SigLIP 2, 768-d), detect (YuNet, 640² letterbox, NMS),
   align + embed each face (AuraFace, 512-d). Boxes and landmarks go back to the raw frame, normalised to
   [0, 1]; `eligible` per the thresholds. A missing URL, a 4xx download or an undecodable thumbnail is

@@ -45,7 +45,7 @@ impl PictureRepository {
                           p.exif_sync_status, p.file_exif,
                           p.content_hash, p.copy_source_owner_username,
                           p.copy_source_owner_instance, p.copy_source_picture_id,
-                          p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at
+                          p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key
                    FROM pictures p WHERE p.local_user_id = "#,
             );
             q.push_bind(local_user_id);

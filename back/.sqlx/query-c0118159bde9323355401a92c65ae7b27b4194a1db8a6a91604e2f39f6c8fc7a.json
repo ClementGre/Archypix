@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE pictures\n               SET width       = COALESCE($2,  width),\n                   height      = COALESCE($3,  height),\n                   captured_at = $4,\n                   gps_lat     = $5,\n                   gps_lng     = $6,\n                   gps_alt     = $7,\n                   gps_accuracy_m = $17,\n                   orientation = $8,\n                   blurhash    = COALESCE($9,  blurhash),\n                   exif_data   = (exif_data - $10::text[]) || $11::jsonb,\n                   file_size   = COALESCE($12, file_size),\n                   file_hash   = COALESCE($13, file_hash),\n                   content_hash = COALESCE($14, content_hash),\n                   file_exif   = $15::jsonb,\n                   -- A successful extraction is direct evidence against any stale verdict (§6.3).\n                   exif_sync_status = 'synced'::picture_exif_sync_status,\n                   thumbnails_generated_at = CASE WHEN $16\n                                                  THEN COALESCE(thumbnails_generated_at, now() AT TIME ZONE 'utc')\n                                                  ELSE thumbnails_generated_at\n                                             END,\n                   last_pipeline_run_at = NULL\n               WHERE id = $1\n               RETURNING id, local_user_id, remote_picture_id, owner_username, owner_instance_domain,\n                         filename, mime_type, file_size, width, height,\n                         exif_data as \"exif_data: _\", metadata as \"metadata: _\",\n                         deleted_at, deleted_reason as \"deleted_reason: _\",\n                         owner_deleted_at, owner_purge_at,\n                         remote_exif_data as \"remote_exif_data: _\",\n                         local_exif_overrides as \"local_exif_overrides: _\",\n                         captured_at, ingested_at, updated_at, remote_updated_at,\n                         blurhash, gps_lat, gps_lng, gps_alt, gps_accuracy_m, orientation, thumbnails_generated_at,\n                         file_hash, exif_sync_status as \"exif_sync_status: _\", file_exif as \"file_exif: _\",\n                         content_hash, copy_source_owner_username,\n                         copy_source_owner_instance, copy_source_picture_id,\n                         creator, creator_override, original_file_created_at, file_modified_at",
+  "query": "SELECT id, local_user_id, remote_picture_id, owner_username, owner_instance_domain,\n                      filename, mime_type, file_size, width, height,\n                      exif_data as \"exif_data: _\", metadata as \"metadata: _\",\n                      deleted_at, deleted_reason as \"deleted_reason: _\",\n                      owner_deleted_at, owner_purge_at,\n                      remote_exif_data as \"remote_exif_data: _\",\n                      local_exif_overrides as \"local_exif_overrides: _\",\n                      captured_at, ingested_at, updated_at, remote_updated_at,\n                      blurhash, gps_lat, gps_lng, gps_alt, gps_accuracy_m, orientation, thumbnails_generated_at,\n                      file_hash, exif_sync_status as \"exif_sync_status: _\", file_exif as \"file_exif: _\",\n                      content_hash, copy_source_owner_username,\n                      copy_source_owner_instance, copy_source_picture_id,\n                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS \"ml_key!\"\n               FROM pictures\n               WHERE local_user_id = $1 AND file_hash = $2\n                 AND remote_picture_id IS NULL\n                 AND ($3 OR deleted_at IS NULL)\n               ORDER BY deleted_at NULLS FIRST\n               LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -469,27 +469,24 @@
             "name": "file_modified_at"
           }
         }
+      },
+      {
+        "ordinal": 40,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_key"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Int4",
-        "Int4",
-        "Timestamp",
-        "Float8",
-        "Float8",
-        "Int4",
-        "Int2",
         "Text",
-        "TextArray",
-        "Jsonb",
-        "Int8",
-        "Text",
-        "Text",
-        "Jsonb",
-        "Bool",
-        "Float8"
+        "Bool"
       ]
     },
     "nullable": [
@@ -532,8 +529,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "1539b10bfe00d471fcd14bcc7a812cd16cd571b597f122e85ce77fb48fbd1668"
+  "hash": "c0118159bde9323355401a92c65ae7b27b4194a1db8a6a91604e2f39f6c8fc7a"
 }

@@ -1135,8 +1135,11 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - `ensure_files(dir, files)` takes the file group (`VISION_FILES` / `TEXT_FILES`) and returns `()`; engines resolve
   paths with `ModelFile::path`. The text engine (`onnx::SiglipText`) is built now, used from phase 3.
 - The `calibrate` thresholds carry provisional values until phases 3 / 6.
-- Claim presign: owned and same-backend received rows go through the **worker** S3 endpoint (`local_object_key`,
-  factored out of `presign_variant_for_picture`); only cross-instance rows use the owner's presign.
+- Claim presign: `presign_variant_for_picture(…, PresignFor::Worker)` — owned and same-backend received rows go
+  through the **worker** S3 endpoint (uncached); only cross-instance rows use the owner's presign. A permanent
+  presign refusal claims with no read URL (the job fails); a transient one re-queues the job (retry budget).
+- A missing thumbnail fails the job permanently, also while its `gen_thumbnail` is still running: **phase 2's drain
+  must enqueue `ml_analyze` only once `thumbnails_generated_at` is set.**
 - ONNX Runtime is linked statically by `ort`'s `download-binaries` at build time: the Dockerfiles ship no `.so`.
 - The worker loads models only when `JOB_TYPES` admits `ml_analyze`, once (a failure lasts until restart).
 - Not verified end to end on the docker stack (nothing enqueues `ml_analyze` before phase 2); the real-model

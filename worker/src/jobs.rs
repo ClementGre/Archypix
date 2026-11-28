@@ -42,21 +42,18 @@ impl Ml {
         self.engines.get().is_some()
     }
 
-    fn claimable(&self) -> bool {
-        self.available() && self.slots.available_permits() > 0
-    }
-
-    async fn slot(&self) -> OwnedSemaphorePermit {
-        self.slots
-            .clone()
-            .acquire_owned()
-            .await
-            .expect("semaphore closed")
+    /// An ML slot, taken **before** claiming so the cap can never be overrun; `None` while the
+    /// engines are not loaded or every slot is busy.
+    fn try_slot(&self) -> Option<OwnedSemaphorePermit> {
+        if !self.available() {
+            return None;
+        }
+        self.slots.clone().try_acquire_owned().ok()
     }
 }
 
-/// The types to claim this round: the configured ones (empty = all), minus `ml_analyze` while ML
-/// is unavailable or its slots are full. Empty means "claim nothing", never "claim anything".
+/// The types to claim this round: the configured ones (empty = all), minus `ml_analyze` unless an
+/// ML slot is held. Empty means "claim nothing", never "claim anything".
 fn claim_types(configured: &[JobType], ml_claimable: bool) -> Vec<JobType> {
     let base = if configured.is_empty() {
         &JobType::ALL[..]
@@ -92,7 +89,8 @@ pub async fn run_job_loop(
     loop {
         // Block until a concurrency slot is free, then poll immediately.
         let permit = sem.clone().acquire_owned().await.expect("semaphore closed");
-        let types = claim_types(&config.job_types, ml.claimable());
+        let ml_slot = ml.try_slot();
+        let types = claim_types(&config.job_types, ml_slot.is_some());
         if types.is_empty() {
             drop(permit);
             sleep(Duration::from_millis(config.poll_interval_ms)).await;
@@ -109,11 +107,13 @@ pub async fn run_job_loop(
                 let job_type = job.job_type.clone();
                 let client_clone = client.clone();
                 let ml = ml.clone();
+                // Only an ML job keeps the ML slot; any other releases it now.
+                let ml_slot = ml_slot.filter(|_| job_type == JobType::MlAnalyze);
 
                 tokio::spawn(async move {
                     info!(job_id = %job_id, %job_type, "starting job");
                     dispatch(client_clone.as_ref(), job, &ml).await;
-                    drop(permit);
+                    drop((permit, ml_slot));
                 });
                 // No sleep — immediately compete for the next slot so burst workloads
                 // keep all concurrent slots saturated.
@@ -185,12 +185,9 @@ async fn dispatch(client: &BackendClient, job: ClaimJobResponse, ml: &Ml) {
                 .await
             }
             JobConfig::MlAnalyze(config) => match ml.engines.get() {
-                Some(engines) => {
-                    let _slot = ml.slot().await;
-                    ml::handle(client, engines.clone(), config, presigned_read)
-                        .await
-                        .map(|a| analysis = Some(a))
-                }
+                Some(engines) => ml::handle(client, engines.clone(), config, presigned_read)
+                    .await
+                    .map(|a| analysis = Some(a)),
                 None => Err(WorkerError::Model("ML engines are not loaded".into())),
             },
         };
@@ -235,5 +232,17 @@ mod tests {
         assert_eq!(claim_types(&[], false), [GenThumbnail, EditPicture]);
         assert_eq!(claim_types(&[MlAnalyze], true), [MlAnalyze]);
         assert!(claim_types(&[MlAnalyze], false).is_empty());
+    }
+
+    #[test]
+    fn ml_slots_are_taken_before_claiming() {
+        let ml = Ml::new(1);
+        assert!(ml.try_slot().is_none(), "no engines yet");
+        ml.set_engines(archypix_ml::stub::engines(vec![]));
+        let held = ml.try_slot();
+        assert!(held.is_some());
+        assert!(ml.try_slot().is_none(), "the cap is never overrun");
+        drop(held);
+        assert!(ml.try_slot().is_some());
     }
 }

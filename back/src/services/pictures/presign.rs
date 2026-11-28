@@ -33,14 +33,33 @@ pub async fn presign_picture_variant(
         return Err(AppError::NotFound);
     }
 
-    presign_variant_for_picture(db, cache, storage, settings, federation, &pic, variant).await
+    presign_variant_for_picture(
+        db,
+        cache,
+        storage,
+        settings,
+        federation,
+        &pic,
+        variant,
+        PresignFor::Client,
+    )
+    .await
+}
+
+/// Who will fetch a presigned URL: a client (public S3 endpoint, cached) or a worker
+/// (`S3_WORKERS_ENDPOINT`, never cached).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresignFor {
+    Client,
+    Worker,
 }
 
 /// Presign one already-authorized picture at `variant` (owned → local S3 key; same-backend received →
 /// the sender's key; cross-instance received → the picture's token + a remote presign). The single
 /// owned/received branch shared by the authenticated `presign_picture_variant` (ownership-gated) and
 /// the public-share presign (coverage-gated) — the caller does the authorization, this does the S3
-/// work + cache. Returns `None` for a thumbnail variant that doesn't exist yet.
+/// work + cache. Returns `None` for a thumbnail variant that doesn't exist yet. A cross-instance row is
+/// presigned by its owner whoever the URL is for.
 #[tracing::instrument(skip(db, cache, storage, settings, federation, pic), fields(picture_id = %pic.id))]
 pub async fn presign_variant_for_picture(
     db: &PgPool,
@@ -50,6 +69,7 @@ pub async fn presign_variant_for_picture(
     federation: &FederationClient,
     pic: &Picture,
     variant: PictureVariant,
+    audience: PresignFor,
 ) -> Result<Option<String>, AppError> {
     // No thumbnail to presign (pending, or a non-thumbnailable format) → `None` so the client shows
     // a file-type placeholder. The `original` always exists.
@@ -58,21 +78,27 @@ pub async fn presign_variant_for_picture(
     }
 
     // Single cache check for all picture types (owned, same-backend share, cross-instance share).
-    if let Some(cached) = cache
-        .get_str(RedisKey::PictureUrl(pic.id, variant.as_str()))
-        .await?
+    let cached = audience == PresignFor::Client;
+    if cached
+        && let Some(url) = cache
+            .get_str(RedisKey::PictureUrl(pic.id, variant.as_str()))
+            .await?
     {
         trace!("presign cache hit");
-        return Ok(Some(cached));
+        return Ok(Some(url));
     }
 
     // `(url, remote_expires_at)` — the remote expiry (if any) bounds the cache lifetime (§10).
     let (url, remote_expires_at): (String, Option<i64>) =
         match local_object_key(db, cache, settings, pic).await? {
-            Some(key) => (
-                storage.presign_get(&variant.bucket(settings), &key).await?,
-                None,
-            ),
+            Some(key) => {
+                let bucket = variant.bucket(settings);
+                let url = match audience {
+                    PresignFor::Client => storage.presign_get(&bucket, &key).await?,
+                    PresignFor::Worker => storage.presign_get_worker(&bucket, &key).await?,
+                };
+                (url, None)
+            }
             None => {
                 // Owner is on a different backend — authorise via the picture's own token and call
                 // remote. A transient owner-unreachable failure surfaces as `503` (§3.3), distinct from
@@ -106,7 +132,7 @@ pub async fn presign_variant_for_picture(
         .get(keys::S3_PRESIGN_TTL_SECS)
         .saturating_sub(settings.get(keys::S3_PRESIGN_CACHE_MARGIN_SECS));
     let cache_ttl = truthful_cache_ttl(ttl, remote_expires_at);
-    if cache_ttl > 0 {
+    if cached && cache_ttl > 0 {
         cache
             .set_str_ex(
                 RedisKey::PictureUrl(pic.id, variant.as_str()),
@@ -120,7 +146,7 @@ pub async fn presign_variant_for_picture(
 
 /// The S3 key (in any variant bucket) of `pic`'s bytes when they live in this backend's storage:
 /// owned, or received from a user of this same backend. `None` for a cross-instance received picture.
-pub async fn local_object_key(
+async fn local_object_key(
     db: &PgPool,
     cache: &dyn Cache,
     settings: &Settings,

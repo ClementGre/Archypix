@@ -14,7 +14,7 @@ use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::pipeline::PipelineRepository;
 use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::user_settings::UserSettingsRepository;
-use crate::services::pictures::{self, PictureVariant};
+use crate::services::pictures::{self, PictureVariant, PresignFor};
 use crate::state::AppState;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::transfer::ClaimQuery;
@@ -23,7 +23,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use sqlx::Postgres;
-use tracing::debug;
+use tracing::{debug, warn};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
@@ -60,13 +60,21 @@ pub async fn claim_next_job(
         .map_err(|e| AppError::InternalServerError(format!("failed to parse job config: {e}")))?;
 
     if let JobConfig::MlAnalyze(ml) = &mut config {
-        let presigned_read = bind_ml_analyze(&state, &picture, ml).await?;
+        let presigned_read = match bind_ml_analyze(&state, &picture, ml).await {
+            Ok(url) => url,
+            Err(e) => {
+                // Transient (owner unreachable): back to pending while the retry budget lasts.
+                JobRepository::fail(&state.db, job.id, claim_token, &e.to_string(), false).await?;
+                return Err(e);
+            }
+        };
         JobRepository::update_config(&state.db, job.id, &config).await?;
         return Ok(Json(Some(ClaimJobResponse {
             job_id: job.id,
             job_type: job.job_type,
             picture_id: job.picture_id,
-            mime_type: picture.mime_type.clone(),
+            // The read is the WebP thumbnail, not the original.
+            mime_type: None,
             config,
             presigned_read,
             presigned_writes: PresignedWrites::default(),
@@ -199,42 +207,35 @@ pub async fn claim_next_job(
 }
 
 /// Bind an `ml_analyze` job to the picture's live `ml_key` / orientation and presign its `large`
-/// thumbnail (feature 40 §5.2). `None` when there is no thumbnail: the worker fails the job.
+/// thumbnail (feature 40 §5.2). `None` when there is nothing to read — no thumbnail, or a presign
+/// refused for good — so the worker fails the job; a transient presign error is returned.
 async fn bind_ml_analyze(
     state: &AppState,
     picture: &Picture,
     ml: &mut MlAnalyzeConfig,
 ) -> Result<Option<String>, AppError> {
-    let (ml_key, orientation) = PictureRepository::find_ml_key(&state.db, picture.id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    ml.ml_key = ml_key;
-    ml.orientation = u8::try_from(orientation).unwrap_or(1);
-
-    if picture.thumbnails_generated_at.is_none() {
-        return Ok(None);
-    }
-    // Local bytes go through the worker endpoint; a cross-instance row is presigned by its owner.
-    let cache = state.cache.as_ref();
-    match pictures::local_object_key(&state.db, cache, &state.settings, picture).await? {
-        Some(key) => Ok(Some(
-            state
-                .storage
-                .presign_get_worker(&state.settings.get(keys::S3_BUCKET_LARGE), &key)
-                .await?,
-        )),
-        None => {
-            pictures::presign_variant_for_picture(
-                &state.db,
-                cache,
-                state.storage.as_ref(),
-                &state.settings,
-                &state.federation,
-                picture,
-                PictureVariant::Large,
-            )
-            .await
+    ml.ml_key = picture.ml_key.clone();
+    ml.orientation = picture
+        .orientation
+        .and_then(|o| u8::try_from(o).ok())
+        .unwrap_or(1);
+    let presigned = pictures::presign_variant_for_picture(
+        &state.db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &state.settings,
+        &state.federation,
+        picture,
+        PictureVariant::Large,
+        PresignFor::Worker,
+    )
+    .await;
+    match presigned {
+        Err(e) if !e.is_transient() => {
+            warn!(error = %e, "large thumbnail cannot be presigned");
+            Ok(None)
         }
+        other => other,
     }
 }
 

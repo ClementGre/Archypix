@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE pictures\n               SET mime_type = COALESCE($2, mime_type),\n                   file_size = COALESCE($3, file_size),\n                   width = COALESCE($4, width),\n                   height = COALESCE($5, height),\n                   exif_data = COALESCE($6, exif_data),\n                   captured_at = COALESCE($7, captured_at)\n               WHERE id = $1\n               RETURNING id, local_user_id, remote_picture_id, owner_username, owner_instance_domain,\n                         filename, mime_type, file_size, width, height,\n                         exif_data as \"exif_data: _\", metadata as \"metadata: _\",\n                         deleted_at, deleted_reason as \"deleted_reason: _\",\n                         owner_deleted_at, owner_purge_at,\n                         remote_exif_data as \"remote_exif_data: _\",\n                         local_exif_overrides as \"local_exif_overrides: _\",\n                         captured_at, ingested_at, updated_at, remote_updated_at,\n                         blurhash, gps_lat, gps_lng, gps_alt, gps_accuracy_m, orientation, thumbnails_generated_at,\n                         file_hash, exif_sync_status as \"exif_sync_status: _\", file_exif as \"file_exif: _\",\n                         content_hash, copy_source_owner_username,\n                         copy_source_owner_instance, copy_source_picture_id,\n                         creator, creator_override, original_file_created_at, file_modified_at",
+  "query": "UPDATE pictures\n               SET mime_type = COALESCE($2, mime_type),\n                   file_size = COALESCE($3, file_size),\n                   width = COALESCE($4, width),\n                   height = COALESCE($5, height),\n                   exif_data = COALESCE($6, exif_data),\n                   captured_at = COALESCE($7, captured_at)\n               WHERE id = $1\n               RETURNING id, local_user_id, remote_picture_id, owner_username, owner_instance_domain,\n                         filename, mime_type, file_size, width, height,\n                         exif_data as \"exif_data: _\", metadata as \"metadata: _\",\n                         deleted_at, deleted_reason as \"deleted_reason: _\",\n                         owner_deleted_at, owner_purge_at,\n                         remote_exif_data as \"remote_exif_data: _\",\n                         local_exif_overrides as \"local_exif_overrides: _\",\n                         captured_at, ingested_at, updated_at, remote_updated_at,\n                         blurhash, gps_lat, gps_lng, gps_alt, gps_accuracy_m, orientation, thumbnails_generated_at,\n                         file_hash, exif_sync_status as \"exif_sync_status: _\", file_exif as \"file_exif: _\",\n                         content_hash, copy_source_owner_username,\n                         copy_source_owner_instance, copy_source_picture_id,\n                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS \"ml_key!\" ",
   "describe": {
     "columns": [
       {
@@ -469,6 +469,17 @@
             "name": "file_modified_at"
           }
         }
+      },
+      {
+        "ordinal": 40,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_key"
+          }
+        }
       }
     ],
     "parameters": {
@@ -522,8 +533,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "03e74b912063facfb9be3c5d7cd463215c05ccd57e7b73447b4b611e7c889a00"
+  "hash": "32ad3d4d4decc00b732038016ad4a23f7d40c5ba75f6cae62d7d0f67d7e53701"
 }

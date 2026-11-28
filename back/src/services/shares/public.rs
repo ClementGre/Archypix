@@ -272,8 +272,17 @@ pub async fn presign_public_picture(
     )
     .await?
     .ok_or(AppError::NotFound)?;
-    pictures::presign_variant_for_picture(db, cache, storage, settings, federation, &pic, variant)
-        .await
+    pictures::presign_variant_for_picture(
+        db,
+        cache,
+        storage,
+        settings,
+        federation,
+        &pic,
+        variant,
+        pictures::PresignFor::Client,
+    )
+    .await
 }
 
 /// A single covered picture's detail for the public info panel. A view-only share omits

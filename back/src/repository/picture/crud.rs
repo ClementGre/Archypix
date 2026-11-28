@@ -42,7 +42,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at"#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
             id,
             local_user_id,
             filename,
@@ -108,7 +108,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at"#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
             id,
             local_user_id,
             filename,
@@ -217,7 +217,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at"#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
             recipient_id,
             remote_picture_id,
             owner_username,
@@ -269,7 +269,7 @@ impl PictureRepository {
                       p.exif_sync_status as "exif_sync_status: _", p.file_exif as "file_exif: _",
                       p.content_hash, p.copy_source_owner_username,
                       p.copy_source_owner_instance, p.copy_source_picture_id,
-                      p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at
+                      p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key AS "ml_key!"
                FROM pictures p
                JOIN tags t ON t.picture_id = p.id
                WHERE p.local_user_id = $1
@@ -308,7 +308,7 @@ impl PictureRepository {
                       file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                       content_hash, copy_source_owner_username,
                       copy_source_owner_instance, copy_source_picture_id,
-                      creator, creator_override, original_file_created_at, file_modified_at
+                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!"
                FROM pictures WHERE id = ANY($1::uuid[])"#,
             ids as &[Uuid],
         )
@@ -336,31 +336,13 @@ impl PictureRepository {
                       file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                       content_hash, copy_source_owner_username,
                       copy_source_owner_instance, copy_source_picture_id,
-                      creator, creator_override, original_file_created_at, file_modified_at
+                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!"
                FROM pictures WHERE id = $1"#,
             id
         )
         .fetch_optional(ex)
         .await
         .map_err(map_sqlx_error)
-    }
-
-    /// A picture's generated `ml_key` and the orientation it encodes (1 when unset), read together
-    /// so they always agree (feature 40 §5.1).
-    #[tracing::instrument(skip(ex), fields(picture_id = %id))]
-    pub async fn find_ml_key<'e, E>(ex: E, id: Uuid) -> Result<Option<(String, i16)>, AppError>
-    where
-        E: Executor<'e, Database = Postgres>,
-    {
-        let row = sqlx::query!(
-            r#"SELECT ml_key AS "ml_key!", coalesce(orientation, 1::smallint) AS "orientation!"
-               FROM pictures WHERE id = $1"#,
-            id
-        )
-        .fetch_optional(ex)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(row.map(|r| (r.ml_key, r.orientation)))
     }
 
     /// Find an owned picture by its `file_hash` (the WebDAV ETag). Used by the WebDAV PUT
@@ -391,7 +373,7 @@ impl PictureRepository {
                       file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                       content_hash, copy_source_owner_username,
                       copy_source_owner_instance, copy_source_picture_id,
-                      creator, creator_override, original_file_created_at, file_modified_at
+                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!"
                FROM pictures
                WHERE local_user_id = $1 AND file_hash = $2
                  AND remote_picture_id IS NULL

@@ -80,10 +80,14 @@ pub fn analyse(engines: &Engines, image: &RgbImage, orientation: u8) -> Result<M
         }
         let aligned = preprocess::align_face(&upright, &d.landmarks);
         let embedding = engines.face.embed(&aligned)?;
-        let bbox = [d.bbox[0] / w, d.bbox[1] / h, d.bbox[2] / w, d.bbox[3] / h];
+        // Edge faces can extend past the image: clamp to it.
+        let n = |v: f32, side: f32| (v / side).clamp(0.0, 1.0);
+        let (x0, y0) = (n(d.bbox[0], w), n(d.bbox[1], h));
+        let (x1, y1) = (n(d.bbox[0] + d.bbox[2], w), n(d.bbox[1] + d.bbox[3], h));
+        let bbox = [x0, y0, x1 - x0, y1 - y0];
         let mut landmarks = [0f32; 10];
         for (i, [x, y]) in d.landmarks.iter().enumerate() {
-            let [rx, ry] = preprocess::point_to_raw([x / w, y / h], orientation);
+            let [rx, ry] = preprocess::point_to_raw([n(*x, w), n(*y, h)], orientation);
             landmarks[2 * i] = rx;
             landmarks[2 * i + 1] = ry;
         }
@@ -136,7 +140,9 @@ mod tests {
             let n: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
             assert!((n - 1.0).abs() < 1e-4);
         }
-        assert_eq!(a.faces[0].bbox, [0.1, 0.1, 0.3, 0.6]);
+        for (got, want) in a.faces[0].bbox.iter().zip([0.1, 0.1, 0.3, 0.6]) {
+            assert!((got - want).abs() < 1e-6, "{:?}", a.faces[0].bbox);
+        }
     }
 
     #[test]
@@ -151,6 +157,17 @@ mod tests {
         let a = analyse(&engines, &img, 1).unwrap();
         let eligible: Vec<bool> = a.faces.iter().map(|f| f.eligible).collect();
         assert_eq!(eligible, [true, false, false]);
+    }
+
+    #[test]
+    fn edge_faces_are_clamped_to_the_image() {
+        let img = RgbImage::new(100, 100);
+        let engines = stub::engines(vec![face(-20.0, 80.0, 40.0, 0.9)]);
+        let f = &analyse(&engines, &img, 1).unwrap().faces[0];
+        for (got, want) in f.bbox.iter().zip([0.0, 0.8, 0.2, 0.2]) {
+            assert!((got - want).abs() < 1e-6, "{:?}", f.bbox);
+        }
+        assert!(f.landmarks.iter().all(|v| (0.0..=1.0).contains(v)));
     }
 
     #[test]
