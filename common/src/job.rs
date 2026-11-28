@@ -32,20 +32,28 @@ pub enum JobStatus {
 )]
 pub enum JobType {
     GenThumbnail,
-    MlStyle,
-    MlPeople,
-    MlGroupLocation,
     EditPicture,
+    MlAnalyze,
+}
+
+impl JobType {
+    pub const ALL: [JobType; 3] = [Self::GenThumbnail, Self::EditPicture, Self::MlAnalyze];
+
+    /// `jobs.priority`: lower is claimed first (feature 40 §5.2).
+    pub fn priority(&self) -> i16 {
+        match self {
+            Self::GenThumbnail | Self::EditPicture => 0,
+            Self::MlAnalyze => 10,
+        }
+    }
 }
 
 impl std::fmt::Display for JobType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
             Self::GenThumbnail => "gen_thumbnail",
-            Self::MlStyle => "ml_style",
-            Self::MlPeople => "ml_people",
-            Self::MlGroupLocation => "ml_group_location",
             Self::EditPicture => "edit_picture",
+            Self::MlAnalyze => "ml_analyze",
         };
         f.write_str(s)
     }
@@ -57,10 +65,8 @@ impl std::str::FromStr for JobType {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "gen_thumbnail" => Ok(Self::GenThumbnail),
-            "ml_style" => Ok(Self::MlStyle),
-            "ml_people" => Ok(Self::MlPeople),
-            "ml_group_location" => Ok(Self::MlGroupLocation),
             "edit_picture" => Ok(Self::EditPicture),
+            "ml_analyze" => Ok(Self::MlAnalyze),
             other => Err(format!("unknown job type: '{other}'")),
         }
     }
@@ -83,10 +89,7 @@ impl std::str::FromStr for JobType {
 pub enum JobConfig {
     GenThumbnail(GenThumbnailConfig),
     EditPicture(EditPictureConfig),
-    /// ML jobs carry no extra config for now.
-    MlStyle,
-    MlPeople,
-    MlGroupLocation,
+    MlAnalyze(MlAnalyzeConfig),
 }
 
 impl JobConfig {
@@ -95,11 +98,20 @@ impl JobConfig {
         match self {
             Self::GenThumbnail(_) => JobType::GenThumbnail,
             Self::EditPicture(_) => JobType::EditPicture,
-            Self::MlStyle => JobType::MlStyle,
-            Self::MlPeople => JobType::MlPeople,
-            Self::MlGroupLocation => JobType::MlGroupLocation,
+            Self::MlAnalyze(_) => JobType::MlAnalyze,
         }
     }
+}
+
+/// Config for `ml_analyze` jobs. `ml_key` and `orientation` are rebound to the picture's live state
+/// at claim and persisted, so the recorded analysis is keyed by what the worker actually analysed
+/// (feature 40 §5.2).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MlAnalyzeConfig {
+    pub picture_id: Uuid,
+    pub ml_key: String,
+    /// EXIF orientation (1–8) of the raw-pixel thumbnail.
+    pub orientation: u8,
 }
 
 /// Config for `gen_thumbnail` jobs.
@@ -563,10 +575,15 @@ mod tests {
     }
 
     #[test]
-    fn job_config_ml_variants_roundtrip_json() {
-        round_trip(&JobConfig::MlStyle);
-        round_trip(&JobConfig::MlPeople);
-        round_trip(&JobConfig::MlGroupLocation);
+    fn job_config_ml_analyze_roundtrips_json() {
+        let cfg = JobConfig::MlAnalyze(MlAnalyzeConfig {
+            picture_id: Uuid::nil(),
+            ml_key: "abc:6".into(),
+            orientation: 6,
+        });
+        round_trip(&cfg);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["type"], "ml_analyze");
+        assert_eq!(cfg.job_type().priority(), 10);
     }
 
     /// The `"type"` discriminant tag must survive a JSON round-trip so the worker

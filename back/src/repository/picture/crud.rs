@@ -345,6 +345,24 @@ impl PictureRepository {
         .map_err(map_sqlx_error)
     }
 
+    /// A picture's generated `ml_key` and the orientation it encodes (1 when unset), read together
+    /// so they always agree (feature 40 §5.1).
+    #[tracing::instrument(skip(ex), fields(picture_id = %id))]
+    pub async fn find_ml_key<'e, E>(ex: E, id: Uuid) -> Result<Option<(String, i16)>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let row = sqlx::query!(
+            r#"SELECT ml_key AS "ml_key!", coalesce(orientation, 1::smallint) AS "orientation!"
+               FROM pictures WHERE id = $1"#,
+            id
+        )
+        .fetch_optional(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(row.map(|r| (r.ml_key, r.orientation)))
+    }
+
     /// Find an owned picture by its `file_hash` (the WebDAV ETag). Used by the WebDAV PUT
     /// path to recognise a relocate/copy expressed as a fresh upload and avoid creating a
     /// duplicate (06_webdav.md §8). `include_deleted` lets the caller also match a recently

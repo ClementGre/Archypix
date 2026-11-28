@@ -2770,7 +2770,7 @@ All require a worker JWT (`WORKER_JWT_SECRET`, 300s TTL).
 
 | Method | Path                             | Description                                                              |
 |--------|----------------------------------|--------------------------------------------------------------------------|
-| `GET`  | `/api/worker/jobs/next`          | Claim next pending job; returns job + presigned S3 URLs + `claim_token`  |
+| `GET`  | `/api/worker/jobs/next`          | Claim next pending job (`?types=` csv filter; lowest `priority`, then oldest); returns job + presigned S3 URLs + `claim_token` |
 | `POST` | `/api/worker/jobs/{id}/respond`  | The single terminal response for a claimed job (replaces `/complete` + `/fail`) |
 
 `JobResponse` is `claim_token` plus two flattened enums:
@@ -2784,7 +2784,20 @@ All require a worker JWT (`WORKER_JWT_SECRET`, 300s TTL).
 // `job` — what it produced, per job type. An ML job has no picture fields at all.
 { job: "gen_thumbnail", exif, thumbnails_generated, blurhash, file_size, file_hash, content_hash, width, height }
 { job: "edit_picture",  ...same }
-{ job: "ml" }
+{ job: "ml", analysis: MlAnalysis | null }   // null when the job died before producing it
+```
+
+An `ml_analyze` claim (feature 40 §5.2) binds `config.ml_key` / `config.orientation` to the picture's
+live state (persisted on the job) and sets `presigned_read` to the **`large` thumbnail**, or `null` when
+the picture has none. Its product is kept in the job result only (recording lands in phase 2):
+
+```ts
+type MlAnalysis = { model_set: string; embedding: number[] /* 768 */; faces: MlFace[] };
+type MlFace = {
+  bbox: [number, number, number, number];  // x, y, w, h — raw-pixel frame, normalised to [0, 1]
+  landmarks: number[];                     // 5 × (x, y): right eye, left eye, nose, mouth corners
+  score: number; eligible: boolean; embedding: number[] /* 512 */;
+};
 ```
 
 The product is reported **whatever the outcome**: a job that extracted EXIF and then died on the
@@ -2855,7 +2868,7 @@ as the backend, so a bare standalone instance still resolves.
 
 ```ts
 // Job types
-type JobType = "gen_thumbnail" | "ml_style" | "ml_people" | "ml_group_location" | "edit_picture";
+type JobType = "gen_thumbnail" | "edit_picture" | "ml_analyze";
 
 // Job statuses
 type JobStatus = "pending" | "processing" | "completed" | "failed";

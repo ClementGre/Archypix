@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO jobs (id, owner_id, job_type, picture_id, config, idempotency_key, trace_context)\n               VALUES ($1, $2, $3, $4, $5, $6, $7)\n               ON CONFLICT (owner_id, idempotency_key)\n                   WHERE idempotency_key IS NOT NULL AND status IN ('pending', 'processing')\n                   DO UPDATE SET idempotency_key = jobs.idempotency_key\n               RETURNING\n                   id, owner_id,\n                   job_type    AS \"job_type: JobType\",\n                   status      AS \"status: JobStatus\",\n                   config      AS \"config: _\",\n                   result      AS \"result: _\",\n                   error_message,\n                   retry_count, max_retries,\n                   idempotency_key,\n                   picture_id, claimed_by, claim_token,\n                   trace_context AS \"trace_context: _\",\n                   created_at, started_at, completed_at",
+  "query": "INSERT INTO jobs (id, owner_id, job_type, picture_id, config, idempotency_key, trace_context, priority)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n               ON CONFLICT (owner_id, idempotency_key)\n                   WHERE idempotency_key IS NOT NULL AND status IN ('pending', 'processing')\n                   DO UPDATE SET idempotency_key = jobs.idempotency_key\n               RETURNING\n                   id, owner_id,\n                   job_type    AS \"job_type: JobType\",\n                   status      AS \"status: JobStatus\",\n                   config      AS \"config: _\",\n                   result      AS \"result: _\",\n                   error_message,\n                   retry_count, max_retries,\n                   idempotency_key,\n                   picture_id, claimed_by, claim_token,\n                   trace_context AS \"trace_context: _\",\n                   created_at, started_at, completed_at",
   "describe": {
     "columns": [
       {
@@ -34,10 +34,8 @@
             "kind": {
               "Enum": [
                 "gen_thumbnail",
-                "ml_style",
-                "ml_people",
-                "ml_group_location",
-                "edit_picture"
+                "edit_picture",
+                "ml_analyze"
               ]
             }
           }
@@ -226,10 +224,8 @@
             "kind": {
               "Enum": [
                 "gen_thumbnail",
-                "ml_style",
-                "ml_people",
-                "ml_group_location",
-                "edit_picture"
+                "edit_picture",
+                "ml_analyze"
               ]
             }
           }
@@ -237,7 +233,8 @@
         "Uuid",
         "Jsonb",
         "Varchar",
-        "Jsonb"
+        "Jsonb",
+        "Int2"
       ]
     },
     "nullable": [
@@ -260,5 +257,5 @@
       true
     ]
   },
-  "hash": "7b5e31c918e01c286abf38fe6522f5e562e210d0c7b7b543cedc916d98aea0c4"
+  "hash": "c5c04b1171b133268f259c670e0c567700795389349fde68084a6e0dc3d0119f"
 }

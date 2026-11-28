@@ -14,22 +14,25 @@ ENV MAGICKCORE_QUANTUM_DEPTH=16 \
 # Workspace skeleton — pre-compile dependencies before copying real source.
 COPY Cargo.toml Cargo.lock ./
 COPY common/Cargo.toml ./common/Cargo.toml
+COPY ml/Cargo.toml ./ml/Cargo.toml
 COPY back/Cargo.toml ./back/Cargo.toml
 COPY resolver/Cargo.toml ./resolver/Cargo.toml
 COPY worker/Cargo.toml ./worker/Cargo.toml
 
 # Stub out every workspace member so cargo can resolve the dependency graph.
-RUN for pkg in common back resolver worker; do \
+RUN for pkg in common ml back resolver worker; do \
       mkdir -p $pkg/src && echo 'fn main(){}' > $pkg/src/main.rs; \
     done && \
-    touch common/src/lib.rs back/src/lib.rs resolver/src/lib.rs && \
+    touch common/src/lib.rs ml/src/lib.rs back/src/lib.rs resolver/src/lib.rs && \
     cargo build --release -p archypix-worker && \
-    rm -rf common/src worker/src
+    rm -rf common/src ml/src worker/src
 
-# Copy real source and rebuild only worker + common (back/resolver are not linked).
+# Copy real source and rebuild only worker + common + ml (back/resolver are not linked).
+# ONNX Runtime is fetched by `ort` at build time and linked statically.
 COPY common/src ./common/src
+COPY ml/src ./ml/src
 COPY worker/src ./worker/src
-RUN find common/src worker/src -type f -exec touch {} + && cargo build --release -p archypix-worker
+RUN find common/src ml/src worker/src -type f -exec touch {} + && cargo build --release -p archypix-worker
 
 # ── Production runtime ─────────────────────────────────────────────────────────
 FROM debian:trixie-slim AS prod
@@ -44,7 +47,7 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /workspace/target/release/archypix-worker /usr/local/bin/archypix-worker
-RUN useradd -m -u 1000 archypix
+RUN useradd -m -u 1000 archypix && mkdir -p /models && chown archypix /models
 USER archypix
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

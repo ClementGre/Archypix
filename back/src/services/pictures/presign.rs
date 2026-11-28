@@ -1,3 +1,5 @@
+use super::listing::truthful_cache_ttl;
+use super::*;
 use crate::clients::federation::FederationClient;
 use crate::domain::picture::Picture;
 use crate::infra::redis::{Cache, RedisKey};
@@ -11,8 +13,6 @@ use archypix_common::settings::Settings;
 use sqlx::PgPool;
 use tracing::trace;
 use uuid::Uuid;
-use super::*;
-use super::listing::truthful_cache_ttl;
 
 #[tracing::instrument(skip(db, cache, storage, settings, federation), fields(user_id = %local_user_id, picture_id = %picture_id))]
 pub async fn presign_picture_variant(
@@ -67,65 +67,40 @@ pub async fn presign_variant_for_picture(
     }
 
     // `(url, remote_expires_at)` — the remote expiry (if any) bounds the cache lifetime (§10).
-    let (url, remote_expires_at): (String, Option<i64>) = if pic.is_owned() {
-        let key = s3::picture_key(pic.local_user_id, pic.id);
-        (
-            storage
-                .presign_get(&variant.bucket(&settings), &key)
-                .await?,
-            None,
-        )
-    } else {
-        let owner_username = pic.owner_username.as_deref().unwrap_or_default();
-        let owner_instance = pic.owner_instance_domain.as_deref().unwrap_or_default();
-        // The remote picture's UUID on the owner's backend is stored as remote_picture_id.
-        let remote_id: Uuid = pic
-            .remote_picture_id
-            .as_deref()
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| {
-                AppError::InternalServerError("received picture missing remote_picture_id".into())
-            })?;
-
-        // Check if the owner lives on this backend (resolver setup allows multiple backends per
-        // global domain). Cache the lookup to avoid a DB hit on every picture in a listing.
-        if let Some(owner_id) =
-            find_local_user_id(cache, db, settings, owner_username, owner_instance).await?
-        {
-            // Owner is on this backend — derive S3 key from their user_id + original picture id.
-            let key = s3::picture_key(owner_id, remote_id);
-            (
+    let (url, remote_expires_at): (String, Option<i64>) =
+        match local_object_key(db, cache, settings, pic).await? {
+            Some(key) => (
                 storage.presign_get(&variant.bucket(settings), &key).await?,
                 None,
-            )
-        } else {
-            // Owner is on a different backend — authorise via the picture's own token and call
-            // remote. A transient owner-unreachable failure surfaces as `503` (§3.3), distinct from
-            // `Ok(None)` (no thumbnail exists), so the frontend shows a retryable error.
-            let picture_token = TagRepository::find_active_picture_token(db, pic.id)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Unauthorized(format!(
-                        "No active presign token for picture {}",
+            ),
+            None => {
+                // Owner is on a different backend — authorise via the picture's own token and call
+                // remote. A transient owner-unreachable failure surfaces as `503` (§3.3), distinct from
+                // `Ok(None)` (no thumbnail exists), so the frontend shows a retryable error.
+                let picture_token = TagRepository::find_active_picture_token(db, pic.id)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Unauthorized(format!(
+                            "No active presign token for picture {}",
+                            pic.id
+                        ))
+                    })?;
+                let mut urls = federation
+                    .presign_remote_pictures(
+                        pic.owner_username.as_deref().unwrap_or_default(),
+                        pic.owner_instance_domain.as_deref().unwrap_or_default(),
+                        &[(picture_token, variant.as_str())],
+                    )
+                    .await?;
+                let remote = urls.remove(&picture_token).ok_or_else(|| {
+                    AppError::InternalServerError(format!(
+                        "Remote backend did not return presigned URL for picture {}",
                         pic.id
                     ))
                 })?;
-            let mut urls = federation
-                .presign_remote_pictures(
-                    owner_username,
-                    owner_instance,
-                    &[(picture_token, variant.as_str())],
-                )
-                .await?;
-            let remote = urls.remove(&picture_token).ok_or_else(|| {
-                AppError::InternalServerError(format!(
-                    "Remote backend did not return presigned URL for picture {}",
-                    pic.id
-                ))
-            })?;
-            (remote.url, remote.expires_at)
-        }
-    };
+                (remote.url, remote.expires_at)
+            }
+        };
 
     let ttl = settings
         .get(keys::S3_PRESIGN_TTL_SECS)
@@ -143,3 +118,33 @@ pub async fn presign_variant_for_picture(
     Ok(Some(url))
 }
 
+/// The S3 key (in any variant bucket) of `pic`'s bytes when they live in this backend's storage:
+/// owned, or received from a user of this same backend. `None` for a cross-instance received picture.
+pub async fn local_object_key(
+    db: &PgPool,
+    cache: &dyn Cache,
+    settings: &Settings,
+    pic: &Picture,
+) -> Result<Option<String>, AppError> {
+    if pic.is_owned() {
+        return Ok(Some(s3::picture_key(pic.local_user_id, pic.id)));
+    }
+    // The remote picture's UUID on the owner's backend is stored as remote_picture_id.
+    let remote_id: Uuid = pic
+        .remote_picture_id
+        .as_deref()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| {
+            AppError::InternalServerError("received picture missing remote_picture_id".into())
+        })?;
+    // The resolver setup allows multiple backends per global domain; the lookup is cached.
+    let owner = find_local_user_id(
+        cache,
+        db,
+        settings,
+        pic.owner_username.as_deref().unwrap_or_default(),
+        pic.owner_instance_domain.as_deref().unwrap_or_default(),
+    )
+    .await?;
+    Ok(owner.map(|owner_id| s3::picture_key(owner_id, remote_id)))
+}

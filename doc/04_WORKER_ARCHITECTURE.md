@@ -6,8 +6,10 @@ Workers are standalone Rust processes (`archypix-worker`) that poll the backend 
 ## Module layout (`worker/src/`)
 
 ```
-main.rs              — tokio entry-point; starts health server + one job-loop task per backend
+main.rs              — tokio entry-point; starts health server (`ml` capability flag), the background ML
+                       engine load, and one job-loop task per backend
 config.rs            — Config::from_env(); BackendConfig (per-backend URL/domain); shared settings
+                       (incl. ML_ENABLED / ML_MODELS_DIR / MAX_CONCURRENT_ML_JOBS)
 auth.rs              — generate_token(): HS256 JWT generation (per-backend aud); cached via BackendClient
 error.rs             — WorkerError; is_retriable() classifies transient vs permanent failures
 backend.rs           — BackendClient (one per backend): two separate HTTP clients (api_http 10 s timeout,
@@ -16,7 +18,8 @@ backend.rs           — BackendClient (one per backend): two separate HTTP clie
                        claim_next_job / complete_job / fail_job /
                        download_presigned (streaming) / upload_presigned
 
-jobs.rs              — run_job_loop(): shared semaphore → poll → spawn; dispatch()
+jobs.rs              — run_job_loop(): shared semaphore → poll → spawn; dispatch(); `Ml` (loaded engines +
+                       the ML slot semaphore) and claim_types()
 jobs/thumbnail.rs    — gen_thumbnail: download → metadata → file_size + hash → content_hash →
                        thumbnails → complete. Metadata runs first so a retriable read failure costs
                        one download and nothing else (feature 33 §6.1). Branches on MIME: image (ExifTool metadata + ImageMagick
@@ -29,7 +32,8 @@ jobs/edit_picture.rs — edit_picture: download → EXIF target write → read b
                        updated synchronously at edit time (write-through); this job reconciles the S3
                        original's embedded EXIF to match and returns the read-back as the backend's
                        `file_exif`. Uploading the original last keeps the file untouched on failure.
-jobs/ml.rs           — stub for ml_* jobs (log + complete with empty result)
+jobs/ml.rs           — ml_analyze: download the `large` thumbnail → decode → archypix_ml::analyse
+                       (spawn_blocking) → `JobProduct::Ml { analysis }`
 
 imaging/metadata.rs  — read() / write_target() (feature 37), blocking. ExifTool is the only engine;
                        a HEIF's orientation then comes from / goes to its container.
@@ -98,6 +102,31 @@ loop {
 When a job is claimed the loop immediately re-enters (no sleep), so a burst of pending jobs
 saturates all `MAX_CONCURRENT_JOBS` slots as fast as the backend can issue claims. When idle the
 loop backs off to `poll_interval_ms` to avoid hammering the backend.
+
+Each claim sends an explicit `types` list (`claim_types()`): the configured `JOB_TYPES` (empty = all),
+minus `ml_analyze` while the ML engines are not loaded or the `MAX_CONCURRENT_ML_JOBS` slots are
+full. An `ml_analyze` job also takes an ML slot inside `dispatch`, so a claim race between two
+backend loops waits rather than overrunning the limit. The backend hands out pending jobs by
+`priority` (0 for `gen_thumbnail` / `edit_picture`, 10 for `ml_analyze`), then age.
+
+## ML analysis (`ml_analyze`, feature 40)
+
+The models live in the `archypix-ml` workspace crate (`ml/`): the pinned model set (`MODEL_SET`,
+`registry` with URL / sha256 / size per file), preprocessing (EXIF orientation, resize, 5-point
+alignment), thresholds, the engine traits, the ONNX engines (`onnx` cargo feature, on by default in
+the worker; ONNX Runtime linked statically) and deterministic `stub` engines for tests.
+
+- **Loading:** at startup, when `ML_ENABLED` and `JOB_TYPES` admits `ml_analyze`, a background task
+  runs `registry::ensure_files(ML_MODELS_DIR, VISION_FILES)` (download + verify, atomic rename) then
+  `onnx::load_vision`. Until it succeeds the worker never claims `ml_analyze`; a failure leaves it so
+  until restart. `/health` reports `ml`.
+- **Claim:** the backend binds `ml_key` / `orientation` to the picture's live state and persists them
+  on the job, and presigns the **`large` thumbnail** (raw-pixel; owned and same-backend received through
+  the worker endpoint, cross-instance received through the owner's presign). No thumbnail → no read URL.
+- **Job:** decode, rotate upright, embed (SigLIP 2, 768-d), detect (YuNet, 640² letterbox, NMS),
+  align + embed each face (AuraFace, 512-d). Boxes and landmarks go back to the raw frame, normalised to
+  [0, 1]; `eligible` per the thresholds. A missing URL, a 4xx download or an undecodable thumbnail is
+  permanent; a network or model fault is retried.
 
 ## Error policy
 
@@ -178,7 +207,7 @@ Library crate shared between `back/` and `worker/` so wire shapes never drift:
 
 | Module           | Key types                                                                                                                                                                                                                                        |
 |------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `job.rs`         | `JobType`, `JobConfig`, `GenThumbnailConfig`, `EditPictureConfig`, `ExifEdit` (`target: FullExif`, bound at claim-time), `ExifField`, `CameraExif`, `FullExif` (promoted + `camera`), `ExtractedExif` (`width`/`height` + flattened `FullExif`) |
-| `transfer.rs`    | `ClaimQuery`, `ClaimJobResponse` (+ `claim_token`), `PresignedWrites`, `JobResponse` (`claim_token` + flattened `JobOutcome` + `JobProduct`), `JobOutcome`, `JobProduct`, `PictureWork` (`exif`, `thumbnails_generated`, `blurhash`, `file_size`, `file_hash`, `content_hash`, decoded `width`/`height`), `ExifExtraction` |
+| `job.rs`         | `JobType` (+ `priority()`), `JobConfig`, `GenThumbnailConfig`, `EditPictureConfig`, `MlAnalyzeConfig`, `ExifEdit` (`target: FullExif`, bound at claim-time), `ExifField`, `CameraExif`, `FullExif` (promoted + `camera`), `ExtractedExif` (`width`/`height` + flattened `FullExif`) |
+| `transfer.rs`    | `ClaimQuery`, `ClaimJobResponse` (+ `claim_token`), `PresignedWrites`, `JobResponse` (`claim_token` + flattened `JobOutcome` + `JobProduct`), `JobOutcome`, `JobProduct`, `PictureWork` (`exif`, `thumbnails_generated`, `blurhash`, `file_size`, `file_hash`, `content_hash`, decoded `width`/`height`), `ExifExtraction`, `MlAnalysis` / `MlFace` |
 | `mime.rs`        | `MIME_TYPES_EXIF`, `MIME_TYPES_IMAGE_THUMBNAIL`, `MIME_TYPES_VIDEO`, `supports_exif()`, `supports_image_thumbnail()` (image engine), `supports_video()`, `supports_thumbnail()` (image **or** video — "gets a thumbnail at all")                 |
 | `serde_utils.rs` | `csv` serde module for comma-separated `Vec<T>` query params                                                                                                                                                                                     |

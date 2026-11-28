@@ -6,8 +6,10 @@ mod imaging;
 mod jobs;
 mod observability;
 
+use archypix_common::job::JobType;
 use backend::BackendClient;
 use config::Config;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
@@ -35,6 +37,7 @@ async fn main() -> anyhow::Result<()> {
     info!("Poll interval:     {}ms", config.poll_interval_ms);
     info!("Max concurrent:    {}", config.max_concurrent_jobs);
     info!("Job types:         {:?}", config.job_types);
+    info!("Max concurrent ML: {}", config.max_concurrent_ml_jobs);
     if imaging::video::tools_available() {
         info!("ffmpeg/ffprobe:    available");
     } else {
@@ -54,12 +57,21 @@ async fn main() -> anyhow::Result<()> {
 
     // One semaphore shared across all backend loops — total concurrency is bounded globally.
     let sem = Arc::new(Semaphore::new(config.max_concurrent_jobs));
+    // Loaded in the background (first start downloads the models); ml_analyze waits for it.
+    let ml = Arc::new(jobs::Ml::new(config.max_concurrent_ml_jobs));
+    let wants_ml = config.job_types.is_empty() || config.job_types.contains(&JobType::MlAnalyze);
+    if config.ml_enabled && wants_ml {
+        tokio::spawn(load_ml(config.ml_models_dir.clone(), ml.clone()));
+    } else {
+        info!("ML:                disabled");
+    }
     let config = Arc::new(config);
 
     // Health check HTTP server (minimal, just for orchestration probes).
     let health_addr = config.listen_addr.clone();
+    let health_ml = ml.clone();
     tokio::spawn(async move {
-        run_health_server(&health_addr).await;
+        run_health_server(&health_addr, health_ml).await;
     });
 
     // Spawn one job-loop task per backend.  All loops compete for slots on the shared semaphore,
@@ -74,6 +86,7 @@ async fn main() -> anyhow::Result<()> {
             config_clone,
             client,
             sem_clone,
+            ml.clone(),
         )));
     }
 
@@ -83,15 +96,40 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_health_server(addr: &str) {
+#[cfg(feature = "onnx")]
+async fn load_ml(dir: PathBuf, ml: Arc<jobs::Ml>) {
+    use archypix_ml::{MlError, onnx, registry};
+    let loaded = async {
+        registry::ensure_files(&dir, registry::VISION_FILES).await?;
+        tokio::task::spawn_blocking(move || onnx::load_vision(&dir))
+            .await
+            .map_err(|e| MlError::Model(e.to_string()))?
+    }
+    .await;
+    match loaded {
+        Ok(engines) => {
+            ml.set_engines(engines);
+            info!("ML engines loaded (model set {})", archypix_ml::MODEL_SET);
+        }
+        Err(e) => warn!(error = %e, "ML engines failed to load — ml_analyze will not be claimed"),
+    }
+}
+
+#[cfg(not(feature = "onnx"))]
+async fn load_ml(_: PathBuf, _: Arc<jobs::Ml>) {
+    warn!("built without the `onnx` feature — ml_analyze will not be claimed");
+}
+
+async fn run_health_server(addr: &str, ml: Arc<jobs::Ml>) {
     use axum::{Json, Router, routing::get};
 
     let app = Router::new().route(
         "/health",
-        get(|| async {
+        get(move || async move {
             Json(serde_json::json!({
                 "status": "healthy",
-                "service": "archypix-worker"
+                "service": "archypix-worker",
+                "ml": ml.available(),
             }))
         }),
     );

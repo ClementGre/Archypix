@@ -687,7 +687,7 @@ export interface Job {
 
 // ---------- Admin ----------
 
-export type JobType = 'gen_thumbnail' | 'ml_style' | 'ml_people' | 'ml_group_location' | 'edit_picture'
+export type JobType = 'gen_thumbnail' | 'edit_picture' | 'ml_analyze'
 
 export interface InstanceHealth {
     global_domain: string

@@ -15,7 +15,7 @@
 mod common;
 
 use archypix_back::domain::auth::TokenType;
-use archypix_back::domain::job::{FullExif, JobStatus};
+use archypix_back::domain::job::{FullExif, JobConfig, JobStatus, MlAnalyzeConfig};
 use archypix_back::domain::picture::ExifSyncStatus;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::routines::RoutineHandle;
@@ -1159,4 +1159,171 @@ async fn an_edit_completion_never_leaves_extracting(db: PgPool) {
         picture.file_exif.is_none(),
         "the stale read-back must not describe the new bytes"
     );
+}
+
+// ── Feature 40 phase 1: `ml_analyze` ─────────────────────────────────────────
+
+/// Enqueue an `ml_analyze` job with a placeholder binding (the claim rebinds it).
+async fn enqueue_ml(db: &PgPool, owner_id: Uuid, pic_id: Uuid) -> Uuid {
+    let config = JobConfig::MlAnalyze(MlAnalyzeConfig {
+        picture_id: pic_id,
+        ml_key: String::new(),
+        orientation: 1,
+    });
+    JobRepository::create(db, owner_id, Some(pic_id), &config)
+        .await
+        .unwrap()
+        .id
+}
+
+async fn claim_ml(app: &axum::Router, token: &str) -> Value {
+    let resp = app
+        .clone()
+        .oneshot(get("/api/worker/jobs/next?types=ml_analyze", token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    json_body(resp).await
+}
+
+/// The claim binds the live `ml_key` / orientation, hands out the owner's `large` thumbnail through
+/// the worker endpoint (owned and same-backend received alike), and the `Ml` product is accepted.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ml_analyze_claims_the_large_thumbnail_and_accepts_an_analysis(db: PgPool) {
+    let settings = test_settings_with(&[]);
+    let token = worker_token(&settings);
+    let alice_id = common::seed_user(&db, "alice", "pass").await;
+    let bob_id = common::seed_user(&db, "bob", "pass").await;
+    let app = archypix_back::api::routes(settings.clone())
+        .with_state(common::test_app_state(db.clone(), &settings));
+    let large = settings.get(keys::S3_BUCKET_LARGE);
+
+    let owned = common::seed_picture(&db, alice_id).await;
+    sqlx::query(
+        "UPDATE pictures SET content_hash = 'c0ffee', orientation = 6,
+                thumbnails_generated_at = now() WHERE id = $1",
+    )
+    .bind(owned)
+    .execute(&db)
+    .await
+    .unwrap();
+    let received = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pictures (id, local_user_id, remote_picture_id, owner_username,
+                owner_instance_domain, file_hash, thumbnails_generated_at, exif_sync_status)
+         VALUES ($1, $2, $3, 'alice', $4, 'f11e', now(), 'synced')",
+    )
+    .bind(received)
+    .bind(bob_id)
+    .bind(owned.to_string())
+    .bind(settings.get(keys::GLOBAL_DOMAIN))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    for (pic_id, owner_id, ml_key, orientation) in [
+        (owned, alice_id, "c0ffee:6", 6),
+        (received, bob_id, "f11e:1", 1),
+    ] {
+        let job_id = enqueue_ml(&db, owner_id, pic_id).await;
+        let body = claim_ml(&app, &token).await;
+        assert_eq!(body["job_id"], job_id.to_string());
+        assert_eq!(
+            body["presigned_read"],
+            format!("http://mock-s3-worker/{large}/{alice_id}/{owned}?sig=get"),
+            "the owner's large thumbnail, through the worker endpoint"
+        );
+        assert_eq!(body["config"]["ml_key"], ml_key);
+        assert_eq!(body["config"]["orientation"], orientation);
+        let persisted = JobRepository::find_by_id(&db, job_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(persisted.config.0["ml_key"], ml_key, "binding persisted");
+
+        let resp = app
+            .clone()
+            .oneshot(post_json(
+                &format!("/api/worker/jobs/{job_id}/respond"),
+                &token,
+                &serde_json::json!({
+                    "claim_token": body["claim_token"],
+                    "outcome": "done",
+                    "job": "ml",
+                    "analysis": {
+                        "model_set": "2026.1",
+                        "embedding": [1.0, 0.0],
+                        "faces": [{
+                            "bbox": [0.1, 0.2, 0.3, 0.4],
+                            "landmarks": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+                            "score": 0.9,
+                            "eligible": true,
+                            "embedding": [0.0, 1.0],
+                        }],
+                    },
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        let done = JobRepository::find_by_id(&db, job_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.status, JobStatus::Completed);
+        let result = done.result.unwrap().0;
+        assert_eq!(result["product"]["analysis"]["faces"][0]["eligible"], true);
+    }
+}
+
+/// No thumbnail → no read URL (the worker fails the job), and a mismatched product is refused.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ml_analyze_without_a_thumbnail_has_no_read_url(db: PgPool) {
+    let settings = test_settings_with(&[]);
+    let token = worker_token(&settings);
+    let alice_id = common::seed_user(&db, "alice", "pass").await;
+    let app = archypix_back::api::routes(settings.clone())
+        .with_state(common::test_app_state(db.clone(), &settings));
+    let pic_id = common::seed_picture(&db, alice_id).await;
+    let job_id = enqueue_ml(&db, alice_id, pic_id).await;
+
+    let body = claim_ml(&app, &token).await;
+    assert!(body["presigned_read"].is_null());
+    assert_eq!(body["config"]["ml_key"], format!("pic:{pic_id}:1"));
+
+    let resp = app
+        .clone()
+        .oneshot(post_json(
+            &format!("/api/worker/jobs/{job_id}/respond"),
+            &token,
+            &serde_json::json!({
+                "claim_token": body["claim_token"],
+                "outcome": "done",
+                "job": "gen_thumbnail",
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// `ml_analyze` (priority 10) waits behind older-or-newer interactive work (priority 0).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn claims_follow_priority_then_age(db: PgPool) {
+    let alice_id = common::seed_user(&db, "alice", "pass").await;
+    let pic_id = common::seed_picture(&db, alice_id).await;
+    let ml = enqueue_ml(&db, alice_id, pic_id).await;
+    let thumb = enqueue_thumbnail_job(&db, alice_id, pic_id, true, None)
+        .await
+        .unwrap()
+        .id;
+    let next = |db: PgPool| async move {
+        JobRepository::claim_next(&db, "w", &[])
+            .await
+            .unwrap()
+            .map(|j| j.id)
+    };
+    assert_eq!(next(db.clone()).await, Some(thumb));
+    assert_eq!(next(db.clone()).await, Some(ml));
+    assert_eq!(next(db.clone()).await, None);
 }

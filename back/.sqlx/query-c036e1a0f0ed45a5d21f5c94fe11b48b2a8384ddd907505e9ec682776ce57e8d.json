@@ -34,10 +34,8 @@
             "kind": {
               "Enum": [
                 "gen_thumbnail",
-                "ml_style",
-                "ml_people",
-                "ml_group_location",
-                "edit_picture"
+                "edit_picture",
+                "ml_analyze"
               ]
             }
           }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM jobs WHERE status = 'pending' AND job_type::text = ANY($1) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+  "query": "SELECT id FROM jobs WHERE status = 'pending' ORDER BY priority, created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -16,13 +16,11 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "TextArray"
-      ]
+      "Left": []
     },
     "nullable": [
       false
     ]
   },
-  "hash": "b59400f350c0135783e5fecb1fac717ad4afded51bf5bc7606361e68570b6a90"
+  "hash": "4e9a6409810fc1fc8be1e78017e0575fc472d0cedae3d7877a4962fa68c558dd"
 }

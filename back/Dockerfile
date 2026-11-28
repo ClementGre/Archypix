@@ -6,15 +6,16 @@ RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/li
 
 COPY Cargo.toml Cargo.lock ./
 COPY common/Cargo.toml ./common/Cargo.toml
+COPY ml/Cargo.toml ./ml/Cargo.toml
 COPY back/Cargo.toml ./back/Cargo.toml
 COPY resolver/Cargo.toml ./resolver/Cargo.toml
 COPY worker/Cargo.toml ./worker/Cargo.toml
 
 ENV SQLX_OFFLINE=true
-RUN for pkg in common back resolver worker; do \
+RUN for pkg in common ml back resolver worker; do \
       mkdir -p $pkg/src && echo 'fn main(){}' > $pkg/src/main.rs; \
     done && \
-    touch common/src/lib.rs worker/src/lib.rs resolver/src/lib.rs && \
+    touch common/src/lib.rs ml/src/lib.rs worker/src/lib.rs resolver/src/lib.rs && \
     cargo build --release -p archypix-back && \
     rm -rf common/src back/src
 
@@ -29,7 +30,7 @@ FROM debian:trixie-slim AS prod
 WORKDIR /app
 RUN apt-get update && apt-get install -y ca-certificates libssl3 curl && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /workspace/target/release/archypix-back /usr/local/bin/archypix-back
-RUN useradd -m -u 1000 archypix && chown -R archypix:archypix /app
+RUN useradd -m -u 1000 archypix && chown -R archypix:archypix /app && mkdir -p /models && chown archypix /models
 USER archypix
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

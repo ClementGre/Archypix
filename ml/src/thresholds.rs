@@ -1,0 +1,27 @@
+//! Decision thresholds, versioned with [`crate::MODEL_SET`] (§4.3). The `calibrate` values are
+//! provisional until phase 3 (concepts) and phase 6 (`SIM_*`) record their calibration.
+
+/// YuNet score to keep a detection.
+pub const FACE_MIN_SCORE: f32 = 0.60;
+/// Score for an eligible face (may be auto-assigned).
+pub const FACE_ELIGIBLE_SCORE: f32 = 0.80;
+/// Minimum box short side, in analysed-image pixels.
+pub const FACE_ELIGIBLE_PX: f32 = 40.0;
+
+/// Cosine to a prototype for automatic placement (provisional).
+pub const SIM_AUTO: f32 = 0.45;
+/// Looser floor for placing an asserted (manually tagged) person (provisional).
+pub const SIM_PLAUSIBLE: f32 = 0.30;
+/// Bootstrap: every kept face similar to the others (provisional).
+pub const SIM_SAME: f32 = 0.50;
+/// Auto-merge an unnamed cluster into a named person (provisional).
+pub const SIM_MERGE: f32 = 0.55;
+/// "Clearly better than the runner-up".
+pub const MARGIN: f32 = 0.05;
+/// Zero-shot sigmoid threshold (provisional).
+pub const CONCEPT_DEFAULT_THRESHOLD: f32 = 0.10;
+
+/// `bbox` is `[x, y, w, h]` in analysed-image pixels.
+pub fn is_eligible(score: f32, bbox: &[f32; 4]) -> bool {
+    score >= FACE_ELIGIBLE_SCORE && bbox[2].min(bbox[3]) >= FACE_ELIGIBLE_PX
+}

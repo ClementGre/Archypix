@@ -40,6 +40,10 @@ x-workspace-volumes: &workspace-volumes
   # Common source
   - ../common/src:/workspace/common/src
   - ../common/Cargo.toml:/workspace/common/Cargo.toml
+  # ML crate source + downloaded model files (feature 40)
+  - ../ml/src:/workspace/ml/src
+  - ../ml/Cargo.toml:/workspace/ml/Cargo.toml
+  - ml_models:/models
   # Resolver source
   - ../resolver/.sqlx:/workspace/resolver/.sqlx
   - ../resolver/migrations:/workspace/resolver/migrations
@@ -382,3 +386,4 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  ml_models:

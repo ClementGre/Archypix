@@ -26,7 +26,8 @@ pub struct IdempotentJob {
 pub struct JobRepository;
 
 impl JobRepository {
-    /// Atomically claim the next pending job matching any of `job_types`.
+    /// Atomically claim the next pending job matching any of `job_types`, lowest `priority` first,
+    /// then oldest.
     ///
     /// Generates a fresh `claim_token` UUID for this claim; the worker must echo
     /// it back in `complete` / `fail` to prevent stale workers from corrupting
@@ -42,7 +43,7 @@ impl JobRepository {
         let job_id: Option<Uuid> = if job_types.is_empty() {
             sqlx::query_scalar!(
                 "SELECT id FROM jobs WHERE status = 'pending' \
-                 ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+                 ORDER BY priority, created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
             )
             .fetch_optional(&mut *tx)
             .await
@@ -52,7 +53,7 @@ impl JobRepository {
             sqlx::query_scalar!(
                 "SELECT id FROM jobs WHERE status = 'pending' \
                  AND job_type::text = ANY($1) \
-                 ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+                 ORDER BY priority, created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
                 &type_strs as &[String],
             )
             .fetch_optional(&mut *tx)
@@ -262,6 +263,7 @@ impl JobRepository {
         E: Executor<'e, Database = Postgres>,
     {
         let job_type = config.job_type();
+        let priority = job_type.priority();
         let config_value = serde_json::to_value(config)
             .map_err(|e| AppError::InternalServerError(e.to_string()))?;
 
@@ -279,8 +281,8 @@ impl JobRepository {
         let id = Uuid::new_v4();
         let job = sqlx::query_as!(
             Job,
-            r#"INSERT INTO jobs (id, owner_id, job_type, picture_id, config, idempotency_key, trace_context)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
+            r#"INSERT INTO jobs (id, owner_id, job_type, picture_id, config, idempotency_key, trace_context, priority)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                ON CONFLICT (owner_id, idempotency_key)
                    WHERE idempotency_key IS NOT NULL AND status IN ('pending', 'processing')
                    DO UPDATE SET idempotency_key = jobs.idempotency_key
@@ -303,6 +305,7 @@ impl JobRepository {
             config_value as serde_json::Value,
             idempotency_key,
             trace_context as Option<serde_json::Value>,
+            priority,
         )
         .fetch_one(ex)
         .await

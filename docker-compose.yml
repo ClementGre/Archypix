@@ -142,6 +142,8 @@ services:
       # Remove this if you deleted the `minio` service above for external storage.
       minio:
         condition: service_healthy
+    volumes:
+      - ml_models:/models
     networks:
       - archypix
       - traefik
@@ -160,6 +162,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    volumes:
+      - ml_models:/models
     networks:
       - archypix
 
@@ -188,3 +192,5 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  # ML model files (feature 40), downloaded on first start: worker vision models, backend text tower.
+  ml_models:

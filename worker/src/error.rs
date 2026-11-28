@@ -14,6 +14,9 @@ pub enum WorkerError {
     /// fault, not a file fault — retried so the picture stays `pending` (feature 31 §6).
     #[error("External tool unavailable: {0}")]
     ToolUnavailable(String),
+    /// An ML model failed to load or run — also a worker-environment fault.
+    #[error("ML model error: {0}")]
+    Model(String),
 
     // ── Permanent — do not retry ──────────────────────────────────────────────
     /// Image processing failure (corrupt file, codec error, etc.).
@@ -53,7 +56,7 @@ impl WorkerError {
             Self::Http(_) => true,
             Self::Io(_) => true,
             Self::BackendError { status, .. } => *status >= 500 || *status == 429,
-            Self::ToolUnavailable(_) => true,
+            Self::ToolUnavailable(_) | Self::Model(_) => true,
             // Everything else is a permanent failure.
             Self::Imaging(_)
             | Self::Exif(_)

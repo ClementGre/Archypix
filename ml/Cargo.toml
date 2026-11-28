@@ -1,0 +1,27 @@
+[package]
+name = "archypix-ml"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+# Real ONNX engines + model download (feature 40 §4.4). Off in unit tests: the stub engines stand in.
+onnx = ["dep:ort", "dep:tokenizers", "dep:reqwest", "dep:tokio", "dep:futures-util", "dep:tempfile"]
+
+[dependencies]
+archypix-common = { path = "../common" }
+image = { version = "=0.25.10", default-features = false, features = ["webp", "jpeg", "png"] }
+fast_image_resize = { version = "=6.1.0", default-features = false }
+sha2 = "=0.10.9"
+thiserror = "=2.0.18"
+tracing = "=0.1.44"
+
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native"], optional = true }
+tokenizers = { version = "=0.23.2", default-features = false, features = ["onig"], optional = true }
+reqwest = { version = "=0.12.28", features = ["stream"], optional = true }
+tokio = { version = "=1.52.3", features = ["fs", "io-util", "rt"], optional = true }
+futures-util = { version = "=0.3.32", optional = true }
+tempfile = { version = "=3.27.0", optional = true }
+
+[dev-dependencies]
+tokio = { version = "=1.52.3", features = ["macros", "rt-multi-thread"] }

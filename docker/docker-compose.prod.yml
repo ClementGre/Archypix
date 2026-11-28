@@ -64,6 +64,8 @@ services:
     depends_on:
       - resolver
       - minio
+    volumes:
+      - ml_models:/models
     networks:
       - archypix
       - traefik
@@ -112,6 +114,8 @@ services:
     depends_on:
       - resolver
       - minio
+    volumes:
+      - ml_models:/models
     networks:
       - archypix
       - traefik
@@ -133,6 +137,8 @@ services:
     depends_on:
       - backend1
       - backend2
+    volumes:
+      - ml_models:/models
     networks:
       - archypix
 
@@ -176,6 +182,10 @@ services:
       interval: 10s
       timeout: 2s
       retries: 2
+
+volumes:
+  # ML model files (feature 40): vision models for the worker, text tower for the backends.
+  ml_models:
 
 networks:
   archypix:

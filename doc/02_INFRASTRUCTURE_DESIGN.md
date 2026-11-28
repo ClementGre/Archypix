@@ -62,7 +62,12 @@
           `content_hash` is forwarded downstream in share announcements (`AnnouncedPicture`) so recipients can group byte-identical copies across
           owners.
         - `edit_picture` — download original, apply EXIF overrides, compute `file_size`/`file_hash`, upload, optionally regenerate thumbnails.
-  - Stub job types (infrastructure ready, not yet implemented): `ml_style`, `ml_people`, `ml_group_location`.
+        - `ml_analyze` (feature 40) — download the `large` thumbnail, analyse it upright with the canonical model set
+          (`archypix-ml`: SigLIP 2 image embedding, YuNet faces, AuraFace face embeddings), report the analysis. Claimed after
+          interactive work (`jobs.priority`), at most `MAX_CONCURRENT_ML_JOBS` at a time.
+  - **ML capability:** a worker loads its models from `ML_MODELS_DIR` (the shared `ml_models` volume, downloaded and
+    checksum-verified on first start, or pre-placed for air-gapped installs) in the background. Until they load, and forever if
+    they fail to, it never claims `ml_analyze`; `/health` reports `ml: true|false`. The ONNX Runtime is linked into the binary.
   - Completion: backend applies picture updates + marks job done in one transaction. Auto-retries up to `max_retries` (default 3) on failure.
 
 - MinIO (S3-compatible object storage)

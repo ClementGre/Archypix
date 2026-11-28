@@ -19,6 +19,7 @@ For a full overview of the project, see the [root README](https://github.com/Cle
 | Auth                | [jsonwebtoken](https://github.com/Keats/jsonwebtoken)                                                 |
 | Structured logging  | [tracing](https://github.com/tokio-rs/tracing) + tracing-subscriber                                   |
 | Health check server | [Axum](https://github.com/tokio-rs/axum)                                                              |
+| ML inference        | `archypix-ml` (workspace crate: [ort](https://ort.pyke.io/) ONNX Runtime, CPU, linked statically)     |
 
 ## System prerequisites
 
@@ -76,6 +77,9 @@ Key variables:
 - **`POLL_INTERVAL_MS`** — How often to poll for new jobs when idle (default: `1000`).
 - **`MAX_CONCURRENT_JOBS`** — Maximum jobs processed simultaneously (default: `6`).
 - **`JOB_TYPES`** — Comma-separated list of accepted job types; empty means all (e.g. `gen_thumbnail,edit_picture`).
+- **`ML_ENABLED`** — Load the ML models and claim `ml_analyze` (default: `true`).
+- **`ML_MODELS_DIR`** — Model cache, downloaded and checksum-verified on first start or pre-placed (default: `/models`).
+- **`MAX_CONCURRENT_ML_JOBS`** — `ml_analyze` jobs at a time, within `MAX_CONCURRENT_JOBS` (default: `1`).
 
 Log level:
 
@@ -140,10 +144,13 @@ Downloads the original picture, then:
 Visual transforms (crop, resize, colour adjustments) are not yet implemented; the original is
 uploaded unchanged when a `visual` config is present.
 
-### ML jobs (stubs)
+### `ml_analyze`
 
-`ml_style`, `ml_people`, and `ml_group_location` are accepted but not yet implemented. The worker
-logs the job type and immediately reports completion with an empty result.
+Downloads the `large` thumbnail, rotates it upright (the job's bound EXIF orientation) and runs the
+canonical model set of `archypix-ml` (feature 40 §4): a SigLIP 2 image embedding, YuNet face
+detection, ArcFace-style alignment and AuraFace face embeddings. Faces are reported in the raw-pixel
+frame, normalised to [0, 1]. Claimed only once the models have loaded (`/health` → `ml`). Build
+without the default `onnx` feature to drop the ONNX Runtime; the worker then never claims it.
 
 ## Claim-token protocol
 
@@ -178,7 +185,7 @@ src/
                        not sleep-poll); dispatch() threads claim_token to all handlers.
     thumbnail.rs       gen_thumbnail handler.
     edit_picture.rs    edit_picture handler.
-    ml.rs              Stub handler for ml_* job types.
+    ml.rs              ml_analyze handler (download, decode, archypix_ml::analyse).
 ```
 
 ## Health check
@@ -186,7 +193,7 @@ src/
 A minimal HTTP server runs on `LISTEN_ADDR` (default `0.0.0.0:80`) and exposes:
 
 ```
-GET /health  →  200  {"status": "healthy", "service": "archypix-worker"}
+GET /health  →  200  {"status": "healthy", "service": "archypix-worker", "ml": true}
 ```
 
 Use this endpoint for Docker/Kubernetes liveness and readiness probes.

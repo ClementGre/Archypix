@@ -1118,10 +1118,31 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 ### Checklist
 
-- [ ] Phase 1  - [ ] Phase 2  - [ ] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
+- [x] Phase 1  - [ ] Phase 2  - [ ] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
 - [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
+
+**Phase 1.**
+- Model files (all existing exports, fp32, pinned revisions): SigLIP 2 `onnx-community/siglip2-base-patch16-256-ONNX`
+  `vision_model.onnx` (372 MB), `text_model.onnx` (1.13 GB) + `tokenizer.json`; YuNet `opencv/face_detection_yunet`;
+  AuraFace `fal/AuraFace-v1` `glintr100.onnx`. Stored under `ML_MODELS_DIR/<MODEL_SET>/`. The same revision has an
+  int8 text tower (283 MB) if the backend's memory matters in phase 3. SigLIP's `logit_scale` / `logit_bias` are not in
+  the tower exports: phase 3's zero-shot sigmoid needs them recorded as constants.
+- `JobProduct::Ml { analysis: Option<MlAnalysis> }` rather than `Ml(MlAnalysis)`: the product is sent whatever the
+  outcome, and a job that died has no analysis.
+- `MlFace.bbox` is `[x, y, w, h]`; `landmarks` are 5 × `(x, y)` in YuNet order. Both normalised, raw-pixel frame.
+- `ensure_files(dir, files)` takes the file group (`VISION_FILES` / `TEXT_FILES`) and returns `()`; engines resolve
+  paths with `ModelFile::path`. The text engine (`onnx::SiglipText`) is built now, used from phase 3.
+- The `calibrate` thresholds carry provisional values until phases 3 / 6.
+- Claim presign: owned and same-backend received rows go through the **worker** S3 endpoint (`local_object_key`,
+  factored out of `presign_variant_for_picture`); only cross-instance rows use the owner's presign.
+- ONNX Runtime is linked statically by `ort`'s `download-binaries` at build time: the Dockerfiles ship no `.so`.
+- The worker loads models only when `JOB_TYPES` admits `ml_analyze`, once (a failure lasts until restart).
+- Not verified end to end on the docker stack (nothing enqueues `ml_analyze` before phase 2); the real-model
+  `#[ignore]` test passed on a group selfie (55 faces, eligible ones found, unit-norm vectors).
+- `ml_faces_enabled` is not carried to the worker yet: it always computes faces (phase 2 decides how the switch
+  reaches the job).
 
 ---
 

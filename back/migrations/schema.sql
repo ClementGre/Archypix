@@ -15,10 +15,15 @@ CREATE TYPE public.job_status AS ENUM (
 
 CREATE TYPE public.job_type AS ENUM (
     'gen_thumbnail',
-    'ml_style',
-    'ml_people',
-    'ml_group_location',
-    'edit_picture'
+    'edit_picture',
+    'ml_analyze'
+);
+
+CREATE TYPE public.ml_status AS ENUM (
+    'pending',
+    'analyzed',
+    'unsupported',
+    'failed'
 );
 
 CREATE TYPE public.picture_deleted_reason AS ENUM (
@@ -334,7 +339,8 @@ CREATE TABLE public.jobs (
     created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     started_at timestamp without time zone,
     completed_at timestamp without time zone,
-    trace_context jsonb
+    trace_context jsonb,
+    priority smallint DEFAULT 0 NOT NULL
 );
 
 CREATE TABLE public.outgoing_shares (
@@ -407,7 +413,9 @@ CREATE TABLE public.pictures (
     original_file_created_at timestamp without time zone,
     file_exif jsonb,
     file_modified_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
-    gps_accuracy_m double precision
+    gps_accuracy_m double precision,
+    ml_key text GENERATED ALWAYS AS (((COALESCE(content_hash, file_hash, ('pic:'::text || (id)::text)) || ':'::text) || (COALESCE((orientation)::integer, 1))::text)) STORED,
+    ml_status public.ml_status DEFAULT 'pending'::public.ml_status NOT NULL
 );
 
 CREATE TABLE public.public_shares (
@@ -622,7 +630,7 @@ CREATE INDEX idx_jobs_created ON public.jobs USING btree (created_at);
 
 CREATE INDEX idx_jobs_owner ON public.jobs USING btree (owner_id);
 
-CREATE INDEX idx_jobs_pending_claim ON public.jobs USING btree (job_type, created_at) WHERE (status = 'pending'::public.job_status);
+CREATE INDEX idx_jobs_pending_claim ON public.jobs USING btree (priority, created_at) WHERE (status = 'pending'::public.job_status);
 
 CREATE INDEX idx_jobs_picture ON public.jobs USING btree (picture_id) WHERE (picture_id IS NOT NULL);
 
@@ -655,6 +663,8 @@ CREATE INDEX idx_pictures_gps ON public.pictures USING btree (gps_lat, gps_lng) 
 CREATE INDEX idx_pictures_local_user ON public.pictures USING btree (local_user_id);
 
 CREATE INDEX idx_pictures_metadata ON public.pictures USING gin (metadata);
+
+CREATE INDEX idx_pictures_ml_key ON public.pictures USING btree (ml_key);
 
 CREATE INDEX idx_pictures_owned_trashed ON public.pictures USING btree (deleted_at) WHERE ((deleted_at IS NOT NULL) AND (remote_picture_id IS NULL));
 

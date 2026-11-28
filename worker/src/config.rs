@@ -12,6 +12,7 @@ pub mod group {
     pub const BACKENDS: &str = "Backends";
     pub const JOBS: &str = "Jobs";
     pub const SERVER: &str = "Server";
+    pub const ML: &str = "ML";
 }
 
 pub mod setting_keys {
@@ -25,6 +26,9 @@ pub mod setting_keys {
     pub const MAX_CONCURRENT_JOBS: SettingKey<usize> = SettingKey::new("max_concurrent_jobs");
     pub const JOB_TYPES: SettingKey<Vec<String>> = SettingKey::new("job_types");
     pub const LISTEN_ADDR: SettingKey<String> = SettingKey::new("listen_addr");
+    pub const ML_ENABLED: SettingKey<bool> = SettingKey::new("ml_enabled");
+    pub const ML_MODELS_DIR: SettingKey<String> = SettingKey::new("ml_models_dir");
+    pub const MAX_CONCURRENT_ML_JOBS: SettingKey<usize> = SettingKey::new("max_concurrent_ml_jobs");
 }
 
 fn registry() -> Vec<SettingSpec> {
@@ -62,6 +66,22 @@ fn registry() -> Vec<SettingSpec> {
             .core()
             .default("0.0.0.0:80")
             .doc("Health-check server bind address.", "0.0.0.0:8080"),
+        SettingSpec::new(ML_ENABLED, group::ML)
+            .default("true")
+            .doc("Load the ML models and claim `ml_analyze` jobs.", "true"),
+        SettingSpec::new(ML_MODELS_DIR, group::ML)
+            .core()
+            .default("/models")
+            .doc(
+                "Model cache (downloaded on first use, or pre-placed).",
+                "/models",
+            ),
+        SettingSpec::new(MAX_CONCURRENT_ML_JOBS, group::ML)
+            .default("1")
+            .doc(
+                "Max concurrent `ml_analyze` jobs (within MAX_CONCURRENT_JOBS).",
+                "1",
+            ),
     ]
 }
 
@@ -83,6 +103,9 @@ pub struct Config {
     /// Job types this worker handles. Empty = accept all types.
     pub job_types: Vec<JobType>,
     pub listen_addr: String,
+    pub ml_enabled: bool,
+    pub ml_models_dir: std::path::PathBuf,
+    pub max_concurrent_ml_jobs: usize,
 }
 
 impl Config {
@@ -135,6 +158,9 @@ impl Config {
             max_concurrent_jobs: s.get(setting_keys::MAX_CONCURRENT_JOBS),
             job_types,
             listen_addr: s.get(setting_keys::LISTEN_ADDR),
+            ml_enabled: s.get(setting_keys::ML_ENABLED),
+            ml_models_dir: s.get(setting_keys::ML_MODELS_DIR).into(),
+            max_concurrent_ml_jobs: s.get(setting_keys::MAX_CONCURRENT_ML_JOBS),
         })
     }
 }

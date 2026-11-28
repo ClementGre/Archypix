@@ -44,8 +44,8 @@ pub struct ClaimJobResponse {
     pub mime_type: Option<String>,
     /// Fully typed job config (same discriminant as `job_type`).
     pub config: JobConfig,
-    /// Presigned GET URL for the original picture file. Present for all job types
-    /// that need to read the file (thumbnail, edit, ML).
+    /// Presigned GET URL of the file the job reads: the original (thumbnail, edit) or the `large`
+    /// thumbnail (`ml_analyze`). `None` when there is nothing to read.
     pub presigned_read: Option<String>,
     /// Presigned PUT URLs for output artifacts the worker must upload.
     pub presigned_writes: PresignedWrites,
@@ -68,7 +68,7 @@ pub struct ClaimJobResponse {
 /// | `gen_thumbnail`          | `small`, `medium`, `large`                             |
 /// | `edit_picture` (exif)    | `output` only (no thumbnails — pixel content unchanged)|
 /// | `edit_picture` (visual)  | `output`, `small`, `medium`, `large`                   |
-/// | ML types                 | _(none)_                                               |
+/// | `ml_analyze`             | _(none)_                                               |
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PresignedWrites {
     /// WebP thumbnail — height 100 px.
@@ -179,16 +179,15 @@ pub enum JobOutcome {
 
 /// What a job produced, per job type — an ML job has no blurhash to report, and the backend cannot
 /// mistake an extraction's EXIF for an edit's read-back.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "job", rename_all = "snake_case")]
 pub enum JobProduct {
     /// Ingest or re-extraction: `exif` is the file's own metadata, authoritative for the row.
     GenThumbnail(PictureWork),
     /// Edit reconcile: `exif` is the post-write read-back, or the verdict that stopped the write.
     EditPicture(PictureWork),
-    /// ML jobs touch no picture columns yet.
-    #[default]
-    Ml,
+    /// `ml_analyze`: the analysis, absent when the job died before producing it.
+    Ml { analysis: Option<MlAnalysis> },
 }
 
 impl JobProduct {
@@ -196,7 +195,7 @@ impl JobProduct {
     pub fn picture_work(&self) -> Option<&PictureWork> {
         match self {
             Self::GenThumbnail(w) | Self::EditPicture(w) => Some(w),
-            Self::Ml => None,
+            Self::Ml { .. } => None,
         }
     }
 
@@ -204,9 +203,33 @@ impl JobProduct {
     pub fn picture_work_mut(&mut self) -> Option<&mut PictureWork> {
         match self {
             Self::GenThumbnail(w) | Self::EditPicture(w) => Some(w),
-            Self::Ml => None,
+            Self::Ml { .. } => None,
         }
     }
+}
+
+/// One picture's ML analysis under a model set (feature 40 §2, §5.2). Vectors are L2-normalised.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MlAnalysis {
+    pub model_set: String,
+    /// Image embedding (768-d).
+    pub embedding: Vec<f32>,
+    pub faces: Vec<MlFace>,
+}
+
+/// A detected face. Geometry is in the **raw-pixel** frame (before EXIF orientation), normalised
+/// to [0, 1].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MlFace {
+    /// `[x, y, w, h]`.
+    pub bbox: [f32; 4],
+    /// Five `(x, y)` points: right eye, left eye, nose, right and left mouth corners.
+    pub landmarks: [f32; 10],
+    pub score: f32,
+    /// Confident and large enough to be auto-assigned (§4.3).
+    pub eligible: bool,
+    /// Face embedding (512-d).
+    pub embedding: Vec<f32>,
 }
 
 /// Everything a picture job produces. Every field is what the job got to before it ended, so a
@@ -286,17 +309,38 @@ mod tests {
         assert_eq!(back.product, body.product);
     }
 
-    /// An ML job carries no picture fields at all — the reason the product is per-job-type.
+    /// An ML job carries its analysis and no picture fields — the reason the product is per-job-type.
     #[test]
-    fn ml_product_has_no_picture_fields() {
-        let v = serde_json::to_value(JobResponse {
+    fn ml_product_round_trips_without_picture_fields() {
+        let body = JobResponse {
             claim_token: Uuid::nil(),
             outcome: JobOutcome::Done,
-            product: JobProduct::Ml,
-        })
-        .unwrap();
+            product: JobProduct::Ml {
+                analysis: Some(MlAnalysis {
+                    model_set: "2026.1".into(),
+                    embedding: vec![1.0, 0.0],
+                    faces: vec![MlFace {
+                        bbox: [0.1, 0.2, 0.3, 0.4],
+                        landmarks: [0.5; 10],
+                        score: 0.9,
+                        eligible: true,
+                        embedding: vec![0.0, 1.0],
+                    }],
+                }),
+            },
+        };
+        let v = serde_json::to_value(&body).unwrap();
         assert_eq!(v["job"], "ml");
+        assert_eq!(v["analysis"]["faces"][0]["eligible"], true);
         assert!(v.get("blurhash").is_none());
         assert!(v.get("exif").is_none());
+        let back: JobResponse = serde_json::from_value(v).unwrap();
+        assert_eq!(back.product, body.product);
+
+        let failed: JobResponse = serde_json::from_value(serde_json::json!({
+            "claim_token": Uuid::nil(), "outcome": "retry", "error": "net", "job": "ml", "analysis": null,
+        }))
+        .unwrap();
+        assert_eq!(failed.product, JobProduct::Ml { analysis: None });
     }
 }

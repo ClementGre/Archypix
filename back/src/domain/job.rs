@@ -16,6 +16,7 @@ pub use archypix_common::job::{
     JobConfig,
     JobStatus,
     JobType,
+    MlAnalyzeConfig,
     ResizeTransform,
     VisualTransformations,
 };

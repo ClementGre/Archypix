@@ -3,6 +3,7 @@ members = [
     "back",
     "worker",
     "common",
+    "ml",
     "resolver",
 ]
 resolver = "2"

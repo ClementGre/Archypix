@@ -34,7 +34,6 @@ pub struct BackendClient {
     global_domain: String,
     worker_jwt_secret: String,
     worker_id: String,
-    job_types: Vec<JobType>,
     /// Cached worker JWT — isolated per BackendClient (each has a distinct `aud`).
     token_cache: Arc<Mutex<Option<CachedToken>>>,
 }
@@ -60,7 +59,6 @@ impl BackendClient {
             global_domain: config.global_domain.clone(),
             worker_jwt_secret: config.worker_jwt_secret.clone(),
             worker_id: config.worker_id.clone(),
-            job_types: config.job_types.clone(),
             token_cache: Arc::new(Mutex::new(None)),
         }
     }
@@ -94,15 +92,15 @@ impl BackendClient {
         Ok(token)
     }
 
-    /// Attempt to claim the next pending job. Returns `None` if no job is available.
-    pub async fn claim_next_job(&self) -> Result<Option<ClaimJobResponse>> {
+    /// Attempt to claim the next pending job of `types`. Returns `None` if no job is available.
+    pub async fn claim_next_job(&self, types: &[JobType]) -> Result<Option<ClaimJobResponse>> {
         let token = self.get_or_refresh_token()?;
         let url = format!(
             "{}/api/worker/jobs/next",
             self.back_url.trim_end_matches('/')
         );
         let query = ClaimQuery {
-            types: self.job_types.clone(),
+            types: types.to_vec(),
         };
         let resp = self
             .api_http

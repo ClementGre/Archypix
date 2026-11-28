@@ -2,8 +2,8 @@ use crate::api::middleware::auth_worker::AuthWorker;
 use crate::api::worker::models::{
     ClaimJobResponse, ExifExtraction, JobOutcome, JobProduct, JobResponse, PictureWork,
 };
-use crate::domain::job::{ExifEdit, JobConfig, JobStatus, JobType};
-use crate::domain::picture::ExifSyncStatus;
+use crate::domain::job::{ExifEdit, JobConfig, JobStatus, JobType, MlAnalyzeConfig};
+use crate::domain::picture::{ExifSyncStatus, Picture};
 use crate::domain::user_settings::VersioningMode;
 use crate::infra::observability;
 use crate::infra::s3;
@@ -14,6 +14,7 @@ use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::pipeline::PipelineRepository;
 use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::user_settings::UserSettingsRepository;
+use crate::services::pictures::{self, PictureVariant};
 use crate::state::AppState;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::transfer::ClaimQuery;
@@ -46,27 +47,6 @@ pub async fn claim_next_job(
         serde_json::from_value::<std::collections::HashMap<String, String>>(tc.0.clone()).ok()
     });
 
-    // ML jobs have no picture and no S3 I/O for now — return early with empty presigned fields.
-    if matches!(
-        job.job_type,
-        JobType::MlStyle | JobType::MlPeople | JobType::MlGroupLocation
-    ) {
-        let config = job.typed_config().map_err(|e| {
-            AppError::InternalServerError(format!("failed to parse job config: {e}"))
-        })?;
-        return Ok(Json(Some(ClaimJobResponse {
-            job_id: job.id,
-            job_type: job.job_type,
-            picture_id: job.picture_id,
-            mime_type: None,
-            config,
-            presigned_read: None,
-            presigned_writes: PresignedWrites::default(),
-            claim_token,
-            trace_context,
-        })));
-    }
-
     let picture_id = job.picture_id.ok_or_else(|| {
         AppError::InternalServerError("claimed job has no picture_id".to_string())
     })?;
@@ -75,15 +55,31 @@ pub async fn claim_next_job(
         .await?
         .ok_or(AppError::NotFound)?;
 
+    let mut config = job
+        .typed_config()
+        .map_err(|e| AppError::InternalServerError(format!("failed to parse job config: {e}")))?;
+
+    if let JobConfig::MlAnalyze(ml) = &mut config {
+        let presigned_read = bind_ml_analyze(&state, &picture, ml).await?;
+        JobRepository::update_config(&state.db, job.id, &config).await?;
+        return Ok(Json(Some(ClaimJobResponse {
+            job_id: job.id,
+            job_type: job.job_type,
+            picture_id: job.picture_id,
+            mime_type: picture.mime_type.clone(),
+            config,
+            presigned_read,
+            presigned_writes: PresignedWrites::default(),
+            claim_token,
+            trace_context,
+        })));
+    }
+
     let original_key = s3::picture_key(picture.local_user_id, picture_id);
     let presigned_read = state
         .storage
         .presign_get_worker(&state.settings.get(keys::S3_BUCKET_PICTURES), &original_key)
         .await?;
-
-    let mut config = job
-        .typed_config()
-        .map_err(|e| AppError::InternalServerError(format!("failed to parse job config: {e}")))?;
     // Late-binding EXIF target (feature 31 §3.3): the worker writes the picture's state as of the
     // claim, and the persisted config tells `complete_job` which state the file was brought to.
     if let JobConfig::EditPicture(edit) = &mut config {
@@ -202,6 +198,46 @@ pub async fn claim_next_job(
     })))
 }
 
+/// Bind an `ml_analyze` job to the picture's live `ml_key` / orientation and presign its `large`
+/// thumbnail (feature 40 §5.2). `None` when there is no thumbnail: the worker fails the job.
+async fn bind_ml_analyze(
+    state: &AppState,
+    picture: &Picture,
+    ml: &mut MlAnalyzeConfig,
+) -> Result<Option<String>, AppError> {
+    let (ml_key, orientation) = PictureRepository::find_ml_key(&state.db, picture.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    ml.ml_key = ml_key;
+    ml.orientation = u8::try_from(orientation).unwrap_or(1);
+
+    if picture.thumbnails_generated_at.is_none() {
+        return Ok(None);
+    }
+    // Local bytes go through the worker endpoint; a cross-instance row is presigned by its owner.
+    let cache = state.cache.as_ref();
+    match pictures::local_object_key(&state.db, cache, &state.settings, picture).await? {
+        Some(key) => Ok(Some(
+            state
+                .storage
+                .presign_get_worker(&state.settings.get(keys::S3_BUCKET_LARGE), &key)
+                .await?,
+        )),
+        None => {
+            pictures::presign_variant_for_picture(
+                &state.db,
+                cache,
+                state.storage.as_ref(),
+                &state.settings,
+                &state.federation,
+                picture,
+                PictureVariant::Large,
+            )
+            .await
+        }
+    }
+}
+
 /// The single terminal response for a claimed job (04 §"Job response").
 ///
 /// `outcome` disposes of the job; `product` records what it managed to produce, which a job that
@@ -284,7 +320,8 @@ pub async fn respond_job(
             (JobProduct::EditPicture(work), JobConfig::EditPicture(cfg)) => {
                 needs_exif_drain = record_edit(&mut tx, pid, work, cfg, dead).await?;
             }
-            (JobProduct::Ml, _) => {}
+            // Kept in the job result only until analyses are recorded (feature 40 phase 2).
+            (JobProduct::Ml { .. }, JobConfig::MlAnalyze(_)) => {}
             (product, _) => {
                 tx.rollback().await.ok();
                 return Err(AppError::BadRequest(format!(

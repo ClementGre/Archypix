@@ -186,9 +186,7 @@ function FilteredJobsView() {
                         <SelectItem value="all">All types</SelectItem>
                         <SelectItem value="gen_thumbnail">gen_thumbnail</SelectItem>
                         <SelectItem value="edit_picture">edit_picture</SelectItem>
-                        <SelectItem value="ml_style">ml_style</SelectItem>
-                        <SelectItem value="ml_people">ml_people</SelectItem>
-                        <SelectItem value="ml_group_location">ml_group_location</SelectItem>
+                        <SelectItem value="ml_analyze">ml_analyze</SelectItem>
                     </SelectContent>
                 </Select>
             </div>

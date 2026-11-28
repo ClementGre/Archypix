@@ -32,3 +32,9 @@ blurhash = "0.2"
 sha2 = "0.10"
 tempfile = "3"
 futures-util = "0.3"
+archypix-ml = { path = "../ml" }
+
+[features]
+default = ["onnx"]
+# The real ML engines; without it the worker never claims `ml_analyze` (feature 40 §5.2).
+onnx = ["archypix-ml/onnx"]
