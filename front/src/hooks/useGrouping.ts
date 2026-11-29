@@ -65,9 +65,10 @@ export function useEditFace() {
             editFace(v.pictureId, v.faceId, v.person),
         onSuccess: (faces, v) => {
             qc.setQueryData(queryKeys.pictureFaces(v.pictureId), faces)
-            void qc.invalidateQueries({queryKey: queryKeys.groupingModels()})
             invalidatePicturesAndTags(qc)
         },
+        // The cached faces may be stale (a concurrent edit, a re-analysis).
+        onError: (_e, v) => void qc.invalidateQueries({queryKey: queryKeys.pictureFaces(v.pictureId)}),
     })
 }
 

@@ -45,6 +45,7 @@ import {
     newPeopleCountNode,
     newPersonNode,
     operatorsFor,
+    peopleLeafError,
     SEASONS,
 } from '@/lib/predicate'
 
@@ -697,7 +698,7 @@ function PeopleView({node, onChange, onRemove}: NodeViewProps) {
             onChange({...node, count: next})
         }
         // `ids` and `category` are exclusive: one "among" choice.
-        const among = c.ids?.length ? 'ids' : c.category ? `cat:${c.category}` : ANYONE
+        const among = c.ids ? 'ids' : c.category ? `cat:${c.category}` : ANYONE
         body = (
             <>
                 <span className="flex items-center gap-1 text-xs font-medium">
@@ -737,9 +738,11 @@ function PeopleView({node, onChange, onRemove}: NodeViewProps) {
         )
     }
 
+    const error = peopleLeafError(node)
     return (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5">
+        <div className={`flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5 ${error ? 'border-destructive/60' : ''}`}>
             {body}
+            {error && <span className="text-[11px] text-destructive">{error}</span>}
             <div className="flex-1"/>
             {onRemove && (
                 <Button

@@ -184,8 +184,10 @@ export function ZoomableArea({resetKey, children}: { resetKey: string; children:
                 className="relative flex h-full w-full items-center justify-center"
                 style={{
                     transform: `translate(${t.x}px, ${t.y}px) scale(${t.scale})`,
-                    transition: drag.current || !smooth ? 'none' : 'transform 0.12s ease-out'
-                }}
+                    transition: drag.current || !smooth ? 'none' : 'transform 0.12s ease-out',
+                    // Lets overlays (face boxes) keep a constant on-screen stroke and label size.
+                    '--zoom': t.scale,
+                } as React.CSSProperties}
             >
                 {children}
             </div>

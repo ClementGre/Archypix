@@ -169,12 +169,12 @@ export function useResetTagMeta() {
     })
 }
 
-/** A tag's cover set directly rather than queued, so the outcome is reported; pending queued writes
- *  go first. Without `cover_focus` the server takes the face of the person placed there (§12). */
-export function useSetTagCover() {
+/** One tag-metadata write sent directly rather than queued, so the outcome is reported; pending
+ *  queued writes go first. A cover without `cover_focus` takes the face placed there (feature 40 §12). */
+export function useWriteTagMetaNow() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (v: { tag_path: string; cover_picture_id: string; cover_focus?: number[] }) => {
+        mutationFn: async (v: TagMetaPatch) => {
             await flushTagMeta()
             await upsertTagMeta([v])
         },

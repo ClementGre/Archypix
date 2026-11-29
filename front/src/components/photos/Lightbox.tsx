@@ -15,8 +15,8 @@ import {
     Minimize2,
     PanelTop,
     RotateCcw,
-    ScanFace,
     RotateCw,
+    ScanFace,
     Sparkles,
     Trash2,
     X,
@@ -291,6 +291,8 @@ function LightboxImage({item, url, variant, loading, showRotate, faces, onError}
             onLoad={() => url && recordImage(item.id, variant, url, true)}
             onError={onError}
             onClick={(e) => e.stopPropagation()}
+            // Kept while the next picture's detail loads (←/→), so the boxes do not blink.
+            overlay={faces ? <FaceOverlay pictureId={item.id} orientation={item.orientation ?? 1}/> : undefined}
         />
     )
 }

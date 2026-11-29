@@ -31,7 +31,10 @@ export function GroupingBasics({config, onChange}: {
     const [root, setRoot] = useState(TagPath.toDisplay(config.root))
     return (
         <div className="space-y-3">
-            <ModelPicker value={config.model_id || null} onChange={(model_id) => onChange({model_id, select: undefined})}/>
+            {/* Kind options do not carry over to another model (people-only ones are a 400 on concepts). */}
+            <ModelPicker value={config.model_id || null} onChange={(model_id) => onChange({
+                model_id, select: undefined, unnamed: undefined, by_category: undefined, faces_per_picture: undefined,
+            })}/>
             <TagPathField label="Root tag" value={root} onChange={(v) => {
                 setRoot(v)
                 onChange({root: rootToWire(v)})

@@ -255,6 +255,7 @@ function FacesCard() {
             onSuccess: () => {
                 setConfirm(false)
                 // The people model and every board, face and tag derived from it go or come.
+                if (!faces_enabled) qc.removeQueries({queryKey: ['grouping']})
                 void qc.invalidateQueries({queryKey: ['tagging']})
                 invalidatePicturesAndTags(qc)
                 toast.success(faces_enabled ? 'Face recognition is on' : 'Face recognition is off')

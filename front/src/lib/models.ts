@@ -47,6 +47,13 @@ export function peopleCategories(model: GroupingModel | null | undefined): { all
     return {all: [...named, fallback], fallback}
 }
 
+/** A person's category: the stored one while the model still has it, else the default. */
+export function categoryOf(model: GroupingModel | null | undefined, group: ModelGroup): string {
+    const {all, fallback} = peopleCategories(model)
+    const c = group.data.category
+    return c && all.includes(c) ? c : fallback
+}
+
 /** Zero-shot cut (`concepts::CONCEPT_DEFAULT_THRESHOLD`), also the `concept_score` default. */
 export const CONCEPT_DEFAULT_THRESHOLD = 0.01
 /** A learned probe's cut (`PROBE_DEFAULT_THRESHOLD`) — a balanced-class probability (§19 phase 4). */

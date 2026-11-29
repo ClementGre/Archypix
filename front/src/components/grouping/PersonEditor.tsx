@@ -13,14 +13,14 @@ import {useGroupingMutations} from '@/hooks/useGrouping'
 import {apiErrorMessage} from '@/api/client'
 import {GLOBAL_DOMAIN} from '@/lib/constants'
 import {formatIdentity, parseIdentity} from '@/lib/identity'
-import {peopleCategories} from '@/lib/models'
+import {categoryOf, peopleCategories} from '@/lib/models'
 import type {GroupingModel, ModelGroup} from '@/lib/types'
 
 export function PersonEditor({model, group}: { model: GroupingModel; group: ModelGroup }) {
     const {updateGroup} = useGroupingMutations()
     const {all, fallback} = peopleCategories(model)
     const server = {
-        category: group.data.category ?? fallback,
+        category: categoryOf(model, group),
         identity: group.data.identity ?? '',
         share_name: group.data.share_name ?? true,
     }

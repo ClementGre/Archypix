@@ -39,11 +39,12 @@ import {
 } from '@/components/ui/alert-dialog'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {useGroupingMutations} from '@/hooks/useGrouping'
-import {useSetTagCover, useTagTree} from '@/hooks/useTags'
+import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
 import {apiErrorMessage} from '@/api/client'
 import {
     buildGroupTree,
+    categoryOf,
     descendantIds,
     groupName,
     type GroupTreeNode,
@@ -82,11 +83,11 @@ function useGroupCovers(groups: ModelGroup[]): Map<string, TagCover> {
 
 /** People by category, named before unnamed; a single (default) category shows no header. */
 function peopleSections(model: GroupingModel, tree: GroupTreeNode[]): [string | null, GroupTreeNode[]][] {
-    const {all, fallback} = peopleCategories(model)
+    const {all} = peopleCategories(model)
     const sorted = [...tree].sort((a, b) => Number(!!a.group.data.unnamed) - Number(!!b.group.data.unnamed))
     if (all.length === 1) return [[null, sorted]]
     return all
-        .map((c): [string, GroupTreeNode[]] => [c, sorted.filter((n) => (n.group.data.category ?? fallback) === c)])
+        .map((c): [string, GroupTreeNode[]] => [c, sorted.filter((n) => categoryOf(model, n.group) === c)])
         .filter(([, nodes]) => nodes.length > 0)
 }
 
@@ -205,7 +206,7 @@ function GroupActions({modelId, group, people, onDialog}: {
     onDialog: (d: BoardDialog | 'merge') => void
 }) {
     const {updateGroup} = useGroupingMutations()
-    const setCover = useSetTagCover()
+    const setCover = useWriteTagMetaNow()
     const includeIds = useSelectionStore((s) => s.includeIds)
     const query = useSelectionStore((s) => s.query)
     const single = query === null && includeIds.length === 1 ? includeIds[0] : null

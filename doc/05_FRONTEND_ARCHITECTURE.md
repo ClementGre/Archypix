@@ -265,7 +265,7 @@ top-bar face toggle; session-only `facesMode` in `stores/lightbox.ts`, so it sta
 full screen on a video): `faces/FaceOverlay` draws the `GET /pictures/{id}/faces` boxes through `OrientedContainImage`'s `overlay` (so they
 zoom with the image), mapped from the raw frame by `lib/faces.ts:orientBox` (the draft orientation); placed faces carry the person's name
 (italic when automatic, a pin when pinned), pool faces are dashed amber. A box opens the face menu (person picker with the picture's
-face-unknown people first, *New person “…”*, *Not a person*, *Unpin*, *Use as cover* with the box as `cover_focus`), each a `PUT …/faces/{id}`
+face-unknown people first, *New person “…”* (a free label when the name is not one, the name as display name), *Not a person*, *Unpin*, *Use as cover* with the box as `cover_focus`), each a `PUT …/faces/{id}`
 whose response replaces the cached faces; status and face-unknown chips sit bottom-left. `LightboxCarousel` is the optional bottom
 filmstrip: the current picture centres (half-width end spacers let the first/last thumb reach the centre), clicking or sliding/scrolling a thumbnail
 into the centre changes it, thumbnails reuse already-loaded / list `thumbnail_url` images before requesting a `small` presign, and image work is

@@ -9,7 +9,7 @@ import {TagPicker} from '@/components/tags/TagPicker'
 import {PredicateBuilder} from './PredicateBuilder'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
 import {TagPath} from '@/lib/utils'
-import {type BNode, describePredicate, deserialize, newRootNode, serialize} from '@/lib/predicate'
+import {type BNode, describePredicate, deserialize, newRootNode, serialize, treeError} from '@/lib/predicate'
 import type {RuleConfig, RuleTaggingRule} from '@/lib/types'
 import {usePeopleGroups} from '@/hooks/useGrouping'
 import {personNames} from '@/lib/faces'
@@ -164,6 +164,7 @@ function RuleEditForm({
 }) {
     const [root, setRoot] = useState<BNode>(() => deserialize(rule.predicate))
     const [assignTag, setAssignTag] = useState(rule.assign_tag)
+    const invalid = treeError(root)
 
     const apply = (next: BNode, tag: string) => {
         setRoot(next)
@@ -192,8 +193,8 @@ function RuleEditForm({
                     size="sm"
                     className="h-7 gap-1 text-xs"
                     onClick={onClose}
-                    disabled={!assignTag}
-                    title={assignTag ? undefined : 'Pick a tag to assign first'}
+                    disabled={!assignTag || !!invalid}
+                    title={!assignTag ? 'Pick a tag to assign first' : invalid ?? undefined}
                 >
                     <Check className="h-3.5 w-3.5"/>
                     Done

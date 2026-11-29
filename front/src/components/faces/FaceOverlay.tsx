@@ -7,7 +7,7 @@ import {toast} from 'sonner'
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator} from '@/components/ui/command'
 import {useEditFace, usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
-import {useSetTagCover} from '@/hooks/useTags'
+import {useWriteTagMetaNow} from '@/hooks/useTags'
 import {apiErrorMessage} from '@/api/client'
 import {isUnknownFace, orientBox, personName, personNames} from '@/lib/faces'
 import {cn, TagPath} from '@/lib/utils'
@@ -21,6 +21,15 @@ const stop = {
     onDoubleClick: (e: React.SyntheticEvent) => e.stopPropagation(),
 }
 
+/** `Someone`, `Someone_2`… — a label no person has (`Person_N` is discovery's), for a name whose
+ *  label is unusable or taken. */
+function freeLabel(taken: Set<string>): string {
+    if (!taken.has('Someone')) return 'Someone'
+    let n = 2
+    while (taken.has(`Someone_${n}`)) n++
+    return `Someone_${n}`
+}
+
 function FaceMenu({pictureId, faces, face, names, onDone}: {
     pictureId: string
     faces: PictureFaces
@@ -30,13 +39,34 @@ function FaceMenu({pictureId, faces, face, names, onDone}: {
 }) {
     const {groups} = usePeopleGroups()
     const edit = useEditFace()
-    const setCover = useSetTagCover()
+    const setCover = useWriteTagMetaNow()
+    const setName = useWriteTagMetaNow()
     const [text, setText] = useState('')
     const pick = (person: FaceChoice) =>
         edit.mutate({pictureId, faceId: face.id, person}, {onSuccess: onDone, onError: (e) => toast.error(apiErrorMessage(e))})
     const typed = text.trim()
-    const slug = typed ? TagPath.slugify(typed) : ''
-    const exists = groups.some((g) => g.slug === slug || names.get(g.id)?.toLowerCase() === typed.toLowerCase())
+    const exists = !!typed && groups.some((g) => (names.get(g.id) ?? g.slug).toLowerCase() === typed.toLowerCase())
+    // A name that is not a tag label as typed (accents, spaces, non-Latin) gets a free label and the
+    // typed name as its display name.
+    const createNamed = () => {
+        const taken = new Set(groups.map((g) => g.slug))
+        const slug = TagPath.slugify(typed)
+        const label = slug !== 'untitled' && !taken.has(slug) ? slug : freeLabel(taken)
+        edit.mutate({pictureId, faceId: face.id, person: {new: label}}, {
+            onSuccess: (res) => {
+                onDone()
+                if (label === typed) return
+                const path = res.faces.find((f) => f.id === face.id)?.person?.path
+                if (!path) {
+                    toast.info(`Named “${label}”`, {description: `Add a primary people tree to show it as “${typed}”.`})
+                    return
+                }
+                setName.mutate({tag_path: path, display_name: typed},
+                    {onError: (e) => toast.error('Could not set the name', {description: apiErrorMessage(e)})})
+            },
+            onError: (e) => toast.error(apiErrorMessage(e)),
+        })
+    }
     // Tagged here but on no face: the likeliest picks first.
     const hinted = new Set(faces.face_unknown.map((p) => p.person_id))
     const people = [...groups].sort((a, b) => Number(hinted.has(b.id)) - Number(hinted.has(a.id)))
@@ -52,10 +82,10 @@ function FaceMenu({pictureId, faces, face, names, onDone}: {
             </div>
             <CommandInput value={text} onValueChange={setText} placeholder="Who is this?"/>
             <CommandList className="max-h-64">
-                <CommandEmpty>{slug ? null : 'No people yet. Type a name.'}</CommandEmpty>
-                {slug && !exists && (
+                <CommandEmpty>{typed ? null : 'No people yet. Type a name.'}</CommandEmpty>
+                {typed && !exists && (
                     <CommandGroup>
-                        <CommandItem value={`new ${typed}`} onSelect={() => pick({new: slug})}>
+                        <CommandItem value={`new ${typed}`} onSelect={createNamed}>
                             <UserPlus className="mr-2 h-4 w-4"/> New person “{typed}”
                         </CommandItem>
                     </CommandGroup>
@@ -112,6 +142,9 @@ function FaceBox({pictureId, faces, face, names, orientation}: {
     const [x, y, w, h] = orientBox(face.bbox, orientation)
     const label = face.person ? personName(names, face.person) : face.not_a_person ? 'Not a person' : face.pin?.state === 'hold' ? 'Held' : null
     const low = y + h > 0.88
+    // Near a side the label hugs that edge instead of being clipped by the image box.
+    const cx = x + w / 2
+    const side = cx < 0.2 ? 'left' : cx > 0.8 ? 'right' : 'center'
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
@@ -119,22 +152,27 @@ function FaceBox({pictureId, faces, face, names, orientation}: {
                     {...stop}
                     aria-label={label ? `Face: ${label}` : 'Unknown face'}
                     className={cn(
-                        'group/face pointer-events-auto absolute rounded-sm border-2 transition-colors hover:border-white',
+                        'group/face pointer-events-auto absolute rounded-sm border transition-colors hover:border-white',
                         face.person ? 'border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.4)]'
                             : isUnknownFace(face) ? 'border-dashed border-amber-400'
                                 : face.eligible || face.not_a_person || face.pin ? 'border-dashed border-white/40'
                                     : 'border-dotted border-white/25',
                         open && 'border-primary',
                     )}
-                    style={{left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`}}
+                    // `--zoom` (ZoomableArea) keeps the stroke and the label at a constant screen size.
+                    style={{
+                        left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
+                        borderWidth: 'calc(2px / var(--zoom, 1))',
+                    }}
                 >
                     {(label || isUnknownFace(face)) && (
                         <span className={cn(
-                            'absolute left-1/2 flex max-w-[12rem] -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 text-[11px] leading-tight text-white',
+                            'absolute flex max-w-[12rem] items-center gap-0.5 whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 text-[11px] leading-tight text-white',
+                            side === 'left' ? 'left-0' : side === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2',
                             low ? 'bottom-full mb-1' : 'top-full mt-1',
                             face.person?.how === 'auto' && 'italic text-white/80',
                             !face.person && 'text-white/60',
-                        )}>
+                        )} style={{scale: 'calc(1 / var(--zoom, 1))', transformOrigin: `${side} ${low ? 'bottom' : 'top'}`}}>
                             {face.pin?.state === 'pinned' && <Pin className="h-2.5 w-2.5 shrink-0"/>}
                             <span className="truncate">{label ?? '?'}</span>
                         </span>

@@ -297,9 +297,35 @@ export function serialize(node: BNode): RulePredicate {
             return {concept_score: {...node.score, prompt: node.score.prompt.trim()}}
         case 'person':
             return {person: node.person}
-        case 'people_count':
-            return {people_count: node.count}
+        case 'people_count': {
+            const {ids, ...rest} = node.count
+            return {people_count: ids?.length ? {ids, ...rest} : rest}
+        }
     }
+}
+
+/** Why a people leaf cannot be saved (the backend would 400), else null. */
+export function peopleLeafError(node: BNode): string | null {
+    if (node.kind === 'person' && !node.person) return 'Choose a person'
+    if (node.kind === 'people_count') {
+        const c = node.count
+        if (c.min == null && c.max == null) return 'Set a minimum or a maximum'
+        if (c.ids && !c.ids.length) return 'Add a person, or count anyone'
+    }
+    return null
+}
+
+/** The first people-leaf error in the tree. */
+export function treeError(node: BNode): string | null {
+    if (node.kind === 'group') {
+        for (const c of node.children) {
+            const e = treeError(c)
+            if (e) return e
+        }
+        return null
+    }
+    if (node.kind === 'not') return treeError(node.child)
+    return peopleLeafError(node)
 }
 
 // ── Deserialization (RulePredicate JSON → editor tree) ──────────────────────────
@@ -485,7 +511,7 @@ export function describePredicate(p: RulePredicate, people?: Map<string, string>
         if ('people_count' in p) {
             const c = p.people_count as PeopleCount
             const of = c.ids?.length ? ` of ${c.ids.map(who).join(', ')}` : c.category ? ` in ${c.category}` : ''
-            const range = c.min != null && c.max != null ? `${c.min}–${c.max}` : c.min != null ? `≥ ${c.min}` : `≤ ${c.max}`
+            const range = c.min != null && c.max != null ? `${c.min}–${c.max}` : c.min != null ? `≥ ${c.min}` : c.max != null ? `≤ ${c.max}` : 'any'
             return `people${of}: ${range}`
         }
         if ('gps_bbox' in p) {
