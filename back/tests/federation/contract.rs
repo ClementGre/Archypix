@@ -23,7 +23,7 @@ pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migratio
 /// Run the sender's pipeline so a `pending_first_announcement` share announces its pictures. The
 /// pipeline delivers cross-instance announcements inline via `fed` (which resolves the recipient
 /// backend from its pre-seeded cache), so the round-trip completes synchronously.
-async fn settle_sender(
+pub(crate) async fn settle_sender(
     db: &PgPool,
     settings: &Arc<Settings>,
     fed: &FederationClient,

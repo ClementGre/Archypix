@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"picture_id!\", local_user_id AS \"user_id!\", ml_key AS \"ml_key!\", orientation\n                 FROM (SELECT c.*, row_number() OVER (PARTITION BY c.local_user_id\n                                                      ORDER BY c.ingested_at, c.id) AS rn\n                         FROM (SELECT DISTINCT ON (p.ml_key)\n                                      p.id, p.local_user_id, p.ml_key, p.orientation, p.ingested_at\n                                 FROM pictures p\n                                WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL\n                                  AND CASE WHEN p.remote_picture_id IS NULL\n                                           THEN p.thumbnails_generated_at IS NOT NULL\n                                           ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END\n                                  AND NOT EXISTS (\n                                      SELECT 1 FROM jobs j\n                                       WHERE j.idempotency_key = 'ml:' || p.ml_key || ':' || $1\n                                         AND j.status IN ('pending', 'processing'))\n                                ORDER BY p.ml_key, p.remote_picture_id IS NOT NULL, p.ingested_at) c) r\n                ORDER BY rn, local_user_id\n                LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "picture_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "local_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "orientation",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "orientation"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7735ac41805e08466283510322a2d8de0ab073d36b322d81d813d048b85f9be1"
+}

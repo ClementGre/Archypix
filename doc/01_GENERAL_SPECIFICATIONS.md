@@ -179,7 +179,12 @@ Each picture gets one **analysis** (an image embedding plus detected faces), com
 its `large` thumbnail. It is keyed by content and orientation (`ml_key`), so copies, dedup siblings and
 received duplicates share it, and an orientation or content change re-analyses. A picture's
 `ml_status` is `pending`, `analyzed`, `unsupported` (no thumbnail) or `failed`. Analyses never become
-tags by themselves: grouping services project what models conclude from them. See
+tags by themselves: grouping services project what models conclude from them. A **received** picture
+first asks its origin owner for the analysis (the audience of the picture token, so a transitive
+recipient asks the origin), and only analyses it locally when the owner cannot serve it. The owner's
+answer carries **identity hints** — who its people model placed on each face, when that person is
+linked to an `@identity` or named with *share name* on — which steer the recipient's people model but
+never override a name the recipient chose. See
 [`doc/features/40_ml_workers.md`](features/40_ml_workers.md) §5.
 
 ### 3.7 Grouping services and models

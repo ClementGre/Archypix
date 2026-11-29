@@ -58,12 +58,13 @@ async fn exec(db: &PgPool, sql: &'static str, id: Uuid) {
     sqlx::query(sql).bind(id).execute(db).await.unwrap();
 }
 
+/// A received row whose owner pull already decided on a local analysis.
 async fn seed_received(db: &PgPool, user_id: Uuid, content_hash: &str) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO pictures (id, local_user_id, remote_picture_id, owner_username,
-                owner_instance_domain, content_hash, exif_sync_status)
-         VALUES ($1, $2, $3, 'carol', 'elsewhere.test', $4, 'synced')",
+                owner_instance_domain, content_hash, exif_sync_status, ml_pull_since)
+         VALUES ($1, $2, $3, 'carol', 'elsewhere.test', $4, 'synced', now())",
     )
     .bind(id)
     .bind(user_id)
@@ -92,6 +93,15 @@ async fn count(db: &PgPool, sql: &'static str) -> i64 {
 
 fn settings() -> Arc<Settings> {
     test_settings_with(&[])
+}
+
+/// One drain pass; the owner pull of received rows is the federation suite's (`ml_pull`).
+async fn drain(
+    db: &PgPool,
+    s: &Arc<Settings>,
+) -> Result<ml::DrainReport, archypix_common::error::AppError> {
+    let (fed, cache) = common::make_federation(s);
+    ml::drain(db, cache.as_ref(), s, &fed).await
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -134,7 +144,7 @@ async fn a_second_job_for_the_same_key_reuses(db: PgPool) {
 
     // A new row with the same content is reused by the drain, without a job.
     let dup = common::seed_thumbnailed_picture(&db, alice, "aa").await;
-    let report = ml::drain(&db, &settings()).await.unwrap();
+    let report = drain(&db, &settings()).await.unwrap();
     assert_eq!((report.reused, report.enqueued), (1, 0));
     assert_eq!(report.users, [alice]);
     assert_eq!(status(&db, dup).await, "analyzed");
@@ -152,7 +162,7 @@ async fn an_orientation_change_makes_the_row_stale_then_pending(db: PgPool) {
     )
     .await;
 
-    let report = ml::drain(&db, &settings()).await.unwrap();
+    let report = drain(&db, &settings()).await.unwrap();
     assert_eq!((report.stale, report.enqueued), (1, 1));
     assert_eq!(status(&db, pic).await, "pending");
     assert_eq!(ml_jobs(&db).await, [(alice, pic, "aa:6".to_string())]);
@@ -168,7 +178,7 @@ async fn an_orientation_change_makes_the_row_stale_then_pending(db: PgPool) {
         pic,
     )
     .await;
-    ml::drain(&db, &settings()).await.unwrap();
+    drain(&db, &settings()).await.unwrap();
     assert_eq!(status(&db, pic).await, "analyzed");
 }
 
@@ -182,7 +192,7 @@ async fn rows_without_thumbnails_become_unsupported_until_they_get_one(db: PgPoo
         .unwrap();
     let received = seed_received(&db, alice, "cc").await;
 
-    let report = ml::drain(&db, &settings()).await.unwrap();
+    let report = drain(&db, &settings()).await.unwrap();
     assert_eq!(report.unsupported, 1);
     assert_eq!(status(&db, finished).await, "unsupported");
     assert_eq!(status(&db, in_flight).await, "pending");
@@ -195,7 +205,7 @@ async fn rows_without_thumbnails_become_unsupported_until_they_get_one(db: PgPoo
         finished,
     )
     .await;
-    let report = ml::drain(&db, &settings()).await.unwrap();
+    let report = drain(&db, &settings()).await.unwrap();
     assert_eq!((report.stale, report.enqueued), (1, 1));
     assert_eq!(status(&db, finished).await, "pending");
 }
@@ -235,7 +245,7 @@ async fn a_dead_job_fails_only_its_eligible_rows_and_failed_rows_recover(db: PgP
         received,
     )
     .await;
-    ml::drain(&db, &settings()).await.unwrap();
+    drain(&db, &settings()).await.unwrap();
     assert_eq!(status(&db, received).await, "pending");
     // …and one whose key gains an analysis elsewhere reuses it.
     let other = seed_received(&db, alice, "bb").await;
@@ -292,7 +302,7 @@ async fn drain_interleaves_users_in_claim_order(db: PgPool) {
     common::seed_thumbnailed_picture(&db, bob, "a1").await;
 
     // One burst: the claim order still alternates users.
-    assert_eq!(ml::drain(&db, &settings()).await.unwrap().enqueued, 4);
+    assert_eq!(drain(&db, &settings()).await.unwrap().enqueued, 4);
     let mut owners = Vec::new();
     while let Some(job) = JobRepository::claim_next(&db, "w", &[]).await.unwrap() {
         owners.push(job.owner_id);
@@ -311,7 +321,7 @@ async fn drain_tops_up_once_half_the_queue_is_done(db: PgPool) {
         pics.push(common::seed_thumbnailed_picture(&db, alice, hash).await);
     }
     let s = test_settings_with(&[("ML_QUEUE_CAP", "4")]);
-    assert_eq!(ml::drain(&db, &s).await.unwrap().enqueued, 4);
+    assert_eq!(drain(&db, &s).await.unwrap().enqueued, 4);
 
     let finish = |n: usize| {
         let db = db.clone();
@@ -329,13 +339,13 @@ async fn drain_tops_up_once_half_the_queue_is_done(db: PgPool) {
     };
     finish(1).await;
     assert_eq!(
-        ml::drain(&db, &s).await.unwrap().enqueued,
+        drain(&db, &s).await.unwrap().enqueued,
         0,
         "3 of 4 still live"
     );
     finish(3).await;
     assert_eq!(
-        ml::drain(&db, &s).await.unwrap().enqueued,
+        drain(&db, &s).await.unwrap().enqueued,
         1,
         "the last key"
     );
@@ -347,7 +357,7 @@ async fn ml_disabled_enqueues_nothing(db: PgPool) {
     common::seed_thumbnailed_picture(&db, alice, "aa").await;
     let s = test_settings_with(&[("ML_ENABLED", "false")]);
     assert!(!s.get(keys::ML_ENABLED));
-    ml::drain(&db, &s).await.unwrap();
+    drain(&db, &s).await.unwrap();
     assert!(ml_jobs(&db).await.is_empty());
 }
 

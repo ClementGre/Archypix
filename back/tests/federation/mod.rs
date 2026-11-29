@@ -4,10 +4,12 @@
 //!   `contract`  — end-to-end protocol flows with two real Axum servers.
 //!   `rejection` — security boundaries and error paths in federation API handlers.
 //!   `presign`   — the share-presign endpoint (authorised by share_token, not a JWT).
+//!   `ml_pull`   — the owner pull of ML analyses and hints, one database per backend.
 
 #[path = "../common/mod.rs"]
 mod common;
 mod contract;
+mod ml_pull;
 mod presign;
 mod rejection;
 

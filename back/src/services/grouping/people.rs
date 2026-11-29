@@ -5,11 +5,12 @@ use super::corrections::merge;
 use super::refresh::Decided;
 use super::{KindModel, LoadedModel};
 use crate::domain::grouping::people::{
-    self, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
+    self, HintWho, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
 };
-use crate::domain::grouping::{How, ModelGroup, dot};
-use crate::repository::grouping::GroupingRepository;
+use crate::domain::grouping::{How, ModelGroup, dot, parse_slug};
+use crate::repository::grouping::{GroupPatch, GroupingRepository};
 use crate::repository::ml::MlRepository;
+use crate::repository::pipeline::PipelineRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use archypix_ml::thresholds::{SIM_MERGE, SIM_PLAUSIBLE};
@@ -184,7 +185,78 @@ pub(super) async fn grow(
     bootstrap(db, loaded, &mut out).await?;
     discover(db, loaded, &mut out).await?;
     auto_merge(db, loaded, decided, &mut out).await?;
+    name_from_hints(db, loaded, decided, &mut out).await?;
     Ok(out)
+}
+
+/// An unnamed person (without manual tags) whose faces carry one consistent owner hint takes its
+/// name, and its identity for an identity hint (§14). Conflicting hints change nothing.
+async fn name_from_hints(
+    db: &PgPool,
+    loaded: &LoadedModel,
+    decided: &Decided,
+    out: &mut Grown,
+) -> Result<(), AppError> {
+    let model_id = loaded.model.id;
+    let rows = GroupingRepository::list_groups(db, model_id).await?;
+    let unnamed: Vec<&ModelGroup> = rows
+        .iter()
+        .filter(|g| PersonData::from_group(g).unnamed)
+        // A manual tag is the user's own naming of the person.
+        .filter(|g| {
+            decided
+                .examples
+                .get(&g.id)
+                .is_none_or(|e| e.positives.is_empty())
+        })
+        .collect();
+    if unnamed.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = unnamed.iter().map(|g| g.id).collect();
+    let mut hints: HashMap<Uuid, Vec<HintWho>> = HashMap::new();
+    for (g, who) in GroupingRepository::member_hints(db, model_id, &ids).await? {
+        hints.entry(g).or_default().push(who);
+    }
+    let linked: HashSet<String> = rows
+        .iter()
+        .filter_map(|g| PersonData::from_group(g).identity)
+        .collect();
+    let mut taken: HashSet<String> = rows
+        .iter()
+        .filter(|g| g.parent_id.is_none())
+        .map(|g| g.slug.clone())
+        .collect();
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    for g in unnamed {
+        let Some(who) = hints.get(&g.id).and_then(|h| people::consistent_hint(h)) else {
+            continue;
+        };
+        let Some(slug) = who.slug().filter(|s| {
+            !taken.contains(s) && !loaded.groups().is_level(s) && parse_slug(s).is_ok()
+        }) else {
+            continue;
+        };
+        let mut data = PersonData::from_group(g);
+        data.unnamed = false;
+        if let HintWho::Identity(i) = &who
+            && !linked.contains(i)
+        {
+            data.identity = Some(i.clone());
+        }
+        let data = serde_json::to_value(&data).expect("person data serializes");
+        let patch = GroupPatch {
+            slug: Some(&slug),
+            data: Some(&data),
+            ..Default::default()
+        };
+        GroupingRepository::update_group(&mut *tx, model_id, g.id, &patch).await?;
+        let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[g.id]).await?;
+        PipelineRepository::invalidate(&mut *tx, &members).await?;
+        taken.insert(slug);
+        out.regrouped = true;
+    }
+    tx.commit().await.map_err(map_sqlx_error)
 }
 
 /// A person without prototypes, manually tagged but unplaced on ≥ 3 pictures, takes the face those

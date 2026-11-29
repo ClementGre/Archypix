@@ -2,6 +2,7 @@
 
 use archypix_common::transfer::MlAnalysis;
 use archypix_ml::{FACE_EMBEDDING_DIM, IMAGE_EMBEDDING_DIM, MODEL_SET};
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 
 /// `pictures.ml_status`: analysed iff an `ml_analyses` row exists for `(ml_key, MODEL_SET)` (§5.1).
@@ -37,6 +38,25 @@ impl MlStatusCounts {
         }
         c
     }
+}
+
+/// Owner pull (§14): items per `PicturesMlAnalyses` request.
+pub const PULL_BATCH: usize = 100;
+/// Owner pull: a retry waits as long as the row has waited, within these bounds.
+pub const PULL_RETRY: (TimeDelta, TimeDelta) = (TimeDelta::minutes(5), TimeDelta::hours(6));
+/// Owner pull: a pending row unanswered this long is analysed locally.
+pub const PULL_LOCAL_AFTER: TimeDelta = TimeDelta::hours(24);
+/// Tolerance on a remote vector's norm (halfvec storage on the owner's side).
+const UNIT_NORM_EPS: f32 = 1e-2;
+
+/// [`validate`] for an analysis from another instance, whose vectors must also be unit norm (§14).
+pub fn validate_remote(a: &MlAnalysis) -> Result<(), String> {
+    validate(a)?;
+    let unit = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() <= UNIT_NORM_EPS;
+    if !unit(&a.embedding) || !a.faces.iter().all(|f| unit(&f.embedding)) {
+        return Err("vector not unit norm".into());
+    }
+    Ok(())
 }
 
 /// The idempotency key of the `ml_analyze` job for `ml_key` (§5.3).
@@ -120,6 +140,17 @@ mod tests {
         let mut a = analysis();
         a.embedding[7] = f32::INFINITY;
         assert!(validate(&a).is_err());
+    }
+
+    #[test]
+    fn remote_analyses_need_unit_vectors() {
+        let mut a = analysis();
+        assert!(validate_remote(&a).is_err(), "zero vectors");
+        a.embedding[0] = 1.0;
+        a.faces[0].embedding[3] = 0.999;
+        assert!(validate_remote(&a).is_ok());
+        a.faces[0].embedding[3] = 2.0;
+        assert!(validate_remote(&a).is_err());
     }
 
     #[test]

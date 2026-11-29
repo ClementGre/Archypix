@@ -435,6 +435,14 @@ CREATE TABLE public.ml_analyses (
     CONSTRAINT ml_analyses_origin_check CHECK ((origin = ANY (ARRAY['local'::text, 'remote'::text])))
 );
 
+CREATE TABLE public.ml_face_hints (
+    picture_id uuid NOT NULL,
+    face_id uuid NOT NULL,
+    identity text,
+    name text,
+    CONSTRAINT ml_face_hints_check CHECK ((num_nonnulls(identity, name) = 1))
+);
+
 CREATE TABLE public.ml_faces (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     analysis_id uuid NOT NULL,
@@ -543,7 +551,9 @@ CREATE TABLE public.pictures (
     gps_accuracy_m double precision,
     ml_key text GENERATED ALWAYS AS (((COALESCE(content_hash, file_hash, ('pic:'::text || (id)::text)) || ':'::text) || (COALESCE((orientation)::integer, 1))::text)) STORED,
     ml_status public.ml_status DEFAULT 'pending'::public.ml_status NOT NULL,
-    ml_status_key text
+    ml_status_key text,
+    ml_pull_since timestamp without time zone,
+    ml_retry_at timestamp without time zone
 );
 
 CREATE TABLE public.public_shares (
@@ -714,6 +724,9 @@ ALTER TABLE ONLY public.ml_analyses
 ALTER TABLE ONLY public.ml_analyses
     ADD CONSTRAINT ml_analyses_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.ml_face_hints
+    ADD CONSTRAINT ml_face_hints_pkey PRIMARY KEY (picture_id, face_id);
+
 ALTER TABLE ONLY public.ml_faces
     ADD CONSTRAINT ml_faces_analysis_id_face_index_key UNIQUE (analysis_id, face_index);
 
@@ -830,6 +843,8 @@ CREATE INDEX idx_jobs_status ON public.jobs USING btree (status);
 
 CREATE INDEX idx_jobs_type ON public.jobs USING btree (job_type);
 
+CREATE INDEX idx_ml_face_hints_face ON public.ml_face_hints USING btree (face_id);
+
 CREATE INDEX idx_ml_faces_embedding ON public.ml_faces USING hnsw (embedding public.halfvec_cosine_ops);
 
 CREATE INDEX idx_outgoing_shares_owner ON public.outgoing_shares USING btree (owner_id);
@@ -861,6 +876,8 @@ CREATE INDEX idx_pictures_metadata ON public.pictures USING gin (metadata);
 CREATE INDEX idx_pictures_ml_key ON public.pictures USING btree (ml_key);
 
 CREATE INDEX idx_pictures_ml_previous_key ON public.pictures USING btree (ml_status_key) WHERE ((ml_status = 'pending'::public.ml_status) AND (ml_status_key IS NOT NULL));
+
+CREATE INDEX idx_pictures_ml_pull ON public.pictures USING btree (ml_retry_at NULLS FIRST) WHERE ((remote_picture_id IS NOT NULL) AND (deleted_at IS NULL) AND (ml_status = ANY (ARRAY['pending'::public.ml_status, 'failed'::public.ml_status])));
 
 CREATE INDEX idx_pictures_ml_stale ON public.pictures USING btree (id) WHERE ((deleted_at IS NULL) AND (ml_status <> 'pending'::public.ml_status) AND ((ml_status_key IS DISTINCT FROM ml_key) OR ((ml_status = 'unsupported'::public.ml_status) AND (thumbnails_generated_at IS NOT NULL))));
 
@@ -944,7 +961,7 @@ CREATE TRIGGER update_model_groups_updated_at BEFORE UPDATE ON public.model_grou
 
 CREATE TRIGGER update_pictures_file_modified_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN ((new.file_hash IS DISTINCT FROM old.file_hash)) EXECUTE FUNCTION public.update_file_modified_at_column();
 
-CREATE TRIGGER update_pictures_updated_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN (((NOT (old.ml_status IS DISTINCT FROM new.ml_status)) AND (NOT (old.ml_status_key IS DISTINCT FROM new.ml_status_key)))) EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_pictures_updated_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN (((NOT (old.ml_status IS DISTINCT FROM new.ml_status)) AND (NOT (old.ml_status_key IS DISTINCT FROM new.ml_status_key)) AND (NOT (old.ml_pull_since IS DISTINCT FROM new.ml_pull_since)) AND (NOT (old.ml_retry_at IS DISTINCT FROM new.ml_retry_at)))) EXECUTE FUNCTION public.update_updated_at_column();
 
 CREATE TRIGGER update_refresh_tokens_updated_at BEFORE UPDATE ON public.refresh_tokens FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 
@@ -1000,6 +1017,12 @@ ALTER TABLE ONLY public.jobs
 
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.ml_face_hints
+    ADD CONSTRAINT ml_face_hints_face_id_fkey FOREIGN KEY (face_id) REFERENCES public.ml_faces(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.ml_face_hints
+    ADD CONSTRAINT ml_face_hints_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.ml_faces
     ADD CONSTRAINT ml_faces_analysis_id_fkey FOREIGN KEY (analysis_id) REFERENCES public.ml_analyses(id) ON DELETE CASCADE;

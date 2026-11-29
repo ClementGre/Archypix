@@ -1,6 +1,8 @@
 //! The `ml_drain` [`Routine`] (feature 40 §5.3): a `()`-keyed drain triggered after thumbnail
 //! completions, ML job responses and received pictures, with an interval backstop.
 
+use crate::clients::federation::FederationClient;
+use crate::infra::redis::Cache;
 use crate::infra::settings::keys;
 use crate::routines::{Routine, RoutineHandle};
 use crate::services::ml;
@@ -16,15 +18,25 @@ const DEBOUNCE: Duration = Duration::from_secs(2);
 
 pub struct MlDrainRoutine {
     db: PgPool,
+    cache: Arc<dyn Cache>,
     settings: Arc<Settings>,
+    federation: FederationClient,
     pipeline: RoutineHandle<Uuid>,
 }
 
 impl MlDrainRoutine {
-    pub fn new(db: PgPool, settings: Arc<Settings>, pipeline: RoutineHandle<Uuid>) -> Self {
+    pub fn new(
+        db: PgPool,
+        cache: Arc<dyn Cache>,
+        settings: Arc<Settings>,
+        federation: FederationClient,
+        pipeline: RoutineHandle<Uuid>,
+    ) -> Self {
         Self {
             db,
+            cache,
             settings,
+            federation,
             pipeline,
         }
     }
@@ -56,12 +68,21 @@ impl Routine for MlDrainRoutine {
     }
 
     async fn run(&self, _input: ()) -> anyhow::Result<()> {
-        let report = ml::drain(&self.db, &self.settings).await?;
+        let report = ml::drain(
+            &self.db,
+            self.cache.as_ref(),
+            &self.settings,
+            &self.federation,
+        )
+        .await?;
         ml::wake_readers(&self.pipeline, &report.users);
         debug!(
             reused = report.reused,
             unsupported = report.unsupported,
             stale = report.stale,
+            pulled = report.pulled.analysed,
+            pull_deferred = report.pulled.deferred,
+            pull_local = report.pulled.local,
             enqueued = report.enqueued,
             "ml drain pass"
         );

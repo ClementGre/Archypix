@@ -1126,7 +1126,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 ### Checklist
 
 - [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
-- [x] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
+- [x] Phase 7  - [x] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
 
@@ -1402,6 +1402,49 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Faces switch** is a Profile card applied at once (off confirmed). `ChipListInput` was factored out of the concept prompts
   and edits the people categories; `useSetTagCover` serves the board's and faces mode's *use as cover*.
 - Not checked in a browser (the dev login for `alice` was refused); `npm run build` and lint on the changed lines only.
+
+**Phase 8.**
+- **Pull position:** the pull runs after stale / reuse / unsupported and right before enqueue (§5.3),
+  not as a literal step 0, so a key this instance already holds is never asked for.
+- **Pull state** is two columns (migration 0031): `ml_pull_since` (first unanswered ask for the current
+  key) and `ml_retry_at` (next ask). *Asked, no retry due* = analyse locally, the only state in which
+  enqueue takes a received row. A retry waits as long as the row has waited, clamped to 5 min – 6 h;
+  `not_yet` and any send error but a version mismatch defer (an owner still starting answered `404`
+  through the proxy in the docker run: a blip must not burn the pull), and a pending row unanswered for
+  24 h goes local — so an owner predating the verb (`400`) is waited on for 24 h; `unavailable`, an
+  invalid analysis, a `426`, a same-instance owner (`find_local_user_id`: reuse covers it) or no
+  active token go local at once. Stale resets clear both
+  columns. `failed` received rows are re-asked on the same back-off, forever, and stay `failed` until
+  an analysis arrives (the phase-2 hand-off). The ML-only `updated_at` trigger also skips the two
+  columns. One ask per `(owner, key)`; an unreachable owner is not asked again in the same pass.
+- **Owner answers:** a token resolving to no owned picture → `unavailable` per item (not a `401` for
+  the batch: one revoked share must not fail 99 others); a key mismatch → `not_yet` (the recipient's
+  key usually catches up on the next announce, e.g. hashes not yet announced; a permanent mismatch falls
+  back after 24 h); no analysis and `unsupported` / `failed` → `unavailable`, else `not_yet`. Not bound
+  to the peer: token-gated like `presign`, so a transitive recipient asks the origin with the
+  forwarded token. Ceiling `MAX_ML_ANALYSES_BATCH = 1_000`.
+- **Hints:** the owner person case is the identity case (a person linked to the owner's own handle).
+  A name hint sends the primary-tree display name, else the slug; unnamed `Person_N` never travel.
+  Stored per recipient row in `ml_face_hints (picture_id, face_id, identity | name)`, matched to the
+  stored faces by box IoU ≥ 0.5 (works when a local analysis won the race), not on `ml_faces`: a
+  content-keyed row would leak a name to an unrelated local holder of the same bytes. Invalid hints
+  (malformed identity, blank or > 255-char name, non-finite box) are dropped. With the recipient's
+  `ml_faces_enabled` off, faces and hints are stripped before recording.
+- **Applying hints:** the soft must-link is in the **solver** (`PeopleModel::identities`; step 3's
+  automatic bar drops to `SIM_PLAUSIBLE` for the linked person), not the routine only, so the pipeline
+  and the routine agree (§3 inv. 8). Such a placement is below `SIM_AUTO + MARGIN`, so it never feeds
+  prototypes. Naming runs in the routine's `grow`, after auto-merge: an unnamed person without manual
+  tags whose hinted member faces agree on one hint takes its slug (identity's username or the name,
+  `slugify_label`, so non-ASCII letters drop) **directly** (no tag-rename cascade: it has no manual
+  tags), and an identity hint also links `identity` unless another person already carries it. Skipped
+  when the slug is taken or a category label. The display name is not set. Conflicting hints do
+  nothing (suggestions still have no API, see phase 7).
+- **Not done:** hints are not refreshed once a row is analysed (an owner naming a person later is
+  not re-pulled).
+- **Tests** (`tests/federation/ml_pull.rs`): each backend gets its **own database**
+  (`common::federation::second_db`) — with the suite's shared one, reuse would hand the owner's
+  analysis over by key and the pull would never run; the five tests are serialised (one extra database
+  at a time) to stop connection starvation of the parallel suites.
 
 ---
 

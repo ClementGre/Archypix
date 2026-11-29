@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ml_face_hints (picture_id, face_id, identity, name)\n                 SELECT p, f.id, $5, $6 FROM unnest($1::uuid[]) AS p,\n                        (SELECT f.id FROM ml_analyses a JOIN ml_faces f ON f.analysis_id = a.id\n                          WHERE a.ml_key = $2 AND a.model_set = $3 AND bbox_iou(f.bbox, $4) >= 0.5\n                          ORDER BY bbox_iou(f.bbox, $4) DESC, f.face_index LIMIT 1) f\n                 ON CONFLICT (picture_id, face_id) DO UPDATE\n                    SET identity = EXCLUDED.identity, name = EXCLUDED.name",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Text",
+        "Text",
+        "Float4Array",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e429f13514b6218d94bf6e3bdba60a9ece7ee19570719f136efa7c04319d0f1d"
+}

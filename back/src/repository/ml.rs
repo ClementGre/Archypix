@@ -4,11 +4,11 @@
 //! users for the caller to wake. A flip that gains or loses an analysis also invalidates the row for
 //! users whose pipeline reads analyses (`reads_analyses`, §3 invariant 7).
 
-use crate::domain::grouping::people::Face;
+use crate::domain::grouping::people::{Face, HintWho};
 use crate::domain::ml::{MlStatus, MlStatusCounts};
 use archypix_common::error::{AppError, map_sqlx_error};
-use archypix_common::transfer::MlAnalysis;
-use chrono::NaiveDateTime;
+use archypix_common::transfer::{MlAnalysis, MlFace};
+use chrono::{NaiveDateTime, TimeDelta};
 use pgvector::{HalfVector, Vector};
 use sqlx::{Executor, PgConnection, Postgres, QueryBuilder};
 use std::collections::HashMap;
@@ -37,6 +37,16 @@ pub struct MlCandidate {
     pub user_id: Uuid,
     pub ml_key: String,
     pub orientation: Option<i16>,
+}
+
+/// A received row to ask its origin owner for (§14), with its user's name (the token subject).
+#[derive(Debug, Clone)]
+pub struct MlPullCandidate {
+    pub picture_id: Uuid,
+    pub username: String,
+    pub ml_key: String,
+    pub owner_username: String,
+    pub owner_instance: String,
 }
 
 /// Instance-wide ML figures for the admin dashboard.
@@ -224,11 +234,11 @@ impl MlRepository {
     where
         E: Executor<'e, Database = Postgres>,
     {
-        // The predicate is `idx_pictures_ml_stale`'s.
+        // The predicate is `idx_pictures_ml_stale`'s. A new key asks its owner afresh.
         sqlx::query_as!(
             Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'pending',
+                   UPDATE pictures SET ml_status = 'pending', ml_pull_since = NULL, ml_retry_at = NULL,
                           last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END
                     WHERE id IN (
                         SELECT id FROM pictures
@@ -247,7 +257,8 @@ impl MlRepository {
     }
 
     /// Up to `limit` distinct pending keys with no live job, interleaving users (round-robin by
-    /// ingest order). Owned rows need their thumbnails; an owned row stands for its key first.
+    /// ingest order). Owned rows need their thumbnails, received ones a local decision of the owner
+    /// pull ([`Self::schedule_pull`]); an owned row stands for its key first.
     #[tracing::instrument(skip(ex))]
     pub async fn pending_candidates<'e, E>(
         ex: E,
@@ -267,8 +278,9 @@ impl MlRepository {
                                       p.id, p.local_user_id, p.ml_key, p.orientation, p.ingested_at
                                  FROM pictures p
                                 WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL
-                                  AND (p.remote_picture_id IS NOT NULL
-                                       OR p.thumbnails_generated_at IS NOT NULL)
+                                  AND CASE WHEN p.remote_picture_id IS NULL
+                                           THEN p.thumbnails_generated_at IS NOT NULL
+                                           ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END
                                   AND NOT EXISTS (
                                       SELECT 1 FROM jobs j
                                        WHERE j.idempotency_key = 'ml:' || p.ml_key || ':' || $1
@@ -282,6 +294,171 @@ impl MlRepository {
         .fetch_all(ex)
         .await
         .map_err(map_sqlx_error)
+    }
+
+    /// Up to `limit` live received rows to ask their origin owner for (§14): pending and never
+    /// asked or due a retry, or failed and due one; their key has no analysis here.
+    #[tracing::instrument(skip(ex))]
+    pub async fn pull_candidates<'e, E>(
+        ex: E,
+        model_set: &str,
+        now: NaiveDateTime,
+        limit: i64,
+    ) -> Result<Vec<MlPullCandidate>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        // The predicate is `idx_pictures_ml_pull`'s.
+        sqlx::query_as!(
+            MlPullCandidate,
+            r#"SELECT p.id AS "picture_id!", u.username AS "username!", p.ml_key AS "ml_key!",
+                      p.owner_username AS "owner_username!",
+                      p.owner_instance_domain AS "owner_instance!"
+                 FROM pictures p JOIN users u ON u.id = p.local_user_id
+                WHERE p.remote_picture_id IS NOT NULL AND p.deleted_at IS NULL
+                  AND p.ml_status IN ('pending', 'failed')
+                  AND (p.ml_retry_at <= $2
+                       OR (p.ml_retry_at IS NULL
+                           AND (p.ml_pull_since IS NULL OR p.ml_status = 'failed')))
+                  AND NOT EXISTS (SELECT 1 FROM ml_analyses a
+                                   WHERE a.ml_key = p.ml_key AND a.model_set = $1)
+                ORDER BY p.ml_retry_at NULLS FIRST, p.ingested_at
+                LIMIT $3"#,
+            model_set,
+            now,
+            limit,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    /// Record an unanswered ask on `ids` at `now`: retry after the time already waited (within
+    /// `retry`), or, for pending rows asked `local_after` ago or `local`, analyse locally (no retry).
+    #[tracing::instrument(skip(ex, ids), fields(count = ids.len()))]
+    pub async fn schedule_pull<'e, E>(
+        ex: E,
+        ids: &[Uuid],
+        now: NaiveDateTime,
+        local: bool,
+        retry: (TimeDelta, TimeDelta),
+        local_after: TimeDelta,
+    ) -> Result<u64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let secs = |d: TimeDelta| d.num_seconds() as f64;
+        let r = sqlx::query!(
+            "UPDATE pictures SET ml_pull_since = coalesce(ml_pull_since, $2),
+                    ml_retry_at = CASE
+                        WHEN ml_status = 'pending'
+                             AND ($3 OR coalesce(ml_pull_since, $2) <= $2 - make_interval(secs => $6))
+                        THEN NULL
+                        ELSE $2 + least(greatest($2 - coalesce(ml_pull_since, $2),
+                                                 make_interval(secs => $4)),
+                                        make_interval(secs => $5)) END
+              WHERE id = ANY($1)",
+            ids,
+            now,
+            local,
+            secs(retry.0),
+            secs(retry.1),
+            secs(local_after),
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(r.rows_affected())
+    }
+
+    /// Hints on the faces of `picture_ids`' analysis for `ml_key`: each `(bbox, who)` lands on the
+    /// face it overlaps most (IoU ≥ 0.5, raw frame).
+    #[tracing::instrument(skip(conn, picture_ids, hints), fields(count = hints.len()))]
+    pub async fn insert_hints(
+        conn: &mut PgConnection,
+        picture_ids: &[Uuid],
+        ml_key: &str,
+        model_set: &str,
+        hints: &[([f32; 4], HintWho)],
+    ) -> Result<(), AppError> {
+        for (bbox, who) in hints {
+            let (identity, name) = match who {
+                HintWho::Identity(i) => (Some(i.as_str()), None),
+                HintWho::Name(n) => (None, Some(n.as_str())),
+            };
+            sqlx::query!(
+                "INSERT INTO ml_face_hints (picture_id, face_id, identity, name)
+                 SELECT p, f.id, $5, $6 FROM unnest($1::uuid[]) AS p,
+                        (SELECT f.id FROM ml_analyses a JOIN ml_faces f ON f.analysis_id = a.id
+                          WHERE a.ml_key = $2 AND a.model_set = $3 AND bbox_iou(f.bbox, $4) >= 0.5
+                          ORDER BY bbox_iou(f.bbox, $4) DESC, f.face_index LIMIT 1) f
+                 ON CONFLICT (picture_id, face_id) DO UPDATE
+                    SET identity = EXCLUDED.identity, name = EXCLUDED.name",
+                picture_ids,
+                ml_key,
+                model_set,
+                &bbox[..],
+                identity,
+                name,
+            )
+            .execute(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+        }
+        Ok(())
+    }
+
+    /// The analyses of `ml_keys` under `model_set`, faces in index order.
+    #[tracing::instrument(skip(ex, ml_keys), fields(count = ml_keys.len()))]
+    pub async fn analyses<'e, E>(
+        ex: E,
+        ml_keys: &[String],
+        model_set: &str,
+    ) -> Result<HashMap<String, MlAnalysis>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        type Row = (
+            String,
+            Vector,
+            Option<Vec<f32>>,
+            Option<Vec<f32>>,
+            Option<f32>,
+            Option<bool>,
+            Option<Vector>,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT a.ml_key, a.embedding::vector, f.bbox, f.landmarks, f.score, f.eligible,
+                    f.embedding::vector
+               FROM ml_analyses a LEFT JOIN ml_faces f ON f.analysis_id = a.id
+              WHERE a.ml_key = ANY($1) AND a.model_set = $2
+              ORDER BY a.ml_key, f.face_index",
+        )
+        .bind(ml_keys)
+        .bind(model_set)
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut out: HashMap<String, MlAnalysis> = HashMap::new();
+        for (key, embedding, bbox, landmarks, score, eligible, face) in rows {
+            let a = out.entry(key).or_insert_with(|| MlAnalysis {
+                model_set: model_set.to_string(),
+                embedding: embedding.to_vec(),
+                faces: Vec::new(),
+            });
+            if let (Some(bbox), Some(landmarks), Some(score), Some(eligible), Some(face)) =
+                (bbox, landmarks, score, eligible, face)
+            {
+                a.faces.push(MlFace {
+                    bbox: bbox.try_into().unwrap_or_default(),
+                    landmarks: landmarks.try_into().unwrap_or([0.0; 10]),
+                    score,
+                    eligible,
+                    embedding: face.to_vec(),
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// `ml_analyze` jobs `pending` or `processing`.
@@ -319,6 +496,25 @@ impl MlRepository {
         .await
         .map_err(map_sqlx_error)?;
         Ok(r.rows_affected())
+    }
+
+    /// The status of each of `picture_ids`.
+    #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
+    pub async fn statuses<'e, E>(
+        ex: E,
+        picture_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, MlStatus>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            r#"SELECT id, ml_status AS "status: MlStatus" FROM pictures WHERE id = ANY($1)"#,
+            picture_ids,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|r| (r.id, r.status)).collect())
     }
 
     /// Live (untrashed) rows per status, for one user or the whole instance.
@@ -433,12 +629,24 @@ impl MlRepository {
     where
         E: Executor<'e, Database = Postgres>,
     {
-        type Row = (Uuid, Uuid, i16, Vector, f32, bool, Vec<f32>);
+        type Row = (
+            Uuid,
+            Uuid,
+            i16,
+            Vector,
+            f32,
+            bool,
+            Vec<f32>,
+            Option<String>,
+            Option<String>,
+        );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT p.id, f.id, f.face_index, f.embedding::vector, f.score, f.eligible, f.bbox
+            "SELECT p.id, f.id, f.face_index, f.embedding::vector, f.score, f.eligible, f.bbox,
+                    h.identity, h.name
                FROM pictures p
                JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = $2
                JOIN ml_faces f ON f.analysis_id = a.id
+               LEFT JOIN ml_face_hints h ON h.picture_id = p.id AND h.face_id = f.id
               WHERE p.id = ANY($1)
               ORDER BY p.id, f.face_index",
         )
@@ -448,7 +656,7 @@ impl MlRepository {
         .await
         .map_err(map_sqlx_error)?;
         let mut out: HashMap<Uuid, Vec<Face>> = HashMap::new();
-        for (pid, id, index, v, score, eligible, bbox) in rows {
+        for (pid, id, index, v, score, eligible, bbox, identity, name) in rows {
             let bbox = <[f32; 4]>::try_from(bbox.as_slice()).unwrap_or_default();
             out.entry(pid).or_default().push(Face {
                 id,
@@ -457,6 +665,7 @@ impl MlRepository {
                 score,
                 eligible,
                 bbox,
+                hint: identity.map(HintWho::Identity).or(name.map(HintWho::Name)),
             });
         }
         Ok(out)

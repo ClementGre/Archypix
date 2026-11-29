@@ -80,6 +80,49 @@ pub async fn spawn_backend(
     (addr, cache, final_settings)
 }
 
+/// A second, migrated database beside the test's own, for a backend that must not share tables with
+/// the other (content-keyed ML analyses). Drop it with [`drop_second_db`].
+pub async fn second_db(db: &PgPool, migrator: &sqlx::migrate::Migrator) -> PgPool {
+    let name: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    // Identifiers are truncated at 63 bytes: keep the name's unique tail.
+    let other = format!("b_{}", &name[name.len().saturating_sub(50)..]);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DROP DATABASE IF EXISTS "{other}" WITH (FORCE)"#
+    )))
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"CREATE DATABASE "{other}""#)))
+        .execute(db)
+        .await
+        .unwrap();
+    let opts = db.connect_options().as_ref().clone().database(&other);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(3)
+        .connect_with(opts)
+        .await
+        .unwrap();
+    migrator.run(&pool).await.unwrap();
+    pool
+}
+
+pub async fn drop_second_db(db: &PgPool, second: PgPool) {
+    let name: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&second)
+        .await
+        .unwrap();
+    second.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DROP DATABASE IF EXISTS "{name}" WITH (FORCE)"#
+    )))
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 // ── Client helper ─────────────────────────────────────────────────────────────
 
 /// Build a `FederationClient` that **shares `cache` with the running server**.

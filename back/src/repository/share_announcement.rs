@@ -311,6 +311,31 @@ impl ShareAnnouncementRepository {
         .map_err(map_sqlx_error)
     }
 
+    /// Batch [`Self::find_picture_by_token`]: `token → owned picture` for the tokens that match.
+    #[tracing::instrument(skip(ex, tokens), fields(count = tokens.len()))]
+    pub async fn find_pictures_by_tokens<'e, E>(
+        ex: E,
+        tokens: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, Uuid>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            r#"SELECT DISTINCT ON (sa.picture_token) sa.picture_token, sa.picture_id
+               FROM share_announcements sa
+               JOIN pictures p ON p.id = sa.picture_id
+               WHERE sa.picture_token = ANY($1) AND p.remote_picture_id IS NULL"#,
+            tokens,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.picture_token, r.picture_id))
+            .collect())
+    }
+
     /// Find downstream recipients of a set of deleted pictures, so `cleanup_incoming_share`
     /// can enqueue `UnannounceSharedPictures` tasks before deleting the tracking rows.
     #[tracing::instrument(skip(ex, picture_ids))]

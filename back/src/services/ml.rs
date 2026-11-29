@@ -1,9 +1,12 @@
 //! Analyses in the backend (feature 40 §5): recording a worker's product, the drain pass, and the
 //! status reads.
 
+pub mod federation;
 pub mod text;
 
+use crate::clients::federation::FederationClient;
 use crate::domain::job::{JobConfig, MlAnalyzeConfig};
+use crate::infra::redis::Cache;
 use crate::domain::ml::{self, MlStatusCounts};
 use crate::infra::settings::keys;
 use crate::repository::job::JobRepository;
@@ -45,11 +48,20 @@ pub async fn record_analysis(
         return Ok(Vec::new());
     };
     ml::validate(analysis).map_err(AppError::BadRequest)?;
-    MlRepository::insert_analysis(conn, &cfg.ml_key, MlOrigin::Local, analysis).await?;
-    MlRepository::remap_face_refs(conn, MODEL_SET, Some(&cfg.ml_key)).await?;
-    Ok(users(
-        &MlRepository::mark_analyzed(&mut *conn, &cfg.ml_key).await?,
-    ))
+    record(conn, &cfg.ml_key, MlOrigin::Local, analysis).await
+}
+
+/// Store a validated `analysis` for `ml_key` (or keep a concurrent one), remap pins, and set every
+/// row of the key `analyzed`. Returns the users to wake once the transaction commits.
+async fn record(
+    conn: &mut PgConnection,
+    ml_key: &str,
+    origin: MlOrigin,
+    analysis: &MlAnalysis,
+) -> Result<Vec<Uuid>, AppError> {
+    MlRepository::insert_analysis(conn, ml_key, origin, analysis).await?;
+    MlRepository::remap_face_refs(conn, MODEL_SET, Some(ml_key)).await?;
+    Ok(users(&MlRepository::mark_analyzed(&mut *conn, ml_key).await?))
 }
 
 /// Wake what reads analyses for `users` (post-commit): the pipeline, debounced. Its handshake wakes
@@ -66,14 +78,21 @@ pub struct DrainReport {
     pub reused: i64,
     pub unsupported: i64,
     pub stale: i64,
+    pub pulled: federation::Pulled,
     pub enqueued: usize,
-    /// Users whose rows changed status for reuse or staleness.
+    /// Users whose rows changed status for reuse, staleness or a pulled analysis.
     pub users: Vec<Uuid>,
 }
 
-/// One `ml_drain` pass (§5.3): stale, reuse, unsupported, then, once the live `ml_analyze` jobs fall
-/// below half of `ml_queue_cap`, top them up to it round-robin across users. Nothing when ML is off.
-pub async fn drain(db: &PgPool, settings: &Settings) -> Result<DrainReport, AppError> {
+/// One `ml_drain` pass (§5.3): stale, reuse, unsupported, the owner pull of received rows (§14),
+/// then, once the live `ml_analyze` jobs fall below half of `ml_queue_cap`, top them up to it
+/// round-robin across users. Nothing when ML is off.
+pub async fn drain(
+    db: &PgPool,
+    cache: &dyn Cache,
+    settings: &Settings,
+    fed: &FederationClient,
+) -> Result<DrainReport, AppError> {
     if !settings.get(keys::ML_ENABLED) {
         return Ok(DrainReport::default());
     }
@@ -87,6 +106,7 @@ pub async fn drain(db: &PgPool, settings: &Settings) -> Result<DrainReport, AppE
     .await?;
     let reused = until_drained(batch, || MlRepository::reuse_pending(db, MODEL_SET, batch)).await?;
     let unsupported = until_drained(batch, || MlRepository::mark_unsupported(db, batch)).await?;
+    let pulled = federation::pull(db, cache, settings, fed).await?;
 
     let cap = settings.get(keys::ML_QUEUE_CAP);
     let live = MlRepository::count_live_jobs(db).await?;
@@ -97,12 +117,17 @@ pub async fn drain(db: &PgPool, settings: &Settings) -> Result<DrainReport, AppE
     } else {
         0
     };
+    let mut users = users(reused.iter().chain(&stale));
+    users.extend(&pulled.users);
+    users.sort();
+    users.dedup();
     Ok(DrainReport {
         reused: count(&reused),
         unsupported: count(&unsupported),
         stale: count(&stale),
+        pulled,
         enqueued,
-        users: users(reused.iter().chain(&stale)),
+        users,
     })
 }
 

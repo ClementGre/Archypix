@@ -32,6 +32,7 @@ pub enum FederationMessage {
     PicturesAnnounce(PicturesAnnouncementRequest),
     PicturesUnannounce(PicturesUnannouncementRequest),
     PictureEditRequest(PictureEditRequest),
+    PicturesMlAnalyses(PicturesMlAnalysesRequest),
 }
 
 /// The response body of `POST /api/federation/message`, internally-tagged so the client can decode
@@ -45,6 +46,7 @@ pub enum FederationResponse {
     PicturesAnnounce(PicturesAnnouncementResponse),
     PublicShareClaim(PublicShareClaimResponse),
     PictureEdit(PictureEditResponse),
+    PicturesMlAnalyses(PicturesMlAnalysesResponse),
 }
 
 /// A concrete federation message paired with its protocol version and decodable response type.
@@ -257,6 +259,61 @@ pub struct PublicShareClaimResponse {
     pub future: bool,
 }
 
+//———————————————— ML analyses (feature 40 §14) ————————————————
+
+/// Sent by a recipient's backend to the **origin owner's** backend: the analyses of received
+/// pictures, authorised per item by the picture token (the audience of the pixels).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PicturesMlAnalysesRequest {
+    pub items: Vec<MlAnalysisRequestItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MlAnalysisRequestItem {
+    pub picture_token: Uuid,
+    /// The recipient's key: the owner serves only an analysis of that same key.
+    pub ml_key: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PicturesMlAnalysesResponse {
+    pub items: Vec<MlAnalysisResponseItem>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MlAnalysisResponseItem {
+    pub picture_token: Uuid,
+    #[serde(flatten)]
+    pub answer: MlAnswer,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum MlAnswer {
+    Analysis(RemoteMlAnalysis),
+    /// The owner may still analyse this key: ask again later.
+    NotYet,
+    /// Owner ML off, unknown token, or a picture the owner cannot analyse: analyse locally.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteMlAnalysis {
+    #[serde(flatten)]
+    pub analysis: archypix_common::transfer::MlAnalysis,
+    #[serde(default)]
+    pub hints: Vec<FaceHint>,
+}
+
+/// Who the owner placed on one face (§14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FaceHint {
+    pub face_index: i16,
+    pub bbox: [f32; 4],
+    #[serde(flatten)]
+    pub who: crate::domain::grouping::people::HintWho,
+}
+
 //———————————————— Presigning ————————————————
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -307,6 +364,7 @@ impl_federation_message!(PublicShareClaimRequest, 1, "public_share_claim", Publi
 impl_federation_message!(PicturesAnnouncementRequest, 1, "pictures_announce", PicturesAnnounce, PicturesAnnouncementResponse);
 impl_federation_message!(PicturesUnannouncementRequest, 1, "pictures_unannounce", PicturesUnannounce, AckResponse);
 impl_federation_message!(PictureEditRequest, 1, "picture_edit_request", PictureEditRequest, PictureEditResponse);
+impl_federation_message!(PicturesMlAnalysesRequest, 1, "pictures_ml_analyses", PicturesMlAnalyses, PicturesMlAnalysesResponse);
 
 //———————————————— Impl ————————————————
 

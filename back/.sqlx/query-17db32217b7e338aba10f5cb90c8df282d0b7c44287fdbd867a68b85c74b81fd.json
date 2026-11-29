@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (sa.picture_token) sa.picture_token, sa.picture_id\n               FROM share_announcements sa\n               JOIN pictures p ON p.id = sa.picture_id\n               WHERE sa.picture_token = ANY($1) AND p.remote_picture_id IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "picture_token",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "share_announcements",
+            "name": "picture_token"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "picture_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "share_announcements",
+            "name": "picture_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "17db32217b7e338aba10f5cb90c8df282d0b7c44287fdbd867a68b85c74b81fd"
+}

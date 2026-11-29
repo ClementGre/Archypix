@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, ml_status AS \"status: MlStatus\" FROM pictures WHERE id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status: MlStatus",
+        "type_info": {
+          "Custom": {
+            "name": "ml_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "analyzed",
+                "unsupported",
+                "failed"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "eaf962f36a7a453baf9eec639d0678e8848bc5ecc1d8608e3fbc9258e742bf3b"
+}

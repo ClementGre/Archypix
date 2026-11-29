@@ -2934,9 +2934,32 @@ All require a federation JWT (pairwise, issued by the target instance).
 (`shares/announce|accept|reject|revoke`, `shares/public/claim`, `pictures/announce|unannounce|edit_request`)
 were replaced by one authenticated `POST /api/federation/message`. The body is
 `{ "msg_version": <u16>, "type": "<verb>", ...verb fields }`; the response is a tagged
-`FederationResponse` (`{ "type": "ack" | "share_announce" | "pictures_announce" | "public_share_claim" | "picture_edit" , ... }`).
+`FederationResponse` (`{ "type": "ack" | "share_announce" | "pictures_announce" | "public_share_claim" | "picture_edit" | "pictures_ml_analyses" , ... }`).
 `type` ∈ `share_announce`, `share_accept`, `share_reject`, `share_revoke`, `public_share_claim`,
-`pictures_announce`, `pictures_unannounce`, `picture_edit_request`.
+`pictures_announce`, `pictures_unannounce`, `picture_edit_request`, `pictures_ml_analyses`.
+
+**`pictures_ml_analyses` (feature 40 §14, v1).** Sent by a recipient's backend to the **origin
+owner's** backend. Authorised per item by the picture token (as `presign`), not by the peer, so a
+transitive recipient asks the origin. Hardcoded ceiling `MAX_ML_ANALYSES_BATCH = 1_000` items (the
+sender batches 100).
+
+```ts
+// request
+{ items: { picture_token: string; ml_key: string }[] }
+// response: one item per request item
+{ items: ({ picture_token: string } & (
+    | { status: "analysis"; model_set: string; embedding: number[]; faces: MlFace[];
+        hints: { face_index: number; bbox: [number, number, number, number];
+                 identity?: string /* @user:domain */; name?: string /* exactly one */ }[] }
+    | { status: "not_yet" }        // the owner may still analyse it, or its key differs for now
+    | { status: "unavailable" }    // owner ML off, unknown token, unsupported / failed picture
+  ))[] }
+```
+
+Hints cover faces the owner's people model placed on a person linked to an identity, or named with
+`share_name` on (its display name, else its slug; unnamed `Person_N` never), and only when the owner's
+faces are on. The recipient validates dimensions, finite values and unit norm (± 0.01) and analyses
+locally on anything invalid.
 
 - **Protocol version — per-message, exact match (§5.4).** Each type owns a `VERSION` (currently `1`). A
   mismatch returns **`426 Upgrade Required`** with body

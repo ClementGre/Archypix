@@ -1,6 +1,6 @@
 //! Grouping models, groups, rejections and the derived-member cache (feature 40 §6).
 
-use crate::domain::grouping::people::Pin;
+use crate::domain::grouping::people::{HintWho, Pin};
 use crate::domain::grouping::{GroupingKind, GroupingModel, How, Member, ModelGroup};
 use archypix_common::error::{AppError, map_sqlx_error};
 use pgvector::Vector;
@@ -635,6 +635,35 @@ impl GroupingRepository {
         .fetch_all(ex)
         .await
         .map_err(map_sqlx_error)
+    }
+
+    /// The owner hints (§14) on the faces `group_ids`' cached members sit on: `(group, who)` per face.
+    #[tracing::instrument(skip(ex, group_ids))]
+    pub async fn member_hints<'e, E>(
+        ex: E,
+        model_id: Uuid,
+        group_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, HintWho)>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            "SELECT dm.group_id, h.identity, h.name FROM derived_members dm
+               JOIN ml_face_hints h ON h.picture_id = dm.picture_id AND h.face_id = dm.face_id
+              WHERE dm.model_id = $1 AND dm.group_id = ANY($2)",
+            model_id,
+            group_ids,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|r| {
+                let who = r.identity.map(HintWho::Identity).or(r.name.map(HintWho::Name))?;
+                Some((r.group_id, who))
+            })
+            .collect())
     }
 
     /// Set (`Some`) or remove (`None`) one key of a group's `data`, leaving the others alone.

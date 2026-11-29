@@ -2,7 +2,8 @@
 use crate::api::middleware::auth_federation::AuthFederation;
 use crate::clients::federation::models::{
     FederationAuthGrant, FederationAuthRequest, FederationMessageType, FederationResponse,
-    PictureEditRequest, PicturesAnnouncementRequest, PicturesUnannouncementRequest, PresignRequest,
+    PictureEditRequest, PicturesAnnouncementRequest, PicturesMlAnalysesRequest,
+    PicturesMlAnalysesResponse, PicturesUnannouncementRequest, PresignRequest,
     PresignResponse, PresignResultItem, PublicShareClaimRequest, ShareAcceptRequest,
     ShareAnnouncementRequest, ShareRejectRequest, ShareRevokeRequest,
 };
@@ -22,6 +23,8 @@ use tracing::debug;
 /// block a legitimately-large page from a differently-configured peer, only stop absurd payloads.
 const MAX_PRESIGN_BATCH: usize = 10_000;
 const MAX_ANNOUNCE_BATCH: usize = 10_000;
+/// Analyses are ~10 kB each with faces: a far smaller ceiling than announces.
+const MAX_ML_ANALYSES_BATCH: usize = 1_000;
 
 #[tracing::instrument(skip(state, payload), fields(peer_user = %payload.username, peer_domain = %payload.requester_instance))]
 pub async fn auth_request(
@@ -254,6 +257,17 @@ pub async fn message(
             FederationResponse::PictureEdit(
                 crate::clients::federation::models::PictureEditResponse { accepted: true },
             )
+        }
+        PicturesMlAnalysesRequest::TYPE_NAME => {
+            check_version::<PicturesMlAnalysesRequest>(msg_version)?;
+            let p: PicturesMlAnalysesRequest = decode(envelope)?;
+            if p.items.len() > MAX_ML_ANALYSES_BATCH {
+                return Err(AppError::BadRequest("ml analyses batch too large".to_string()));
+            }
+            // Token-gated like presign: a transitive recipient holds the origin's token.
+            let items = crate::services::ml::federation::serve(&state.db, &state.settings, &p.items)
+                .await?;
+            FederationResponse::PicturesMlAnalyses(PicturesMlAnalysesResponse { items })
         }
         other => {
             return Err(AppError::BadRequest(format!(

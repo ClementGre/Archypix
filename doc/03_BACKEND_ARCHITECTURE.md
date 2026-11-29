@@ -157,7 +157,7 @@ routines.rs          # re-exports the generic runtime from archypix_common::rout
 routines/            # the concrete routines — application work, above services
   pipeline.rs        # Pipeline routine: per-user tag/announce reconcile; sweep = recovery/poll fallback
   exif_drain.rs      # feature 14: ExifDrain routine (deferred-EXIF-job drain)
-  ml_drain.rs        # feature 40: MlDrain routine (reuse / unsupported / stale / enqueue)
+  ml_drain.rs        # feature 40: MlDrain routine (stale / reuse / unsupported / owner pull / enqueue)
   ml_gc.rs           # feature 40: MlGc routine (sweep-only): delete analyses no row carries
   models.rs          # feature 40: grouping-model routine (per model; user / all fan-out)
   tag_rename.rs      # TagRename routine (trigger-only; run is todo!)
@@ -369,10 +369,15 @@ thumbnail / edit / ML responses, dead ML jobs and inbound announcements, `ml_dra
 backstop) runs, in `ml_drain_batch` steps: **stale** (a status decided for another key, through the
 partial index `idx_pictures_ml_stale`, or an `unsupported` row that gained a thumbnail → `pending`),
 **reuse** (a `pending` or `failed` row whose key has an analysis), **unsupported** (owned, no thumbnail,
-no thumbnail job in flight), then **enqueue**: once fewer than half of `ml_queue_cap` `ml_analyze`
+no thumbnail job in flight), the **owner pull** (`services::ml::federation`: received rows due — never
+asked, a retry due on `ml_retry_at`, or `failed` — are asked of their origin owner over the
+`pictures_ml_analyses` verb, 100 keys a request; an answer is validated and recorded `origin = remote`
+with its per-row `ml_face_hints`, `not_yet` / an unreachable owner backs off, `unavailable` / invalid /
+a same-instance owner / 24 h unanswered leaves the row to a local job), then **enqueue**: once fewer
+than half of `ml_queue_cap` `ml_analyze`
 jobs are live, top them up to it, one per distinct key (idempotency key `ml:{ml_key}:{MODEL_SET}`,
 checked across owners), round-robin across users (`jobs.created_at` is `clock_timestamp()`, so a burst
-keeps its order); owned rows need `thumbnails_generated_at`. Trashed rows are skipped and keep their
+keeps its order); owned rows need `thumbnails_generated_at`, received ones the pull's local decision. Trashed rows are skipped and keep their
 analysis; `ml_enabled = false` stops the drain. A `pending` row keeps its previous `ml_status_key`:
 before a row turns `analyzed` (recording, reuse) `MlRepository::remap_face_refs` copies the pins and
 face flags of its previous analysis's faces onto the new faces by box IoU ≥ 0.5. The daily `ml_gc`

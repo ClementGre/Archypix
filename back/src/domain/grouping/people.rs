@@ -194,6 +194,36 @@ pub struct Face {
     pub eligible: bool,
     /// `[x, y, w, h]`, normalised in the raw-pixel frame.
     pub bbox: [f32; 4],
+    /// The origin owner's hint on a received picture's face (§14).
+    pub hint: Option<HintWho>,
+}
+
+/// Who an origin owner placed on a face (§14): untrusted, soft evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HintWho {
+    Identity(String),
+    Name(String),
+}
+
+/// The one hint all of `hints` agree on; `None` when there is none or they conflict (§14).
+pub fn consistent_hint<'a>(hints: impl IntoIterator<Item = &'a HintWho>) -> Option<HintWho> {
+    let mut it = hints.into_iter();
+    let first = it.next()?;
+    it.all(|h| h == first).then(|| first.clone())
+}
+
+impl HintWho {
+    /// The slug a person is named from: the identity's username, or the free-text name.
+    pub fn slug(&self) -> Option<String> {
+        let raw = match self {
+            Self::Identity(i) => i.strip_prefix('@')?.split_once(':')?.0,
+            Self::Name(n) => n.as_str(),
+        };
+        raw.chars()
+            .any(|c| c.is_ascii_alphanumeric())
+            .then(|| crate::domain::tag::TagPath::slugify_label(raw))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +256,8 @@ pub struct PeopleModel {
     pub flags: HashSet<Uuid>,
     /// Merged-away person → the live person it ended in.
     pub aliases: HashMap<Uuid, Uuid>,
+    /// Linked `@identity` → person: an identity-hinted face joins it at `SIM_PLAUSIBLE` (§14).
+    pub identities: HashMap<String, Uuid>,
 }
 
 impl PeopleModel {
@@ -233,19 +265,22 @@ impl PeopleModel {
         rows: impl IntoIterator<Item = &'a ModelGroup>,
         settings: &PeopleSettings,
     ) -> Self {
-        let persons = rows
-            .into_iter()
-            .map(|g| {
-                let data = PersonData::from_group(g);
-                (
-                    g.id,
-                    data.prototypes.into_iter().map(|p| p.vector).collect(),
-                )
-            })
-            .collect();
+        let mut persons = HashMap::new();
+        let mut identities = HashMap::new();
+        for g in rows {
+            let data = PersonData::from_group(g);
+            if let Some(i) = data.identity {
+                identities.insert(i, g.id);
+            }
+            persons.insert(
+                g.id,
+                data.prototypes.into_iter().map(|p| p.vector).collect(),
+            );
+        }
         Self {
             persons,
             after_removal: settings.after_removal,
+            identities,
             ..Default::default()
         }
     }
@@ -257,6 +292,11 @@ impl PeopleModel {
             .iter()
             .map(|p| dot(p, e))
             .reduce(f32::max)
+    }
+
+    /// Whether `face`'s owner hint names `person`'s linked identity (the soft must-link, §14).
+    fn hinted(&self, face: &Face, person: Uuid) -> bool {
+        matches!(&face.hint, Some(HintWho::Identity(i)) if self.identities.get(i) == Some(&person))
     }
 
     /// Whether `person` has prototypes.
@@ -455,7 +495,10 @@ impl PeopleModel {
             .map(|f| {
                 people
                     .iter()
-                    .map(|p| self.sim(*p, &f.embedding).filter(|s| *s >= SIM_AUTO))
+                    .map(|p| {
+                        let min = if self.hinted(f, *p) { SIM_PLAUSIBLE } else { SIM_AUTO };
+                        self.sim(*p, &f.embedding).filter(|s| *s >= min)
+                    })
                     .collect()
             })
             .collect();
@@ -753,6 +796,7 @@ mod tests {
             score: 0.9,
             eligible: true,
             bbox: [0.1, 0.1, 0.2, 0.2],
+            hint: None,
         }
     }
 
@@ -819,6 +863,39 @@ mod tests {
             (2, 1, vec![f2.id])
         );
         assert!(s.members[0].anchored, "far above SIM_AUTO");
+    }
+
+    /// An identity hint lowers its linked person's automatic bar to `SIM_PLAUSIBLE` (§14).
+    #[test]
+    fn identity_hints_soft_link() {
+        let mut w = world();
+        let mid = (SIM_PLAUSIBLE + SIM_AUTO) / 2.0;
+        let mut f = face(mix(&[(0, mid), (15, (1.0 - mid * mid).sqrt())]));
+        assert!(placed(&w.m.solve(&[f.clone()], &Decisions::default(), &[])).is_empty());
+        f.hint = Some(HintWho::Identity("@alice:a.test".into()));
+        assert!(
+            placed(&w.m.solve(&[f.clone()], &Decisions::default(), &[])).is_empty(),
+            "nobody carries the identity"
+        );
+        w.m.identities.insert("@alice:a.test".into(), w.alice);
+        let s = w.m.solve(&[f.clone()], &Decisions::default(), &[]);
+        assert_eq!(placed(&s), [(w.alice, How::Auto, Some(f.id))]);
+        assert!(!s.members[0].anchored, "a hinted placement never feeds prototypes");
+        // A name hint links nothing.
+        f.hint = Some(HintWho::Name("Alice".into()));
+        assert!(placed(&w.m.solve(&[f], &Decisions::default(), &[])).is_empty());
+    }
+
+    #[test]
+    fn hint_slugs() {
+        let id = HintWho::Identity("@alice.b:a.test".into());
+        assert_eq!(id.slug().as_deref(), Some("alice_b"));
+        let name = HintWho::Name("Élodie Dupont".into());
+        assert_eq!(name.slug().as_deref(), Some("lodie_Dupont"));
+        assert_eq!(HintWho::Name("—".into()).slug(), None);
+        assert_eq!(consistent_hint([&id, &id]), Some(id.clone()));
+        assert_eq!(consistent_hint([&id, &name]), None, "conflicting");
+        assert_eq!(consistent_hint([]), None);
     }
 
     /// Capacity: on a one-face picture a manually tagged person takes the face from an automatic one.

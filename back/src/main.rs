@@ -334,7 +334,9 @@ fn start_routines(
     let (ml_drain_handle, ml_drain_status, ml_drain_join) = routines::spawn_with_status(
         MlDrainRoutine::new(
             db.clone(),
+            cache.clone(),
             settings.clone(),
+            federation.clone(),
             pipeline_handle.clone(),
         ),
         RoutineStatus::default(),

@@ -246,9 +246,30 @@ pub async fn list_groups(
 ) -> Result<Vec<GroupView>, AppError> {
     let model = owned_model(db, user_id, model_id).await?;
     let rows = GroupingRepository::list_groups(db, model_id).await?;
-    let groups = Groups::from_rows(&model, &rows);
-    let trees = trees(db, user_id).await?;
-    let primary = primary_tree(&trees, model_id);
+    let names = group_names(db, &model, &rows).await?;
+    Ok(rows
+        .into_iter()
+        .zip(names)
+        .map(|(mut group, (path, display_name))| {
+            group.data = public_data(model.kind, &group);
+            GroupView {
+                group,
+                path,
+                display_name,
+            }
+        })
+        .collect())
+}
+
+/// Each of `rows`' path in the model's primary tree and display name there (feature 34).
+pub async fn group_names(
+    db: &PgPool,
+    model: &GroupingModel,
+    rows: &[ModelGroup],
+) -> Result<Vec<(Option<String>, Option<String>)>, AppError> {
+    let groups = Groups::from_rows(model, rows);
+    let trees = trees(db, model.user_id).await?;
+    let primary = primary_tree(&trees, model.id);
     let paths: Vec<Option<String>> = rows
         .iter()
         .map(|g| {
@@ -257,22 +278,16 @@ pub async fn list_groups(
         })
         .collect();
     let known: Vec<String> = paths.iter().flatten().cloned().collect();
-    let meta = TagMetadataRepository::find_many(db, user_id, &known).await?;
-    Ok(rows
+    let meta = TagMetadataRepository::find_many(db, model.user_id, &known).await?;
+    Ok(paths
         .into_iter()
-        .zip(paths)
-        .map(|(mut group, path)| {
-            group.data = public_data(model.kind, &group);
-            let display_name = path.as_ref().and_then(|p| {
+        .map(|path| {
+            let name = path.as_ref().and_then(|p| {
                 meta.iter()
                     .find(|m| &m.tag_path == p)
                     .and_then(|m| m.display_name.clone())
             });
-            GroupView {
-                group,
-                path,
-                display_name,
-            }
+            (path, name)
         })
         .collect())
 }

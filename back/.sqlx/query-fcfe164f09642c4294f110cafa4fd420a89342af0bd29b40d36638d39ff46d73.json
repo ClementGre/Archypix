@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id AS \"picture_id!\", u.username AS \"username!\", p.ml_key AS \"ml_key!\",\n                      p.owner_username AS \"owner_username!\",\n                      p.owner_instance_domain AS \"owner_instance!\"\n                 FROM pictures p JOIN users u ON u.id = p.local_user_id\n                WHERE p.remote_picture_id IS NOT NULL AND p.deleted_at IS NULL\n                  AND p.ml_status IN ('pending', 'failed')\n                  AND (p.ml_retry_at <= $2\n                       OR (p.ml_retry_at IS NULL\n                           AND (p.ml_pull_since IS NULL OR p.ml_status = 'failed')))\n                  AND NOT EXISTS (SELECT 1 FROM ml_analyses a\n                                   WHERE a.ml_key = p.ml_key AND a.model_set = $1)\n                ORDER BY p.ml_retry_at NULLS FIRST, p.ingested_at\n                LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "picture_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "username!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "owner_username!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "owner_username"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "owner_instance!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "owner_instance_domain"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamp",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "fcfe164f09642c4294f110cafa4fd420a89342af0bd29b40d36638d39ff46d73"
+}
