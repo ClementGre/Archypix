@@ -869,6 +869,65 @@ async fn d2_auto_merge(db: PgPool) {
     assert_eq!(merged, Some(alice));
 }
 
+/// Owner hints (§14) name an unnamed person only when ≥ 2 of its faces agree; a conflict, a lone
+/// hint or a chosen name blocks it; a non-ASCII name keeps the free label as a display name.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn hints_name_only_on_agreement(db: PgPool) {
+    use archypix_back::repository::tag_metadata::TagMetadataRepository;
+    let k = setup(&db, json!({})).await;
+    type Hint = (Option<&'static str>, Option<&'static str>);
+    let cases: [(&str, bool, &[Hint]); 5] = [
+        ("Person_1", true, &[(Some("@dan:x.test"), None), (Some("@dan:x.test"), None)]),
+        ("Person_2", true, &[(None, Some("Eve")), (None, Some("Eva"))]),
+        ("Person_3", true, &[(None, Some("Zoe"))]),
+        ("Person_4", true, &[(None, Some("Élodie")), (None, Some("Élodie"))]),
+        ("Bobby", false, &[(None, Some("Robert")), (None, Some("Robert"))]),
+    ];
+    let mut ids = Vec::new();
+    for (i, (slug, unnamed, hints)) in cases.iter().enumerate() {
+        let axis = 30 + 10 * i;
+        ids.push(person_data(&db, &k, slug, Some(axis), *unnamed).await);
+        for (j, (identity, name)) in hints.iter().enumerate() {
+            let face = near(axis, 0.97, 200 + 10 * i + j);
+            let (p, faces) = pic(&db, &k, &format!("h{i}_{j}"), &[face]).await;
+            sqlx::query(
+                "INSERT INTO ml_face_hints (picture_id, face_id, identity, name)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(p)
+            .bind(faces[0])
+            .bind(identity)
+            .bind(name)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+    }
+    settle(&db, &k).await;
+    let groups = GroupingRepository::list_groups(&db, k.model).await.unwrap();
+    let get = |id: Uuid| groups.iter().find(|g| g.id == id).unwrap();
+    let dan = get(ids[0]);
+    assert_eq!(dan.slug, "dan");
+    assert_eq!(
+        PersonData::from_group(dan).identity.as_deref(),
+        Some("@dan:x.test")
+    );
+    for (i, slug) in [(1, "Person_2"), (2, "Person_3")] {
+        assert_eq!(get(ids[i]).slug, slug);
+        assert!(PersonData::from_group(get(ids[i])).unnamed, "{slug}");
+    }
+    let elodie = get(ids[3]);
+    assert_eq!(elodie.slug, "Person_4", "no lossy label");
+    let data = PersonData::from_group(elodie);
+    assert!(!data.unnamed);
+    assert_eq!(data.identity, None, "a name hint never links an identity");
+    let meta = TagMetadataRepository::find_many(&db, k.user, &["People.Person_4".to_string()])
+        .await
+        .unwrap();
+    assert_eq!(meta[0].display_name.as_deref(), Some("Élodie"));
+    assert_eq!(get(ids[4]).slug, "Bobby", "a chosen name is never overridden");
+}
+
 /// Discovery: three similar pool faces become `Person_1`; covers focus on the main prototype.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn discovery_names_a_new_person(db: PgPool) {

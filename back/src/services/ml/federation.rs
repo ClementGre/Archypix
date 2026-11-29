@@ -39,14 +39,15 @@ pub async fn serve(
     settings: &Settings,
     items: &[MlAnalysisRequestItem],
 ) -> Result<Vec<MlAnalysisResponseItem>, AppError> {
-    let answer = |picture_token, answer| MlAnalysisResponseItem {
-        picture_token,
+    let answer = |item: &MlAnalysisRequestItem, answer| MlAnalysisResponseItem {
+        picture_token: item.picture_token,
+        ml_key: item.ml_key.clone(),
         answer,
     };
     if !settings.get(keys::ML_ENABLED) {
         return Ok(items
             .iter()
-            .map(|i| answer(i.picture_token, MlAnswer::Unavailable))
+            .map(|i| answer(i, MlAnswer::Unavailable))
             .collect());
     }
     let tokens: Vec<Uuid> = items.iter().map(|i| i.picture_token).collect();
@@ -54,9 +55,11 @@ pub async fn serve(
     let mut ids: Vec<Uuid> = by_token.values().copied().collect();
     ids.sort();
     ids.dedup();
+    // A trashed owner picture serves nothing (`unavailable`).
     let pictures: HashMap<Uuid, (Uuid, String)> = PictureRepository::list_by_ids(db, &ids)
         .await?
         .into_iter()
+        .filter(|p| p.deleted_at.is_none())
         .map(|p| (p.id, (p.local_user_id, p.ml_key)))
         .collect();
     let statuses = MlRepository::statuses(db, &ids).await?;
@@ -67,7 +70,7 @@ pub async fn serve(
         .filter(|(_, (_, k))| analyses.contains_key(k))
         .map(|(id, (user, _))| (*id, *user))
         .collect();
-    let mut hints = owner_hints(db, settings, &analysed).await?;
+    let hints = owner_hints(db, settings, &analysed).await?;
 
     Ok(items
         .iter()
@@ -82,7 +85,7 @@ pub async fn serve(
                 Some((id, (_, key))) => match analyses.get(key) {
                     Some(a) => MlAnswer::Analysis(RemoteMlAnalysis {
                         analysis: a.clone(),
-                        hints: hints.remove(&id).unwrap_or_default(),
+                        hints: hints.get(&id).cloned().unwrap_or_default(),
                     }),
                     None if matches!(
                         statuses.get(&id),
@@ -94,7 +97,7 @@ pub async fn serve(
                     None => MlAnswer::NotYet,
                 },
             };
-            answer(item.picture_token, a)
+            answer(item, a)
         })
         .collect())
 }
@@ -256,6 +259,9 @@ async fn pull_rows(
         }
         let subject = &rows[0].username;
         let keys: Vec<(String, (Uuid, Vec<Uuid>))> = keys.into_iter().collect();
+        let rows_of = |c: &[(String, (Uuid, Vec<Uuid>))]| -> Vec<Uuid> {
+            c.iter().flat_map(|(_, (_, r))| r.clone()).collect()
+        };
         let mut chunks = keys.chunks(PULL_BATCH);
         while let Some(chunk) = chunks.next() {
             let req = PicturesMlAnalysesRequest {
@@ -267,18 +273,15 @@ async fn pull_rows(
                     })
                     .collect(),
             };
-            let rows_of = |c: &[(String, (Uuid, Vec<Uuid>))]| -> Vec<Uuid> {
-                c.iter().flat_map(|(_, (_, r))| r.clone()).collect()
-            };
-            match fed.send(subject, &owner, &instance, req).await {
+            let failed = match fed.send(subject, &owner, &instance, req).await {
                 Ok(resp) => {
-                    let mut answers: HashMap<Uuid, MlAnswer> = resp
+                    let mut answers: HashMap<(Uuid, String), MlAnswer> = resp
                         .items
                         .into_iter()
-                        .map(|i| (i.picture_token, i.answer))
+                        .map(|i| ((i.picture_token, i.ml_key), i.answer))
                         .collect();
                     for (ml_key, (token, pics)) in chunk {
-                        match answers.remove(token) {
+                        match answers.remove(&(*token, ml_key.clone())) {
                             Some(MlAnswer::Analysis(a)) => {
                                 if apply(db, settings, ml_key, pics, a, out).await? {
                                     out.analysed += pics.len();
@@ -290,21 +293,23 @@ async fn pull_rows(
                             Some(MlAnswer::NotYet) | None => ends.retry.extend(pics),
                         }
                     }
+                    continue;
                 }
                 // An incompatible owner (feature 28 §5.4): analyse locally.
                 Err(e @ AppError::Custom(426, _)) => {
                     warn!(error = %e, %owner, %instance, "ml pull: incompatible owner");
-                    ends.local.extend(rows_of(chunk));
-                    chunks.by_ref().for_each(|c| ends.local.extend(rows_of(c)));
+                    &mut ends.local
                 }
-                // Anything else (offline, starting, a routing blip): retry later, not again this
-                // pass; the 24 h fallback bounds it.
+                // Anything else (offline, starting, a routing blip): retry later; the 24 h
+                // fallback bounds it.
                 Err(e) => {
                     warn!(error = %e, %owner, %instance, "ml pull: owner unreachable");
-                    ends.retry.extend(rows_of(chunk));
-                    chunks.by_ref().for_each(|c| ends.retry.extend(rows_of(c)));
+                    &mut ends.retry
                 }
-            }
+            };
+            // Not asked again this pass: the rest of this owner's rows end the same way.
+            failed.extend(rows_of(chunk));
+            chunks.by_ref().for_each(|c| failed.extend(rows_of(c)));
         }
     }
     out.deferred += ends.retry.len();
@@ -340,14 +345,18 @@ async fn apply(
         analysis.faces.clear();
         hints.clear();
     }
+    let faces = analysis.faces.len();
     let hints: Vec<([f32; 4], HintWho)> = hints
         .into_iter()
-        .filter(|h| h.bbox.iter().all(|v| v.is_finite()))
+        .filter(|h| {
+            usize::try_from(h.face_index).is_ok_and(|i| i < faces) && ml::valid_box(&h.bbox)
+        })
         .filter_map(|h| Some((h.bbox, valid_hint(h.who)?)))
+        .take(faces)
         .collect();
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let users = record(&mut tx, ml_key, MlOrigin::Remote, &analysis).await?;
-    MlRepository::insert_hints(&mut tx, pictures, ml_key, MODEL_SET, &hints).await?;
+    MlRepository::insert_hints(&mut *tx, pictures, ml_key, MODEL_SET, &hints).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     out.users.extend(users);
     Ok(true)

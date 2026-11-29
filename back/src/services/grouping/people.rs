@@ -8,9 +8,12 @@ use crate::domain::grouping::people::{
     self, HintWho, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
 };
 use crate::domain::grouping::{How, ModelGroup, dot, parse_slug};
+use crate::domain::tag_metadata::TagMetadata;
 use crate::repository::grouping::{GroupPatch, GroupingRepository};
 use crate::repository::ml::MlRepository;
 use crate::repository::pipeline::PipelineRepository;
+use crate::repository::tag_metadata::TagMetadataRepository;
+use crate::services::grouping::board;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use archypix_ml::thresholds::{SIM_MERGE, SIM_PLAUSIBLE};
@@ -189,8 +192,9 @@ pub(super) async fn grow(
     Ok(out)
 }
 
-/// An unnamed person (without manual tags) whose faces carry one consistent owner hint takes its
-/// name, and its identity for an identity hint (§14). Conflicting hints change nothing.
+/// An unnamed person (without manual tags) whose hinted faces agree (`people::naming_hint`) takes
+/// the hint's name, and its identity for an identity hint (§14). A name with no lossless label
+/// keeps the free label and becomes the display name at the primary path.
 async fn name_from_hints(
     db: &PgPool,
     loaded: &LoadedModel,
@@ -218,6 +222,11 @@ async fn name_from_hints(
     for (g, who) in GroupingRepository::member_hints(db, model_id, &ids).await? {
         hints.entry(g).or_default().push(who);
     }
+    let paths: HashMap<Uuid, String> = rows
+        .iter()
+        .zip(board::group_names(db, &loaded.model, &rows).await?)
+        .filter_map(|(g, (path, _))| Some((g.id, path?)))
+        .collect();
     let linked: HashSet<String> = rows
         .iter()
         .filter_map(|g| PersonData::from_group(g).identity)
@@ -227,15 +236,40 @@ async fn name_from_hints(
         .filter(|g| g.parent_id.is_none())
         .map(|g| g.slug.clone())
         .collect();
+    let user_id = loaded.model.user_id;
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     for g in unnamed {
-        let Some(who) = hints.get(&g.id).and_then(|h| people::consistent_hint(h)) else {
+        let Some(who) = hints.get(&g.id).and_then(|h| people::naming_hint(h)) else {
             continue;
         };
-        let Some(slug) = who.slug().filter(|s| {
-            !taken.contains(s) && !loaded.groups().is_level(s) && parse_slug(s).is_ok()
-        }) else {
-            continue;
+        let slug = match who.slug() {
+            Some(s)
+                if taken.contains(&s)
+                    || loaded.groups().is_level(&s)
+                    || parse_slug(&s).is_err() =>
+            {
+                continue;
+            }
+            Some(s) => Some(s),
+            None => {
+                // No lossless label: a display name on the free label, when there is a path.
+                let (Some(path), Some(text)) = (paths.get(&g.id), who.text()) else {
+                    continue;
+                };
+                let path = path.clone();
+                if !TagMetadataRepository::find_many(&mut *tx, user_id, &[path.clone()])
+                    .await?
+                    .is_empty()
+                {
+                    continue;
+                }
+                let row = TagMetadata {
+                    display_name: Some(text.to_string()),
+                    ..TagMetadata::new(path)
+                };
+                TagMetadataRepository::upsert_many(&mut *tx, user_id, &[row]).await?;
+                None
+            }
         };
         let mut data = PersonData::from_group(g);
         data.unnamed = false;
@@ -246,14 +280,14 @@ async fn name_from_hints(
         }
         let data = serde_json::to_value(&data).expect("person data serializes");
         let patch = GroupPatch {
-            slug: Some(&slug),
+            slug: slug.as_deref(),
             data: Some(&data),
             ..Default::default()
         };
         GroupingRepository::update_group(&mut *tx, model_id, g.id, &patch).await?;
         let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[g.id]).await?;
         PipelineRepository::invalidate(&mut *tx, &members).await?;
-        taken.insert(slug);
+        taken.extend(slug);
         out.regrouped = true;
     }
     tx.commit().await.map_err(map_sqlx_error)

@@ -84,9 +84,9 @@ pub struct DrainReport {
     pub users: Vec<Uuid>,
 }
 
-/// One `ml_drain` pass (§5.3): stale, reuse, unsupported, the owner pull of received rows (§14),
-/// then, once the live `ml_analyze` jobs fall below half of `ml_queue_cap`, top them up to it
-/// round-robin across users. Nothing when ML is off.
+/// One `ml_drain` pass (§5.3): stale, reuse, unsupported, the enqueue top-up (round-robin across
+/// users), the owner pull of received rows (§14), and a second top-up for the rows it left local.
+/// Nothing when ML is off.
 pub async fn drain(
     db: &PgPool,
     cache: &dyn Cache,
@@ -106,17 +106,12 @@ pub async fn drain(
     .await?;
     let reused = until_drained(batch, || MlRepository::reuse_pending(db, MODEL_SET, batch)).await?;
     let unsupported = until_drained(batch, || MlRepository::mark_unsupported(db, batch)).await?;
+    // Local work first: a slow owner must not hold it back. Rows the pull leaves local follow.
+    let mut enqueued = top_up(db, settings).await?;
     let pulled = federation::pull(db, cache, settings, fed).await?;
-
-    let cap = settings.get(keys::ML_QUEUE_CAP);
-    let live = MlRepository::count_live_jobs(db).await?;
-    let room = cap - live;
-    let enqueued = if 2 * live < cap && room > 0 {
-        let candidates = MlRepository::pending_candidates(db, MODEL_SET, room).await?;
-        enqueue(db, settings, &candidates).await?
-    } else {
-        0
-    };
+    if pulled.local + pulled.deferred > 0 {
+        enqueued += top_up(db, settings).await?;
+    }
     let mut users = users(reused.iter().chain(&stale));
     users.extend(&pulled.users);
     users.sort();
@@ -129,6 +124,18 @@ pub async fn drain(
         enqueued,
         users,
     })
+}
+
+/// Once fewer than half of `ml_queue_cap` `ml_analyze` jobs are live, top them up to it.
+async fn top_up(db: &PgPool, settings: &Settings) -> Result<usize, AppError> {
+    let cap = settings.get(keys::ML_QUEUE_CAP);
+    let live = MlRepository::count_live_jobs(db).await?;
+    let room = cap - live;
+    if 2 * live >= cap || room <= 0 {
+        return Ok(0);
+    }
+    let candidates = MlRepository::pending_candidates(db, MODEL_SET, room).await?;
+    enqueue(db, settings, &candidates).await
 }
 
 async fn enqueue(

@@ -371,40 +371,59 @@ impl MlRepository {
         Ok(r.rows_affected())
     }
 
-    /// Hints on the faces of `picture_ids`' analysis for `ml_key`: each `(bbox, who)` lands on the
-    /// face it overlaps most (IoU ≥ 0.5, raw frame).
-    #[tracing::instrument(skip(conn, picture_ids, hints), fields(count = hints.len()))]
-    pub async fn insert_hints(
-        conn: &mut PgConnection,
+    /// Hints on the faces of `picture_ids`' analysis for `ml_key`, in one statement: each
+    /// `(bbox, who)` lands on the face it overlaps most (IoU ≥ 0.5, raw frame), the first hint of a
+    /// face winning.
+    #[tracing::instrument(skip(ex, picture_ids, hints), fields(count = hints.len()))]
+    pub async fn insert_hints<'e, E>(
+        ex: E,
         picture_ids: &[Uuid],
         ml_key: &str,
         model_set: &str,
         hints: &[([f32; 4], HintWho)],
-    ) -> Result<(), AppError> {
-        for (bbox, who) in hints {
-            let (identity, name) = match who {
-                HintWho::Identity(i) => (Some(i.as_str()), None),
-                HintWho::Name(n) => (None, Some(n.as_str())),
-            };
-            sqlx::query!(
-                "INSERT INTO ml_face_hints (picture_id, face_id, identity, name)
-                 SELECT p, f.id, $5, $6 FROM unnest($1::uuid[]) AS p,
-                        (SELECT f.id FROM ml_analyses a JOIN ml_faces f ON f.analysis_id = a.id
-                          WHERE a.ml_key = $2 AND a.model_set = $3 AND bbox_iou(f.bbox, $4) >= 0.5
-                          ORDER BY bbox_iou(f.bbox, $4) DESC, f.face_index LIMIT 1) f
-                 ON CONFLICT (picture_id, face_id) DO UPDATE
-                    SET identity = EXCLUDED.identity, name = EXCLUDED.name",
-                picture_ids,
-                ml_key,
-                model_set,
-                &bbox[..],
-                identity,
-                name,
-            )
-            .execute(&mut *conn)
-            .await
-            .map_err(map_sqlx_error)?;
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        if hints.is_empty() {
+            return Ok(());
         }
+        let coord = |i: usize| hints.iter().map(|(b, _)| b[i]).collect::<Vec<f32>>();
+        let (identities, names): (Vec<Option<String>>, Vec<Option<String>>) = hints
+            .iter()
+            .map(|(_, who)| match who {
+                HintWho::Identity(i) => (Some(i.clone()), None),
+                HintWho::Name(n) => (None, Some(n.clone())),
+            })
+            .unzip();
+        sqlx::query!(
+            "INSERT INTO ml_face_hints (picture_id, face_id, identity, name)
+             SELECT DISTINCT ON (p, f.id) p, f.id, h.identity, h.name
+               FROM unnest($1::uuid[]) AS p,
+                    unnest($4::real[], $5::real[], $6::real[], $7::real[], $8::text[], $9::text[])
+                        WITH ORDINALITY AS h(x, y, w, hh, identity, name, n)
+               CROSS JOIN LATERAL (
+                    SELECT f.id FROM ml_analyses a JOIN ml_faces f ON f.analysis_id = a.id
+                     WHERE a.ml_key = $2 AND a.model_set = $3
+                       AND bbox_iou(f.bbox, ARRAY[h.x, h.y, h.w, h.hh]) >= 0.5
+                     ORDER BY bbox_iou(f.bbox, ARRAY[h.x, h.y, h.w, h.hh]) DESC, f.face_index
+                     LIMIT 1) f
+              ORDER BY p, f.id, h.n
+             ON CONFLICT (picture_id, face_id) DO UPDATE
+                SET identity = EXCLUDED.identity, name = EXCLUDED.name",
+            picture_ids,
+            ml_key,
+            model_set,
+            &coord(0),
+            &coord(1),
+            &coord(2),
+            &coord(3),
+            &identities as &[Option<String>],
+            &names as &[Option<String>],
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
         Ok(())
     }
 

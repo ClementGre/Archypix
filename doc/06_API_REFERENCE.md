@@ -2947,19 +2947,21 @@ sender batches 100).
 // request
 { items: { picture_token: string; ml_key: string }[] }
 // response: one item per request item
-{ items: ({ picture_token: string } & (
+{ items: ({ picture_token: string; ml_key: string /* echoed */ } & (
     | { status: "analysis"; model_set: string; embedding: number[]; faces: MlFace[];
         hints: { face_index: number; bbox: [number, number, number, number];
                  identity?: string /* @user:domain */; name?: string /* exactly one */ }[] }
     | { status: "not_yet" }        // the owner may still analyse it, or its key differs for now
-    | { status: "unavailable" }    // owner ML off, unknown token, unsupported / failed picture
+    | { status: "unavailable" }    // owner ML off, unknown token, trashed / unsupported / failed picture
   ))[] }
 ```
 
 Hints cover faces the owner's people model placed on a person linked to an identity, or named with
 `share_name` on (its display name, else its slug; unnamed `Person_N` never), and only when the owner's
-faces are on. The recipient validates dimensions, finite values and unit norm (± 0.01) and analyses
-locally on anything invalid.
+faces are on. The recipient validates dimensions, finite values, unit norm (± 0.01), at most
+`MAX_REMOTE_FACES = 256` faces, boxes inside [0, 1] with a positive area, landmarks and scores in
+[0, 1], and analyses locally on anything invalid; hints beyond the face count, with a bad box or
+`face_index`, a malformed identity or a blank name are dropped.
 
 - **Protocol version — per-message, exact match (§5.4).** Each type owns a `VERSION` (currently `1`). A
   mismatch returns **`426 Upgrade Required`** with body

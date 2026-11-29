@@ -196,8 +196,8 @@ async fn placed_person(
     .unwrap();
 }
 
-/// The received row gets the owner's analysis and hints without a job; the hints name an unnamed
-/// recipient person but never a named one.
+/// The received row gets the owner's analysis and hints without a job; one hinted face names nobody
+/// (the naming rules are `people::hints_name_*`).
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn received_rows_get_the_owners_analysis_and_hints(db: PgPool) {
     let p = setup(&db, true).await;
@@ -266,7 +266,7 @@ async fn received_rows_get_the_owners_analysis_and_hints(db: PgPool) {
         ]
     );
 
-    // Pipeline places both people; the routine names the unnamed one from its hint.
+    // Pipeline places both people; a single hinted face is not enough to name `Person_3`.
     let text = Arc::new(TextEncoder::stub());
     common::run_pipeline(&p.db_b, p.bob).await;
     refresh_model(&p.db_b, &text, model, None)
@@ -279,15 +279,13 @@ async fn received_rows_get_the_owners_analysis_and_hints(db: PgPool) {
         .unwrap();
     let slugs: Vec<&str> = groups.iter().map(|g| g.slug.as_str()).collect();
     assert!(
-        slugs.contains(&"alice") && slugs.contains(&"Bobby"),
+        slugs.contains(&"Person_3") && slugs.contains(&"Bobby"),
         "{slugs:?}"
     );
-    let named = groups.iter().find(|g| g.slug == "alice").unwrap();
-    let data = PersonData::from_group(named);
-    assert!(!data.unnamed);
-    assert_eq!(data.identity.as_deref(), Some("@alice:a.test"));
+    let p3 = groups.iter().find(|g| g.slug == "Person_3").unwrap();
+    assert!(PersonData::from_group(p3).unnamed);
     let tags = common::received_picture_tags(&p.db_b, p.bob).await;
-    assert!(tags.contains(&"People.alice".to_string()), "{tags:?}");
+    assert!(tags.contains(&"People.Person_3".to_string()), "{tags:?}");
     common::federation::drop_second_db(&db, p.db_b).await;
 }
 

@@ -283,6 +283,8 @@ pub struct PicturesMlAnalysesResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MlAnalysisResponseItem {
     pub picture_token: Uuid,
+    /// The requested key, echoed: two keys asked with one token stay apart.
+    pub ml_key: String,
     #[serde(flatten)]
     pub answer: MlAnswer,
 }

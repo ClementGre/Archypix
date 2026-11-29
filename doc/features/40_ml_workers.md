@@ -830,7 +830,9 @@ filter. A `score` field is returned per item.
   - user-chosen names are never overridden;
   - conflicting hints → board suggestions only.
 - **Trust:** remote vectors and hints are untrusted input. At worst they cause a wrong tag or a wrong
-  suggestion on a received picture.
+  suggestion on a received picture. Remote analyses are bounded (≤ 256 faces, the worker's geometry
+  ranges, unit vectors), and a hint names a person only when **≥ 2** of its faces carry it and none
+  conflicts; `identity` is only ever linked from identity hints.
 
 ---
 
@@ -1404,8 +1406,9 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - Not checked in a browser (the dev login for `alice` was refused); `npm run build` and lint on the changed lines only.
 
 **Phase 8.**
-- **Pull position:** the pull runs after stale / reuse / unsupported and right before enqueue (§5.3),
-  not as a literal step 0, so a key this instance already holds is never asked for.
+- **Pull position:** the pull runs after stale / reuse / unsupported, not as a literal step 0, so a
+  key this instance already holds is never asked for; the enqueue top-up runs **before** it (a slow
+  owner never holds back local work) and once more after it when it left rows local or deferred.
 - **Pull state** is two columns (migration 0031): `ml_pull_since` (first unanswered ask for the current
   key) and `ml_retry_at` (next ask). *Asked, no retry due* = analyse locally, the only state in which
   enqueue takes a received row. A retry waits as long as the row has waited, clamped to 5 min – 6 h;
@@ -1417,7 +1420,9 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   columns. `failed` received rows are re-asked on the same back-off, forever, and stay `failed` until
   an analysis arrives (the phase-2 hand-off). The ML-only `updated_at` trigger also skips the two
   columns. One ask per `(owner, key)`; an unreachable owner is not asked again in the same pass.
-- **Owner answers:** a token resolving to no owned picture → `unavailable` per item (not a `401` for
+- **Owner answers** (keyed by `(picture_token, ml_key)`, the key echoed, so two keys asked with one
+  token stay apart): a trashed owner picture → `unavailable` (presign keeps serving trashed pictures:
+  recipients still see them in trash); a token resolving to no owned picture → `unavailable` per item (not a `401` for
   the batch: one revoked share must not fail 99 others); a key mismatch → `not_yet` (the recipient's
   key usually catches up on the next announce, e.g. hashes not yet announced; a permanent mismatch falls
   back after 24 h); no analysis and `unsupported` / `failed` → `unavailable`, else `not_yet`. Not bound
@@ -1426,19 +1431,26 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Hints:** the owner person case is the identity case (a person linked to the owner's own handle).
   A name hint sends the primary-tree display name, else the slug; unnamed `Person_N` never travel.
   Stored per recipient row in `ml_face_hints (picture_id, face_id, identity | name)`, matched to the
-  stored faces by box IoU ≥ 0.5 (works when a local analysis won the race), not on `ml_faces`: a
-  content-keyed row would leak a name to an unrelated local holder of the same bytes. Invalid hints
-  (malformed identity, blank or > 255-char name, non-finite box) are dropped. With the recipient's
+  stored faces by box IoU ≥ 0.5 (works when a local analysis won the race; one batched statement, the
+  first hint of a face winning), not on `ml_faces`: a content-keyed row would leak a name to an
+  unrelated local holder of the same bytes. Remote analyses are bounded by `validate_remote`
+  (`MAX_REMOTE_FACES = 256`, boxes inside [0, 1] with a positive area, landmarks and scores in
+  [0, 1], unit vectors). Invalid hints (beyond the face count, a bad `face_index` or box, a malformed
+  identity, a blank or > 255-char name) are dropped. With the recipient's
   `ml_faces_enabled` off, faces and hints are stripped before recording.
 - **Applying hints:** the soft must-link is in the **solver** (`PeopleModel::identities`; step 3's
   automatic bar drops to `SIM_PLAUSIBLE` for the linked person), not the routine only, so the pipeline
   and the routine agree (§3 inv. 8). Such a placement is below `SIM_AUTO + MARGIN`, so it never feeds
   prototypes. Naming runs in the routine's `grow`, after auto-merge: an unnamed person without manual
-  tags whose hinted member faces agree on one hint takes its slug (identity's username or the name,
-  `slugify_label`, so non-ASCII letters drop) **directly** (no tag-rename cascade: it has no manual
-  tags), and an identity hint also links `identity` unless another person already carries it. Skipped
-  when the slug is taken or a category label. The display name is not set. Conflicting hints do
-  nothing (suggestions still have no API, see phase 7).
+  tags takes a hint only when **≥ 2** of its hinted member faces carry it and none conflicts
+  (`MIN_NAMING_HINTS`), so one remote claim never names a person. An ASCII name or username becomes
+  the slug (`slugify_label`) **directly** (no tag-rename cascade: it has no manual tags); a name with
+  other letters keeps the free `Person_N` label and is written as its `tag_metadata.display_name` at
+  the primary path (the phase-7 fallback; skipped without a primary tree or with an existing row; the
+  routine has no cache handle, so the tag tree cache refreshes on its TTL). An identity hint also
+  links `identity` unless another person already carries it; a name hint never does. Skipped when
+  the slug is taken or a category label. Conflicting hints do nothing (suggestions still have no API,
+  see phase 7).
 - **Not done:** hints are not refreshed once a row is analysed (an owner naming a person later is
   not re-pulled).
 - **Tests** (`tests/federation/ml_pull.rs`): each backend gets its **own database**

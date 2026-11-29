@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ml_face_hints (picture_id, face_id, identity, name)\n             SELECT DISTINCT ON (p, f.id) p, f.id, h.identity, h.name\n               FROM unnest($1::uuid[]) AS p,\n                    unnest($4::real[], $5::real[], $6::real[], $7::real[], $8::text[], $9::text[])\n                        WITH ORDINALITY AS h(x, y, w, hh, identity, name, n)\n               CROSS JOIN LATERAL (\n                    SELECT f.id FROM ml_analyses a JOIN ml_faces f ON f.analysis_id = a.id\n                     WHERE a.ml_key = $2 AND a.model_set = $3\n                       AND bbox_iou(f.bbox, ARRAY[h.x, h.y, h.w, h.hh]) >= 0.5\n                     ORDER BY bbox_iou(f.bbox, ARRAY[h.x, h.y, h.w, h.hh]) DESC, f.face_index\n                     LIMIT 1) f\n              ORDER BY p, f.id, h.n\n             ON CONFLICT (picture_id, face_id) DO UPDATE\n                SET identity = EXCLUDED.identity, name = EXCLUDED.name",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Text",
+        "Text",
+        "Float4Array",
+        "Float4Array",
+        "Float4Array",
+        "Float4Array",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6f6d56797b81e226971c49480be655d1ff91ff1bf3b4a78d0dcb7f1c94ad6420"
+}

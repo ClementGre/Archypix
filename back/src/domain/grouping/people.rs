@@ -206,22 +206,30 @@ pub enum HintWho {
     Name(String),
 }
 
-/// The one hint all of `hints` agree on; `None` when there is none or they conflict (§14).
-pub fn consistent_hint<'a>(hints: impl IntoIterator<Item = &'a HintWho>) -> Option<HintWho> {
-    let mut it = hints.into_iter();
-    let first = it.next()?;
-    it.all(|h| h == first).then(|| first.clone())
+/// Hinted faces that must agree before a hint names a person (§14): one remote claim never does.
+pub const MIN_NAMING_HINTS: usize = 2;
+
+/// The hint naming a person whose faces carry `hints`: at least [`MIN_NAMING_HINTS`] of them, all
+/// the same (any conflict blocks it).
+pub fn naming_hint(hints: &[HintWho]) -> Option<HintWho> {
+    let first = hints.first()?;
+    (hints.len() >= MIN_NAMING_HINTS && hints.iter().all(|h| h == first)).then(|| first.clone())
 }
 
 impl HintWho {
-    /// The slug a person is named from: the identity's username, or the free-text name.
+    /// The text a person is named from: the identity's username, or the free-text name.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Identity(i) => Some(i.strip_prefix('@')?.split_once(':')?.0),
+            Self::Name(n) => Some(n.as_str()),
+        }
+    }
+
+    /// The text as a tag label, when it has one without losing letters (ASCII only, like the
+    /// frontend's new-person label); otherwise the person keeps a free label plus a display name.
     pub fn slug(&self) -> Option<String> {
-        let raw = match self {
-            Self::Identity(i) => i.strip_prefix('@')?.split_once(':')?.0,
-            Self::Name(n) => n.as_str(),
-        };
-        raw.chars()
-            .any(|c| c.is_ascii_alphanumeric())
+        let raw = self.text()?;
+        (raw.is_ascii() && raw.chars().any(|c| c.is_ascii_alphanumeric()))
             .then(|| crate::domain::tag::TagPath::slugify_label(raw))
     }
 }
@@ -891,11 +899,14 @@ mod tests {
         let id = HintWho::Identity("@alice.b:a.test".into());
         assert_eq!(id.slug().as_deref(), Some("alice_b"));
         let name = HintWho::Name("Élodie Dupont".into());
-        assert_eq!(name.slug().as_deref(), Some("lodie_Dupont"));
+        assert_eq!(name.slug(), None, "no lossy label");
+        assert_eq!(name.text(), Some("Élodie Dupont"));
+        assert_eq!(HintWho::Name("Alice Dupont".into()).slug().as_deref(), Some("Alice_Dupont"));
         assert_eq!(HintWho::Name("—".into()).slug(), None);
-        assert_eq!(consistent_hint([&id, &id]), Some(id.clone()));
-        assert_eq!(consistent_hint([&id, &name]), None, "conflicting");
-        assert_eq!(consistent_hint([]), None);
+        assert_eq!(naming_hint(&[id.clone(), id.clone()]), Some(id.clone()));
+        assert_eq!(naming_hint(&[id.clone()]), None, "one face is not enough");
+        assert_eq!(naming_hint(&[id.clone(), id.clone(), name]), None, "conflicting");
+        assert_eq!(naming_hint(&[]), None);
     }
 
     /// Capacity: on a one-face picture a manually tagged person takes the face from an automatic one.

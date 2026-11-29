@@ -368,7 +368,7 @@ configured peer); request **frequency limits are configurable**.
   (`bucket = "federation:{peer_global_domain}"`, `FEDERATION_RATE_MAX` / `FEDERATION_RATE_WINDOW_SECS`)
   applied in the `message` handler after auth; hardcoded `MAX_ANNOUNCE_BATCH = 10_000` on inbound
   `pictures` / `picture_ids` length, `MAX_ML_ANALYSES_BATCH = 1_000` on `pictures_ml_analyses` items
-  (feature 40: analyses are ~10 kB each).
+  (feature 40: analyses are ~10 kB each; the recipient bounds each to 256 faces).
 
 All frequency limits are large-by-default, documented as "never trips normal behaviour", and
 DB-editable under `group::RATE_LIMITS` (so they render in the metadata-driven `SettingsPanel`). Every
