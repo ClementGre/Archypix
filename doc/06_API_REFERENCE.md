@@ -1395,7 +1395,8 @@ List all tagging services with their rules, in pipeline execution order.
 type ServiceDetailResponse =
     | SharedTagMappingServiceDetail
     | RuleServiceDetail
-    | SegmentationServiceDetail;
+    | SegmentationServiceDetail
+    | GroupingServiceDetail;
 
 // Common fields on all service types:
 interface ServiceBase {
@@ -1410,6 +1411,8 @@ interface ServiceBase {
     // deepest gate arm it alone satisfies (or a keep_manual_tags floor). Default false.
     prune_shadowed_manual_tags: boolean;
     keep_manual_tags: string[];  // ltree paths; inert while pruning is off
+    last_error_at: string | null;   // last pipeline failure on this service (e.g. a missing
+    last_error_msg: string | null;  // concept_score prompt), cleared once it runs again
     created_at: string;
     updated_at: string;
 }
@@ -1432,6 +1435,11 @@ interface RuleServiceDetail extends ServiceBase {
 interface SegmentationServiceDetail extends ServiceBase {
     service_type: "segmentation";
     config: SegmentationConfig;   // see doc/features/20_calendar_segmentation.md §3
+}
+
+interface GroupingServiceDetail extends ServiceBase {
+    service_type: "grouping";
+    config: GroupingConfig;       // see below
 }
 
 interface RuleTaggingRule {

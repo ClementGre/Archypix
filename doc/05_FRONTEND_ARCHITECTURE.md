@@ -93,6 +93,8 @@ The **register page** keeps the account/instance editor (and the health warning)
 | `/tags`                              | `TagsPage`          | required             | placeholder (tag tree lives in the gallery panel)                                                                                                         |
 | `/tagging`                           | `TaggingPage`       | required             | tagging-services editor                                                                                                                                   |
 | `/tagging/:id`                       | `TaggingPage`       | required             | same page, with that service open in the editor pane                                                                                                      |
+| `/models`                            | `ModelsPage`        | required             | grouping models (feature 40) with their trees' roots, the ML progress line, **New model**                                                                 |
+| `/models/:id`                        | `ModelPage`         | required             | the model page: settings + scope gates, trees, the group board; `?group=` / `?state=unmatched` picks the members grid                                     |
 | `/shares`                            | `SharesPage`        | required             | placeholder (share UI lives in the gallery panel)                                                                                                         |
 | `/settings`                          | `SettingsPage`      | required             | **Profile** page — account (profile + versioning + retention + seasons + sensitive display mode, one explicit Save; the tab-only show-all button is never saved), storage, invites + invitation graph (via user menu, labelled "Profile") |
 | `/admin`                             | `AdminPage`         | admin only           | tabs: Overview / Users / Jobs / Shares / **Settings** / **Routines** / **Rate limiting** / **Invites** (+ Fleet link, cache-clear refresh)                |
@@ -176,6 +178,7 @@ One file per domain under `src/api/` (typed axios wrappers using `apiClient`), w
 | shares        | `shares.ts` — `list/accept/reject/revoke/createOutgoing`                                                                                                                                                                                                                                                                                                                                 | `useShares` — `useIncomingShares, useOutgoingShares, useShareMutations`; `useShareMappings`                                                                                                                                                                                              |
 | public shares | `publicShares.ts` (feature 27) — public (no-auth) `resolvePublicBackend/getPublicMeta/unlockPublicShare/listPublicPictures/getPublicPictureUrl/getPublicPictureDetail/publicAggregate/publicUploadBatch/publicCompleteUpload` (own axios instance, no interceptors) + authed `saveCopyFromPublic/subscribeToPublic` + owner `list/create/update/revoke/trashContributions` (`apiClient`) | `usePublicShares` (owner: `usePublicShares/usePublicShareMutations`); the public page uses inline `useInfiniteQuery`/`useQuery`                                                                                                                                                          |
 | tagging       | `tagging.ts` — service + rule/segment/mapping CRUD, `reorderServices`                                                                                                                                                                                                                                                                                                                    | `useTaggingServices` — `useTaggingServices, useTaggingService, useTaggingMutations`                                                                                                                                                                                                      |
+| grouping      | `grouping.ts` (feature 40) — models / groups CRUD, `mergeGroup`, `listModelPictures` (`group`, `state`), `getMlStatus`                                                                                                                                                                                                                                                                       | `useGrouping` — `useGroupingModels, useGroupingModel, useModelGroups` (polls 15 s: counts trail the routine), `useModelPictures` (infinite), `useMlStatus, useGroupingMutations`; `['grouping']` keys are refreshed with every tag invalidation                    |
 | hierarchies   | `hierarchies.ts` — CRUD + `getHierarchyTree`, `browseHierarchy`, `getWebdav`/`regenerateWebdavToken`/`setWebdavUseRedirect`                                                                                                                                                                                                                                                              | `useHierarchies` — `useHierarchies, useHierarchy, useHierarchyTree, useHierarchyBrowse, useHierarchyMutations, useWebdav, useWebdavMutations`                                                                                                                                            |
 | settings      | `settings.ts` — `getSettings, updateSettings` (versioning + `trash_retention_days`)`, updateProfile`                                                                                                                                                                                                                                                                                     | `useSettings` — `useSettings, useUpdateSettings, useUpdateProfile`                                                                                                                                                                                                                       |
 | admin         | `admin.ts` — instance/stats/users/jobs/shares + **runtime config** `getAdminSettings/patchAdminSetting/resetAdminSetting`, `getAdminRoutines/triggerAdminRoutine`                                                                                                                                                                                                                        | `useAdmin` — `…, useAdminSettings/useAdminSettingMutations, useAdminRoutines/useTriggerRoutine`                                                                                                                                                                                          |
@@ -201,7 +204,7 @@ primary
 nav collapses into the user dropdown on mobile (`< md`); **Settings** lives in the user dropdown, not the nav. On mobile the **theme toggle** also
 moves into the user dropdown and the **right-panel (details) toggle is dropped** — a single tap opens the details drawer and multi-select uses the
 floating bar (§8/§9) — so the bar stays minimal), `StatusBar` (thin footer: placeholder
-storage gauge, tagging-services count, and — on the gallery — current view, selection count, and the thumbnail-size slider), `SidePanel` (resizable
+storage gauge, tagging-services count, an *N analysing* chip while `/ml/status` has pending pictures, and — on the gallery — current view, selection count, and the thumbnail-size slider), `SidePanel` (resizable
 workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `LeftPanel` (shadcn `Tabs`:
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,
@@ -270,6 +273,11 @@ contributor name / dedup message) come from an `UploadSource` prop, default = th
 upload, so the public share page reuses the same dialog for anonymous contributions), `MediaPlayer` (Vidstack wrapper — picks the default video/audio
 layout from the picture's mime; used by the
 Lightbox and the details panel — see §9).
+`CoverThumb` → `OrientedCoverImage` (a tag's cover by picture id; a feature-40 `focus` box crops to a square around it inside
+the orientation transform, on the smallest variant giving ≥ 96 px across). `grouped/FlatStream` is the one flat paged card run
+(hierarchy browse, a model's members grid) registered as a single section, with `GridLightbox` over the provider's order.
+Provenance labels and colours per `TagSource` live in `lib/tagSources.ts`; `SelectionPanel` / `MultiSelectionPanel` offer ✕ on a
+source's `removable` / an aggregate's `removable_count` (manual or primary grouping rows), not on `manual` alone.
 **`photos/batch/`** (feature 14 multi-select) — `SelectionActionBar` (floating bar on **desktop and mobile** whenever
 more than one picture is selected; the full-width container is `pointer-events-none` so only the pill catches clicks:
 resolved count via `useSelectionCount`, **Select-all** (adopts the view's `PictureFilter`; `⌘/Ctrl+A` does the same),
@@ -408,7 +416,7 @@ is the reserved `SharedToMe` prefix).
 composes `PipelineList` (rule + segmentation services — the "queries" — shown **first**) then `SharedMappingSection`
 (shared-tag-mapping services, which still **run first** in the pipeline, in a **collapsed-by-default `Section`** below the queries so the user reads
 the rules/segments before expanding the mappings).
-`PipelineList` (**@dnd-kit reorder that never includes shared_tag_mapping ids**) of `ServiceCard`s (a compact row —
+`PipelineList` (rule, segmentation and grouping services; **@dnd-kit reorder that never includes shared_tag_mapping ids**) of `ServiceCard`s (a compact row —
 type badge, name, item count and a `ServiceActions` menu (type labels/colours in `serviceTypes.ts`); the requires/excludes **gates are not on the card**, only on the
 editor page, so the list stays short with many services). `ServiceActions` (feature 39 §4.7) is the enable / **Disable…** / **Delete…** menu:
 disable and delete share one confirmation dialog with a "promote tags to manual" checkbox (pre-checked on delete, and on disable when the
@@ -416,20 +424,36 @@ service prunes manual shadows).
 `RequiresExcludesEditor`
 `ServiceEditor` keeps **one draft** for the whole service under a fixed header (type badge, name input, the single Save / Reset,
 `ServiceActions`; outside the scrolling body on md+, pinned under the top bar below md): gates (two `TagListField`s), `PruneSettings` (feature 39: the `prune_shadowed_manual_tags` checkbox and the
-`keep_manual_tags` floor; new services are created with pruning on) and the type editor. `RuleEditor`, `SegmentEditor` and `MappingEditor` keep
+`keep_manual_tags` floor; new services are created with pruning on) and the type editor. `RuleEditor`, `SegmentEditor`, `MappingEditor` and `GroupingEditor` (feature 40 §8: `GroupingBasics` = `ModelPicker` with an
+inline *New concepts model…*, root and primary — shared with `NewGroupingDialog`, which defaults primary on a model's first tree — then
+the `unmatched` bucket, minimum group size and `select` subtree / include / exclude; no pruning section for grouping) keep
 their own draft and report it up through `useReportDraft`; Save sends the changed service fields (`PATCH`) then the config (`PUT …/config`), and
-Reset remounts the type editor. The editor registers with the unsaved-changes guard, so switching service or page asks first. `NewServiceMenu`. `RuleEditor` builds the structured predicate tree (feature 13) with `PredicateBuilder` — a nested
+Reset remounts the type editor. A service's `last_error_msg` shows as a red banner (and an *error* mark on its row); a `503` on
+save means a new `concept_score` prompt could not be embedded. The editor registers with the unsaved-changes guard, so switching service or page asks first. `NewServiceMenu`. `RuleEditor` builds the structured predicate tree (feature 13) with `PredicateBuilder` — a nested
 AND/OR/NOT block composer where **a single root @dnd-kit `DndContext` lets you drag a block between levels** (out of a
 group, into a sibling group) as well as reorder within one; field-condition leaves pick a field via a **grouped,
 searchable `FieldPicker`** (Dates / Camera / Location / File / Ownership) + a type-aware operator/value (numbers use the
 `NumberInput` stepper component; **is set** / **is not set** are two distinct operators with no value field — both serialize to the `is_present`
 leaf; string comparisons carry an **ignore case** checkbox → the `ignore_case` sibling flag, replacing the old `eq_ic` operator), date conditions use the shared `DateRangePicker` (datetime), and GPS leaves open
-`MapZonePopover` (rectangle/circle on a real map). Existing rules are **editable inline** (hydrated via
+`MapZonePopover` (rectangle/circle on a real map); a **Looks like…** leaf is `concept_score` (prompt + minimum score). Existing rules are **editable inline** (hydrated via
 `lib/predicate.ts:deserialize`) and **drag-reorderable** (persisted via `POST …/rules/reorder`). Predicate model +
 serialize/deserialize/describe + tree-move helpers live in `lib/predicate.ts`. **Every service (rule / segmentation /
 shared-mapping) is inline-renameable** via `ServiceNameEditor` (the card, the editor-page header, and the shared-mapping
 accordion all use it). `SegmentEditor` uses the `DateRangePicker` (datetime mode) emitting **NaiveDateTime** strings (no
 timezone, as the backend requires).
+
+**`grouping/`** (feature 40) — the model page's parts. `GroupBoard` is **the board**: the concept tree (served parents first,
+`lib/models.ts:buildGroupTree`) with per-row cover (the tag payload's cover at the group's path, else the routine's derived one), display name,
+path, member count, a *learned* mark and a hidden mark, plus a `…` menu — new sub-concept, rename (a slug change, i.e. a tag rename under a
+primary tree), merge into (any group outside its subtree), hide / show, *use selected photo as cover* (writes the path's `tag_metadata` cover)
+and delete (confirmed). A row click, or the trailing *Pictures in no concept* row, picks what the members grid shows. `ConceptEditor` edits
+the picked concept as one draft: prompts, threshold (placeholder = the active scorer's default, `0.01` zero-shot / `0.5` learned, with
+**Reset** and a warning when a zero-shot-tuned override outlived the switch to a probe), *exclusive* (when it has children) and the
+`learned` positives / negatives. `NewModelDialog` creates a concepts model with the instance's starter concepts (each its own prompt)
+and, optionally, its primary tree. `ModelPicker`, `MlProgress` / `MlStatusChip`. The page puts the board column (settings + scope gates,
+trees linking to `/tagging/:id`, *New tree*) beside the members grid (`FlatStream` over `useModelPictures`, the shared `PhotoCards` +
+Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`, so tagging / untagging works in place.
+`useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
 
 **`shares/`** — both lists split shares into **Closed (revoked + tombstoned, collapsed by default) / Pending / Active** foldable `Section`s (so the
 section already conveys status — there is **no** inline status badge on a card) and surface each share's details through `ShareInfoPopover` (an `Info`
@@ -521,7 +545,7 @@ excludes; `drop` is a name + assign-tags inbox editor, created with `trashedDupl
 `JsonConfigDialog` (raw `config` textarea; applies to the draft). `tags/TagListField` (chips + `TagPicker`) is shared by the node fields and the
 tagging-service gates and keep-list.
 
-**`admin/`** (backend `/admin` + shared) — `OverviewTab`/`UsersTab`/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
+**`admin/`** (backend `/admin` + shared) — `OverviewTab` (stats, health, consistency, **ML analysis** card from `/admin/ml`)/`UsersTab`/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
 recheck sweep, one `scope` select, feature 33 §8 / 36 §5)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
 metadata-driven runtime-config editor — a filter box, then groups `FieldMeta[]` by `group`, renders a control per `kind` (bool→Switch, enum→Select,
 numbers→**`NumberInput` with per-kind min/max/step** — u16 0–65535 etc., list→comma-string), a `FieldInfoPopover` (i) with the copyable env name /
@@ -608,7 +632,8 @@ block alone, so it never renders twice.
   changes, so a section is always a contiguous run.
 - **Blocks** sit at the top of the section their sort-leading endpoint falls into (`in_sections`) or once before the first section (`top`);
   undated children flush at the end. A block shows cover (oriented — thumbnails are stored in raw pixel orientation) / display name / date range /
-  count, is a photo **drop target**, and hides its count under `inc`/`exc` (counts come from the unfiltered tag payload). Blocks lay out on their
+  count — the cover is the payload's resolved one (explicit → group → most recent, feature 40 §12), an ancestor without one taking its first
+visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its count under `inc`/`exc` (counts come from the unfiltered tag payload). Blocks lay out on their
   own `auto-fill` **grid** rather than the photos' justified flex rows: a tag has no aspect ratio, so every tile takes one track and a short last
   row keeps the size of a full one. Covers use `OrientedFillImage`, which fills the smallest containing square for 90°/270° thumbnails — the tile
   has no display ratio to transpose against. A corner **↗** makes the tag the view root (browsing *into* it) as opposed to expanding it in place.

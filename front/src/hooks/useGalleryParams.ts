@@ -1,5 +1,5 @@
 import {useCallback, useMemo} from 'react'
-import {useSearchParams} from 'react-router-dom'
+import {useLocation, useNavigate, useSearchParams} from 'react-router-dom'
 import type {FixMode, PictureFilters, PresenceFilter, SortField, SortOrder, TrashFilter,} from '@/lib/types'
 import {scopeParams} from '@/lib/scopeParams'
 import {useSensitiveListFilter} from '@/hooks/useSensitive'
@@ -91,6 +91,8 @@ const joinList = (xs: string[] | undefined): string | null => (xs && xs.length ?
  */
 export function useGalleryParams() {
     const [sp, setSp] = useSearchParams()
+    const {pathname} = useLocation()
+    const navigate = useNavigate()
 
     const params: GalleryParams = useMemo(
         () => ({
@@ -121,45 +123,46 @@ export function useGalleryParams() {
 
     const update = useCallback(
         (patch: GalleryParamsPatch, opts?: { replace?: boolean }) => {
-            const apply = () => setSp(
-                (prev) => {
-                    const next = new URLSearchParams(prev)
-                    if (!('hedit' in patch) && closesEditor(patch)) next.delete('hedit')
-                    const setOrDelete = (key: string, value: string | null | undefined, isDefault: boolean) => {
-                        if (value == null || value === '' || isDefault) next.delete(key)
-                        else next.set(key, value)
-                    }
-                    if ('tag' in patch) setOrDelete('tag', patch.tag, false)
-                    if ('include' in patch) setOrDelete('inc', joinList(patch.include), false)
-                    if ('exclude' in patch) setOrDelete('exc', joinList(patch.exclude), false)
-                    if ('scope' in patch) setOrDelete('scope', patch.scope, patch.scope === 'all')
-                    if ('trash' in patch) setOrDelete('trash', patch.trash, patch.trash === 'exclude')
-                    if ('sort' in patch) setOrDelete('sort', patch.sort, patch.sort === DEFAULT_SORT)
-                    if ('order' in patch) setOrDelete('order', patch.order, patch.order === DEFAULT_ORDER)
-                    if ('capturedAfter' in patch) setOrDelete('after', patch.capturedAfter, false)
-                    if ('capturedBefore' in patch) setOrDelete('before', patch.capturedBefore, false)
-                    if ('gps' in patch) setOrDelete('gps', patch.gps, patch.gps === 'any')
-                    if ('captureDate' in patch) setOrDelete('cdate', patch.captureDate, patch.captureDate === 'any')
-                    if ('missingAny' in patch) setOrDelete('issue', patch.missingAny ? '1' : null, false)
-                    if ('nearTime' in patch) setOrDelete('nt', patch.nearTime, false)
-                    if ('nearLat' in patch) setOrDelete('nlat', patch.nearLat?.toString(), false)
-                    if ('nearLng' in patch) setOrDelete('nlng', patch.nearLng?.toString(), false)
-                    if ('panel' in patch) setOrDelete('panel', patch.panel, patch.panel === 'tags')
-                    if ('share' in patch) setOrDelete('share', patch.share, false)
-                    if ('hierarchy' in patch) setOrDelete('hierarchy', patch.hierarchy, false)
-                    if ('hpath' in patch) setOrDelete('hpath', patch.hpath, false)
-                    if ('hedit' in patch) setOrDelete('hedit', patch.hedit, false)
-                    if ('fix' in patch) setOrDelete('fix', patch.fix, false)
-                    return next
-                },
-                {replace: opts?.replace},
-            )
+            const write = (prev: URLSearchParams) => {
+                const next = new URLSearchParams(prev)
+                if (!('hedit' in patch) && closesEditor(patch)) next.delete('hedit')
+                const setOrDelete = (key: string, value: string | null | undefined, isDefault: boolean) => {
+                    if (value == null || value === '' || isDefault) next.delete(key)
+                    else next.set(key, value)
+                }
+                if ('tag' in patch) setOrDelete('tag', patch.tag, false)
+                if ('include' in patch) setOrDelete('inc', joinList(patch.include), false)
+                if ('exclude' in patch) setOrDelete('exc', joinList(patch.exclude), false)
+                if ('scope' in patch) setOrDelete('scope', patch.scope, patch.scope === 'all')
+                if ('trash' in patch) setOrDelete('trash', patch.trash, patch.trash === 'exclude')
+                if ('sort' in patch) setOrDelete('sort', patch.sort, patch.sort === DEFAULT_SORT)
+                if ('order' in patch) setOrDelete('order', patch.order, patch.order === DEFAULT_ORDER)
+                if ('capturedAfter' in patch) setOrDelete('after', patch.capturedAfter, false)
+                if ('capturedBefore' in patch) setOrDelete('before', patch.capturedBefore, false)
+                if ('gps' in patch) setOrDelete('gps', patch.gps, patch.gps === 'any')
+                if ('captureDate' in patch) setOrDelete('cdate', patch.captureDate, patch.captureDate === 'any')
+                if ('missingAny' in patch) setOrDelete('issue', patch.missingAny ? '1' : null, false)
+                if ('nearTime' in patch) setOrDelete('nt', patch.nearTime, false)
+                if ('nearLat' in patch) setOrDelete('nlat', patch.nearLat?.toString(), false)
+                if ('nearLng' in patch) setOrDelete('nlng', patch.nearLng?.toString(), false)
+                if ('panel' in patch) setOrDelete('panel', patch.panel, patch.panel === 'tags')
+                if ('share' in patch) setOrDelete('share', patch.share, false)
+                if ('hierarchy' in patch) setOrDelete('hierarchy', patch.hierarchy, false)
+                if ('hpath' in patch) setOrDelete('hpath', patch.hpath, false)
+                if ('hedit' in patch) setOrDelete('hedit', patch.hedit, false)
+                if ('fix' in patch) setOrDelete('fix', patch.fix, false)
+                return next
+            }
+            // Off the gallery (a picture panel on a model page), a view change opens the gallery.
+            const apply = () => pathname === '/'
+                ? setSp(write, {replace: opts?.replace})
+                : navigate(`/?${write(new URLSearchParams())}`)
             const {owner, guard} = useUnsavedChanges.getState()
             const leaving = owner?.startsWith('hierarchy:') && closesEditor(patch) && owner !== `hierarchy:${patch.hedit}`
             if (leaving) guard(apply)
             else apply()
         },
-        [setSp],
+        [setSp, pathname, navigate],
     )
 
     const clearFilters = useCallback(() => {

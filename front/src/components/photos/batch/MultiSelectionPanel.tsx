@@ -17,23 +17,8 @@ import {useBatchMutations} from '@/hooks/useBatch'
 import {toApiSelection, useSelectionStore} from '@/stores/selection'
 import {usePersistentBool} from '@/hooks/usePersistentBool'
 import {cn, formatBytes, TagPath} from '@/lib/utils'
-import type {AggregateSection, TagAggregate, TagSource} from '@/lib/types'
-
-const SOURCE_LABEL: Record<TagSource, string> = {
-    manual: 'manual',
-    rule: 'rule',
-    segment: 'segment',
-    share_mapping: 'mapping',
-    incoming_share: 'share',
-}
-
-const SOURCE_COLOR: Record<TagSource, string> = {
-    manual: 'bg-blue-500/15 text-blue-400',
-    rule: 'bg-emerald-500/15 text-emerald-400',
-    segment: 'bg-violet-500/15 text-violet-400',
-    share_mapping: 'bg-amber-500/15 text-amber-400',
-    incoming_share: 'bg-sky-500/15 text-sky-400',
-}
+import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
+import type {AggregateSection, TagAggregate} from '@/lib/types'
 
 /** One tag per line: path chip (tristate count) + per-source mini-tags (wrap under it) carrying counts. */
 function TagProvenanceRow({tag, total, selection, onRemove}: {
@@ -44,7 +29,7 @@ function TagProvenanceRow({tag, total, selection, onRemove}: {
 }) {
     const [open, setOpen] = useState(false)
     const onAll = tag.count >= total
-    const removable = tag.manual_count > 0
+    const removable = tag.removable_count > 0
     const display = TagPath.toDisplay(tag.path)
     return (
         <div className="flex flex-wrap items-center gap-1">
@@ -86,7 +71,7 @@ function TagProvenanceRow({tag, total, selection, onRemove}: {
                     open={open}
                     onOpenChange={setOpen}
                     title={`Remove "${display}"?`}
-                    description="Only manual tags are removed — tags assigned by rules, segments or shares are left untouched."
+                    description="Manual tags are removed, and a primary model tree's tags are rejected so the model stops placing them. Tags assigned by rules, segments, shares or read-only trees are left untouched."
                     confirmLabel="Remove tag"
                     destructive
                     dryRun={() => batchEditTags({selection, remove_tags: [tag.path], dry_run: true})}

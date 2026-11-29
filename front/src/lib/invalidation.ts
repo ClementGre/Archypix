@@ -79,6 +79,8 @@ export function invalidatePicturesAndTags(qc: QueryClient): void {
     const run = () => {
         invalidatePictures(qc)
         invalidateTags(qc)
+        // Model boards and member lists follow tags (feature 40 §10).
+        void qc.invalidateQueries({queryKey: ['grouping']})
     }
     run()
     setTimeout(run, PIPELINE_SETTLE_MS)

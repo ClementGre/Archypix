@@ -3,6 +3,7 @@ import {AlertTriangle} from 'lucide-react'
 import {Badge} from '@/components/ui/badge'
 import {ServiceActions} from './ServiceActions'
 import type {ServiceDetailResponse} from '@/lib/types'
+import {TagPath} from '@/lib/utils'
 import {SERVICE_TYPE_COLOR as TYPE_COLOR, SERVICE_TYPE_LABEL as TYPE_LABEL} from './serviceTypes'
 
 function itemCount(service: ServiceDetailResponse): string {
@@ -19,6 +20,8 @@ function itemCount(service: ServiceDetailResponse): string {
             const n = service.assign_tags.length
             return `${n} tag${n !== 1 ? 's' : ''}`
         }
+        case 'grouping':
+            return `${TagPath.toDisplay(service.config.root)}${service.config.primary ? ' · primary' : ''}`
     }
 }
 
@@ -63,6 +66,11 @@ export function ServiceRow({
                 <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {itemCount(service)}
                     {!service.enabled && <span>· disabled</span>}
+                    {service.last_error_msg && (
+                        <span className="inline-flex items-center gap-0.5 text-red-500" title={service.last_error_msg}>
+                            <AlertTriangle className="h-3 w-3"/> error
+                        </span>
+                    )}
                     {broken && (
                         <span className="inline-flex items-center gap-0.5 text-red-500">
                             <AlertTriangle className="h-3 w-3"/> broken

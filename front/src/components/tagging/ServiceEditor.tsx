@@ -1,5 +1,6 @@
 import {useCallback, useState} from 'react'
-import {ArrowLeft, Loader2, Save, Undo2} from 'lucide-react'
+import {AlertTriangle, ArrowLeft, Loader2, Save, Undo2} from 'lucide-react'
+import axios from 'axios'
 import {toast} from 'sonner'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
@@ -11,6 +12,7 @@ import {PruneSettings} from './PruneSettings'
 import {RuleEditor} from './RuleEditor'
 import {SegmentEditor} from './SegmentEditor'
 import {MappingEditor} from './MappingEditor'
+import {GroupingEditor} from './GroupingEditor'
 import {SERVICE_TYPE_COLOR, SERVICE_TYPE_LABEL} from './serviceTypes'
 import type {ConfigDraft} from './useReportDraft'
 import {useTaggingMutations} from '@/hooks/useTaggingServices'
@@ -72,7 +74,9 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
             toast.success('Service saved')
             return true
         } catch (err) {
-            toast.error(apiErrorMessage(err))
+            // A new `concept_score` prompt is embedded on save (feature 40 §11).
+            const encoderDown = axios.isAxiosError(err) && err.response?.status === 503
+            toast.error(encoderDown ? 'The text encoder is unavailable, so a new “Looks like” prompt cannot be embedded yet. Try again shortly.' : apiErrorMessage(err))
             return false
         }
     }
@@ -121,6 +125,14 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
 
             <div className="md:min-h-0 md:flex-1 md:overflow-y-auto">
                 <div className="mx-auto max-w-3xl space-y-5 p-5">
+                    {service.last_error_msg && (
+                        <p className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-500">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0"/>
+                            <span>
+                                The last run of this service failed, so it kept its current tags: {service.last_error_msg}
+                            </span>
+                        </p>
+                    )}
                     {/* Gates */}
                     <section>
                         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Gates</h3>
@@ -146,8 +158,8 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                         </div>
                     </section>
 
-                    {/* Manual tag pruning */}
-                    <section>
+                    {/* Manual tag pruning — never offered for grouping trees (feature 40 §3 inv. 3) */}
+                    {service.service_type !== 'grouping' && <section>
                         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Manual tags</h3>
                         <div className="rounded-lg border p-3">
                             <PruneSettings
@@ -156,7 +168,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                                 onChange={set}
                             />
                         </div>
-                    </section>
+                    </section>}
 
                     <Separator/>
 
@@ -165,6 +177,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                         {service.service_type === 'rule' && <RuleEditor rules={service.rules} onDraft={onDraft}/>}
                         {service.service_type === 'segmentation' && <SegmentEditor service={service} onDraft={onDraft}/>}
                         {service.service_type === 'shared_tag_mapping' && <MappingEditor service={service} onDraft={onDraft}/>}
+                        {service.service_type === 'grouping' && <GroupingEditor service={service} onDraft={onDraft}/>}
                     </section>
                 </div>
             </div>

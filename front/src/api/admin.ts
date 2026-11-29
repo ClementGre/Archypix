@@ -2,6 +2,7 @@ import type {AxiosInstance} from 'axios'
 import {apiClient} from '@/api/client'
 import type {
     AdminJobResponse,
+    AdminMlStats,
     AdminUserResponse,
     ConsistencyCheck,
     ErroredShareResponse,
@@ -25,6 +26,12 @@ import type {
 
 export async function getInstanceHealth(client: AxiosInstance = apiClient): Promise<InstanceHealth> {
     const {data} = await client.get('/api/admin/instance')
+    return data
+}
+
+/** ML analysis backlog and storage (feature 40 §15). */
+export async function getAdminMl(client: AxiosInstance = apiClient): Promise<AdminMlStats> {
+    const {data} = await client.get('/api/admin/ml')
     return data
 }
 

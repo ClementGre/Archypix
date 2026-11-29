@@ -8,9 +8,9 @@ import {CSS} from '@dnd-kit/utilities'
 import {ServiceRow} from './ServiceRow'
 import {useTaggingMutations} from '@/hooks/useTaggingServices'
 import {apiErrorMessage} from '@/api/client'
-import type {RuleServiceDetail, SegmentationServiceDetail} from '@/lib/types'
+import type {ServiceDetailResponse, SharedTagMappingServiceDetail} from '@/lib/types'
 
-type PipelineService = RuleServiceDetail | SegmentationServiceDetail
+export type PipelineService = Exclude<ServiceDetailResponse, SharedTagMappingServiceDetail>
 
 interface PipelineListProps {
     services: PipelineService[]
@@ -18,7 +18,7 @@ interface PipelineListProps {
     onSelect: (id: string) => void
 }
 
-/** The reorderable rule + segmentation services (execution order = drag order). */
+/** The reorderable rule, segmentation and grouping services (execution order = drag order). */
 export function PipelineList({services, selectedId, onSelect}: PipelineListProps) {
     const {reorder} = useTaggingMutations()
 

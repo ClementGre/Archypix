@@ -62,6 +62,13 @@ export const queryKeys = {
     hierarchyBrowse: (id: string, path: string, filters?: unknown) =>
         ['hierarchies', 'browse', id, path, filters] as const,
     hierarchyWebdav: (id: string) => ['hierarchies', 'webdav', id] as const,
+    // grouping models (feature 40); everything under `['grouping']` follows tag invalidation
+    groupingModels: () => ['grouping', 'models'] as const,
+    groupingModel: (id: string) => ['grouping', 'models', id] as const,
+    modelGroups: (id: string) => ['grouping', 'groups', id] as const,
+    modelPictures: (id: string, group: string | null, state: string, variant: string) =>
+        ['grouping', 'pictures', id, group, state, variant] as const,
+    mlStatus: () => ['grouping', 'ml-status'] as const,
     settings: () => ['settings'] as const,
     storage: () => ['storage'] as const,
     invites: () => ['invites'] as const,
@@ -73,6 +80,7 @@ export const queryKeys = {
     adminInstanceHealth: () => ['admin', 'instance'] as const,
     adminStats: () => ['admin', 'stats'] as const,
     adminConsistency: () => ['admin', 'consistency'] as const,
+    adminMl: () => ['admin', 'ml'] as const,
     adminUsers: () => ['admin', 'users'] as const,
     adminUserStats: (id: string) => ['admin', 'users', id, 'stats'] as const,
     adminUserShares: (id: string) => ['admin', 'users', id, 'shares'] as const,

@@ -4,6 +4,7 @@ import {
     createAdminUser,
     deleteAdminUser,
     forceReconcileShare,
+    getAdminMl,
     getAdminRoutines,
     getAdminSettings,
     getConsistencyCheck,
@@ -41,6 +42,15 @@ export function useInstanceHealth() {
         queryKey: [...queryKeys.adminInstanceHealth(), scope],
         queryFn: () => getInstanceHealth(client),
         refetchInterval: 30_000,
+    })
+}
+
+export function useAdminMl() {
+    const {client, scope} = useAdminClient()
+    return useQuery({
+        queryKey: [...queryKeys.adminMl(), scope],
+        queryFn: () => getAdminMl(client),
+        refetchInterval: 60_000,
     })
 }
 

@@ -63,7 +63,8 @@ import {ShareStatusBadge} from '@/components/shares/ShareStatusBadge'
 import {queryKeys} from '@/lib/constants'
 import {cn, formatBytes, formatDateTime, isAudioMime, isVideoMime, TagPath, variantForSize} from '@/lib/utils'
 import {deadlineLabel, ownedPurgeAt} from '@/lib/trash'
-import type {IncomingShareResponse, PictureDetail, TagSource} from '@/lib/types'
+import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
+import type {IncomingShareResponse, PictureDetail, PictureTagsWithSources, TagSource} from '@/lib/types'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -87,23 +88,6 @@ function incomingShareIdForTag(wire: string, shares: IncomingShareResponse[]): s
     if (seg[0] !== 'SharedToMe' || !seg[1]) return null
     const handle = TagPath.leaf(seg[1])
     return shares.find((s) => `${s.sender_username}@${s.sender_instance}` === handle)?.id ?? null
-}
-
-const SOURCE_LABEL: Record<TagSource, string> = {
-    manual: 'manual',
-    rule: 'rule',
-    segment: 'segment',
-    share_mapping: 'mapping',
-    incoming_share: 'share',
-}
-
-/** Per-source accent colour for the small provenance tags. */
-const SOURCE_COLOR: Record<TagSource, string> = {
-    manual: 'bg-blue-500/15 text-blue-400',
-    rule: 'bg-emerald-500/15 text-emerald-400',
-    segment: 'bg-violet-500/15 text-violet-400',
-    share_mapping: 'bg-amber-500/15 text-amber-400',
-    incoming_share: 'bg-sky-500/15 text-sky-400',
 }
 
 // ── Tag components ────────────────────────────────────────────────────────────
@@ -148,7 +132,7 @@ function TagChips({tags, onRemove, onTagClick}: {
 }
 
 function TagProvenanceTable({rows, onRemove, onTagClick, onSourceClick}: {
-    rows: Array<{ path: string; sources: Array<{ source: TagSource; source_id: string | null }> }>
+    rows: PictureTagsWithSources['tags']
     onRemove: (wire: string) => void
     onTagClick: (wire: string) => void
     onSourceClick: (source: TagSource, sourceId: string | null) => void
@@ -157,7 +141,7 @@ function TagProvenanceTable({rows, onRemove, onTagClick, onSourceClick}: {
     return (
         <div className="space-y-1.5">
             {rows.map((row) => {
-                const removable = row.sources.some((s) => s.source === 'manual')
+                const removable = row.sources.some((s) => s.removable)
                 return (
                     <div key={row.path} className="flex flex-wrap items-center gap-1">
                         <TagChip

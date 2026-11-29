@@ -1,8 +1,8 @@
-import {Activity, AlertTriangle, CheckCircle2, Clock, Database, Image, RefreshCw, Server, Users, XCircle} from 'lucide-react'
+import {Activity, AlertTriangle, CheckCircle2, Clock, Database, Image, RefreshCw, ScanSearch, Server, Users, XCircle} from 'lucide-react'
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card'
 import {Badge} from '@/components/ui/badge'
 import {Skeleton} from '@/components/ui/skeleton'
-import {useConsistencyCheck, useInstanceHealth, useInstanceStats} from '@/hooks/useAdmin'
+import {useAdminMl, useConsistencyCheck, useInstanceHealth, useInstanceStats} from '@/hooks/useAdmin'
 
 function formatBytes(bytes: number): string {
     if (bytes === 0) return '0 B'
@@ -230,6 +230,57 @@ function ConsistencyCard() {
     )
 }
 
+function MlCard() {
+    const {data, isLoading, error} = useAdminMl()
+    const rows: [string, string | number][] = data
+        ? [
+            ['Awaiting analysis', data.status.pending.toLocaleString()],
+            ['Oldest pending', data.oldest_pending_at ? relativeTime(data.oldest_pending_at) : '—'],
+            ['Jobs queued or running', data.live_jobs.toLocaleString()],
+            ['Analysed', data.status.analyzed.toLocaleString()],
+            ['Unsupported · failed', `${data.status.unsupported.toLocaleString()} · ${data.status.failed.toLocaleString()}`],
+            ['Analyses · faces', `${data.analyses.toLocaleString()} · ${data.faces.toLocaleString()}`],
+            ['Storage', formatBytes(data.storage_bytes)],
+        ]
+        : []
+
+    return (
+        <Card>
+            <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                    <ScanSearch className="h-4 w-4"/>
+                    ML analysis
+                    {data && (
+                        <span className="ml-auto flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                            <StatusDot ok={data.enabled}/>
+                            {data.enabled ? `on · ${data.model_set}` : 'off'}
+                            {data.enabled && !data.faces_enabled && ' · faces off'}
+                        </span>
+                    )}
+                </CardTitle>
+            </CardHeader>
+            <CardContent>
+                {isLoading ? (
+                    <div className="space-y-2">
+                        {Array.from({length: 4}).map((_, i) => <Skeleton key={i} className="h-5 w-full"/>)}
+                    </div>
+                ) : error ? (
+                    <p className="text-sm text-destructive">Failed to load ML stats</p>
+                ) : (
+                    <dl className="space-y-2 text-sm">
+                        {rows.map(([label, value]) => (
+                            <div key={label} className="flex justify-between">
+                                <dt className="text-muted-foreground">{label}</dt>
+                                <dd className="tabular-nums">{value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                )}
+            </CardContent>
+        </Card>
+    )
+}
+
 export function OverviewTab() {
     return (
         <div className="space-y-6">
@@ -237,6 +288,7 @@ export function OverviewTab() {
             <div className="grid gap-4 lg:grid-cols-2">
                 <HealthCard/>
                 <ConsistencyCard/>
+                <MlCard/>
             </div>
         </div>
     )

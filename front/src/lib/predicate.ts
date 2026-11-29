@@ -4,7 +4,8 @@
 //
 // See doc/features/13_better_rules.md for the model the backend validates against.
 
-import type {FieldPredicate, GpsBbox, GpsRadius, RulePredicate} from './types'
+import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, RulePredicate} from './types'
+import {CONCEPT_DEFAULT_THRESHOLD} from './models'
 
 export type FieldType = 'int' | 'float' | 'str' | 'date' | 'bool'
 
@@ -158,6 +159,7 @@ export type BNode =
     | { id: string; kind: 'field'; field: string; cond: CondState }
     | { id: string; kind: 'gps_bbox'; box: GpsBbox }
     | { id: string; kind: 'gps_radius'; radius: GpsRadius }
+    | { id: string; kind: 'concept_score'; score: ConceptScore }
 
 export function defaultCond(type: FieldType): CondState {
     const op = operatorsFor(type)[0].op
@@ -185,6 +187,10 @@ export function newGpsBboxNode(): BNode {
 
 export function newGpsRadiusNode(): BNode {
     return {id: newId(), kind: 'gps_radius', radius: {lat: 0, lng: 0, km: 10}}
+}
+
+export function newConceptScoreNode(): BNode {
+    return {id: newId(), kind: 'concept_score', score: {prompt: '', min: CONCEPT_DEFAULT_THRESHOLD}}
 }
 
 /** The default predicate for a brand-new rule: an empty AND group (matches everything). */
@@ -274,6 +280,8 @@ export function serialize(node: BNode): RulePredicate {
             return {gps_bbox: node.box}
         case 'gps_radius':
             return {gps_radius: node.radius}
+        case 'concept_score':
+            return {concept_score: {...node.score, prompt: node.score.prompt.trim()}}
     }
 }
 
@@ -297,6 +305,9 @@ export function deserialize(p: RulePredicate): BNode {
         }
         if ('gps_radius' in p) {
             return {id: newId(), kind: 'gps_radius', radius: p.gps_radius as GpsRadius}
+        }
+        if ('concept_score' in p) {
+            return {id: newId(), kind: 'concept_score', score: p.concept_score as ConceptScore}
         }
         if ('field' in p) {
             return fieldNodeFrom(p as FieldPredicate)
@@ -455,6 +466,10 @@ export function describePredicate(p: RulePredicate): string {
         if ('gps_radius' in p) {
             const r = p.gps_radius as GpsRadius
             return `GPS within ${r.km} km of ${r.lat}, ${r.lng}`
+        }
+        if ('concept_score' in p) {
+            const c = p.concept_score as ConceptScore
+            return `looks like "${c.prompt}" ≥ ${c.min ?? CONCEPT_DEFAULT_THRESHOLD}`
         }
         if ('field' in p) {
             return describeField(p as FieldPredicate)

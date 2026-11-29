@@ -37,7 +37,7 @@ export type ShareStatus =
     | 'revoked'
     | 'tombstoned'
 
-export type TagSource = 'manual' | 'rule' | 'segment' | 'share_mapping' | 'incoming_share'
+export type TagSource = 'manual' | 'rule' | 'segment' | 'share_mapping' | 'incoming_share' | 'grouping'
 
 // ---------- Pictures ----------
 
@@ -166,6 +166,8 @@ export interface PictureTagsWithSources {
         sources: Array<{
             source: TagSource
             source_id: string | null
+            /** Manual, or a primary grouping tree's row other than its `unmatched` bucket (feature 40 §10.3). */
+            removable: boolean
         }>
     }>
 }
@@ -193,6 +195,8 @@ export interface TagMeta {
     display_name: string | null
     description: string | null
     cover_picture_id: string | null
+    /** `[x, y, w, h]` normalised, raw-pixel frame (feature 40 §12). */
+    cover_focus: number[] | null
     /** `#RRGGBB`. */
     color: string | null
     /** Explicit override; `null` means the derived MIN/MAX(captured_at) applies (§4). */
@@ -230,6 +234,15 @@ export interface TagListItem extends TagCounts {
     /** Only with `with_sources=true`. */
     sources?: Array<{ source: TagSource; count: number }>
     meta: TagMeta | null
+    /** Resolved cover (feature 40 §12): explicit → group → most recent direct picture. */
+    cover?: TagCover
+}
+
+export interface TagCover {
+    picture_id: string
+    /** `[x, y, w, h]` normalised, raw-pixel frame. */
+    focus: number[] | null
+    source: 'explicit' | 'group' | 'recent'
 }
 
 /** A partial upsert item — absent fields are left unchanged, explicit `null` clears them (§4.1). */
@@ -448,7 +461,7 @@ export interface HierarchyTreeResponse {
 
 // ---------- Tagging services ----------
 
-export type ServiceType = 'shared_tag_mapping' | 'rule' | 'segmentation'
+export type ServiceType = 'shared_tag_mapping' | 'rule' | 'segmentation' | 'grouping'
 
 export interface ServiceBase {
     id: string
@@ -463,6 +476,9 @@ export interface ServiceBase {
     prune_shadowed_manual_tags: boolean
     /** Floor below which a pruned manual tag is never reduced. */
     keep_manual_tags: string[]
+    /** The last pipeline failure on this service, cleared once it runs again. */
+    last_error_at: string | null
+    last_error_msg: string | null
     created_at: string
     updated_at: string
 }
@@ -500,7 +516,14 @@ export type RulePredicate =
     | { not: RulePredicate }
     | { gps_bbox: GpsBbox }
     | { gps_radius: GpsRadius }
+    | { concept_score: ConceptScore }
     | FieldPredicate
+
+/** Zero-shot score of a text prompt (feature 40 §11); `min` defaults to `CONCEPT_DEFAULT_THRESHOLD`. */
+export interface ConceptScore {
+    prompt: string
+    min?: number
+}
 
 // ---------- Calendar segmentation config (feature 20 §3) ----------
 
@@ -591,15 +614,93 @@ export interface SegmentationServiceDetail extends ServiceBase {
     config: SegmentationConfig
 }
 
+export interface GroupingServiceDetail extends ServiceBase {
+    service_type: 'grouping'
+    config: GroupingConfig
+}
+
 export type ServiceDetailResponse =
     | SharedTagMappingServiceDetail
     | RuleServiceDetail
     | SegmentationServiceDetail
+    | GroupingServiceDetail
+
+/** A `grouping` service projects one model into one tag tree (feature 40 §8). */
+export interface GroupingConfig {
+    model_id: string
+    primary?: boolean
+    root: string
+    unmatched?: string
+    unnamed?: boolean
+    min_group_size?: number
+    select?: { include?: string[]; exclude?: string[]; subtree?: string }
+}
+
+// ---------- Grouping models (feature 40 §7) ----------
+
+export type ModelKind = 'people' | 'concepts' | 'timeline'
+
+export interface GroupingModel {
+    id: string
+    user_id: string
+    kind: ModelKind
+    name: string
+    /** Scope gates, over stored tags. */
+    requires: string[]
+    excludes: string[]
+    settings: Record<string, unknown>
+    created_at: string
+    updated_at: string
+}
+
+export interface ConceptData {
+    prompts: string[]
+    threshold?: number
+    exclusive: boolean
+    /** A probe replaced zero-shot scoring (≥ 3 positives). */
+    learned?: { positives: number; negatives: number }
+}
+
+export interface ModelGroup {
+    id: string
+    model_id: string
+    slug: string
+    parent_id: string | null
+    hidden: boolean
+    member_count: number
+    cover_picture_id: string | null
+    cover_focus: number[] | null
+    data: ConceptData
+    /** Its path in the primary tree, when the model has one. */
+    path: string | null
+    display_name: string | null
+    created_at: string
+    updated_at: string
+}
+
+export interface MlStatusCounts {
+    pending: number
+    analyzed: number
+    unsupported: number
+    failed: number
+}
+
+export interface AdminMlStats {
+    enabled: boolean
+    faces_enabled: boolean
+    model_set: string
+    status: MlStatusCounts
+    live_jobs: number
+    analyses: number
+    faces: number
+    storage_bytes: number
+    oldest_pending_at: string | null
+}
 
 /** Type-specific config accepted by create / `PUT …/config` (feature 20 §10.2). */
 export type RuleConfig = { rules: { id?: string; predicate: RulePredicate; assign_tag: string }[] }
 export type SharedTagMappingConfig = { incoming_share_id: string; assign_tags: string[] }
-export type ServiceConfig = RuleConfig | SegmentationConfig | SharedTagMappingConfig
+export type ServiceConfig = RuleConfig | SegmentationConfig | SharedTagMappingConfig | GroupingConfig
 
 export type ServiceResponse = ServiceBase
 
@@ -988,8 +1089,9 @@ export interface TagAggregate {
     path: string
     /** `count == summary.count` ⇒ on every selected picture; `< count` ⇒ on some. */
     count: number
-    /** Pictures holding a *manual* row under this path — drives the remove affordance. */
     manual_count: number
+    /** Pictures holding a removable row (manual or primary grouping) — drives the remove affordance. */
+    removable_count: number
     sources?: Array<{ source: TagSource; count: number }>
 }
 

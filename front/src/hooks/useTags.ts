@@ -122,6 +122,7 @@ function applyPatch(items: TagListItem[], patch: TagMetaPatch): TagListItem[] {
         display_name: null,
         description: null,
         cover_picture_id: null,
+        cover_focus: null,
         color: null,
         date_from: null,
         date_to: null,
@@ -137,7 +138,13 @@ function applyPatch(items: TagListItem[], patch: TagMetaPatch): TagListItem[] {
     }
     const found = items.find((i) => i.path === tag_path)
     const merged: TagMeta = {...(found?.meta ?? base), ...fields, tag_path}
-    if (found) return items.map((i) => (i.path === tag_path ? {...i, meta: merged} : i))
+    // An explicit cover wins at once; clearing it leaves the derived fallback to the next refetch.
+    const cover = 'cover_picture_id' in fields
+        ? merged.cover_picture_id
+            ? {picture_id: merged.cover_picture_id, focus: merged.cover_focus, source: 'explicit' as const}
+            : undefined
+        : found?.cover
+    if (found) return items.map((i) => (i.path === tag_path ? {...i, meta: merged, cover} : i))
     // A brand-new empty tag has no entry yet; synthesize one so the tree shows it at once.
     return [
         ...items,

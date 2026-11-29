@@ -7,15 +7,16 @@ import {Button} from '@/components/ui/button'
 import {Skeleton} from '@/components/ui/skeleton'
 import {NewServiceMenu} from '@/components/tagging/NewServiceMenu'
 import {NewMappingDialog} from '@/components/tagging/NewMappingDialog'
+import {NewGroupingDialog} from '@/components/tagging/NewGroupingDialog'
 import {SharedMappingSection} from '@/components/tagging/SharedMappingSection'
-import {PipelineList} from '@/components/tagging/PipelineList'
+import {PipelineList, type PipelineService} from '@/components/tagging/PipelineList'
 import {ServiceEditor} from '@/components/tagging/ServiceEditor'
 import {Section} from '@/components/photos/detail/Section'
 import {useTaggingMutations, useTaggingServices} from '@/hooks/useTaggingServices'
 import {wakePipeline} from '@/api/pictures'
 import {apiErrorMessage} from '@/api/client'
 import {useUnsavedChanges} from '@/stores/unsavedChanges'
-import type {RuleServiceDetail, SegmentationServiceDetail, ServiceType, SharedTagMappingServiceDetail} from '@/lib/types'
+import type {ServiceType, SharedTagMappingServiceDetail} from '@/lib/types'
 
 export default function TaggingPage() {
     const {id: selectedId} = useParams<{ id: string }>()
@@ -23,6 +24,7 @@ export default function TaggingPage() {
     const {data: services, isLoading, error} = useTaggingServices()
     const {create} = useTaggingMutations()
     const [mappingDialogOpen, setMappingDialogOpen] = useState(false)
+    const [groupingDialogOpen, setGroupingDialogOpen] = useState(false)
 
     // Switching service goes through the open editor's unsaved-changes guard.
     const select = (id: string | null) =>
@@ -39,6 +41,10 @@ export default function TaggingPage() {
             setMappingDialogOpen(true)
             return
         }
+        if (service_type === 'grouping') {
+            setGroupingDialogOpen(true)
+            return
+        }
         create.mutate(
             {service_type, prune_shadowed_manual_tags: true},
             {onSuccess: (svc) => select(svc.id), onError: (err) => toast.error(apiErrorMessage(err))},
@@ -48,7 +54,7 @@ export default function TaggingPage() {
     const all = services ?? []
     const mappingServices = all.filter((s): s is SharedTagMappingServiceDetail => s.service_type === 'shared_tag_mapping')
     const pipelineServices = all
-        .filter((s): s is RuleServiceDetail | SegmentationServiceDetail => s.service_type === 'rule' || s.service_type === 'segmentation')
+        .filter((s): s is PipelineService => s.service_type !== 'shared_tag_mapping')
         .sort((a, b) => a.position - b.position)
     const selected = all.find((s) => s.id === selectedId) ?? null
 
@@ -87,7 +93,7 @@ export default function TaggingPage() {
                         <>
                             <Section
                                 id="rules-segments"
-                                title="Rules & segments"
+                                title="Rules, segments & trees"
                                 count={pipelineServices.length}
                                 defaultOpen={true}
                             >
@@ -128,6 +134,7 @@ export default function TaggingPage() {
                 )}
             </div>
 
+            <NewGroupingDialog open={groupingDialogOpen} onOpenChange={setGroupingDialogOpen} onCreated={select}/>
             <NewMappingDialog
                 open={mappingDialogOpen}
                 onOpenChange={setMappingDialogOpen}

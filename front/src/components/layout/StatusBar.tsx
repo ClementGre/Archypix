@@ -5,6 +5,7 @@ import {useSelectionCount} from '@/hooks/useAggregate'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
 import {useStorage} from '@/hooks/useSettings'
 import {StorageBar} from '@/components/StorageBar'
+import {MlStatusChip} from '@/components/grouping/MlProgress'
 import {ThumbnailSizeSlider} from '@/components/photos/ThumbnailSizeSlider'
 import {formatBytes, TagPath} from '@/lib/utils'
 
@@ -61,6 +62,8 @@ export function StatusBar() {
                 <Wand2 className="h-3 w-3"/>
                 <span className="tabular-nums">{services?.length ?? 0}</span> services
             </button>
+
+            <MlStatusChip/>
 
             <div className="ml-auto flex items-center gap-3">
                 {isGallery && (

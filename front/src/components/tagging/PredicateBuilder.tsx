@@ -1,5 +1,5 @@
 // A nested block composer for the structured rule predicate tree (feature 13): AND / OR / NOT
-// groups containing field-condition leaves and GPS-area leaves.
+// groups containing field-condition leaves, GPS-area leaves and `concept_score` leaves (feature 40 §11).
 //
 // One root @dnd-kit DndContext spans the whole tree, so a node can be dragged BETWEEN levels —
 // out of an AND into its parent, into a sibling OR, etc. Each group is a SortableContext over its
@@ -12,7 +12,7 @@ import type {DragEndEvent, DragStartEvent} from '@dnd-kit/core'
 import {closestCenter, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors} from '@dnd-kit/core'
 import {SortableContext, useSortable, verticalListSortingStrategy} from '@dnd-kit/sortable'
 import {CSS} from '@dnd-kit/utilities'
-import {ChevronsUpDown, GripVertical, MapPin, Plus, Trash2} from 'lucide-react'
+import {ChevronsUpDown, GripVertical, MapPin, Plus, Sparkles, Trash2} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {NumberInput} from '@/components/ui/number-input'
@@ -22,6 +22,7 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList} from '@/components/ui/command'
 import {DateRangePicker} from '@/components/common/DateRangePicker'
 import {MapZonePopover, type Zone} from './MapZonePopover'
+import {CONCEPT_DEFAULT_THRESHOLD} from '@/lib/models'
 import {
     type BNode,
     type CondState,
@@ -34,6 +35,7 @@ import {
     insertInto,
     isWithin,
     locate,
+    newConceptScoreNode,
     newFieldNode,
     newGpsBboxNode,
     newGpsRadiusNode,
@@ -123,6 +125,8 @@ function NodeView(props: NodeViewProps) {
         case 'gps_bbox':
         case 'gps_radius':
             return <GpsView {...props}/>
+        case 'concept_score':
+            return <ConceptScoreView {...props}/>
     }
 }
 
@@ -230,6 +234,7 @@ function LogicalView({node, onChange, onRemove, isRoot}: NodeViewProps) {
                     <AddButton label="OR group" onClick={() => addChild(newGroupNode('or'))}/>
                     <AddButton label="GPS box" icon onClick={() => addChild(newGpsBboxNode())}/>
                     <AddButton label="GPS radius" icon onClick={() => addChild(newGpsRadiusNode())}/>
+                    <AddButton label="Looks like…" onClick={() => addChild(newConceptScoreNode())}/>
                 </div>
             )}
         </div>
@@ -597,6 +602,47 @@ function GpsView({node, onChange, onRemove}: NodeViewProps) {
                     className="h-6 w-6 text-muted-foreground hover:text-destructive"
                     onClick={onRemove}
                     aria-label="Remove GPS area"
+                >
+                    <Trash2 className="h-3.5 w-3.5"/>
+                </Button>
+            )}
+        </div>
+    )
+}
+
+// ── Concept score leaf (feature 40 §11) ──────────────────────────────────────────
+
+function ConceptScoreView({node, onChange, onRemove}: NodeViewProps) {
+    if (node.kind !== 'concept_score') return null
+    const set = (patch: Partial<typeof node.score>) => onChange({...node, score: {...node.score, ...patch}})
+    return (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5">
+            <span className="flex items-center gap-1 text-xs font-medium">
+                <Sparkles className="h-3.5 w-3.5 text-muted-foreground"/>
+                Looks like
+            </span>
+            <Input
+                value={node.score.prompt}
+                onChange={(e) => set({prompt: e.target.value})}
+                maxLength={200}
+                placeholder="a sunset, une facture…"
+                className="h-7 min-w-0 flex-1 basis-40 text-xs"
+            />
+            <span className="text-xs text-muted-foreground">score ≥</span>
+            <NumVal
+                value={node.score.min?.toString()}
+                onChange={(v) => set({min: v === '' ? undefined : Number(v)})}
+                step="0.005"
+                placeholder={String(CONCEPT_DEFAULT_THRESHOLD)}
+                width="w-24"
+            />
+            {onRemove && (
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                    onClick={onRemove}
+                    aria-label="Remove concept score"
                 >
                     <Trash2 className="h-3.5 w-3.5"/>
                 </Button>

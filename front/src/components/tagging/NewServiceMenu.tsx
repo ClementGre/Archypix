@@ -26,6 +26,10 @@ export function NewServiceMenu({onCreate, isPending}: NewServiceMenuProps) {
                     Segmentation service
                     <span className="ml-2 text-xs text-muted-foreground">date ranges → tag</span>
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onCreate('grouping')}>
+                    Grouping tree
+                    <span className="ml-2 text-xs text-muted-foreground">model → tags</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreate('shared_tag_mapping')}>
                     Shared-tag mapping
                     <span className="ml-2 text-xs text-muted-foreground">share → tag</span>

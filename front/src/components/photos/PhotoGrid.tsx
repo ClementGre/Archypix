@@ -1,6 +1,5 @@
-import {Fragment, useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {useSearchParams} from 'react-router-dom'
-import {AlertCircle, ChevronRight, FolderOpen, ImageOff, Loader2} from 'lucide-react'
+import {Fragment, useCallback, useEffect, useMemo, useState} from 'react'
+import {ChevronRight, FolderOpen} from 'lucide-react'
 import {useHierarchies, useHierarchyBrowse} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {useTimelineView} from '@/hooks/useTimelineView'
@@ -16,10 +15,10 @@ import {display, type TagNode, type TrashView} from '@/lib/tagTree'
 import type {PictureFilters} from '@/lib/types'
 import {TagFilterBar} from '@/components/tags/TagFilterBar'
 import {TagDropDialog, type TagDrop, undoAction} from '@/components/tags/TagDropDialog'
-import {GroupedGridProvider, useGroupedGrid, useRegisterSection} from './grouped/GroupedGridContext'
-import {PhotoCards, useGridVariant} from './grouped/PhotoCards'
+import {GroupedGridProvider, useGroupedGrid} from './grouped/GroupedGridContext'
+import {FlatStream, GridLightbox} from './grouped/FlatStream'
+import {useGridVariant} from './grouped/PhotoCards'
 import {TagStream} from './grouped/TagStream'
-import {Lightbox} from './Lightbox'
 import {TrashToggle} from './TrashToggle'
 import {IssuesFilter} from './IssuesFilter'
 import {ScopeToggle} from './ScopeToggle'
@@ -66,66 +65,12 @@ function HierarchyBreadcrumb() {
     )
 }
 
-/** Hierarchy browse keeps today's flat rendering — it has its own directory structure (§10.9). It
- *  registers as a single section so selection, the lightbox and paging stay on one code path. */
+/** Hierarchy browse keeps today's flat rendering — it has its own directory structure (§10.9). */
 function HierarchyStream({filters}: { filters: PictureFilters }) {
     const {params} = useGalleryParams()
     const variant = useGridVariant()
     const q = useHierarchyBrowse(params.hierarchy, params.hpath, filters, {enabled: true, variant})
-    const items = useMemo(() => {
-        const flat = q.data?.pages.flatMap((p) => p.items) ?? []
-        const seen = new Set<string>()
-        return flat.filter((it) => (seen.has(it.id) ? false : (seen.add(it.id), true)))
-    }, [q.data])
-
-    useRegisterSection('hierarchy', {
-        order: [0],
-        items,
-        fetchNextPage: q.fetchNextPage,
-        hasNextPage: !!q.hasNextPage,
-    })
-
-    const sentinel = useRef<HTMLDivElement>(null)
-    useEffect(() => {
-        const el = sentinel.current
-        if (!el) return
-        const io = new IntersectionObserver((entries) => {
-            if (entries[0]?.isIntersecting && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage()
-        })
-        io.observe(el)
-        return () => io.disconnect()
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [q.hasNextPage, q.isFetchingNextPage])
-
-    if (q.isError) {
-        return (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
-                <AlertCircle className="h-8 w-8"/>
-                <p>Could not load photos.</p>
-                <p className="text-xs">{apiErrorMessage(q.error)}</p>
-            </div>
-        )
-    }
-    if (!q.isPending && !items.length) {
-        return (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
-                <ImageOff className="h-8 w-8"/>
-                <p>This directory has no photos.</p>
-            </div>
-        )
-    }
-
-    return (
-        <>
-            <ul className="m-0 flex list-none flex-wrap content-start gap-1.5 p-0 select-none">
-                <PhotoCards items={items} sourceTag={null}/>
-                <li aria-hidden className="h-0" style={{flexGrow: 1e7, flexBasis: 0}}/>
-            </ul>
-            <div ref={sentinel} className="flex h-12 items-center justify-center">
-                {q.isFetchingNextPage && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground"/>}
-            </div>
-        </>
-    )
+    return <FlatStream sectionKey="hierarchy" query={q} empty="This directory has no photos."/>
 }
 
 /**
@@ -135,10 +80,8 @@ function HierarchyStream({filters}: { filters: PictureFilters }) {
  */
 function GridPlumbing() {
     const {params} = useGalleryParams()
-    const [sp] = useSearchParams()
     const {selectionFilter} = useTimelineView()
-    const {items, loadMore} = useGroupedGrid()
-    const variant = useGridVariant()
+    const {items} = useGroupedGrid()
     const referenceActive = useFixReference((s) => s.active)
 
     const setSelection = useSelectionStore((s) => s.setSelection)
@@ -203,9 +146,7 @@ function GridPlumbing() {
         queueLand(null)
     }, [pendingLand, referenceActive, filterSig, items, params.fix, setSelection, queueLand])
 
-    // Page the section the viewer is standing in, not whichever is unfinished first (§8).
-    const viewId = sp.get('view')
-    return <Lightbox items={items} gridVariant={variant} loadMore={() => loadMore(viewId)}/>
+    return <GridLightbox/>
 }
 
 export function PhotoGrid() {

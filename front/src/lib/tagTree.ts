@@ -9,7 +9,7 @@
 // without a query. The server never sorts tags.
 
 import {TagPath} from '@/lib/utils'
-import type {TagCounts, TagListItem, TagMeta, TagOrder} from '@/lib/types'
+import type {TagCounts, TagCover, TagListItem, TagMeta, TagOrder} from '@/lib/types'
 
 /** Gap between consecutive `sort_index` slots — sparse, so a drag usually writes one row (§7). */
 export const SORT_STEP = 100
@@ -22,6 +22,8 @@ export interface TagNode {
     /** `meta.display_name ?? label`. */
     name: string
     meta: TagMeta | null
+    /** The served cover, else the first visible child's (feature 40 §12). */
+    cover: TagCover | null
     live: TagCounts
     trashed?: TagCounts
     children: TagNode[]
@@ -104,6 +106,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
             label: TagPath.leaf(path),
             name: TagPath.leaf(path),
             meta: null,
+            cover: null,
             live: {...zero},
             children: [],
         }
@@ -125,6 +128,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
         }
         node.trashed = item.trashed
         node.meta = item.meta
+        node.cover = item.cover ?? null
         node.name = display(item.path, item.meta)
     }
 
@@ -140,7 +144,10 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
             trash,
             parent?.children_order_desc ?? false,
         )
-        return sorted.map((n) => ({...n, children: sortRec(n.children, n.meta)}))
+        return sorted.map((n) => {
+            const children = sortRec(n.children, n.meta)
+            return {...n, children, cover: n.cover ?? children.find((c) => c.cover)?.cover ?? null}
+        })
     }
 
     return sortRec(prune(roots), items.find((i) => i.path === '')?.meta)

@@ -99,9 +99,10 @@ export function TagNameField({value, onChange, placeholder, onEnter}: {
  * popup used to apply to its own input: what will be auto-fixed in amber, and anything that cannot
  * be mapped in red, so an unusable path is caught before Create rather than silently slugified.
  */
-export function TagPathField({value, onChange, children}: {
+export function TagPathField({value, onChange, label = 'Tag path', children}: {
     value: string
     onChange: (value: string) => void
+    label?: string
     /** The hint or reset row under the field. */
     children?: ReactNode
 }) {
@@ -110,7 +111,7 @@ export function TagPathField({value, onChange, children}: {
 
     return (
         <div className="space-y-1.5">
-            <Label htmlFor="tag-path">Tag path</Label>
+            <Label htmlFor="tag-path">{label}</Label>
             <Input
                 id="tag-path"
                 value={value}

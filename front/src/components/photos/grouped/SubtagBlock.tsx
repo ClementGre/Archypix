@@ -1,6 +1,6 @@
 // The collapsed subtag card (feature 35 §5): a photo-sized tile in the flex flow carrying the
-// cover, display name, count and date range. Costs zero requests unless the tag has an explicit
-// cover — there is no auto-derived cover (34 §2), so the fallback is a tinted plate.
+// cover, display name, count and date range. The cover is the served one (explicit → group → most
+// recent, feature 40 §12); a tag with none at all falls back to a tinted plate.
 
 import {type DragEvent, useState} from 'react'
 import {ArrowUpRight, ChevronRight, Hash} from 'lucide-react'
@@ -88,8 +88,8 @@ export function SubtagBlock({
                         )}
                         style={accent ? {borderColor: `${accent}80`} : undefined}
                     >
-                        {node.meta?.cover_picture_id && (
-                            <OrientedCoverImage pictureId={node.meta.cover_picture_id} alt={node.name}
+                        {node.cover && (
+                            <OrientedCoverImage pictureId={node.cover.picture_id} focus={node.cover.focus} alt={node.name}
                                                 className="absolute inset-0 h-full w-full"/>
                         )}
                         <span className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"/>

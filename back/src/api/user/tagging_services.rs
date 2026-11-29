@@ -31,6 +31,9 @@ pub struct ServiceResponse {
     pub position: i32,
     pub prune_shadowed_manual_tags: bool,
     pub keep_manual_tags: Vec<String>,
+    /// The last pipeline failure on this service, cleared once it runs again.
+    pub last_error_at: Option<NaiveDateTime>,
+    pub last_error_msg: Option<String>,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }
@@ -83,6 +86,8 @@ fn service_to_response(s: &TaggingService) -> ServiceResponse {
         position: s.position,
         prune_shadowed_manual_tags: s.prune_shadowed_manual_tags,
         keep_manual_tags: s.keep_manual_tags.clone(),
+        last_error_at: s.last_error_at,
+        last_error_msg: s.last_error_msg.clone(),
         created_at: s.created_at,
         updated_at: s.updated_at,
     }

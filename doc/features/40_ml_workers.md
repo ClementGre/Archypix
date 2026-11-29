@@ -1125,7 +1125,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 ### Checklist
 
-- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [ ] Phase 5  - [ ] Phase 6
+- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [ ] Phase 6
 - [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
@@ -1303,6 +1303,30 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   read. `PUT /tags/meta` accepts `cover_focus` (faces-mode *use as cover*); a new cover without it
   takes the face box of the group placed on that picture (empty until phase 6 places faces).
   `SharedTagMeta.cover_focus` is additive (`ShareAnnounce` stays v1).
+
+**Phase 5.**
+- **User *faces* toggle not built:** the backend has no user `faces_enabled` yet (phase 2 moved it to phase 6
+  with `ml_faces_default_for_new_users`); phase 6 adds the setting, phase 7 the toggle on the Profile page.
+- **Members grid:** `FlatStream` (factored out of the hierarchy browse) over `GET /grouping-models/{id}/pictures`
+  with the shared `PhotoCards` / Lightbox, rather than a `PictureSource` (that abstraction is presign + detail,
+  not listing). A selection opens the regular `SelectionPanel` beside it; ⌘A / select-all is not offered there
+  (no `PictureFilter` expresses model membership). Without a pick the grid lists every member.
+- **Model settings:** concepts models have no `settings` keys, so the page edits name and scope gates only.
+  The concepts kind options of a tree are the generic ones plus `select.subtree`; `unnamed` is not shown for
+  concepts (always named).
+- **New model** creates a concepts model, one concept per checked starter (capitalised slug, the label as its
+  prompt) and optionally a primary tree, in one dialog — the shortest path to the manual check.
+- **Covers:** `OrientedCoverImage` crops a `focus` to a square around the box (rotation-invariant, so it covers
+  any tile once oriented), on the smallest variant (150 / 500 / 1000 px long edge) giving ≥ 96 px across. Subtag
+  blocks now always fetch a cover (the payload's `cover`, an ancestor taking its first child's), not only an
+  explicit one. The board's *use selected photo as cover* writes the group path's `tag_metadata` cover (the
+  server fills `cover_focus`).
+- **Backend:** `ServiceResponse` gains `last_error_at` / `last_error_msg` (stored already, never exposed) so a
+  rule blocked by a missing `concept_score` prompt shows its error; 06 updated. A `503` on a rule save gets a
+  dedicated toast.
+- `useGalleryParams.update` off `/` now navigates to the gallery with the patch (the selection panel on a model
+  page links tags there).
+- Not checked in a browser (no dev account); `npm run build` and lint on the changed lines only.
 
 ---
 
