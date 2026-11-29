@@ -7,7 +7,7 @@ use sqlx::{Executor, PgPool, Postgres};
 use uuid::Uuid;
 
 /// Take a service's tags off its pictures, or keep them as `manual` ones (disable / delete).
-async fn retire_tags<'e, E>(ex: E, service_id: Uuid, promote: bool) -> Result<(), AppError>
+pub async fn retire_tags<'e, E>(ex: E, service_id: Uuid, promote: bool) -> Result<(), AppError>
 where
     E: Executor<'e, Database = Postgres>,
 {

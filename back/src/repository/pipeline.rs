@@ -41,6 +41,8 @@ pub struct PipelinePicture {
     /// Origin owner identity (received rows only) — backs the owner-default creator resolution.
     pub owner_username: Option<String>,
     pub owner_instance_domain: Option<String>,
+    /// Trashed rows keep their tags but are out of grouping models (feature 40 §18).
+    pub trashed: bool,
 }
 
 /// A tag to assign as output of the pipeline, with its source.
@@ -108,7 +110,8 @@ impl PipelineRepository {
                       p.filename, p.mime_type, p.file_size, p.width, p.height,
                       p.exif_data as "exif_data: Json<CameraExif>",
                       (p.remote_picture_id IS NULL) as "is_owned!",
-                      p.creator, p.creator_override, p.owner_username, p.owner_instance_domain
+                      p.creator, p.creator_override, p.owner_username, p.owner_instance_domain,
+                      (p.deleted_at IS NOT NULL) as "trashed!"
                FROM pictures p
                WHERE p.local_user_id = $1
                  AND (
@@ -270,7 +273,7 @@ impl PipelineRepository {
                cleanup AS (
                  DELETE FROM tags
                  WHERE picture_id = $1
-                   AND source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source)
+                   AND source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source, 'grouping'::tag_source)
                    AND NOT EXISTS (
                      SELECT 1 FROM produced p
                      WHERE p.tag_path = tags.tag_path

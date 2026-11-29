@@ -64,6 +64,11 @@ pub enum ServiceDetailResponse {
         base: ServiceResponse,
         config: SegmentationConfig,
     },
+    Grouping {
+        #[serde(flatten)]
+        base: ServiceResponse,
+        config: serde_json::Value,
+    },
 }
 
 fn service_to_response(s: &TaggingService) -> ServiceResponse {
@@ -119,6 +124,10 @@ fn service_to_detail(svc: TaggingService, active_shares: &HashSet<Uuid>) -> Serv
                 .segmentation_config()
                 .unwrap_or_else(|_| empty_segmentation()),
         },
+        ServiceType::Grouping => ServiceDetailResponse::Grouping {
+            base,
+            config: svc.config,
+        },
     }
 }
 
@@ -141,22 +150,52 @@ async fn active_share_set(state: &AppState, user_id: Uuid) -> Result<HashSet<Uui
     )
 }
 
-/// Parse + validate a config for `service_type`, and (for mappings) check the referenced incoming
-/// share belongs to the caller. Returns the normalized, storage-ready JSON.
+/// Parse + validate a config for `service_type`: a mapping's incoming share belongs to the caller,
+/// a grouping tree passes `services::grouping::validate_tree` (`service_id` is the tree itself).
+/// Returns the normalized, storage-ready JSON.
 async fn validate_config(
     state: &AppState,
     user_id: Uuid,
+    service_id: Option<Uuid>,
     service_type: ServiceType,
     raw: &serde_json::Value,
 ) -> Result<serde_json::Value, AppError> {
     let config = ServiceConfig::parse(service_type, raw).map_err(AppError::BadRequest)?;
-    if let ServiceConfig::SharedTagMapping(c) = &config {
-        IncomingShareRepository::get_by_id(&state.db, c.incoming_share_id)
-            .await?
-            .filter(|s| s.recipient_id == user_id)
-            .ok_or(AppError::NotFound)?;
-    }
+    let config = match config {
+        ServiceConfig::SharedTagMapping(c) => {
+            IncomingShareRepository::get_by_id(&state.db, c.incoming_share_id)
+                .await?
+                .filter(|s| s.recipient_id == user_id)
+                .ok_or(AppError::NotFound)?;
+            ServiceConfig::SharedTagMapping(c)
+        }
+        ServiceConfig::Grouping(c) => ServiceConfig::Grouping(
+            services::grouping::validate_tree(&state.db, user_id, service_id, c).await?,
+        ),
+        other => other,
+    };
     Ok(config.to_value())
+}
+
+/// A grouping tree never prunes manual tags (feature 40 §3 inv. 3).
+fn check_prune(service_type: ServiceType, prune: Option<bool>) -> Result<(), AppError> {
+    if service_type == ServiceType::Grouping && prune == Some(true) {
+        return Err(AppError::BadRequest(
+            "prune_shadowed_manual_tags is not offered for grouping services".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// A grouping tree's changes reach its model's decisions: wake the model routine.
+fn wake_model(state: &AppState, svc_type: ServiceType, config: &serde_json::Value) {
+    if svc_type == ServiceType::Grouping {
+        if let Some(id) = config.get("model_id").and_then(|v| v.as_str()) {
+            if let Ok(id) = id.parse() {
+                state.routines.models.wake_model(id);
+            }
+        }
+    }
 }
 
 // ─── Service CRUD ──────────────────────────────────────────────────────────────
@@ -197,11 +236,15 @@ pub async fn create_service(
 ) -> Result<Json<ServiceDetailResponse>, AppError> {
     let user_id = auth.user_id()?;
     let fields = payload.fields.validated().map_err(AppError::BadRequest)?;
+    check_prune(
+        payload.service_type,
+        Some(fields.prune_shadowed_manual_tags),
+    )?;
 
     let raw = payload
         .config
         .unwrap_or_else(|| default_config(payload.service_type));
-    let config = validate_config(&state, user_id, payload.service_type, &raw).await?;
+    let config = validate_config(&state, user_id, None, payload.service_type, &raw).await?;
 
     let service = TaggingServiceRepository::create(
         &state.db,
@@ -213,6 +256,7 @@ pub async fn create_service(
     .await?;
     // New service: last_invalidated_at = NOW() by default, so all existing pictures are dirty.
     state.routines.pipeline.trigger(user_id);
+    wake_model(&state, service.service_type, &service.config);
 
     let active_shares = active_share_set(&state, user_id).await?;
     Ok(Json(service_to_detail(service, &active_shares)))
@@ -223,8 +267,8 @@ fn default_config(service_type: ServiceType) -> serde_json::Value {
     match service_type {
         ServiceType::Rule => serde_json::json!({ "rules": [] }),
         ServiceType::Segmentation => serde_json::to_value(empty_segmentation()).unwrap(),
-        // No sensible default — a mapping needs an incoming share; force the caller to supply it.
-        ServiceType::SharedTagMapping => serde_json::json!({}),
+        // No sensible default — a mapping needs an incoming share, a tree its model and root.
+        ServiceType::SharedTagMapping | ServiceType::Grouping => serde_json::json!({}),
     }
 }
 
@@ -263,6 +307,10 @@ pub async fn update_service(
 ) -> Result<Json<ServiceResponse>, AppError> {
     let user_id = auth.user_id()?;
     let patch = payload.patch.validated().map_err(AppError::BadRequest)?;
+    let current = TaggingServiceRepository::get_by_owner_and_id(&state.db, user_id, service_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_prune(current.service_type, patch.prune_shadowed_manual_tags)?;
     let service = services::tagging::update_service(
         &state.db,
         state.cache.as_ref(),
@@ -274,6 +322,7 @@ pub async fn update_service(
     .await?
     .ok_or(AppError::NotFound)?;
     state.routines.pipeline.trigger(user_id);
+    wake_model(&state, service.service_type, &service.config);
     Ok(Json(service_to_response(&service)))
 }
 
@@ -300,11 +349,20 @@ pub async fn replace_config(
     let svc = TaggingServiceRepository::get_by_owner_and_id(&state.db, user_id, service_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let config = validate_config(&state, user_id, svc.service_type, &payload.config).await?;
+    let config = validate_config(
+        &state,
+        user_id,
+        Some(service_id),
+        svc.service_type,
+        &payload.config,
+    )
+    .await?;
     TaggingServiceRepository::set_config(&state.db, user_id, service_id, svc.service_type, &config)
         .await?;
     TaggingServiceRepository::touch_invalidated(&state.db, service_id).await?;
     state.routines.pipeline.trigger(user_id);
+    wake_model(&state, svc.service_type, &svc.config);
+    wake_model(&state, svc.service_type, &config);
 
     let svc = TaggingServiceRepository::get_by_owner_and_id(&state.db, user_id, service_id)
         .await?
@@ -329,6 +387,9 @@ pub async fn delete_service(
     Query(query): Query<DeleteServiceQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let user_id = auth.user_id()?;
+    let current = TaggingServiceRepository::get_by_owner_and_id(&state.db, user_id, service_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
     let deleted = services::tagging::delete_service(
         &state.db,
         state.cache.as_ref(),
@@ -341,6 +402,7 @@ pub async fn delete_service(
         return Err(AppError::NotFound);
     }
     state.routines.pipeline.trigger(user_id);
+    wake_model(&state, current.service_type, &current.config);
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 

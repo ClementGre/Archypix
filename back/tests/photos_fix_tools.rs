@@ -58,6 +58,7 @@ async fn undated_first_floats_undated_to_top(db: PgPool) {
         sort: PictureSortField::CapturedAt,
         order: SortOrder::Asc,
         undated_first: true,
+        grouping: None,
         ..Default::default()
     };
     let (items, total) = PictureRepository::list(&db, user, &filter).await.unwrap();

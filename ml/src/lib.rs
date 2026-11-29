@@ -17,6 +17,16 @@ pub const MODEL_SET: &str = "2026.1";
 pub const IMAGE_EMBEDDING_DIM: usize = 768;
 pub const FACE_EMBEDDING_DIM: usize = 512;
 
+/// SigLIP 2's `exp(logit_scale)` and `logit_bias`, absent from the tower exports: read from
+/// `google/siglip2-base-patch16-256@3f9f96cb` `model.safetensors` (scale 4.7265129 before `exp`).
+pub const SIGLIP_LOGIT_SCALE: f32 = 112.901_18;
+pub const SIGLIP_LOGIT_BIAS: f32 = -16.771_803;
+
+/// SigLIP's pairwise probability for unit image and text embeddings with cosine `dot` (§7.2).
+pub fn zero_shot(dot: f32) -> f32 {
+    1.0 / (1.0 + (-(SIGLIP_LOGIT_SCALE * dot + SIGLIP_LOGIT_BIAS)).exp())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MlError {
     /// The input bytes are not a decodable image — a verdict about the file.

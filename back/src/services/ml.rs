@@ -1,6 +1,8 @@
 //! Analyses in the backend (feature 40 §5): recording a worker's product, the drain pass, and the
 //! status reads.
 
+pub mod text;
+
 use crate::domain::job::{JobConfig, MlAnalyzeConfig};
 use crate::domain::ml::{self, MlStatusCounts};
 use crate::infra::settings::keys;

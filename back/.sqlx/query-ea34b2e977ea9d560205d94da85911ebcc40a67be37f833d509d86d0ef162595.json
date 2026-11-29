@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n                   DELETE FROM tags\n                   WHERE source_id = $1\n                     AND source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source, 'grouping'::tag_source)\n                   RETURNING picture_id\n               )\n               UPDATE pictures SET last_pipeline_run_at = NULL\n               WHERE id IN (SELECT DISTINCT picture_id FROM removed)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ea34b2e977ea9d560205d94da85911ebcc40a67be37f833d509d86d0ef162595"
+}

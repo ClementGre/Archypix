@@ -376,6 +376,53 @@ awaiting analysis" indicator.
 
 ---
 
+#### Grouping models (feature 40 §7, §15)
+
+A **model** (`people` | `concepts` | `timeline`; only `concepts` can be created yet, other kinds are a
+`400`) holds **groups**, its **scope gates** and settings. A `grouping` tagging service (§6.8) projects
+one model into one tag tree.
+
+```ts
+interface GroupingModel {
+    id: string; user_id: string; kind: "people" | "concepts" | "timeline"; name: string;
+    requires: string[]; excludes: string[];   // scope gates, over stored tags
+    settings: object; created_at: string; updated_at: string;
+}
+interface Group {
+    id: string; model_id: string; slug: string; parent_id: string | null; hidden: boolean;
+    merged_into: null; member_count: number; cover_picture_id: string | null;
+    cover_focus: number[] | null; created_at: string; updated_at: string;
+    data: { prompts: string[]; threshold?: number; exclusive: boolean };  // concepts
+    path: string | null;          // its path in the primary tree, when the model has one
+    display_name: string | null;  // tag_metadata at `path`
+}
+```
+
+| Endpoint | Body / query | Response |
+|:--|:--|:--|
+| `GET /grouping-models` | — | `{ models: GroupingModel[]; starter_concepts: string[] }` (`ml_concepts_default_list`) |
+| `POST /grouping-models` | `{ kind, name?, requires?, excludes?, settings? }` | `GroupingModel` |
+| `GET /grouping-models/{id}` | — | `GroupingModel` |
+| `PATCH /grouping-models/{id}` | `{ name?, requires?, excludes?, settings? }` | `GroupingModel`; a scope or settings change re-derives its trees. `400` if a scope gate overlaps one of its roots |
+| `DELETE /grouping-models/{id}?promote_tags=` | — | `{ deleted: true }`; its trees are deleted (tags promoted or removed), then its state |
+| `GET /grouping-models/{id}/groups` | — | `Group[]` (live groups, parents first) |
+| `POST /grouping-models/{id}/groups` | `{ slug, parent_id?, prompts?, threshold?, exclusive? }` | the group; `409` on a taken sibling slug |
+| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug?, hidden?, prompts?, threshold? (null resets), exclusive? }` | `{ ok: true }` |
+| `POST /grouping-models/{id}/groups/{gid}/merge` | `{ into }` | `{ ok: true }` |
+| `DELETE /grouping-models/{id}/groups/{gid}` | — | `{ deleted: true }` |
+| `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched`), + every `GET /pictures` list param | `PictureListResult` |
+
+- With a primary tree, a slug change or a merge **is a tag rename** of the group's path (the
+  tag-rename cascade renames or merges the group with its manual tags; `409`s as for
+  `POST /tags/rename`); without one, it applies directly. A slug taken by a sibling is a `409` on
+  `PATCH` (merge instead).
+- A board delete also removes the group's manual tags under the primary root (else they would re-seed
+  it) and deletes its subtree.
+- `state=unmatched` lists in-scope live pictures with no cached member. `face_unknown` / `pool` come
+  with the people model.
+
+---
+
 ### 6.2 Pictures — Upload
 
 Upload is a three-step process for each file: begin (get a presigned S3 URL), PUT directly to S3, then complete. For batch uploads, step 1 can be
@@ -1186,8 +1233,9 @@ share accept/revoke/reject, and any `tag_metadata` write). WebDAV `PUT`/`MKCOL` 
     tags: Array<{
         path: string;
         sources: Array<{
-            source: TagSource;   // "manual" | "rule" | "segment" | "share_mapping" | "incoming_share"
+            source: TagSource;   // "manual" | "rule" | "segment" | "share_mapping" | "incoming_share" | "grouping"
             source_id: string | null;  // tagging service UUID, or null for manual
+            removable: boolean;  // manual, or a primary grouping tree's row other than its `unmatched` bucket
         }>;
     }>;
 }
@@ -1200,14 +1248,17 @@ share accept/revoke/reject, and any `tag_metadata` write). WebDAV `PUT`/`MKCOL` 
 - `"segment"` — assigned by a `SegmentationTaggingService`
 - `"share_mapping"` — assigned by a `SharedTagMappingService`
 - `"incoming_share"` — assigned automatically when a share was accepted (the `/SharedToMe/...` tag)
+- `"grouping"` — projected by a `grouping` service from its model (feature 40 §8)
 
 ---
 
 #### `PATCH /api/authenticated/tags`
 
 Add or remove tags across a **selection** (feature 14 §6.4). See
-[§6.11](#611-batch-operations-feature-14) for the `PictureSelection` model. Removal only affects
-`manual` rows, so the removable count reflects `manual_count`, not `count`.
+[§6.11](#611-batch-operations-feature-14) for the `PictureSelection` model. Removal deletes `manual`
+rows and **primary grouping rows**, the latter recorded as rejections (feature 40 §10.3); the dry-run
+`removed` counts pictures holding such a removable row. Every other non-manual row (rule, segment,
+share, read-only grouping trees, an `unmatched` bucket) stays.
 
 **Request:**
 
@@ -1296,7 +1347,10 @@ untouched, so any pending announce/unannounce delta survives).
 ```
 
 Both paths must be valid non-`SharedToMe` ltree paths, must differ, and neither may be an ancestor of
-the other.
+the other. Under a grouping root (feature 40 §10.4) it is `409` when the path is under a read-only
+tree, leaves its primary root, is the `unmatched` bucket, or moves a group under a path that is not a
+group; renaming a group onto a free label renames (or moves) it, onto an existing sibling merges it,
+and renaming a root rewrites the tree's `root`.
 
 **Response `200`:** `{ ok: true }` — the cascade runs asynchronously (tag-rename routine); the ack is
 immediate.
@@ -1378,7 +1432,19 @@ against the service's `service_type`:
 type ServiceConfig =
     | { rules: { id?: string; predicate: RulePredicate; assign_tag: string }[] }  // rule (id server-assigned if omitted)
     | SegmentationConfig                                                          // segmentation
-    | { incoming_share_id: string; assign_tags: string[] };                       // shared_tag_mapping
+    | { incoming_share_id: string; assign_tags: string[] }                        // shared_tag_mapping
+    | GroupingConfig;                                                             // grouping
+
+// feature 40 §8: projects one grouping model into one tag tree under `root`.
+interface GroupingConfig {
+    model_id: string;
+    primary?: boolean;        // the model's editable tree; default: on for its first tree
+    root: string;             // may not overlap another grouping root or the model's scope gates
+    unmatched?: string;       // slug of the bucket for in-scope pictures with nothing under the root
+    unnamed?: boolean;        // default true
+    min_group_size?: number;  // default 1
+    select?: { include?: string[]; exclude?: string[]; subtree?: string };  // group ids of the model
+}
 ```
 
 **`RuleTaggingRule.predicate` — structured predicate tree (feature 13):**
@@ -1440,7 +1506,7 @@ Create a new tagging service.
 
 ```ts
 {
-    service_type: ServiceType;    // "rule" | "segmentation" | "shared_tag_mapping"
+    service_type: ServiceType;    // "rule" | "segmentation" | "shared_tag_mapping" | "grouping"
     name ? : string;              // optional user-facing label
     requires ? : string[];
     excludes ? : string[];
@@ -1459,6 +1525,9 @@ validated against `service_type`:
   (replace it with `PUT …/config`).
 - **shared_tag_mapping** → `{ incoming_share_id, assign_tags }`. `incoming_share_id` must be one of
   the caller's incoming shares (404 otherwise). No default — must be supplied.
+- **grouping** → a `GroupingConfig`. The model must be the caller's (404), at most one tree per model
+  is `primary`, roots never overlap, unknown options and foreign group ids are `400`.
+  `prune_shadowed_manual_tags` is refused (`400`, also on `PATCH`). No default.
 
 Predicates, assigned tags, and segmentation bands are all validated; a `400` names the offending
 node / band index.
@@ -2084,6 +2153,7 @@ select-all of 10k pictures is never materialised or downloaded.
   // tags — only when "tags" requested; ancestor-inclusive counts
   tags?: Array<{
     path: string; count: number; manual_count: number;
+    removable_count: number;  // pictures holding a removable row here (manual or primary grouping)
     sources?: Array<{ source: TagSource; count: number }>;  // only when tag_provenance=true
   }>;
 
@@ -2100,8 +2170,9 @@ type FieldAggregate =
       centroid: { lat; lng } | null; null_count: number };
 ```
 
-`count == total` ⇒ the tag is on every selected picture; `count < total` ⇒ on some. `manual_count`
-drives the remove affordance (batch remove only deletes `manual` rows).
+`count == total` ⇒ the tag is on every selected picture; `count < total` ⇒ on some.
+`removable_count` drives the remove affordance (batch remove deletes `manual` rows and primary
+grouping rows, feature 40 §10.3).
 
 ---
 
@@ -2921,7 +2992,7 @@ type ShareStatus =
     | "tombstoned";                  // recipient rejected the share
 
 // Tagging service types
-type ServiceType = "shared_tag_mapping" | "rule" | "segmentation";
+type ServiceType = "shared_tag_mapping" | "rule" | "segmentation" | "grouping";
 
 // Versioning modes
 type VersioningMode =

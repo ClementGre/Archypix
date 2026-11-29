@@ -17,13 +17,15 @@ RUN for pkg in common ml back resolver worker; do \
     done && \
     touch common/src/lib.rs ml/src/lib.rs worker/src/lib.rs resolver/src/lib.rs && \
     cargo build --release -p archypix-back && \
-    rm -rf common/src back/src
+    rm -rf common/src ml/src back/src
 
 COPY back/.sqlx ./back/.sqlx
 COPY back/migrations ./back/migrations
 COPY back/src ./back/src
 COPY common/src ./common/src
-RUN find common/src back/src -type f -exec touch {} + && cargo build --release -p archypix-back
+COPY ml/src ./ml/src
+# ONNX Runtime (the text encoder, feature 40 §13.1) is fetched by `ort` at build time, linked statically.
+RUN find common/src ml/src back/src -type f -exec touch {} + && cargo build --release -p archypix-back
 
 # ---- production runtime ----
 FROM debian:trixie-slim AS prod

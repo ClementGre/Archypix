@@ -1,6 +1,12 @@
 
 CREATE SCHEMA public;
 
+CREATE TYPE public.grouping_kind AS ENUM (
+    'people',
+    'concepts',
+    'timeline'
+);
+
 CREATE TYPE public.hemisphere AS ENUM (
     'north',
     'south'
@@ -63,7 +69,8 @@ CREATE TYPE public.sensitive_display_mode AS ENUM (
 CREATE TYPE public.service_type AS ENUM (
     'shared_tag_mapping',
     'rule',
-    'segmentation'
+    'segmentation',
+    'grouping'
 );
 
 CREATE TYPE public.share_status AS ENUM (
@@ -88,7 +95,8 @@ CREATE TYPE public.tag_source AS ENUM (
     'rule',
     'segment',
     'share_mapping',
-    'incoming_share'
+    'incoming_share',
+    'grouping'
 );
 
 CREATE TYPE public.tag_subtag_placement AS ENUM (
@@ -135,6 +143,13 @@ BEGIN
                            OR tag_path <@ target_tag -- stored tag is a descendant; target is a virtual ancestor
                        ));
 END;
+$$;
+
+CREATE FUNCTION public.reads_analyses(uid uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT EXISTS (SELECT 1 FROM tagging_services
+                    WHERE owner_id = uid AND enabled AND service_type::text = 'grouping')
 $$;
 
 CREATE FUNCTION public.update_file_modified_at_column() RETURNS trigger
@@ -280,6 +295,28 @@ CREATE TABLE public.app_settings (
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE public.derived_members (
+    model_id uuid NOT NULL,
+    picture_id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    face_id uuid,
+    how text NOT NULL,
+    score real,
+    CONSTRAINT derived_members_how_check CHECK ((how = ANY (ARRAY['pin'::text, 'manual'::text, 'auto'::text])))
+);
+
+CREATE TABLE public.grouping_models (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    kind public.grouping_kind NOT NULL,
+    name character varying(255) DEFAULT ''::character varying NOT NULL,
+    requires public.ltree[] DEFAULT '{}'::public.ltree[] NOT NULL,
+    excludes public.ltree[] DEFAULT '{}'::public.ltree[] NOT NULL,
+    settings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
+);
+
 CREATE TABLE public.hierarchies (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     owner_id uuid NOT NULL,
@@ -370,6 +407,22 @@ CREATE TABLE public.ml_text_embeddings (
     model_set text NOT NULL,
     text text NOT NULL,
     embedding public.halfvec(768) NOT NULL
+);
+
+CREATE TABLE public.model_groups (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    model_id uuid NOT NULL,
+    slug text NOT NULL,
+    parent_id uuid,
+    hidden boolean DEFAULT false NOT NULL,
+    merged_into uuid,
+    member_count integer DEFAULT 0 NOT NULL,
+    cover_picture_id uuid,
+    cover_focus real[],
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    CONSTRAINT model_groups_cover_focus_check CHECK (((cover_focus IS NULL) OR (cardinality(cover_focus) = 4)))
 );
 
 CREATE TABLE public.outgoing_shares (
@@ -477,6 +530,13 @@ CREATE TABLE public.refresh_tokens (
     updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
 );
 
+CREATE TABLE public.rejections (
+    model_id uuid NOT NULL,
+    picture_id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
+);
+
 CREATE TABLE public.share_announcements (
     outgoing_share_id uuid NOT NULL,
     picture_id uuid NOT NULL,
@@ -576,6 +636,12 @@ CREATE TABLE public.users (
 ALTER TABLE ONLY public.app_settings
     ADD CONSTRAINT app_settings_pkey PRIMARY KEY (key);
 
+ALTER TABLE ONLY public.derived_members
+    ADD CONSTRAINT derived_members_pkey PRIMARY KEY (model_id, picture_id, group_id);
+
+ALTER TABLE ONLY public.grouping_models
+    ADD CONSTRAINT grouping_models_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.hierarchies
     ADD CONSTRAINT hierarchies_pkey PRIMARY KEY (id);
 
@@ -603,6 +669,12 @@ ALTER TABLE ONLY public.ml_faces
 ALTER TABLE ONLY public.ml_text_embeddings
     ADD CONSTRAINT ml_text_embeddings_pkey PRIMARY KEY (model_set, text);
 
+ALTER TABLE ONLY public.model_groups
+    ADD CONSTRAINT model_groups_model_id_parent_id_slug_key UNIQUE NULLS NOT DISTINCT (model_id, parent_id, slug);
+
+ALTER TABLE ONLY public.model_groups
+    ADD CONSTRAINT model_groups_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.outgoing_shares
     ADD CONSTRAINT outgoing_shares_pkey PRIMARY KEY (id);
 
@@ -620,6 +692,9 @@ ALTER TABLE ONLY public.public_shares
 
 ALTER TABLE ONLY public.refresh_tokens
     ADD CONSTRAINT refresh_tokens_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.rejections
+    ADD CONSTRAINT rejections_pkey PRIMARY KEY (model_id, picture_id, group_id);
 
 ALTER TABLE ONLY public.share_announcements
     ADD CONSTRAINT share_announcements_pkey PRIMARY KEY (outgoing_share_id, picture_id);
@@ -662,6 +737,14 @@ ALTER TABLE ONLY public.user_storage
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+CREATE INDEX idx_derived_members_group ON public.derived_members USING btree (group_id);
+
+CREATE INDEX idx_derived_members_picture ON public.derived_members USING btree (picture_id);
+
+CREATE UNIQUE INDEX idx_grouping_models_one_people ON public.grouping_models USING btree (user_id) WHERE (kind = 'people'::public.grouping_kind);
+
+CREATE INDEX idx_grouping_models_user ON public.grouping_models USING btree (user_id);
 
 CREATE INDEX idx_hierarchies_owner ON public.hierarchies USING btree (owner_id);
 
@@ -737,6 +820,8 @@ CREATE INDEX idx_refresh_tokens_expires ON public.refresh_tokens USING btree (ex
 
 CREATE INDEX idx_refresh_tokens_user ON public.refresh_tokens USING btree (user_id);
 
+CREATE INDEX idx_rejections_picture ON public.rejections USING btree (picture_id);
+
 CREATE INDEX idx_share_announcements_picture ON public.share_announcements USING btree (picture_id);
 
 CREATE INDEX idx_share_announcements_token ON public.share_announcements USING btree (picture_token);
@@ -785,7 +870,11 @@ CREATE TRIGGER trg_user_storage_pictures_iu AFTER INSERT OR UPDATE OF file_size,
 
 CREATE TRIGGER trg_user_storage_versions AFTER INSERT OR DELETE OR UPDATE OF file_size ON public.picture_versions FOR EACH ROW EXECUTE FUNCTION public.user_storage_versions();
 
+CREATE TRIGGER update_grouping_models_updated_at BEFORE UPDATE ON public.grouping_models FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+
 CREATE TRIGGER update_hierarchies_updated_at BEFORE UPDATE ON public.hierarchies FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+
+CREATE TRIGGER update_model_groups_updated_at BEFORE UPDATE ON public.model_groups FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 
 CREATE TRIGGER update_pictures_file_modified_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN ((new.file_hash IS DISTINCT FROM old.file_hash)) EXECUTE FUNCTION public.update_file_modified_at_column();
 
@@ -801,8 +890,23 @@ CREATE TRIGGER update_user_settings_updated_at BEFORE UPDATE ON public.user_sett
 
 CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 
+ALTER TABLE ONLY public.derived_members
+    ADD CONSTRAINT derived_members_face_id_fkey FOREIGN KEY (face_id) REFERENCES public.ml_faces(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.derived_members
+    ADD CONSTRAINT derived_members_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.model_groups(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.derived_members
+    ADD CONSTRAINT derived_members_model_id_fkey FOREIGN KEY (model_id) REFERENCES public.grouping_models(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.derived_members
+    ADD CONSTRAINT derived_members_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.incoming_shares
     ADD CONSTRAINT fk_incoming_shares_mapping FOREIGN KEY (local_mapping_service_id) REFERENCES public.tagging_services(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.grouping_models
+    ADD CONSTRAINT grouping_models_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.hierarchies
     ADD CONSTRAINT hierarchies_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.users(id) ON DELETE CASCADE;
@@ -818,6 +922,18 @@ ALTER TABLE ONLY public.jobs
 
 ALTER TABLE ONLY public.ml_faces
     ADD CONSTRAINT ml_faces_analysis_id_fkey FOREIGN KEY (analysis_id) REFERENCES public.ml_analyses(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.model_groups
+    ADD CONSTRAINT model_groups_cover_picture_id_fkey FOREIGN KEY (cover_picture_id) REFERENCES public.pictures(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.model_groups
+    ADD CONSTRAINT model_groups_merged_into_fkey FOREIGN KEY (merged_into) REFERENCES public.model_groups(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.model_groups
+    ADD CONSTRAINT model_groups_model_id_fkey FOREIGN KEY (model_id) REFERENCES public.grouping_models(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.model_groups
+    ADD CONSTRAINT model_groups_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES public.model_groups(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.outgoing_shares
     ADD CONSTRAINT outgoing_shares_derived_from_public_share_id_fkey FOREIGN KEY (derived_from_public_share_id) REFERENCES public.public_shares(id) ON DELETE SET NULL;
@@ -836,6 +952,15 @@ ALTER TABLE ONLY public.public_shares
 
 ALTER TABLE ONLY public.refresh_tokens
     ADD CONSTRAINT refresh_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.rejections
+    ADD CONSTRAINT rejections_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.model_groups(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.rejections
+    ADD CONSTRAINT rejections_model_id_fkey FOREIGN KEY (model_id) REFERENCES public.grouping_models(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.rejections
+    ADD CONSTRAINT rejections_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.share_announcements
     ADD CONSTRAINT share_announcements_outgoing_share_id_fkey FOREIGN KEY (outgoing_share_id) REFERENCES public.outgoing_shares(id) ON DELETE CASCADE;

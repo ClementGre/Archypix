@@ -10,6 +10,7 @@ use crate::repository::tag::TagRepository;
 use crate::repository::tag_metadata::TagMetadataRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use crate::services::aggregate::DryRun;
+use crate::services::grouping;
 use archypix_common::error::{AppError, map_sqlx_error};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -21,8 +22,8 @@ pub enum TagBatchOutcome {
     Applied { affected: i64 },
 }
 
-/// Add/remove tags across a [`ResolvedSelection`] (feature 14 §6.4). Removal only affects `manual`
-/// rows (so the removable count reflects `manual_count`, not `count`). With `dry_run` the call
+/// Add/remove tags across a [`ResolvedSelection`] (feature 14 §6.4). Removal affects `manual` rows
+/// and primary grouping rows, recorded as rejections (feature 40 §10.3). With `dry_run` the call
 /// computes the §6.1 breakdown without mutating; otherwise it resolves the set inside the
 /// transaction, applies remove-then-add atomically, invalidates the pipeline, and wakes it.
 #[tracing::instrument(skip(db, cache, waker, sel, add_tags, remove_tags), fields(user_id = %user_id, dry_run))]
@@ -55,9 +56,16 @@ pub async fn batch_edit_tags(
         let removed = if remove_tags.is_empty() {
             None
         } else {
+            let removable = grouping::corrections::removability_for(db, user_id).await?;
             Some(
-                TagRepository::count_selection_with_manual_under(db, user_id, sel, remove_tags)
-                    .await?,
+                TagRepository::count_selection_with_removable_under(
+                    db,
+                    user_id,
+                    sel,
+                    remove_tags,
+                    &removable,
+                )
+                .await?,
             )
         };
         return Ok(TagBatchOutcome::DryRun(DryRun {
@@ -75,6 +83,7 @@ pub async fn batch_edit_tags(
         return Ok(TagBatchOutcome::Applied { affected: 0 });
     }
     // batch_remove/batch_assign re-dirty the affected pictures intrinsically
+    grouping::corrections::reject_under(&mut tx, user_id, &ids, remove_tags).await?;
     TagRepository::batch_remove(&mut *tx, user_id, &ids, remove_tags).await?;
     TagRepository::batch_assign(&mut *tx, user_id, &ids, add_tags).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
@@ -133,6 +142,9 @@ pub async fn cascade_rename(
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let mut outcome = RenameOutcome::default();
+
+    // ── Grouping models: a group path renamed or merged (feature 40 §10.4) ─────
+    grouping::corrections::rename(&mut tx, user_id, old, new).await?;
 
     // ── Manual picture tags ────────────────────────────────────────────────────
     outcome.tags_renamed =
@@ -215,7 +227,7 @@ fn rename_paths(paths: &[String], old: &TagPath, new: &TagPath) -> (Vec<String>,
 
 /// Rename the tag references inside a service's type-specific config. Returns the rewritten config
 /// only when something changed. Rule → `rules[].assign_tag`; SharedTagMapping → `assign_tags[]`;
-/// Segmentation → `root_tag`.
+/// Segmentation → `root_tag`; Grouping → `root`.
 fn rename_service_config(
     service_type: ServiceType,
     config: &Value,
@@ -246,6 +258,10 @@ fn rename_service_config(
         }
         ServiceType::Segmentation => cfg
             .get_mut("root_tag")
+            .map(|t| rename_json_str(t, old, new))
+            .unwrap_or(false),
+        ServiceType::Grouping => cfg
+            .get_mut("root")
             .map(|t| rename_json_str(t, old, new))
             .unwrap_or(false),
     };

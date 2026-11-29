@@ -1,3 +1,4 @@
+use crate::domain::grouping::Removability;
 use crate::domain::tag::{Tag, TagSource};
 use crate::repository::picture::{PictureRepository, ResolvedSelection};
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -30,6 +31,8 @@ pub struct TagAgg {
     pub path: String,
     pub count: i64,
     pub manual_count: i64,
+    /// Pictures holding a removable row here (manual or primary grouping, feature 40 §10.3).
+    pub removable_count: i64,
     pub sources: Vec<(TagSource, i64)>,
 }
 
@@ -58,6 +61,15 @@ pub struct TagEnriched {
     pub path: String,
     pub live: TagCounts,
     pub trashed: TagCounts,
+}
+
+/// The SQL boolean "row `tg` is removable by the user" (feature 40 §10.3).
+pub fn push_removable(q: &mut sqlx::QueryBuilder<Postgres>, r: &Removability) {
+    q.push("(tg.source = 'manual'::tag_source OR (tg.source = 'grouping'::tag_source AND tg.source_id = ANY(")
+        .push_bind(r.primary_services.clone())
+        .push("::uuid[]) AND NOT tg.tag_path <@ ANY(")
+        .push_bind(r.locked_paths.clone())
+        .push("::ltree[])))");
 }
 
 pub struct TagRepository;
@@ -549,15 +561,15 @@ impl TagRepository {
         Ok(())
     }
 
-    /// Whether the picture carries a **non-manual** tag (rule/segment/share_mapping/
-    /// incoming_share) under any of `paths` (inclusive). The WebDAV write-back layer uses this
-    /// to detect that an `onRemove` cannot break membership — a live service still asserts the
-    /// tag — and return `409 Conflict` instead (06_webdav.md §7.2).
-    #[tracing::instrument(skip(ex, paths), fields(picture_id = %picture_id))]
-    pub async fn has_non_manual_tag_under<'e, E>(
+    /// Whether the picture carries a **locked** tag under any of `paths` (inclusive): a non-manual
+    /// row that is not removable per `removable` (feature 40 §10.3). WebDAV write-back answers
+    /// `409 Conflict` then — a live service still asserts the tag (06_webdav.md §7.2).
+    #[tracing::instrument(skip(ex, paths, removable), fields(picture_id = %picture_id))]
+    pub async fn has_locked_tag_under<'e, E>(
         ex: E,
         picture_id: Uuid,
         paths: &[String],
+        removable: &Removability,
     ) -> Result<bool, AppError>
     where
         E: Executor<'e, Database = Postgres>,
@@ -565,20 +577,19 @@ impl TagRepository {
         if paths.is_empty() {
             return Ok(false);
         }
-        let row = sqlx::query!(
-            r#"SELECT EXISTS(
-                 SELECT 1 FROM tags
-                 WHERE picture_id = $1
-                   AND tag_path <@ ANY($2::ltree[])
-                   AND source <> 'manual'::tag_source
-               ) AS "exists!""#,
-            picture_id,
-            paths as &[String],
-        )
-        .fetch_one(ex)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(row.exists)
+        let mut q = sqlx::QueryBuilder::<Postgres>::new(
+            "SELECT EXISTS (SELECT 1 FROM tags tg WHERE tg.picture_id = ",
+        );
+        q.push_bind(picture_id)
+            .push(" AND tg.tag_path <@ ANY(")
+            .push_bind(paths.to_vec())
+            .push("::ltree[]) AND NOT ");
+        push_removable(&mut q, removable);
+        q.push(")");
+        q.build_query_scalar()
+            .fetch_one(ex)
+            .await
+            .map_err(map_sqlx_error)
     }
 
     /// Assign a `/SharedToMe/…` tag to a received picture, linked to the incoming share that
@@ -778,7 +789,7 @@ impl TagRepository {
             r#"WITH removed AS (
                    DELETE FROM tags
                    WHERE source_id = $1
-                     AND source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source)
+                     AND source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source, 'grouping'::tag_source)
                    RETURNING picture_id
                )
                UPDATE pictures SET last_pipeline_run_at = NULL
@@ -791,24 +802,86 @@ impl TagRepository {
         Ok(())
     }
 
-    /// Count pictures in the selection holding a **manual** tag at or under any of `paths`
-    /// (inclusive) — the removable count for the tags batch dry-run (feature 14 §6.1). Mirrors the
-    /// `batch_remove` predicate (`tag_path <@ path AND source = 'manual'`).
-    #[tracing::instrument(skip(db, sel, paths), fields(user_id = %local_user_id))]
-    pub async fn count_selection_with_manual_under(
+    /// Remove `service_id`'s rows at or under `paths` (but not under `keep`) from `picture_ids`, and
+    /// re-dirty those pictures (a grouping correction, feature 40 §10.3).
+    #[tracing::instrument(skip(ex, picture_ids, paths, keep))]
+    pub async fn remove_service_tags_under<'e, E>(
+        ex: E,
+        service_id: Uuid,
+        picture_ids: &[Uuid],
+        paths: &[String],
+        keep: &[String],
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            r#"WITH removed AS (
+                   DELETE FROM tags
+                    WHERE source_id = $1 AND source <> 'manual'::tag_source
+                      AND picture_id = ANY($2) AND tag_path <@ ANY($3::text[]::ltree[])
+                      AND NOT tag_path <@ ANY($4::text[]::ltree[])
+                   RETURNING picture_id)
+               UPDATE pictures SET last_pipeline_run_at = NULL
+                WHERE id IN (SELECT picture_id FROM removed)"#,
+            service_id,
+            picture_ids,
+            paths,
+            keep,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Remove every manual row at or under `paths` across the user's library (live or trashed) and
+    /// re-dirty those pictures. Returns them.
+    #[tracing::instrument(skip(ex, paths), fields(user_id = %local_user_id))]
+    pub async fn remove_manual_under_everywhere<'e, E>(
+        ex: E,
+        local_user_id: Uuid,
+        paths: &[String],
+    ) -> Result<Vec<Uuid>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            r#"WITH del AS (
+                   DELETE FROM tags t USING pictures p
+                    WHERE t.picture_id = p.id AND p.local_user_id = $1
+                      AND t.source = 'manual'::tag_source AND t.tag_path <@ ANY($2::text[]::ltree[])
+                   RETURNING t.picture_id)
+               UPDATE pictures SET last_pipeline_run_at = NULL
+                WHERE id IN (SELECT picture_id FROM del) RETURNING id"#,
+            local_user_id,
+            paths,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    /// Count pictures in the selection holding a **removable** tag at or under any of `paths`
+    /// (inclusive): manual rows and primary grouping rows (feature 14 §6.1, feature 40 §10.3).
+    #[tracing::instrument(skip(db, sel, paths, removable), fields(user_id = %local_user_id))]
+    pub async fn count_selection_with_removable_under(
         db: &PgPool,
         local_user_id: Uuid,
         sel: &ResolvedSelection,
         paths: &[String],
+        removable: &Removability,
     ) -> Result<i64, AppError> {
         if sel.is_empty() || paths.is_empty() {
             return Ok(0);
         }
         let mut q = sqlx::QueryBuilder::<Postgres>::new(
             "SELECT COUNT(*)::bigint FROM pictures p WHERE EXISTS (SELECT 1 FROM tags tg \
-             WHERE tg.picture_id = p.id AND tg.source = 'manual'::tag_source AND tg.tag_path <@ ANY(",
+             WHERE tg.picture_id = p.id AND tg.tag_path <@ ANY(",
         );
-        q.push_bind(paths.to_vec()).push("::ltree[])) AND ");
+        q.push_bind(paths.to_vec()).push("::ltree[]) AND ");
+        push_removable(&mut q, removable);
+        q.push(") AND ");
         PictureRepository::push_selection_where(&mut q, local_user_id, sel);
         q.build_query_scalar()
             .fetch_one(db)
@@ -818,22 +891,28 @@ impl TagRepository {
 
     /// Ancestor-expanded tag aggregation over a selection (feature 14 §4.2). When `provenance` is
     /// set, each path also carries its per-source breakdown (a heavier path×source query).
-    #[tracing::instrument(skip(db, sel), fields(user_id = %local_user_id, provenance))]
+    #[tracing::instrument(skip(db, sel, removable), fields(user_id = %local_user_id, provenance))]
     pub async fn aggregate_tags(
         db: &PgPool,
         local_user_id: Uuid,
         sel: &ResolvedSelection,
         provenance: bool,
+        removable: &Removability,
     ) -> Result<Vec<TagAgg>, AppError> {
         use sqlx::Row;
         if sel.is_empty() {
             return Ok(vec![]);
         }
 
-        // Path → (count, manual_count), ancestor-expanded via a per-tag prefix lateral.
-        let mut q = sqlx::QueryBuilder::<Postgres>::new(concat!(
+        // Path → (count, manual_count, removable_count), ancestor-expanded via a per-tag prefix lateral.
+        let mut q = sqlx::QueryBuilder::<Postgres>::new(
             "SELECT pfx.prefix::text AS path, COUNT(DISTINCT tg.picture_id)::bigint AS cnt, \
-             (COUNT(DISTINCT tg.picture_id) FILTER (WHERE tg.source = 'manual'::tag_source))::bigint AS manual_count ",
+             (COUNT(DISTINCT tg.picture_id) FILTER (WHERE tg.source = 'manual'::tag_source))::bigint AS manual_count, \
+             (COUNT(DISTINCT tg.picture_id) FILTER (WHERE ",
+        );
+        push_removable(&mut q, removable);
+        q.push(concat!(
+            "))::bigint AS removable_count ",
             tag_prefix_expansion!(),
             "WHERE ",
         ));
@@ -847,6 +926,7 @@ impl TagRepository {
                 path: r.try_get("path").map_err(map_sqlx_error)?,
                 count: r.try_get("cnt").map_err(map_sqlx_error)?,
                 manual_count: r.try_get("manual_count").map_err(map_sqlx_error)?,
+                removable_count: r.try_get("removable_count").map_err(map_sqlx_error)?,
                 sources: vec![],
             });
         }
@@ -904,7 +984,7 @@ impl TagRepository {
                  SELECT t.id, t.picture_id, t.tag_path
                  FROM tags t
                  WHERE t.source_id = $1
-                   AND t.source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source)
+                   AND t.source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source, 'grouping'::tag_source)
                ),
                -- Pipeline row whose exact path is already held manually → manual wins, drop it.
                drop_collide AS (
@@ -937,7 +1017,7 @@ impl TagRepository {
                UPDATE tags t
                SET source = 'manual'::tag_source, source_id = NULL
                WHERE t.source_id = $1
-                 AND t.source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source)
+                 AND t.source IN ('rule'::tag_source, 'segment'::tag_source, 'share_mapping'::tag_source, 'grouping'::tag_source)
                  AND NOT EXISTS (
                    SELECT 1 FROM tags m
                    WHERE m.picture_id = t.picture_id

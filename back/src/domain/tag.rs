@@ -11,6 +11,7 @@ pub enum TagSource {
     Segment,
     ShareMapping,
     IncomingShare,
+    Grouping,
 }
 
 impl TagSource {
@@ -22,6 +23,7 @@ impl TagSource {
             TagSource::Segment => "segment",
             TagSource::ShareMapping => "share_mapping",
             TagSource::IncomingShare => "incoming_share",
+            TagSource::Grouping => "grouping",
         }
     }
 }
@@ -172,6 +174,30 @@ impl TagPath {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// `self` extended by `labels` (`Kinds` + `[Document, Receipt]` → `Kinds.Document.Receipt`).
+    pub fn join<'a>(&self, labels: impl IntoIterator<Item = &'a str>) -> TagPath {
+        let mut s = self.0.clone();
+        for l in labels {
+            s.push('.');
+            s.push_str(l);
+        }
+        TagPath(s)
+    }
+
+    /// The labels of `self` below `root`, when `self` is `root` (empty) or a descendant.
+    pub fn labels_under(&self, root: &TagPath) -> Option<Vec<&str>> {
+        if self == root {
+            return Some(Vec::new());
+        }
+        root.is_ancestor_of(self)
+            .then(|| self.0[root.0.len() + 1..].split('.').collect())
+    }
+
+    /// Either path is an ancestor-or-self of the other.
+    pub fn overlaps(&self, other: &TagPath) -> bool {
+        self.is_ancestor_or_self(other) || other.is_ancestor_of(self)
     }
 
     /// Rewrite this path for a tag-rename cascade: if it is `old` (exact) or a descendant of `old`,

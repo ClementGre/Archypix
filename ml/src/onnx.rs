@@ -286,4 +286,79 @@ mod tests {
         let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
         assert!(dot(&a.embedding, &face) > dot(&a.embedding, &car));
     }
+
+    /// Zero-shot calibration (§4.3): every picture of `ML_CALIB_DIR` named `<label>_<n>.<ext>` is
+    /// scored against every label's prompt; prints the sigmoid matrix and the best threshold. Run
+    /// with `ML_CALIB_DIR=… cargo test -p archypix-ml --features onnx -- --ignored --nocapture calib`.
+    #[tokio::test]
+    #[ignore]
+    async fn calibrate_concept_threshold() {
+        let dir = std::path::PathBuf::from(
+            std::env::var("ML_MODELS_DIR").unwrap_or_else(|_| "/models".into()),
+        );
+        let files: Vec<_> = registry::VISION_FILES
+            .iter()
+            .chain(registry::TEXT_FILES)
+            .copied()
+            .collect();
+        registry::ensure_files(&dir, &files).await.unwrap();
+        let vision = load_vision(&dir).unwrap();
+        let text = SiglipText::load(&dir).unwrap();
+        let calib = std::env::var("ML_CALIB_DIR").expect("ML_CALIB_DIR");
+        let mut pics: Vec<(String, Vec<f32>)> = std::fs::read_dir(calib)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| {
+                let name = p.file_stem().unwrap().to_string_lossy().to_string();
+                let img = preprocess::decode(&std::fs::read(&p).unwrap()).unwrap();
+                (name, vision.image.embed(&img).unwrap())
+            })
+            .collect();
+        pics.sort_by(|a, b| a.0.cmp(&b.0));
+        let label = |n: &str| n.rsplit_once('_').map_or(n, |(l, _)| l).to_string();
+        let mut labels: Vec<String> = pics.iter().map(|(n, _)| label(n)).collect();
+        labels.sort();
+        labels.dedup();
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        for template in ["{}", "a photo of a {}"] {
+            let prompts: Vec<Vec<f32>> = labels
+                .iter()
+                .map(|l| text.embed(&template.replace("{}", l)).unwrap())
+                .collect();
+            let (mut pos, mut neg) = (Vec::new(), Vec::new());
+            println!("\ntemplate {template:?}: {labels:?}");
+            for (name, e) in &pics {
+                let row: Vec<f32> = prompts
+                    .iter()
+                    .map(|p| crate::zero_shot(dot(e, p)))
+                    .collect();
+                println!(
+                    "{name:>16} {:?}",
+                    row.iter().map(|s| format!("{s:.4}")).collect::<Vec<_>>()
+                );
+                for (l, s) in labels.iter().zip(row) {
+                    if *l == label(name) {
+                        pos.push(s)
+                    } else {
+                        neg.push(s)
+                    }
+                }
+            }
+            let best = (1..1000)
+                .map(|i| i as f32 / 1000.0)
+                .map(|t| {
+                    let ok = pos.iter().filter(|s| **s >= t).count()
+                        + neg.iter().filter(|s| **s < t).count();
+                    (t, ok)
+                })
+                .max_by_key(|(_, ok)| *ok)
+                .unwrap();
+            println!(
+                "best threshold {:.3}: {}/{} correct",
+                best.0,
+                best.1,
+                pos.len() + neg.len()
+            );
+        }
+    }
 }

@@ -1,0 +1,163 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO model_groups (model_id, slug, parent_id, data) VALUES ($1, $2, $3, $4)\n               RETURNING id, model_id, slug, parent_id, hidden, merged_into, member_count,\n                         cover_picture_id, cover_focus, data, created_at, updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "parent_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "hidden",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "hidden"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "merged_into",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "merged_into"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "member_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "member_count"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "cover_picture_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "cover_picture_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "cover_focus",
+        "type_info": "Float4Array",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "cover_focus"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "updated_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "model_groups",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e8639118d92540da5e7ba5c508f7e83ac40bab9997f55d41811078122388b5fa"
+}

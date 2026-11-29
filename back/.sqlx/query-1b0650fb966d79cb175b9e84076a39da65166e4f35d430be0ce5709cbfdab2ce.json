@@ -43,7 +43,8 @@
                 "rule",
                 "segment",
                 "share_mapping",
-                "incoming_share"
+                "incoming_share",
+                "grouping"
               ]
             }
           }

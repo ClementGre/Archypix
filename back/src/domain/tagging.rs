@@ -5,6 +5,7 @@
 //! ([`ServiceConfig::parse`]), re-serializes the normalized form ([`ServiceConfig::to_value`]), and
 //! evaluates a picture ([`ServiceConfig::evaluate`]). Gating lives on [`TaggingService::gate`].
 
+use crate::domain::grouping::GroupingConfig;
 use crate::domain::pipeline::PipelineInput;
 use crate::domain::predicate::Predicate;
 use crate::domain::segmentation::SegmentationConfig;
@@ -21,6 +22,7 @@ pub enum ServiceType {
     SharedTagMapping,
     Rule,
     Segmentation,
+    Grouping,
 }
 
 /// A user-defined tagging service that assigns tags to pictures. Services are ordered into a
@@ -134,28 +136,39 @@ impl GateDecision {
     }
 }
 
+/// Gate `requires` / `excludes` (ltree text) against `current_tags`; shared by services and the
+/// grouping models' scope gates (feature 40 §7).
+pub fn gate_decision(
+    enabled: bool,
+    requires: &[String],
+    excludes: &[String],
+    current_tags: &[TagPath],
+) -> GateDecision {
+    let arms = |list: &[String]| {
+        list.iter()
+            .map(|raw| {
+                let arm = TagPath::from_ltree(raw.as_str());
+                let hits = current_tags
+                    .iter()
+                    .filter(|t| arm.is_ancestor_or_self(t))
+                    .cloned()
+                    .collect();
+                (arm, hits)
+            })
+            .collect()
+    };
+    GateDecision {
+        enabled,
+        requires: arms(requires),
+        excludes: arms(excludes),
+    }
+}
+
 impl TaggingService {
     /// Evaluate this service's gate against a picture carrying `current_tags`. Presence is
     /// inclusive against virtual ancestors: `Photos.Travel.Alps` satisfies `requires: [Photos]`.
     pub fn gate(&self, current_tags: &[TagPath]) -> GateDecision {
-        let arms = |list: &[String]| {
-            list.iter()
-                .map(|raw| {
-                    let arm = TagPath::from_ltree(raw.as_str());
-                    let hits = current_tags
-                        .iter()
-                        .filter(|t| arm.is_ancestor_or_self(t))
-                        .cloned()
-                        .collect();
-                    (arm, hits)
-                })
-                .collect()
-        };
-        GateDecision {
-            enabled: self.enabled,
-            requires: arms(&self.requires),
-            excludes: arms(&self.excludes),
-        }
+        gate_decision(self.enabled, &self.requires, &self.excludes, current_tags)
     }
 
     pub fn rule_config(&self) -> Result<RuleConfig, serde_json::Error> {
@@ -167,6 +180,10 @@ impl TaggingService {
     }
 
     pub fn segmentation_config(&self) -> Result<SegmentationConfig, serde_json::Error> {
+        serde_json::from_value(self.config.clone())
+    }
+
+    pub fn grouping_config(&self) -> Result<GroupingConfig, serde_json::Error> {
         serde_json::from_value(self.config.clone())
     }
 }
@@ -206,6 +223,9 @@ pub enum ServiceConfig {
     SharedTagMapping(SharedMappingConfig),
     Rule(RuleConfig),
     Segmentation(SegmentationConfig),
+    /// Projects a grouping model (feature 40 §8); evaluated by the pipeline's model context, not by
+    /// [`ServiceConfig::evaluate`].
+    Grouping(GroupingConfig),
 }
 
 /// Rule input shape: `id` is optional (server-assigned when absent) so the editor can submit new
@@ -271,6 +291,11 @@ impl ServiceConfig {
                 cfg.validate()?;
                 Ok(ServiceConfig::Segmentation(cfg))
             }
+            ServiceType::Grouping => {
+                let cfg: GroupingConfig = serde_json::from_value(value.clone())
+                    .map_err(|e| format!("invalid grouping config: {e}"))?;
+                Ok(ServiceConfig::Grouping(cfg.validate()?))
+            }
         }
     }
 
@@ -280,6 +305,7 @@ impl ServiceConfig {
             ServiceConfig::Rule(c) => serde_json::to_value(c),
             ServiceConfig::SharedTagMapping(c) => serde_json::to_value(c),
             ServiceConfig::Segmentation(c) => serde_json::to_value(c),
+            ServiceConfig::Grouping(c) => serde_json::to_value(c),
         }
         .expect("service config serializes")
     }
@@ -289,6 +315,7 @@ impl ServiceConfig {
             ServiceConfig::SharedTagMapping(_) => ServiceType::SharedTagMapping,
             ServiceConfig::Rule(_) => ServiceType::Rule,
             ServiceConfig::Segmentation(_) => ServiceType::Segmentation,
+            ServiceConfig::Grouping(_) => ServiceType::Grouping,
         }
     }
 
@@ -298,6 +325,7 @@ impl ServiceConfig {
             ServiceConfig::SharedTagMapping(_) => TagSource::ShareMapping,
             ServiceConfig::Rule(_) => TagSource::Rule,
             ServiceConfig::Segmentation(_) => TagSource::Segment,
+            ServiceConfig::Grouping(_) => TagSource::Grouping,
         }
     }
 
@@ -329,6 +357,7 @@ impl ServiceConfig {
                 .collect(),
             // Calendar segmentation resolves to at most one tag (§7).
             ServiceConfig::Segmentation(c) => c.resolve(input.captured_at).into_iter().collect(),
+            ServiceConfig::Grouping(_) => Vec::new(),
         };
         ServiceResult { tags_to_add }
     }

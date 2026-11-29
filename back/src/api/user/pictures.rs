@@ -179,6 +179,7 @@ pub async fn list(
         &state.federation,
         auth.user_id()?,
         params,
+        None,
     )
     .await?;
     Ok(Json(result))

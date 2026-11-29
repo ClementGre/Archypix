@@ -1118,7 +1118,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 ### Checklist
 
-- [x] Phase 1  - [x] Phase 2  - [ ] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
+- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
 - [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
@@ -1188,6 +1188,52 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **No pipeline invalidation yet:** status flips leave `last_pipeline_run_at` alone (the pipeline reads no
   analysis before phase 3), so the "sets every row dirty" test checks the opposite. **Phase 3** must invalidate in
   the flips for users with a grouping service (`TODO(phase 3)` in `repository/ml.rs`, §3 invariant 7).
+
+**Phase 3.**
+- Only `concepts` models can be created (`people` / `timeline` are a `400` until phases 6 / 11), so
+  only concepts trees validate; their kind options (`by_category`, `layout`, …) are unknown fields
+  (`400`). G3 (derived-level 409s) has no concepts case and lands with those kinds.
+- **Seeding:** only an unknown *first* label under the primary root seeds a top-level group; a deeper
+  unknown label is a free subtag of the deepest matching group (child concepts are created through
+  the API). The `unmatched` label never seeds.
+- **Removing a subtag** strictly below its group's path (`Kinds.Screenshot.Mine`) rejects nothing: §10.3's
+  "asserting manual tag" clause is read as covering stale paths only (the group's path is not an
+  ancestor of the removed one), so subtags stay free (inv. 5).
+- **Wakes:** a decision write (manual add, `reject_under`) invalidates the picture; the pipeline run
+  that follows wakes the routine through the handshake. Board edits, tree saves, model edits and
+  analyses wake it directly; the routine runs at startup (`All` → users → models), no interval
+  backstop. Trashed rows are out on both sides; the pipeline gates scope on accumulated tags, the
+  routine on stored tags — a disagreement costs one extra routine run, never a loop (the routine only
+  invalidates flips).
+- `min_group_size` ≤ 1 skips the count check (counts trail the routine); a count crossing a larger
+  minimum invalidates that group's members.
+- A merge leaves a tombstone whose slug is freed (set to its id) so the label can name a group again.
+  Under a primary tree, board renames and merges *are* the tag rename of the group's path (async
+  cascade, same `409`s); without one they apply directly. Children of a merged concept follow it
+  (merging into same-slug children); prompts are united.
+- Invalidation carry-over: SQL `reads_analyses(user)` (an enabled grouping tree) gates the re-NULL in
+  `mark_analyzed`, `reuse_pending` and `reset_stale`; `mark_failed` / `mark_unsupported` gain or lose no
+  analysis and leave the row alone.
+- `GET /grouping-models/{id}/pictures` supports `state=members|unmatched`; `face_unknown` / `pool`
+  come with phase 6. Per-source `removable` is on the picture-level `GET /tags?picture_id&with_sources`
+  only (the whole-library provenance is aggregated per source, not per service).
+- SigLIP 2 `logit_scale` / `logit_bias` read from `google/siglip2-base-patch16-256@3f9f96cb`
+  `model.safetensors` (header range request): `exp(4.7265129) = 112.90118`, bias `-16.771803`
+  (`archypix_ml::{SIGLIP_LOGIT_SCALE, SIGLIP_LOGIT_BIAS, zero_shot}`).
+- Text tower kept **fp32** (the protocol pins it; int8 changes the vectors). 1.13 GB on disk, ~1.2 GB
+  resident while loaded; `ml_text_idle_unload_secs` drops it after 300 s unused, so a backend pays it
+  only around prompt edits and new prompts. The `back` crate's default `onnx` feature links ONNX
+  Runtime statically; the back Dockerfile now also copies `ml/src` (it was missing).
+- **`CONCEPT_DEFAULT_THRESHOLD = 0.01`** (was a provisional 0.10). `onnx::tests::calibrate_concept_threshold`
+  (`#[ignore]`) scores a labelled folder against every label's prompt. On 12 synthetic labelled images
+  (ImageMagick-rendered documents, receipts, UI screenshots, a meme, a whiteboard, and sky / landscape /
+  sunset / abstract textures as negatives): SigLIP 2 zero-shot probabilities are small — positives
+  0.007–0.62 with bare-word prompts (the starter list's form), cross-concept negatives ≤ 0.0043. The
+  best single cut is 0.005 on the five starter concepts (all correct), 0.015 over all nine labels
+  (104 / 108); 0.01 leans to precision (one screenshot at 0.0074 is missed). Bare words beat
+  `"a photo of a {}"` here (that template lifts a document to 0.026 on *screenshot*). Real photos were
+  not available offline: re-run it on a real labelled set before relying on recall; phase 4 probes take
+  over after three positives anyway.
 
 ---
 

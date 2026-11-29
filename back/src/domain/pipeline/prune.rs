@@ -71,6 +71,11 @@ impl GateHistory {
         }
     }
 
+    /// The gating tags accumulated so far.
+    pub fn tags(&self) -> &[TagPath] {
+        &self.tags
+    }
+
     /// Gate the service at `idx`, record the decision, and return whether it fired.
     pub fn gate(&mut self, idx: usize, service: &TaggingService) -> bool {
         let decision = service.gate(&self.tags);

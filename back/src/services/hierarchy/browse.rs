@@ -92,6 +92,7 @@ pub async fn browse(
         // Hierarchy browse order is directory/name-based, so date-fix float-to-top does not apply
         // (feature 30 §12 edge 10).
         undated_first: false,
+        grouping: None,
     };
     filter.validate()?;
 

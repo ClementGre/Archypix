@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n                   DELETE FROM tags\n                    WHERE source_id = $1 AND source <> 'manual'::tag_source\n                      AND picture_id = ANY($2) AND tag_path <@ ANY($3::text[]::ltree[])\n                      AND NOT tag_path <@ ANY($4::text[]::ltree[])\n                   RETURNING picture_id)\n               UPDATE pictures SET last_pipeline_run_at = NULL\n                WHERE id IN (SELECT picture_id FROM removed)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "39c2f8ffddaaa7e02bc4af04180df6650f617ace875936a8a9e6b5bc8c2c43bf"
+}

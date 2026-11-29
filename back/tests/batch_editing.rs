@@ -223,7 +223,7 @@ async fn tag_aggregate_ancestor_inclusive_and_manual(db: PgPool) {
     let p2 = common::seed_picture_with_tag(&db, user, "Photos.Work").await;
 
     let sel = ResolvedSelection::explicit(vec![p1, p2]);
-    let aggs = TagRepository::aggregate_tags(&db, user, &sel, false)
+    let aggs = TagRepository::aggregate_tags(&db, user, &sel, false, &Default::default())
         .await
         .unwrap();
     let find = |path: &str| aggs.iter().find(|a| a.path == path);

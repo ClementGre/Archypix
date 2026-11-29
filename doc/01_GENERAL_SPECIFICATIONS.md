@@ -161,7 +161,7 @@ Full model, grammar, validation, and worked examples: `doc/features/20_calendar_
 
 ### 3.5 Tag removal
 
-Pipeline-assigned tags are **live** — re-derived on every run. Previously-stored `rule`/`segment`/`share_mapping` tags no longer produced are removed
+Pipeline-assigned tags are **live** — re-derived on every run. Previously-stored `rule`/`segment`/`share_mapping`/`grouping` tags no longer produced are removed
 atomically. `incoming_share` tags are never touched. `manual` tags are touched only by a service that opted in to
 **shadow pruning** (`prune_shadowed_manual_tags`, default off): when it produces the *identical* path, the redundant manual row is
 removed — reduced, when the gates of the services that fired depend on it, to the deepest gate arm it alone satisfied (or a
@@ -181,6 +181,29 @@ received duplicates share it, and an orientation or content change re-analyses. 
 `ml_status` is `pending`, `analyzed`, `unsupported` (no thumbnail) or `failed`. Analyses never become
 tags by themselves: grouping services project what models conclude from them. See
 [`doc/features/40_ml_workers.md`](features/40_ml_workers.md) §5.
+
+### 3.7 Grouping services and models
+
+A **model** is a user-level grouping of one kind — `concepts` today (people and timeline follow) —
+holding **groups** (a concept tree: `Document › Receipt`, with prompts, a threshold and an
+`exclusive` flag), **scope gates** (`requires` / `excludes` over tags: what it learns from and may tag)
+and settings. A **grouping service** (a tagging service of type `grouping`) projects one model into
+one tag tree under its `root` (`Kinds.Document.Receipt`); it computes nothing. Roots never overlap.
+
+- **Primary tree:** at most one per model (the first by default). Manual tags under its root are the
+  model's **decisions**: a manual tag asserts its group (and the group's ancestors; a deeper suffix is
+  a free subtag), and a new top-level label seeds a new group. Other trees are read-only views.
+- **Membership** (concepts): `manual ∨ (score ≥ threshold ∧ not rejected)`, top-down (a child only
+  where its parent holds; an exclusive parent keeps its best child, a manual one wins). Below three
+  positives the score is SigLIP 2's zero-shot probability of the picture against the prompts.
+- **Removable grouping tags:** removing a primary tree's tag (tag editor, batch, WebDAV) deletes it at
+  once and records a **rejection** (a negative); a later manual tag wins over it. Read-only trees'
+  tags and the `unmatched` bucket (`Kinds.Other`: in scope, nothing under the root) are locked like
+  any service tag (WebDAV 409). Renaming a group's path renames the group, or merges it into an
+  existing sibling.
+- Never deletes a manual tag (no shadow pruning). Trashed pictures are out of models.
+
+See [`doc/features/40_ml_workers.md`](features/40_ml_workers.md) §7–§10.
 
  --- 
 

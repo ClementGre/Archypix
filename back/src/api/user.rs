@@ -1,4 +1,5 @@
 mod auth;
+mod grouping;
 mod hierarchies;
 pub mod invites;
 mod jobs;
@@ -55,6 +56,26 @@ pub fn authenticated_routes() -> Router<AppState> {
         .route("/users/me", patch(users::update_me))
         .route("/me/storage", get(users::get_storage))
         .route("/ml/status", get(ml::status))
+        .route("/grouping-models", get(grouping::list).post(grouping::create))
+        .route(
+            "/grouping-models/{id}",
+            get(grouping::get)
+                .patch(grouping::update)
+                .delete(grouping::delete),
+        )
+        .route(
+            "/grouping-models/{id}/groups",
+            get(grouping::list_groups).post(grouping::create_group),
+        )
+        .route(
+            "/grouping-models/{id}/groups/{gid}",
+            patch(grouping::update_group).delete(grouping::delete_group),
+        )
+        .route(
+            "/grouping-models/{id}/groups/{gid}/merge",
+            post(grouping::merge_group),
+        )
+        .route("/grouping-models/{id}/pictures", get(grouping::pictures))
         // Invites + invitation graph (feature 23 §6)
         .route(
             "/invites",

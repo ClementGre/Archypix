@@ -1,0 +1,210 @@
+//! `/grouping-models` (feature 40 §15): models, their groups (the board) and member pictures.
+
+use crate::api::middleware::auth_user::AuthUser;
+use crate::domain::grouping::{GroupingModel, ModelGroup};
+use crate::infra::settings::keys;
+use crate::repository::grouping::GroupingRepository;
+use crate::repository::picture::{GroupingFilter, GroupingState};
+use crate::services;
+use crate::services::grouping::board::{
+    self, GroupEdit, GroupEdited, GroupView, ModelEdit, NewGroup, NewModel,
+};
+use crate::services::pictures::{PictureListParams, PictureListResult};
+use crate::state::AppState;
+use archypix_common::error::AppError;
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// After a write: the model recomputes and the pipeline re-projects; a slug change or merge under a
+/// primary tree runs as a tag rename.
+fn after_write(state: &AppState, user_id: Uuid, model_id: Uuid, edited: GroupEdited) {
+    if let Some(rename) = edited.rename {
+        state.routines.tag_rename.trigger(rename);
+    }
+    state.routines.models.wake_model(model_id);
+    state.routines.pipeline.trigger(user_id);
+}
+
+/// `GET /grouping-models` — the caller's models, plus the starter concepts (§7.2).
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn list(auth: AuthUser, State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let models = GroupingRepository::list_models(&state.db, auth.user_id()?).await?;
+    Ok(Json(json!({
+        "models": models,
+        "starter_concepts": state.settings.get(keys::ML_CONCEPTS_DEFAULT_LIST),
+    })))
+}
+
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn create(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<NewModel>,
+) -> Result<Json<GroupingModel>, AppError> {
+    Ok(Json(
+        board::create_model(&state.db, auth.user_id()?, body).await?,
+    ))
+}
+
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn get(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<GroupingModel>, AppError> {
+    let user_id = auth.user_id()?;
+    GroupingRepository::get_model(&state.db, id)
+        .await?
+        .filter(|m| m.user_id == user_id)
+        .map(Json)
+        .ok_or(AppError::NotFound)
+}
+
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn update(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ModelEdit>,
+) -> Result<Json<GroupingModel>, AppError> {
+    let user_id = auth.user_id()?;
+    let model = board::update_model(&state.db, user_id, id, body).await?;
+    after_write(&state, user_id, id, GroupEdited::default());
+    Ok(Json(model))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteModelQuery {
+    #[serde(default)]
+    pub promote_tags: bool,
+}
+
+#[tracing::instrument(skip(auth, state, q), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn delete(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<DeleteModelQuery>,
+) -> Result<Json<Value>, AppError> {
+    let user_id = auth.user_id()?;
+    board::delete_model(&state.db, user_id, id, q.promote_tags).await?;
+    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    state.routines.pipeline.trigger(user_id);
+    Ok(Json(json!({ "deleted": true })))
+}
+
+// ── Groups ─────────────────────────────────────────────────────────────────────
+
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn list_groups(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<GroupView>>, AppError> {
+    Ok(Json(
+        board::list_groups(&state.db, auth.user_id()?, id).await?,
+    ))
+}
+
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn create_group(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<NewGroup>,
+) -> Result<Json<ModelGroup>, AppError> {
+    let user_id = auth.user_id()?;
+    let group = board::create_group(&state.db, user_id, id, body).await?;
+    after_write(&state, user_id, id, GroupEdited::default());
+    Ok(Json(group))
+}
+
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id, group_id = %gid))]
+pub async fn update_group(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path((id, gid)): Path<(Uuid, Uuid)>,
+    Json(body): Json<GroupEdit>,
+) -> Result<Json<Value>, AppError> {
+    let user_id = auth.user_id()?;
+    let edited = board::update_group(&state.db, user_id, id, gid, body).await?;
+    after_write(&state, user_id, id, edited);
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MergeRequest {
+    pub into: Uuid,
+}
+
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id, group_id = %gid))]
+pub async fn merge_group(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path((id, gid)): Path<(Uuid, Uuid)>,
+    Json(body): Json<MergeRequest>,
+) -> Result<Json<Value>, AppError> {
+    let user_id = auth.user_id()?;
+    let edited = board::merge_group(&state.db, user_id, id, gid, body.into).await?;
+    after_write(&state, user_id, id, edited);
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id, group_id = %gid))]
+pub async fn delete_group(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path((id, gid)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    let user_id = auth.user_id()?;
+    board::delete_group(&state.db, user_id, id, gid).await?;
+    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    after_write(&state, user_id, id, GroupEdited::default());
+    Ok(Json(json!({ "deleted": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ModelPicturesQuery {
+    pub group: Option<Uuid>,
+    #[serde(default)]
+    pub state: GroupingState,
+}
+
+/// `GET /grouping-models/{id}/pictures?group=&state=` — `PictureListItem` pages; the usual list
+/// params (sort, page, thumbnail, filters) apply.
+#[tracing::instrument(skip(auth, state, params, q), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn pictures(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<ModelPicturesQuery>,
+    Query(params): Query<PictureListParams>,
+) -> Result<Json<PictureListResult>, AppError> {
+    let user_id = auth.user_id()?;
+    let model = GroupingRepository::get_model(&state.db, id)
+        .await?
+        .filter(|m| m.user_id == user_id)
+        .ok_or(AppError::NotFound)?;
+    let filter = GroupingFilter {
+        model_id: id,
+        group_id: q.group,
+        state: q.state,
+        requires: model.requires,
+        excludes: model.excludes,
+    };
+    let result = services::pictures::list_pictures(
+        &state.db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &state.settings,
+        &state.federation,
+        user_id,
+        params,
+        Some(filter),
+    )
+    .await?;
+    Ok(Json(result))
+}

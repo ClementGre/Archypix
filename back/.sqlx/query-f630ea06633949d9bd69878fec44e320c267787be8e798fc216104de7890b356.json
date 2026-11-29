@@ -1,0 +1,141 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO grouping_models (user_id, kind, name, requires, excludes, settings)\n               VALUES ($1, $2, $3, $4::text[]::ltree[], $5::text[]::ltree[], $6)\n               RETURNING id, user_id, kind AS \"kind: GroupingKind\", name,\n                         requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                         settings, created_at, updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind: GroupingKind",
+        "type_info": {
+          "Custom": {
+            "name": "grouping_kind",
+            "kind": {
+              "Enum": [
+                "people",
+                "concepts",
+                "timeline"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "requires!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "excludes!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "settings"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "grouping_kind",
+            "kind": {
+              "Enum": [
+                "people",
+                "concepts",
+                "timeline"
+              ]
+            }
+          }
+        },
+        "Varchar",
+        "TextArray",
+        "TextArray",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f630ea06633949d9bd69878fec44e320c267787be8e798fc216104de7890b356"
+}

@@ -128,8 +128,16 @@ pub async fn aggregate(
     }
 
     if sections.contains(&AggregateSection::Tags) {
-        let aggs =
-            TagRepository::aggregate_tags(db, user_id, &resolved, request.tag_provenance).await?;
+        let removable =
+            crate::services::grouping::corrections::removability_for(db, user_id).await?;
+        let aggs = TagRepository::aggregate_tags(
+            db,
+            user_id,
+            &resolved,
+            request.tag_provenance,
+            &removable,
+        )
+        .await?;
         let tags: Vec<Value> = aggs
             .iter()
             .map(|a| {
@@ -137,6 +145,7 @@ pub async fn aggregate(
                     "path": TagPath::from_ltree(a.path.clone()).as_ltree().to_string(),
                     "count": a.count,
                     "manual_count": a.manual_count,
+                    "removable_count": a.removable_count,
                 });
                 if request.tag_provenance {
                     obj["sources"] = json!(

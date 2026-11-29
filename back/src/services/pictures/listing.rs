@@ -5,9 +5,7 @@ use crate::domain::tag::TagPath;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::keys;
-use crate::repository::picture::{
-    PictureListFilter, PictureRepository,
-};
+use crate::repository::picture::{GroupingFilter, PictureListFilter, PictureRepository};
 use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::tag::TagRepository;
 use crate::services::users::find_local_user_id;
@@ -98,6 +96,7 @@ pub async fn list_pictures(
     federation: &FederationClient,
     user_id: Uuid,
     params: PictureListParams,
+    grouping: Option<GroupingFilter>,
 ) -> Result<PictureListResult, AppError> {
     if params.page_size > 200 {
         return Err(AppError::BadRequest(
@@ -126,6 +125,7 @@ pub async fn list_pictures(
         near_lat: params.near_lat,
         near_lng: params.near_lng,
         undated_first: params.undated_first,
+        grouping,
     };
     filter.validate()?;
 

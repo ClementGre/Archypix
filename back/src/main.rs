@@ -9,7 +9,8 @@ use archypix_back::routines::exif_recheck::ExifRecheckRoutine;
 use archypix_back::routines::job_watchdog::{JobCleanupRoutine, JobWatchdogRoutine};
 use archypix_back::routines::ml_drain::MlDrainRoutine;
 use archypix_back::routines::ml_gc::MlGcRoutine;
-use archypix_back::routines::models::ModelRoutines;
+use archypix_back::routines::models::{ModelRoutine, ModelRoutines};
+use archypix_back::services::ml::text::TextEncoder;
 use archypix_back::routines::pipeline::PipelineRoutine;
 use archypix_back::routines::purge_sweep::PurgeSweepRoutine;
 use archypix_back::routines::resolver_heartbeat::ResolverHeartbeatRoutine;
@@ -123,7 +124,11 @@ async fn main() -> anyhow::Result<()> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let mut routine_joins = Vec::new();
 
+    let text = Arc::new(text_encoder(&settings));
+    spawn_text_unloader(text.clone(), settings.clone());
+
     let (routines, routine_registry) = start_routines(
+        &text,
         &settings,
         &db,
         &storage,
@@ -145,6 +150,7 @@ async fn main() -> anyhow::Result<()> {
         resolver,
         routines,
         routine_registry,
+        text,
     );
 
     let listener = tokio::net::TcpListener::bind(&settings.get(keys::LISTEN_ADDR)).await?;
@@ -237,7 +243,31 @@ fn trace_layer() -> TraceLayer<
         .on_response(record_response)
 }
 
+#[cfg(feature = "onnx")]
+fn text_encoder(settings: &Settings) -> TextEncoder {
+    TextEncoder::onnx(settings.get(keys::ML_MODELS_DIR).into())
+}
+
+#[cfg(not(feature = "onnx"))]
+fn text_encoder(_: &Settings) -> TextEncoder {
+    TextEncoder::stub()
+}
+
+/// Drop the text tower after `ml_text_idle_unload_secs` without use (feature 40 §13.1).
+fn spawn_text_unloader(text: Arc<TextEncoder>, settings: Arc<Settings>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            let idle = settings.get(keys::ML_TEXT_IDLE_UNLOAD_SECS);
+            text.unload_if_idle(std::time::Duration::from_secs(idle));
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 fn start_routines(
+    text: &Arc<TextEncoder>,
     settings: &Arc<Settings>,
     db: &PgPool,
     storage: &Arc<dyn Storage>,
@@ -257,8 +287,10 @@ fn start_routines(
         federation.clone(),
         cache.clone(),
         settings.clone(),
+        text.clone(),
     );
     let pipeline_cell = pipeline.handle_cell();
+    let pipeline_models_cell = pipeline.models_cell();
     let (pipeline_handle, pipeline_status, pipeline_join) =
         routines::spawn_with_status(pipeline, RoutineStatus::default(), shutdown_rx.clone());
     let _ = pipeline_cell.set(pipeline_handle.clone());
@@ -282,8 +314,22 @@ fn start_routines(
         trigger: Arc::new(exif_drain_handle.clone()),
     });
 
+    // Grouping models (feature 40 §7): woken by the pipeline handshake, analyses and decisions.
+    let model_routine = ModelRoutine::new(db.clone(), text.clone(), pipeline_handle.clone());
+    let model_cell = model_routine.handle_cell();
+    let (model_handle, model_status, model_join) =
+        routines::spawn_with_status(model_routine, RoutineStatus::default(), shutdown_rx.clone());
+    let _ = model_cell.set(model_handle.clone());
+    let models = ModelRoutines::new(model_handle.clone());
+    let _ = pipeline_models_cell.set(models.clone());
+    routine_joins.push(model_join);
+    routine_entries.push(RoutineEntry {
+        name: "grouping_models",
+        status: model_status,
+        trigger: Arc::new(model_handle),
+    });
+
     // ML drain + GC (feature 40 §5.3–§5.4). The drain wakes the pipeline and the model routines.
-    let models = ModelRoutines::default();
     let (ml_drain_handle, ml_drain_status, ml_drain_join) = routines::spawn_with_status(
         MlDrainRoutine::new(
             db.clone(),

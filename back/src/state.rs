@@ -8,6 +8,7 @@ use crate::domain::routine::TagRenameInput;
 use crate::domain::routine::UnannounceInput;
 use crate::infra::s3::Storage;
 use crate::routines::models::ModelRoutines;
+use crate::services::ml::text::TextEncoder;
 use archypix_common::routine::{RoutineStatus, TriggerAny};
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
@@ -79,6 +80,8 @@ pub struct AppState {
     pub routines: Routines,
     /// All spawned routines with live status + manual-trigger handles (feature 23 §5.2).
     pub routine_registry: RoutineRegistry,
+    /// The backend text encoder (feature 40 §13.1).
+    pub text: Arc<TextEncoder>,
 }
 
 impl AppState {
@@ -94,6 +97,7 @@ impl AppState {
         resolver: ResolverClient,
         routines: Routines,
         routine_registry: RoutineRegistry,
+        text: Arc<TextEncoder>,
     ) -> Self {
         Self {
             settings,
@@ -106,6 +110,7 @@ impl AppState {
             resolver,
             routines,
             routine_registry,
+            text,
         }
     }
 }

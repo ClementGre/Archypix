@@ -192,6 +192,11 @@ pub mod keys {
     pub const ML_DRAIN_BATCH: SettingKey<i64> = SettingKey::new("ml_drain_batch");
     pub const ML_QUEUE_CAP: SettingKey<i64> = SettingKey::new("ml_queue_cap");
     pub const ML_GC_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_gc_interval_secs");
+    pub const ML_MODELS_DIR: SettingKey<String> = SettingKey::new("ml_models_dir");
+    pub const ML_TEXT_IDLE_UNLOAD_SECS: SettingKey<u64> =
+        SettingKey::new("ml_text_idle_unload_secs");
+    pub const ML_CONCEPTS_DEFAULT_LIST: SettingKey<Vec<String>> =
+        SettingKey::new("ml_concepts_default_list");
 
     // ── Registration ──
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
@@ -369,6 +374,13 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Live ml_analyze jobs the drain tops up to, once fewer than half remain.", "500"),
         SettingSpec::new(ML_GC_INTERVAL_SECS, group::ML).default("86400").routine("ml_gc")
             .doc("Period of the sweep deleting analyses no picture carries.", "86400"),
+        SettingSpec::new(ML_MODELS_DIR, group::ML).core().default("/models")
+            .doc("Where the backend keeps the text tower (downloaded on first use).", "/models"),
+        SettingSpec::new(ML_TEXT_IDLE_UNLOAD_SECS, group::ML).default("300")
+            .doc("Unload the text encoder after this long unused (seconds).", "300"),
+        SettingSpec::new(ML_CONCEPTS_DEFAULT_LIST, group::ML)
+            .default("screenshot,document,receipt,whiteboard,meme,food,landscape,selfie")
+            .doc("Starter concepts offered when creating a concepts model (comma-separated, any language).", "screenshot,document,receipt"),
 
         // ── Registration ──
         SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open")

@@ -19,7 +19,9 @@ pub mod evaluation;
 
 use crate::clients::federation::FederationClient;
 use crate::infra::redis::Cache;
+use crate::routines::models::ModelRoutines;
 use crate::routines::{Routine, RoutineHandle};
+use crate::services::ml::text::TextEncoder;
 use crate::infra::settings::keys;
 use crate::repository::dedup::DedupRepository;
 use crate::repository::pipeline::PipelineRepository;
@@ -41,6 +43,8 @@ pub struct PipelineRun<'a> {
     pub cache: &'a dyn Cache,
     pub settings: &'a Arc<Settings>,
     pub waker: &'a RoutineHandle<Uuid>,
+    pub text: &'a Arc<TextEncoder>,
+    pub models: &'a ModelRoutines,
 }
 
 // ── Routine ───────────────────────────────────────────────────────────────────
@@ -52,7 +56,9 @@ pub struct PipelineRoutine {
     federation: FederationClient,
     cache: Arc<dyn Cache>,
     settings: Arc<Settings>,
+    text: Arc<TextEncoder>,
     handle: Arc<OnceLock<RoutineHandle<Uuid>>>,
+    models: Arc<OnceLock<ModelRoutines>>,
 }
 
 impl PipelineRoutine {
@@ -61,19 +67,27 @@ impl PipelineRoutine {
         federation: FederationClient,
         cache: Arc<dyn Cache>,
         settings: Arc<Settings>,
+        text: Arc<TextEncoder>,
     ) -> Self {
         Self {
             db,
             federation,
             cache,
             settings,
+            text,
             handle: Arc::new(OnceLock::new()),
+            models: Arc::new(OnceLock::new()),
         }
     }
 
     /// A clonable cell shared with the routine: set it to the routine's own handle after `spawn`.
     pub fn handle_cell(&self) -> Arc<OnceLock<RoutineHandle<Uuid>>> {
         self.handle.clone()
+    }
+
+    /// The model routines' handle, spawned after the pipeline (they wake it).
+    pub fn models_cell(&self) -> Arc<OnceLock<ModelRoutines>> {
+        self.models.clone()
     }
 }
 
@@ -142,6 +156,8 @@ impl Routine for PipelineRoutine {
             cache: self.cache.as_ref(),
             settings: &self.settings,
             waker: handle,
+            text: &self.text,
+            models: self.models.get().expect("model routines not wired after spawn"),
         };
         evaluation::run_for_user(&run, user_id).await?;
         // The tag set has just converged — bust here rather than at the wake, which would
@@ -151,7 +167,8 @@ impl Routine for PipelineRoutine {
     }
 }
 
-/// Used for testing only. Runs one full pipeline pass for a user with inline delivery.
+/// Used for testing only. Runs one full pipeline pass for a user with inline delivery, with the
+/// stub text encoder and no model routine (grouping tests build a [`PipelineRun`] themselves).
 pub async fn run_once_for_user(
     db: &PgPool,
     federation: &FederationClient,
@@ -160,12 +177,17 @@ pub async fn run_once_for_user(
     waker: &RoutineHandle<Uuid>,
     user_id: Uuid,
 ) -> Result<(), AppError> {
+    static TEXT: OnceLock<Arc<TextEncoder>> = OnceLock::new();
+    let text = TEXT.get_or_init(|| Arc::new(TextEncoder::stub()));
+    let models = ModelRoutines::default();
     let run = PipelineRun {
         db,
         federation,
         cache,
         settings,
         waker,
+        text,
+        models: &models,
     };
     evaluation::run_for_user(&run, user_id).await?;
     crate::services::tag_metadata::bust_cache(cache, user_id).await;

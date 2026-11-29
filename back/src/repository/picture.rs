@@ -97,6 +97,28 @@ pub struct PictureListFilter {
     /// `filename, id` tiebreaker so the broken ones surface for fixing while the dated references stay
     /// scrollable below. A prefix on top of the current column sort; ignored for proximity sorts.
     pub undated_first: bool,
+    /// A grouping model's members or unmatched pictures (feature 40 §15).
+    pub grouping: Option<GroupingFilter>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupingState {
+    /// Cached members (of `group_id`, or of any group).
+    #[default]
+    Members,
+    /// In scope, member of nothing.
+    Unmatched,
+}
+
+#[derive(Debug, Clone)]
+pub struct GroupingFilter {
+    pub model_id: Uuid,
+    pub group_id: Option<Uuid>,
+    pub state: GroupingState,
+    /// The model's scope gates (for `unmatched`).
+    pub requires: Vec<String>,
+    pub excludes: Vec<String>,
 }
 
 impl PictureListFilter {

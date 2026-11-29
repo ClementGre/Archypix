@@ -2412,3 +2412,50 @@ async fn foreign_include_assigns_its_arm_and_prunes_empty_dirs(db: PgPool) {
         ["Era.2025.Japan", "Travel"]
     );
 }
+
+// ── Grouping trees (feature 40 §10.3) ──────────────────────────────────────────
+
+/// WebDAV over a primary concepts tree: deleting a grouping file records a rejection, the
+/// `unmatched` bucket is 409 on DELETE but leaves through a MOVE into a group.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn webdav_removal_under_a_grouping_tree(db: PgPool) {
+    let (state, _storage) = state_with_storage(db);
+    let db = &state.db;
+    let user = common::seed_user(db, "alice", "pw").await;
+    let (model, _) =
+        common::seed_concepts_tree(db, user, "Kinds", &["Screenshot"], Some("Other")).await;
+    let shot = seed_full_picture(&state, user, "a.jpg", "image/jpeg", b"shot", "Misc").await;
+    let other = seed_full_picture(&state, user, "b.jpg", "image/jpeg", b"other", "Misc").await;
+    for (pic, bytes, prompt) in [(shot, &b"shot"[..], "screenshot"), (other, b"other", "noise")] {
+        let hash = archypix_common::hash::hash_bytes(&bytes.to_vec()).unwrap();
+        common::record_embedding(db, pic, &hash, common::text_vector(prompt)).await;
+    }
+    common::run_pipeline(db, user).await;
+    assert!(tags_of(db, user, shot).await.contains(&"Kinds.Screenshot".to_string()));
+    assert!(tags_of(db, user, other).await.contains(&"Kinds.Other".to_string()));
+
+    let cfg = serde_json::json!({"safeDeleteMode": "singleBranch", "nodes": [
+        {"id": "n1", "kind": "mirror", "name": "Kinds", "tagRoot": "Kinds", "keepDir": true}]});
+    let h = make_hierarchy(db, user, cfg).await;
+    let vfs = Vfs::load(&state, user, h, false).await.unwrap();
+    assert!(matches!(
+        vfs.delete(&seg(&["Kinds", "Other", "b.jpg"])).await,
+        Err(AppError::Conflict(_))
+    ));
+    vfs.delete(&seg(&["Kinds", "Screenshot", "a.jpg"])).await.unwrap();
+    assert!(!tags_of(db, user, shot).await.iter().any(|t| t.starts_with("Kinds")));
+    let rejections: i64 = sqlx::query_scalar("SELECT count(*) FROM rejections WHERE model_id = $1")
+        .bind(model)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(rejections, 1);
+
+    let vfs = Vfs::load(&state, user, h, false).await.unwrap();
+    vfs.move_(&seg(&["Kinds", "Other", "b.jpg"]), &seg(&["Kinds", "Screenshot", "b.jpg"]))
+        .await
+        .unwrap();
+    common::run_pipeline(db, user).await;
+    let tags = tags_of(db, user, other).await;
+    assert!(tags.contains(&"Kinds.Screenshot".to_string()) && !tags.contains(&"Kinds.Other".to_string()));
+}

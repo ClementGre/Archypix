@@ -8,15 +8,15 @@ pub mod federation;
 
 use archypix_back::clients::federation::FederationClient;
 use archypix_back::clients::resolver::ResolverClient;
+use archypix_back::domain::routine::UnannounceInput;
 use archypix_back::domain::tag::encode_sender_label;
 use archypix_back::domain::validation::MIN_PASSWORD_LEN;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::infra::redis::{Cache, RedisKey};
-use archypix_back::domain::routine::UnannounceInput;
-use archypix_back::routines::unannounce::UnannounceRoutine;
-use archypix_back::routines::{self, RoutineHandle};
 use archypix_back::infra::s3::Storage;
 use archypix_back::infra::settings::keys;
+use archypix_back::routines::unannounce::UnannounceRoutine;
+use archypix_back::routines::{self, RoutineHandle};
 use archypix_back::state::{AppState, RoutineRegistry, Routines};
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
@@ -366,6 +366,7 @@ pub fn test_app_state_with_storage(
         resolver,
         routines,
         RoutineRegistry::empty(),
+        Arc::new(archypix_back::services::ml::text::TextEncoder::stub()),
     )
 }
 
@@ -531,4 +532,122 @@ pub fn shared_to_me_tag(sender_username: &str, sender_instance: &str, shared_tag
     } else {
         format!("SharedToMe.{label}.{shared_tag}")
     }
+}
+
+/// One full pipeline pass for `user` (stub text encoder, no model routine).
+pub async fn run_pipeline(db: &PgPool, user_id: Uuid) {
+    let settings = archypix_back::infra::settings::test_settings_with(&[]);
+    let (fed, cache) = make_federation(&settings);
+    let waker = RoutineHandle::<Uuid>::disconnected();
+    archypix_back::routines::pipeline::run_once_for_user(
+        db,
+        &fed,
+        cache.as_ref(),
+        &settings,
+        &waker,
+        user_id,
+    )
+    .await
+    .unwrap();
+}
+
+/// The stub text encoder's embedding of `text` (`archypix_ml::stub`).
+pub fn text_vector(text: &str) -> Vec<f32> {
+    archypix_ml::stub::hashed_unit_vector(text.as_bytes(), archypix_ml::IMAGE_EMBEDDING_DIM)
+}
+
+/// An owned, thumbnailed picture analysed with image `embedding` (no faces).
+pub async fn seed_analysed_picture(
+    db: &PgPool,
+    user_id: Uuid,
+    content_hash: &str,
+    embedding: Vec<f32>,
+) -> Uuid {
+    let id = seed_thumbnailed_picture(db, user_id, content_hash).await;
+    record_embedding(db, id, content_hash, embedding).await;
+    id
+}
+
+/// Record an analysis with image `embedding` for the key `{content_hash}:1`.
+pub async fn record_embedding(
+    db: &PgPool,
+    picture_id: Uuid,
+    content_hash: &str,
+    embedding: Vec<f32>,
+) {
+    let analysis = archypix_common::transfer::MlAnalysis {
+        model_set: archypix_ml::MODEL_SET.into(),
+        embedding,
+        faces: vec![],
+    };
+    let cfg = archypix_back::domain::job::MlAnalyzeConfig {
+        picture_id,
+        ml_key: format!("{content_hash}:1"),
+        orientation: 1,
+        faces: true,
+    };
+    let mut conn = db.acquire().await.unwrap();
+    archypix_back::services::ml::record_analysis(&mut conn, &cfg, Some(&analysis))
+        .await
+        .unwrap();
+}
+
+/// A concepts model with one top-level concept per `concepts` label (prompt = the label in lower
+/// case, threshold 0.5) and its primary tree at `root`. Returns `(model_id, service_id)`.
+pub async fn seed_concepts_tree(
+    db: &PgPool,
+    user_id: Uuid,
+    root: &str,
+    concepts: &[&str],
+    unmatched: Option<&str>,
+) -> (Uuid, Uuid) {
+    use archypix_back::domain::grouping::concepts::ConceptData;
+    use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType};
+    use archypix_back::services::grouping::{self, board};
+    let model = board::create_model(
+        db,
+        user_id,
+        board::NewModel {
+            kind: archypix_back::domain::grouping::GroupingKind::Concepts,
+            name: root.into(),
+            requires: vec![],
+            excludes: vec![],
+            settings: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    for c in concepts {
+        let data = ConceptData {
+            prompts: vec![c.to_lowercase()],
+            threshold: Some(0.5),
+            exclusive: false,
+        };
+        let group = board::NewGroup {
+            slug: c.to_string(),
+            parent_id: None,
+            data,
+        };
+        board::create_group(db, user_id, model, group)
+            .await
+            .unwrap();
+    }
+    let raw = serde_json::json!({"model_id": model, "root": root, "unmatched": unmatched});
+    let Ok(ServiceConfig::Grouping(cfg)) = ServiceConfig::parse(ServiceType::Grouping, &raw) else {
+        panic!("grouping config")
+    };
+    let cfg = grouping::validate_tree(db, user_id, None, cfg)
+        .await
+        .unwrap();
+    let svc = archypix_back::repository::tagging::TaggingServiceRepository::create(
+        db,
+        user_id,
+        ServiceType::Grouping,
+        &NewService::default(),
+        &serde_json::to_value(cfg).unwrap(),
+    )
+    .await
+    .unwrap();
+    (model, svc.id)
 }

@@ -47,12 +47,16 @@ pub async fn list(
 
         if query.with_sources {
             // Group per path, preserving the per-source provenance. Sorted for stable output.
+            let removable =
+                services::grouping::corrections::removability_for(&state.db, user_id).await?;
             let mut by_path: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
             for tag in tags {
-                by_path
-                    .entry(tag.tag_path)
-                    .or_default()
-                    .push(serde_json::json!({ "source": tag.source, "source_id": tag.source_id }));
+                let can_remove = removable.allows(&tag);
+                by_path.entry(tag.tag_path).or_default().push(serde_json::json!({
+                    "source": tag.source,
+                    "source_id": tag.source_id,
+                    "removable": can_remove,
+                }));
             }
             let items: Vec<serde_json::Value> = by_path
                 .into_iter()
@@ -214,6 +218,7 @@ pub async fn rename(
             "cannot rename a tag into its own ancestor or descendant".to_string(),
         ));
     }
+    services::grouping::corrections::validate_rename(&state.db, user_id, &old, &new).await?;
     state
         .routines
         .tag_rename

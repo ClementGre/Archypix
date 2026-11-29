@@ -1,15 +1,16 @@
 //! `ml_analyses` / `ml_faces` and the `pictures.ml_status` transitions (feature 40 §5–§6).
 //!
 //! Every status flip records the key it was decided for (`ml_status_key`) and returns the affected
-//! users for the caller to wake. TODO(phase 3): invalidate `last_pipeline_run_at` for users with a
-//! grouping service (§3 invariant 7); nothing reads analyses in the pipeline before then.
+//! users for the caller to wake. A flip that gains or loses an analysis also invalidates the row for
+//! users whose pipeline reads analyses (`reads_analyses`, §3 invariant 7).
 
 use crate::domain::ml::{MlStatus, MlStatusCounts};
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::transfer::MlAnalysis;
 use chrono::NaiveDateTime;
-use pgvector::HalfVector;
+use pgvector::{HalfVector, Vector};
 use sqlx::{Executor, PgConnection, Postgres, QueryBuilder};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Where an analysis was computed (§14).
@@ -118,7 +119,8 @@ impl MlRepository {
         sqlx::query_as!(
             Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key
+                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key,
+                          last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END
                     WHERE ml_key = $1
                       AND (ml_status <> 'analyzed' OR ml_status_key IS DISTINCT FROM ml_key)
                    RETURNING local_user_id)
@@ -166,7 +168,8 @@ impl MlRepository {
         sqlx::query_as!(
             Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key
+                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key,
+                          last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END
                     WHERE id IN (
                         SELECT p.id FROM pictures p
                          WHERE p.ml_status IN ('pending', 'failed') AND p.deleted_at IS NULL
@@ -223,7 +226,8 @@ impl MlRepository {
         sqlx::query_as!(
             Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'pending', ml_status_key = NULL
+                   UPDATE pictures SET ml_status = 'pending', ml_status_key = NULL,
+                          last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END
                     WHERE id IN (
                         SELECT id FROM pictures
                          WHERE deleted_at IS NULL AND ml_status <> 'pending'
@@ -352,5 +356,74 @@ impl MlRepository {
         .fetch_one(ex)
         .await
         .map_err(map_sqlx_error)
+    }
+    /// The image embedding of each picture analysed under `model_set`.
+    #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
+    pub async fn embeddings<'e, E>(
+        ex: E,
+        picture_ids: &[Uuid],
+        model_set: &str,
+    ) -> Result<HashMap<Uuid, Vec<f32>>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows: Vec<(Uuid, Vector)> = sqlx::query_as(
+            "SELECT p.id, a.embedding::vector FROM pictures p
+               JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = $2
+              WHERE p.id = ANY($1)",
+        )
+        .bind(picture_ids)
+        .bind(model_set)
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|(id, v)| (id, v.to_vec())).collect())
+    }
+
+    /// Cached text embeddings of `texts` (§13.1).
+    #[tracing::instrument(skip(ex, texts), fields(count = texts.len()))]
+    pub async fn text_embeddings<'e, E>(
+        ex: E,
+        model_set: &str,
+        texts: &[String],
+    ) -> Result<HashMap<String, Vec<f32>>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows: Vec<(String, Vector)> = sqlx::query_as(
+            "SELECT text, embedding::vector FROM ml_text_embeddings
+              WHERE model_set = $1 AND text = ANY($2)",
+        )
+        .bind(model_set)
+        .bind(texts)
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|(t, v)| (t, v.to_vec())).collect())
+    }
+
+    #[tracing::instrument(skip(ex, items), fields(count = items.len()))]
+    pub async fn insert_text_embeddings<'e, E>(
+        ex: E,
+        model_set: &str,
+        items: &[(String, Vec<f32>)],
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut q = QueryBuilder::<Postgres>::new(
+            "INSERT INTO ml_text_embeddings (model_set, text, embedding) ",
+        );
+        q.push_values(items, |mut b, (text, v)| {
+            b.push_bind(model_set)
+                .push_bind(text)
+                .push_bind(HalfVector::from_f32_slice(v));
+        });
+        q.push(" ON CONFLICT DO NOTHING");
+        q.build().execute(ex).await.map_err(map_sqlx_error)?;
+        Ok(())
     }
 }

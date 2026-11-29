@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH del AS (\n                   DELETE FROM tags t USING pictures p\n                    WHERE t.picture_id = p.id AND p.local_user_id = $1\n                      AND t.source = 'manual'::tag_source AND t.tag_path <@ ANY($2::text[]::ltree[])\n                   RETURNING t.picture_id)\n               UPDATE pictures SET last_pipeline_run_at = NULL\n                WHERE id IN (SELECT picture_id FROM del) RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "47edf3fcc00be9271c69d0e89579c9c09c2dc0f163d173b89ae1c06bbcc6fc66"
+}

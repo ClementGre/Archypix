@@ -54,6 +54,8 @@ domain/
   segmentation.rs   # feature 20: SegmentationConfig (band-list parse/validate/resolve)
   routine.rs        # routine trigger payloads (Unannounce/TagRename/ExifRecheck inputs, RecheckScope)
   ml.rs             # feature 40: MlStatus, analysis validation, the ml_analyze idempotency key
+  grouping.rs       # feature 40: models, the group tree, decisions, GroupingConfig + projection
+    concepts.rs     # feature 40: zero-shot scoring and concept membership (solve)
                     # — here, not in routines/, so services can schedule work (see §B key rules)
 
 repository/
@@ -76,6 +78,7 @@ repository/
                   # filter_covered_ids), contribution_ids, tag-rename rewrite
   pipeline.rs     # dirty-picture queries, atomic per-source pipeline tag reconcile
   ml.rs           # feature 40: ml_analyses / ml_faces (pgvector halfvec) + the ml_status transitions
+  grouping.rs     # feature 40: models, groups, rejections, derived_members, the scope-gate SQL
   dedup.rs        # feature 11: content-dedup group queries (candidate keys, group rows, survivor/
                   # promote/boomerang mutations)
 
@@ -98,6 +101,11 @@ services/
   aggregate.rs      # feature 14: type-aware summary/tags/exif aggregation + dry-run shape
   dedup.rs          # feature 11: classify_arrival (boomerang guard) — the inline, non-routine half
   ml.rs             # feature 40: record_analysis, the drain pass, GC, status reads
+    text.rs         # feature 40: TextEncoder (lazy SigLIP 2 text tower + prompt cache)
+  grouping.rs       # feature 40: load a model, tree validation, the pipeline's RunModels/BatchModels
+    refresh.rs      # the model routine's work (seed, re-solve, diff, invalidate flipped)
+    corrections.rs  # removability, reject_under, validate_rename / rename / merge
+    board.rs        # model + group CRUD behind /grouping-models
   pictures.rs       # the shared types (PictureVariant/ThumbnailSize, list params/items); the
                     #   functions live in pictures/
   pictures/
@@ -149,7 +157,7 @@ routines/            # the concrete routines — application work, above service
   exif_drain.rs      # feature 14: ExifDrain routine (deferred-EXIF-job drain)
   ml_drain.rs        # feature 40: MlDrain routine (reuse / unsupported / stale / enqueue)
   ml_gc.rs           # feature 40: MlGc routine (sweep-only): delete analyses no row carries
-  models.rs          # feature 40: ModelRoutines wake hook (no models before phase 3)
+  models.rs          # feature 40: grouping-model routine (per model; user / all fan-out)
   tag_rename.rs      # TagRename routine (trigger-only; run is todo!)
   unannounce.rs      # Unannounce routine (trigger-only; revocation-cascade tail)
   job_watchdog.rs    # JobWatchdogTask + JobCleanupTask routines (sweep-only)
@@ -176,7 +184,8 @@ pub struct AppState {
     pub storage: StorageClient,
     pub federation: FederationClient,
     pub resolver: ResolverClient,
-   pub routines: Routines,   // feature 17: pipeline / exif_drain / tag_rename / unannounce / ml_drain handles + models hook
+   pub routines: Routines,   // feature 17: pipeline / exif_drain / tag_rename / unannounce / ml_drain / models handles
+   pub text: Arc<TextEncoder>,  // feature 40 §13.1: lazy text tower (stub in tests)
 }
 ```
 
@@ -224,7 +233,7 @@ post-date a picture's first announce. If the picture is in the `share_announceme
 the announcement delta re-delivers the refreshed metadata. The race-free backstop: the recovery sweep also re-dirties any tracking row whose
 `announced_updated_at` trails the picture's `updated_at`.
 
-**Evaluation order** — `SharedTagMapping` always first. Rule and Segmentation services in user-defined `position` order. Gating accumulates tags from
+**Evaluation order** — `SharedTagMapping` always first. Rule, Segmentation and Grouping services in user-defined `position` order. Gating accumulates tags from
 `manual` + `incoming_share` + earlier services; pipeline tags re-derived from scratch each run.
 
 **Rule predicates** — a structured JSONB predicate tree (feature 13): logical `and`/`or`/`not`
@@ -250,7 +259,7 @@ sub-resources. `shared_tag_mapping` is **one service per incoming share** (scala
 `incoming_shares.id` for `incoming_share`, or `NULL` for `manual`.
 
 **Reconciliation** — `PipelineRepository::reconcile_pipeline_tags` (atomic CTE per picture) inserts produced tags and deletes stale `rule`/`segment`/
-`share_mapping` rows. `incoming_share` tags are never touched; `manual` rows only by the shadow prune below.
+`share_mapping`/`grouping` rows. `incoming_share` tags are never touched; `manual` rows only by the shadow prune below.
 
 **Shadowed manual tag pruning (39)** — the per-picture loop gates every service through a
 `domain::pipeline::prune::GateHistory`, which records each gate decision (per-arm satisfiers, which
@@ -351,8 +360,9 @@ for the key bound at claim: every row with that key turns `analyzed`, then the p
 the `ModelRoutines` hook are woken for each affected user; a dead job (also from the watchdog) fails
 the key's rows that were analysable (received, or owned with thumbnails). Every status flip records
 the key it was decided for in `pictures.ml_status_key`; ML-only updates do not bump `updated_at` (the
-trigger skips them, so analyses never re-announce shared pictures), and they do not invalidate the
-pipeline until phase 3 brings grouping services. The `ml_drain` routine (`()`-keyed, triggered after
+trigger skips them, so analyses never re-announce shared pictures); a flip that gains or loses an
+analysis re-NULLs `last_pipeline_run_at` when the user has an enabled grouping tree (SQL
+`reads_analyses(user)`). The `ml_drain` routine (`()`-keyed, triggered after
 thumbnail / edit / ML responses, dead ML jobs and inbound announcements, `ml_drain_interval_secs`
 backstop) runs, in `ml_drain_batch` steps: **stale** (a status decided for another key, through the
 partial index `idx_pictures_ml_stale`, or an `unsupported` row that gained a thumbnail → `pending`),
@@ -363,6 +373,27 @@ checked across owners), round-robin across users (`jobs.created_at` is `clock_ti
 keeps its order); owned rows need `thumbnails_generated_at`. Trashed rows are skipped and keep their
 analysis; `ml_enabled = false` stops the drain. The daily `ml_gc` sweep deletes analyses no row
 carries. See `doc/features/40_ml_workers.md` §5.
+
+**Grouping trees (40)** — a `grouping` service projects one **model** (`grouping_models`, groups in
+`model_groups`) into a tag tree under its `root` (`tag_source = grouping`). `RunModels` loads every
+model an enabled tree references (groups + prompt embeddings through the text encoder's
+`ml_text_embeddings` cache); per batch, `BatchModels` loads the analyses, rejections and cached
+members, and at a tree's position solves the picture **lazily, once per model** (decisions = manual
+tags under the model's primary root + rejections; pure `domain::grouping::concepts::solve`), checks
+the model's scope gates on the accumulated gating tags (trashed rows are out), and emits
+`root + path` per shown member, then the `unmatched` bucket; outputs feed `GateHistory` like any
+service. Shadow pruning is refused for grouping trees. **Handshake:** a solution that differs from
+`derived_members` (or a label awaiting a seeded group) wakes that model's routine after the batch; the
+routine (`services::grouping::refresh`) seeds groups, re-solves every in-scope picture (scope on stored
+tags), rewrites the cache and counts, garbage-collects rejections a manual tag overrides, and
+invalidates only the flipped pictures (plus a group's members when its count crosses a tree's
+`min_group_size`), so the loop converges. **Corrections:** both user removal paths
+(`batch_edit_tags`, WebDAV `apply_transition`) call `grouping::corrections::reject_under` before
+`batch_remove` (rejections + immediate removal of the primary grouping rows); removability (manual ∪
+primary grouping minus `unmatched`) drives the WebDAV 409 (`has_locked_tag_under`), the dry-run count,
+`removable_count` and per-source `removable`. The tag-rename cascade calls `grouping::corrections::
+rename` (slug rename, move or merge) and rewrites a tree's `root`. See
+`doc/features/40_ml_workers.md` §7–§10.
 
 **Physical copy & content dedup (11)** — `POST /pictures/{id}/copy` copies a received (or owned)
 picture's bytes into the caller's library as a new owned identity with root-resolved `copy_source_*`
@@ -557,8 +588,8 @@ the inputs needing a run (default: `trigger(Default)`, right for `()`-keyed rout
 overrides it to enumerate dirty/dedup-needing users).
 
 `AppState.routines: Routines` holds the trigger handles (`pipeline`, `exif_drain`, `exif_recheck`,
-`tag_rename`, `unannounce`, `ml_drain`) and the `models` wake hook (feature 40, a no-op until phase 3
-registers model routines); the sweep-only routines (job watchdog/cleanup, purge sweep, `ml_gc`) expose
+`tag_rename`, `unannounce`, `ml_drain`) and `models` (feature 40: the `grouping_models` routine,
+keyed per model, with a user / all fan-out that triggers itself); the sweep-only routines (job watchdog/cleanup, purge sweep, `ml_gc`) expose
 no handle. `exif_recheck` (feature 33 §8) is trigger-only: the admin recheck endpoint hands it a scope
 and it drains that stale-verdict worklist in bounded batches, so an allowlist bump cannot enqueue a
 million jobs at once.

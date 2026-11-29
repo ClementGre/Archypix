@@ -4,6 +4,7 @@ use crate::domain::pipeline::PipelineInput;
 use crate::domain::pipeline::prune::{GateHistory, Origin, PruneOptions, PrunePlan};
 use crate::domain::tag::{TagPath, TagSource};
 use crate::domain::tagging::ServiceConfig;
+use crate::services::grouping::{BatchModels, RunModels};
 use crate::routines::pipeline::{PipelineRun, announcement, dedup};
 use crate::infra::settings::keys;
 use crate::repository::pipeline::{PipelineRepository, PipelineTagAssignment};
@@ -56,6 +57,8 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
     }
 
     let prune_opts: Vec<PruneOptions> = services.iter().map(PruneOptions::from).collect();
+    // Grouping models projected by an enabled tree (feature 40 §9).
+    let models = RunModels::load(db, run.text, user_id, &services).await?;
 
     // ── Find dirty pictures ───────────────────────────────────────────────────
     let dirty = PipelineRepository::find_dirty_for_user(db, user_id).await?;
@@ -85,6 +88,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         let all_tags = TagRepository::list_for_pictures(db, &picture_ids).await?;
         let share_ids_by_pic =
             PipelineRepository::find_incoming_share_ids(db, &picture_ids).await?;
+        let mut batch_models = BatchModels::load(db, &models, &picture_ids).await?;
 
         // Only manual and incoming_share tags form the gating base — pipeline tags are
         // re-derived from scratch each run, so prior-run pipeline tags must not influence
@@ -108,7 +112,13 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
             // Gating tags accumulate this run's pipeline output (in service order) on top of
             // the base, so a downstream service can `require` an upstream service's tag. The
             // history also records each gate decision for the shadow prune (feature 39 §4.3).
-            let mut history = GateHistory::new(base_by_pic.remove(&picture.id).unwrap_or_default());
+            let base = base_by_pic.remove(&picture.id).unwrap_or_default();
+            let manual: Vec<TagPath> = base
+                .iter()
+                .filter(|(_, o)| *o == Origin::Manual)
+                .map(|(t, _)| t.clone())
+                .collect();
+            let mut history = GateHistory::new(base);
             let incoming_share_ids: &[Uuid] = share_ids_by_pic
                 .get(&picture.id)
                 .map(|v| v.as_slice())
@@ -178,12 +188,21 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                 let Some(config) = configs.get(&service.id) else {
                     continue; // config failed to parse (already logged)
                 };
-                let result = config.evaluate(&input, incoming_share_ids);
+                let emitted = match config {
+                    ServiceConfig::Grouping(cfg) => batch_models.project(
+                        cfg,
+                        picture.id,
+                        picture.trashed,
+                        &manual,
+                        history.tags(),
+                    ),
+                    _ => config.evaluate(&input, incoming_share_ids).tags_to_add,
+                };
                 let source = config.source().as_str();
 
                 // Keep only the deepest tags this service emits (its own minimal form); a
                 // shallower tag from a *different* source is kept independently by the reconcile.
-                let tags = TagPath::fold_deepest(result.tags_to_add);
+                let tags = TagPath::fold_deepest(emitted);
                 produced.extend(tags.iter().map(|tag| PipelineTagAssignment {
                     tag_path: tag.as_ltree().to_string(),
                     source: source.to_string(),
@@ -203,6 +222,11 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
             }
 
             success_ids.push(picture.id);
+        }
+
+        // Handshake (feature 40 §3 inv. 8): models whose cache disagreed recompute it.
+        for model_id in batch_models.into_wakes() {
+            run.models.wake_model(model_id);
         }
 
         // Mark successfully processed pictures so they aren't re-evaluated unnecessarily.

@@ -297,7 +297,7 @@ impl<'a> Vfs<'a> {
     }
 
     /// Apply `leave` then `enter` (`manual` rows only, 39 §3.3) in one transaction, after `restore`
-    /// clears `deleted_at` (§6); 409 if a removed tag is service-asserted. True if a tag was gained.
+    /// clears `deleted_at` (§6); 409 if a removed tag is locked (feature 40 §10.3). True if a tag was gained.
     #[tracing::instrument(skip_all)]
     pub(super) async fn apply_transition(
         &self,
@@ -315,8 +315,13 @@ impl<'a> Vfs<'a> {
             ?enter_assigns,
             "vfs: apply transition"
         );
-        if TagRepository::has_non_manual_tag_under(&self.state.db, pid, &leave_removes).await? {
-            trace!("vfs: onRemove rejected — non-manual tag still asserted (409)");
+        let trees = crate::services::grouping::trees(&self.state.db, self.user_id).await?;
+        let adding: Vec<String> = leave_assigns.iter().chain(&enter_assigns).cloned().collect();
+        let removable = crate::services::grouping::corrections::removability(&trees, &adding);
+        if TagRepository::has_locked_tag_under(&self.state.db, pid, &leave_removes, &removable)
+            .await?
+        {
+            trace!("vfs: onRemove rejected — a locked tag is still asserted (409)");
             return Err(AppError::Conflict(
                 "a tagging service still asserts this tag — cannot remove via WebDAV".into(),
             ));
@@ -335,6 +340,9 @@ impl<'a> Vfs<'a> {
         if restore {
             PictureRepository::set_deleted(&mut *tx, self.user_id, pid, false).await?;
         }
+        let removes: Vec<String> = leave_removes.iter().chain(&enter_removes).cloned().collect();
+        crate::services::grouping::corrections::reject_under(&mut tx, self.user_id, &[pid], &removes)
+            .await?;
         TagRepository::batch_remove(&mut *tx, self.user_id, &[pid], &leave_removes).await?;
         TagRepository::batch_assign(&mut *tx, self.user_id, &[pid], &leave_assigns).await?;
         TagRepository::batch_remove(&mut *tx, self.user_id, &[pid], &enter_removes).await?;

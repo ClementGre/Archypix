@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM rejections r USING unnest($2::uuid[], $3::uuid[]) AS t(p, g)\n              WHERE r.model_id = $1 AND r.picture_id = t.p AND r.group_id = t.g",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed5775ca44215ad83a4fbbe1c07d4f07676c737d93c688074e973163777080cf"
+}

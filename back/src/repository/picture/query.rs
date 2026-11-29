@@ -256,6 +256,19 @@ impl PictureRepository {
             q.push(" AND ");
             Self::render_predicate(q, predicate);
         }
+        if let Some(g) = &filter.grouping {
+            let negate = g.state == GroupingState::Unmatched;
+            q.push(if negate { " AND NOT EXISTS" } else { " AND EXISTS" })
+                .push(" (SELECT 1 FROM derived_members dm WHERE dm.picture_id = p.id AND dm.model_id = ")
+                .push_bind(g.model_id);
+            if let (Some(group), false) = (g.group_id, negate) {
+                q.push(" AND dm.group_id = ").push_bind(group);
+            }
+            q.push(")");
+            if negate {
+                crate::repository::grouping::push_scope(q, &g.requires, &g.excludes);
+            }
+        }
     }
 
     /// Render a [`TagPredicate`] to a SQL boolean over `pictures p`. Recursive: `minus_children`

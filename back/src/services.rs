@@ -2,6 +2,7 @@ pub mod aggregate;
 pub mod auth;
 pub mod dedup;
 pub mod federation;
+pub mod grouping;
 pub mod hierarchy;
 pub mod jobs;
 pub mod ml;

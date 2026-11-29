@@ -240,7 +240,7 @@ pub struct TagMetadataPatch {
 
 /// serde helper: a present field (value or `null`) deserializes to `Some(...)`, an absent one to
 /// `None`.
-fn present_field<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
+pub fn present_field<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

@@ -1,5 +1,5 @@
 //! Decision thresholds, versioned with [`crate::MODEL_SET`] (§4.3). The `calibrate` values are
-//! provisional until phase 3 (concepts) and phase 6 (`SIM_*`) record their calibration.
+//! provisional until phase 6 records the `SIM_*` calibration.
 
 /// YuNet score to keep a detection.
 pub const FACE_MIN_SCORE: f32 = 0.60;
@@ -18,8 +18,8 @@ pub const SIM_SAME: f32 = 0.50;
 pub const SIM_MERGE: f32 = 0.55;
 /// "Clearly better than the runner-up".
 pub const MARGIN: f32 = 0.05;
-/// Zero-shot sigmoid threshold (provisional).
-pub const CONCEPT_DEFAULT_THRESHOLD: f32 = 0.10;
+/// Zero-shot sigmoid threshold: calibrated in phase 3 (feature 40 §19), precision-leaning.
+pub const CONCEPT_DEFAULT_THRESHOLD: f32 = 0.01;
 
 /// `bbox` is `[x, y, w, h]` in analysed-image pixels.
 pub fn is_eligible(score: f32, bbox: &[f32; 4]) -> bool {

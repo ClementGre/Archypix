@@ -14,7 +14,8 @@
               "Enum": [
                 "shared_tag_mapping",
                 "rule",
-                "segmentation"
+                "segmentation",
+                "grouping"
               ]
             }
           }

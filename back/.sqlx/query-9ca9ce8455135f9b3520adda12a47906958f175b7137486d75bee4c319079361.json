@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO rejections (model_id, picture_id, group_id)\n             SELECT $1, p, g FROM unnest($2::uuid[], $3::uuid[]) AS t(p, g)\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9ca9ce8455135f9b3520adda12a47906958f175b7137486d75bee4c319079361"
+}
