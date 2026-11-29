@@ -33,21 +33,28 @@ struct Solved {
     shadowed: Vec<(Uuid, Uuid)>,
 }
 
-/// Refresh `model_id`; `None` when it no longer exists.
-#[tracing::instrument(skip(db, text))]
+/// Refresh `model_id` over every in-scope picture, or only `pictures` (a picture-level wake);
+/// `None` when the model no longer exists. Refuses while a prompt cannot be embedded.
+#[tracing::instrument(skip(db, text, pictures), fields(pictures = pictures.map(<[Uuid]>::len)))]
 pub async fn refresh_model(
     db: &PgPool,
     text: &Arc<TextEncoder>,
     model_id: Uuid,
+    pictures: Option<&[Uuid]>,
 ) -> Result<Option<Refresh>, AppError> {
     let Some(model) = GroupingRepository::get_model(db, model_id).await? else {
         return Ok(None);
     };
     let user_id = model.user_id;
     let trees = trees(db, user_id).await?;
-    let rejections = GroupingRepository::rejections(db, model_id, None).await?;
+    let rejections = GroupingRepository::rejections(db, model_id, pictures).await?;
     let mut loaded = load_model(db, text, model, &trees).await?;
-    let mut solved = solve_all(db, &loaded, &rejections).await?;
+    if loaded.unembedded > 0 {
+        return Err(AppError::ServiceUnavailable(
+            "prompt embeddings unavailable: not refreshing".into(),
+        ));
+    }
+    let mut solved = solve_all(db, &loaded, &rejections, pictures).await?;
     let mut report = Refresh {
         user_id,
         ..Default::default()
@@ -55,10 +62,10 @@ pub async fn refresh_model(
     if !solved.seeds.is_empty() {
         report.seeded = GroupingRepository::seed_top_groups(db, model_id, &solved.seeds).await?;
         loaded = load_model(db, text, loaded.model, &trees).await?;
-        solved = solve_all(db, &loaded, &rejections).await?;
+        solved = solve_all(db, &loaded, &rejections, pictures).await?;
     }
 
-    let derived = GroupingRepository::derived(db, model_id, None).await?;
+    let derived = GroupingRepository::derived(db, model_id, pictures).await?;
     let pictures: BTreeSet<Uuid> = derived
         .keys()
         .chain(solved.members.keys())
@@ -79,28 +86,15 @@ pub async fn refresh_model(
         }
     }
 
-    // A group crossing a tree's `min_group_size` flips every one of its members.
     let old_counts: HashMap<Uuid, i32> = loaded
         .groups()
         .iter()
         .map(|g| (g.id, g.member_count))
         .collect();
-    let mut new_counts: HashMap<Uuid, i32> = HashMap::new();
-    for m in solved.members.values().flatten() {
-        *new_counts.entry(m.group_id).or_default() += 1;
-    }
     let mins: Vec<i32> = trees
         .iter()
         .filter(|t| t.config.model_id == model_id && t.config.min_group_size > 1)
         .map(|t| t.config.min_group_size)
-        .collect();
-    let crossed: Vec<Uuid> = old_counts
-        .iter()
-        .filter(|(g, old)| {
-            let new = new_counts.get(g).copied().unwrap_or(0);
-            mins.iter().any(|&m| (**old >= m) != (new >= m))
-        })
-        .map(|(g, _)| *g)
         .collect();
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
@@ -123,6 +117,16 @@ pub async fn refresh_model(
     }
     GroupingRepository::delete_rejections(&mut *tx, model_id, &solved.shadowed).await?;
     GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
+    // A group crossing a tree's `min_group_size` flips every one of its members.
+    let crossed: Vec<Uuid> = GroupingRepository::list_groups(&mut *tx, model_id)
+        .await?
+        .iter()
+        .filter(|g| {
+            let old = old_counts.get(&g.id).copied().unwrap_or(0);
+            mins.iter().any(|&m| (old >= m) != (g.member_count >= m))
+        })
+        .map(|g| g.id)
+        .collect();
     if !crossed.is_empty() {
         flipped.extend(GroupingRepository::member_pictures(&mut *tx, model_id, &crossed).await?);
         flipped.extend(
@@ -140,11 +144,12 @@ pub async fn refresh_model(
     Ok(Some(report))
 }
 
-/// Solve every live in-scope picture, streaming by id (§7.2 "retroactive").
+/// Solve the live in-scope pictures (all, or `pictures`), streaming by id (§7.2 "retroactive").
 async fn solve_all(
     db: &PgPool,
     loaded: &LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
+    pictures: Option<&[Uuid]>,
 ) -> Result<Solved, AppError> {
     let root = loaded.primary.as_ref().map(|c| c.root.as_str());
     let mut out = Solved {
@@ -154,8 +159,16 @@ async fn solve_all(
     };
     let mut after = Uuid::nil();
     loop {
-        let page = GroupingRepository::scoped_page(db, &loaded.model, root, MODEL_SET, after, PAGE)
-            .await?;
+        let page = GroupingRepository::scoped_page(
+            db,
+            &loaded.model,
+            root,
+            MODEL_SET,
+            pictures,
+            after,
+            PAGE,
+        )
+        .await?;
         for p in &page {
             let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
             let rejected = rejections.get(&p.id).cloned().unwrap_or_default();

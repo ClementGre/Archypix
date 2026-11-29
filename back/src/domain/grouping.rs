@@ -322,7 +322,7 @@ impl GroupingConfig {
     /// What `tag` names in this tree (§9.1); `None` when it is not under the root.
     pub fn resolve(&self, groups: &Groups, tag: &TagPath) -> Option<Resolution> {
         let labels = tag.labels_under(&self.root_path())?;
-        if labels.len() == 1 && self.unmatched.as_deref() == Some(labels[0]) {
+        if self.unmatched.is_some() && labels.first().copied() == self.unmatched.as_deref() {
             return Some(Resolution::default());
         }
         Some(match self.select.subtree {
@@ -375,16 +375,22 @@ impl GroupingConfig {
         )
     }
 
-    /// Tags this tree emits for a picture's members (§9 step 3). `gating` are the picture's
-    /// accumulated gating tags, which decide the `unmatched` bucket.
-    pub fn project(&self, groups: &Groups, members: &[Member], gating: &[TagPath]) -> Vec<TagPath> {
+    /// Tags this tree emits for a picture's members (§9 step 3). The `unmatched` bucket needs
+    /// `analysed` (held until the picture can be scored) and no gating tag under the root.
+    pub fn project(
+        &self,
+        groups: &Groups,
+        members: &[Member],
+        gating: &[TagPath],
+        analysed: bool,
+    ) -> Vec<TagPath> {
         let mut out: Vec<TagPath> = members
             .iter()
             .filter_map(|m| groups.get(m.group_id))
             .filter(|n| self.shows(groups, n))
             .filter_map(|n| self.group_path(groups, n.id))
             .collect();
-        if out.is_empty() {
+        if out.is_empty() && analysed {
             let root = self.root_path();
             if let Some(bucket) = self.unmatched_path() {
                 if !gating.iter().any(|t| root.is_ancestor_or_self(t)) {
@@ -474,7 +480,7 @@ mod tests {
         let manual = tags(&[
             "Kinds.Document.Receipt",
             "Kinds.Van",
-            "Kinds.Other",
+            "Kinds.Other.X",
             "Elsewhere",
         ]);
         let d = Decisions::read(&g, Some(&c), &manual, HashSet::from([doc]));
@@ -499,29 +505,33 @@ mod tests {
         let mut c = cfg("Kinds");
         c.unmatched = Some("Other".into());
         assert_eq!(
-            c.project(&g, &[m(doc), m(receipt)], &[]),
+            c.project(&g, &[m(doc), m(receipt)], &[], true),
             tags(&["Kinds.Document.Receipt"])
         );
-        assert_eq!(c.project(&g, &[], &[]), tags(&["Kinds.Other"]));
+        assert_eq!(c.project(&g, &[], &[], true), tags(&["Kinds.Other"]));
+        assert!(
+            c.project(&g, &[], &[], false).is_empty(),
+            "held until analysed"
+        );
         // A tag under the root from any source suppresses the bucket.
-        assert!(c.project(&g, &[], &tags(&["Kinds.Mine"])).is_empty());
+        assert!(c.project(&g, &[], &tags(&["Kinds.Mine"]), true).is_empty());
 
         let mut sub = cfg("Documents");
         sub.select.subtree = Some(doc);
         assert_eq!(
-            sub.project(&g, &[m(doc), m(receipt)], &[]),
+            sub.project(&g, &[m(doc), m(receipt)], &[], true),
             tags(&["Documents.Receipt"])
         );
 
         g.nodes[1].hidden = true;
         g = Groups::new(g.nodes);
         assert_eq!(
-            c.project(&g, &[m(doc), m(receipt)], &[]),
+            c.project(&g, &[m(doc), m(receipt)], &[], true),
             tags(&["Kinds.Document"])
         );
         c.select.include = vec![receipt];
         assert_eq!(
-            c.project(&g, &[m(doc), m(receipt)], &[]),
+            c.project(&g, &[m(doc), m(receipt)], &[], true),
             tags(&["Kinds.Document.Receipt"])
         );
     }
@@ -536,10 +546,10 @@ mod tests {
             how: How::Auto,
             score: None,
         }];
-        assert!(c.project(&g, &m, &[]).is_empty());
+        assert!(c.project(&g, &m, &[], true).is_empty());
         g.nodes[0].member_count = 2;
         g = Groups::new(g.nodes);
-        assert_eq!(c.project(&g, &m, &[]), tags(&["Kinds.Document"]));
+        assert_eq!(c.project(&g, &m, &[], true), tags(&["Kinds.Document"]));
     }
 
     #[test]

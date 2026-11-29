@@ -29,6 +29,20 @@ pub struct Tree {
     pub config: GroupingConfig,
 }
 
+impl Tree {
+    /// An enabled primary: its manual tags decide, its grouping rows are removable.
+    pub fn is_primary(&self) -> bool {
+        self.service.enabled && self.config.is_primary()
+    }
+}
+
+/// The model's enabled primary tree.
+pub fn primary_tree(trees: &[Tree], model_id: Uuid) -> Option<&Tree> {
+    trees
+        .iter()
+        .find(|t| t.config.model_id == model_id && t.is_primary())
+}
+
 /// The user's grouping trees (all, enabled or not), in pipeline order.
 pub async fn trees<'e, E>(ex: E, user_id: Uuid) -> Result<Vec<Tree>, AppError>
 where
@@ -52,6 +66,8 @@ pub struct LoadedModel {
     pub concepts: ConceptModel,
     /// The enabled primary tree, whose manual tags are the decisions.
     pub primary: Option<GroupingConfig>,
+    /// Prompts the text encoder failed on (never embedded, so no tag derives from them yet).
+    pub unembedded: usize,
 }
 
 impl LoadedModel {
@@ -77,8 +93,7 @@ impl LoadedModel {
     }
 }
 
-/// Load `model` with its groups and prompt embeddings. A text-encoder failure leaves prompts
-/// unscored (logged) rather than failing the caller.
+/// Load `model` with its groups and prompt embeddings; prompts the encoder failed on score nothing.
 pub async fn load_model(
     db: &PgPool,
     text: &Arc<TextEncoder>,
@@ -92,31 +107,22 @@ pub async fn load_model(
         .collect();
     prompts.sort();
     prompts.dedup();
-    let embeddings = match text.embed_cached(db, &prompts).await {
-        Ok(e) => e,
-        Err(e) => {
-            tracing::warn!(model_id = %model.id, error = %e, "prompt embeddings unavailable");
-            HashMap::new()
-        }
-    };
+    let embedded = text.embed_cached(db, &prompts).await?;
     let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
-    let concepts = ConceptModel::new(groups, &rows, |p| embeddings.get(p).cloned());
-    let primary = trees
-        .iter()
-        .find(|t| t.service.enabled && t.config.model_id == model.id && t.config.is_primary())
-        .map(|t| t.config.clone());
+    let concepts = ConceptModel::new(groups, &rows, |p| embedded.vectors.get(p).cloned());
+    let primary = primary_tree(trees, model.id).map(|t| t.config.clone());
     Ok(LoadedModel {
         model,
         concepts,
         primary,
+        unembedded: embedded.missing.len(),
     })
 }
 
 // ── Tree validation (§8) ────────────────────────────────────────────────────────────
 
-/// Validate a `grouping` config on save: the model is the user's, at most one primary per model
-/// (on by default for a model's first tree), no overlap with another grouping root or with the
-/// model's scope gates, and selected groups belong to the model. `service_id` is the tree itself.
+/// Validate a `grouping` config on save (§8): ownership, one primary per model (default: the first
+/// tree), no root or scope overlap, groups of the model. `service_id` is the tree itself.
 pub async fn validate_tree(
     db: &PgPool,
     user_id: Uuid,
@@ -228,7 +234,7 @@ pub struct BatchModels<'a> {
     rejections: HashMap<Uuid, HashMap<Uuid, HashSet<Uuid>>>,
     derived: HashMap<Uuid, HashMap<Uuid, Vec<Member>>>,
     solved: HashMap<(Uuid, Uuid), Vec<Member>>,
-    wake: HashSet<Uuid>,
+    wake: HashMap<Uuid, Vec<Uuid>>,
 }
 
 impl<'a> BatchModels<'a> {
@@ -243,7 +249,7 @@ impl<'a> BatchModels<'a> {
             rejections: HashMap::new(),
             derived: HashMap::new(),
             solved: HashMap::new(),
-            wake: HashSet::new(),
+            wake: HashMap::new(),
         };
         if run.is_empty() {
             return Ok(b);
@@ -295,15 +301,16 @@ impl<'a> BatchModels<'a> {
                 .map(|m| m.iter().map(|m| (m.group_id, m.how)).collect())
                 .unwrap_or_default();
             if differs(&members, &cached, &d.seeds) {
-                self.wake.insert(key.0);
+                self.wake.entry(key.0).or_default().push(picture_id);
             }
             self.solved.insert(key, members);
         }
-        cfg.project(model.groups(), &self.solved[&key], gating)
+        let analysed = self.embeddings.contains_key(&picture_id);
+        cfg.project(model.groups(), &self.solved[&key], gating, analysed)
     }
 
-    /// Models whose cache disagreed with this batch's solutions (the handshake, §3 inv. 8).
-    pub fn into_wakes(self) -> HashSet<Uuid> {
+    /// Per model, the pictures whose cache disagreed with this batch's solution (the handshake).
+    pub fn into_wakes(self) -> HashMap<Uuid, Vec<Uuid>> {
         self.wake
     }
 }

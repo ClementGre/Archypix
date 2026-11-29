@@ -2,6 +2,7 @@ use crate::domain::tag::TagPath;
 use crate::domain::tagging::ServiceType;
 use crate::infra::redis::Cache;
 use archypix_common::routine::RoutineHandle;
+use crate::repository::grouping::{GroupingRepository, ModelPatch};
 use crate::repository::hierarchy::HierarchyRepository;
 use crate::repository::picture::{PictureRepository, ResolvedSelection};
 use crate::repository::pipeline::PipelineRepository;
@@ -95,13 +96,15 @@ pub async fn batch_edit_tags(
 }
 
 /// What a tag-rename cascade touched. `needs_pipeline_wake` gates the pipeline trigger.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct RenameOutcome {
     pub tags_renamed: u64,
     pub services_changed: usize,
     pub shares_renamed: u64,
     pub hierarchies_changed: usize,
     pub pictures_invalidated: u64,
+    /// Grouping models whose groups or scope changed: wake them once committed.
+    pub models: Vec<Uuid>,
 }
 
 impl RenameOutcome {
@@ -143,8 +146,21 @@ pub async fn cascade_rename(
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let mut outcome = RenameOutcome::default();
 
-    // ── Grouping models: a group path renamed or merged (feature 40 §10.4) ─────
-    grouping::corrections::rename(&mut tx, user_id, old, new).await?;
+    // ── Grouping models: a group path renamed or merged, scope gates (feature 40 §10.4) ──
+    outcome.models = grouping::corrections::rename(&mut tx, user_id, old, new).await?;
+    for m in GroupingRepository::list_models(&mut *tx, user_id).await? {
+        let (requires, req_changed) = rename_paths(&m.requires, old, new);
+        let (excludes, exc_changed) = rename_paths(&m.excludes, old, new);
+        if req_changed || exc_changed {
+            let patch = ModelPatch {
+                requires: Some(&requires),
+                excludes: Some(&excludes),
+                ..Default::default()
+            };
+            GroupingRepository::update_model(&mut *tx, user_id, m.id, &patch).await?;
+            outcome.models.push(m.id);
+        }
+    }
 
     // ── Manual picture tags ────────────────────────────────────────────────────
     outcome.tags_renamed =

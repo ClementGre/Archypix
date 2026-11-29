@@ -55,45 +55,63 @@ impl TextEncoder {
         Ok(engine)
     }
 
-    /// Drop the tower after `idle` without use (`ml_text_idle_unload_secs`).
+    /// Drop the tower after `idle` without use (`ml_text_idle_unload_secs`). Skips while it loads.
     pub fn unload_if_idle(&self, idle: Duration) {
-        let mut slot = self.loaded.lock().expect("text encoder lock");
+        let Ok(mut slot) = self.loaded.try_lock() else {
+            return;
+        };
         if slot.as_ref().is_some_and(|(_, at)| at.elapsed() >= idle) {
             tracing::info!("unloading the idle text encoder");
             *slot = None;
         }
     }
 
-    /// Embeddings of `texts`, from the cache or computed and cached (§7.2).
+    /// Embeddings of `texts`, from the cache or computed and cached (§7.2). An encoder failure
+    /// leaves the misses out (logged): the caller sees them in [`Embedded::missing`].
     pub async fn embed_cached(
         self: &Arc<Self>,
         db: &PgPool,
         texts: &[String],
-    ) -> Result<HashMap<String, Vec<f32>>, AppError> {
-        let mut out = MlRepository::text_embeddings(db, MODEL_SET, texts).await?;
+    ) -> Result<Embedded, AppError> {
+        let mut vectors = MlRepository::text_embeddings(db, MODEL_SET, texts).await?;
         let mut missing: Vec<String> = texts
             .iter()
-            .filter(|t| !out.contains_key(*t))
+            .filter(|t| !vectors.contains_key(*t))
             .cloned()
             .collect();
         missing.sort();
         missing.dedup();
         if missing.is_empty() {
-            return Ok(out);
+            return Ok(Embedded { vectors, missing });
         }
         let this = self.clone();
+        let todo = missing.clone();
         let computed = tokio::task::spawn_blocking(move || {
             let engine = this.engine()?;
-            missing
-                .into_iter()
+            todo.into_iter()
                 .map(|t| engine.embed(&t).map(|v| (t, v)))
                 .collect::<archypix_ml::Result<Vec<_>>>()
         })
         .await
-        .map_err(|e| AppError::InternalServerError(e.to_string()))?
-        .map_err(|e| AppError::ServiceUnavailable(format!("text encoder: {e}")))?;
-        MlRepository::insert_text_embeddings(db, MODEL_SET, &computed).await?;
-        out.extend(computed);
-        Ok(out)
+        .map_err(|e| AppError::InternalServerError(e.to_string()));
+        match computed {
+            Ok(Ok(computed)) => {
+                MlRepository::insert_text_embeddings(db, MODEL_SET, &computed).await?;
+                vectors.extend(computed);
+                missing.clear();
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, misses = missing.len(), "text encoder unavailable")
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(Embedded { vectors, missing })
     }
+}
+
+/// Text embeddings found or computed, and the texts that could not be embedded.
+#[derive(Debug, Default)]
+pub struct Embedded {
+    pub vectors: HashMap<String, Vec<f32>>,
+    pub missing: Vec<String>,
 }

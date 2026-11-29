@@ -357,11 +357,7 @@ pub async fn respond_job(
         state.routines.exif_drain.trigger(());
         state.routines.pipeline.trigger_debounced(job.owner_id);
     }
-    services::ml::wake_readers(
-        &state.routines.pipeline,
-        &state.routines.models,
-        &ml_readers,
-    );
+    services::ml::wake_readers(&state.routines.pipeline, &ml_readers);
     if needs_ml_drain {
         state.routines.ml_drain.trigger_debounced(());
     }

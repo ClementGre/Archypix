@@ -9,7 +9,6 @@ use crate::infra::settings::keys;
 use crate::repository::job::JobRepository;
 use crate::repository::ml::{Flip, Flipped, MlCandidate, MlInstanceStats, MlOrigin, MlRepository};
 use crate::routines::RoutineHandle;
-use crate::routines::models::ModelRoutines;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::settings::Settings;
 use archypix_common::transfer::MlAnalysis;
@@ -52,11 +51,11 @@ pub async fn record_analysis(
     ))
 }
 
-/// Wake what reads analyses for `users` (post-commit): the pipeline, debounced, and the models.
-pub fn wake_readers(pipeline: &RoutineHandle<Uuid>, models: &ModelRoutines, users: &[Uuid]) {
+/// Wake what reads analyses for `users` (post-commit): the pipeline, debounced. Its handshake wakes
+/// the models for exactly the pictures whose placements changed (feature 40 §3 inv. 8).
+pub fn wake_readers(pipeline: &RoutineHandle<Uuid>, users: &[Uuid]) {
     for &user_id in users {
         pipeline.trigger_debounced(user_id);
-        models.wake_user(user_id);
     }
 }
 

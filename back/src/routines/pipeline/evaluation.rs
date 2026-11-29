@@ -225,8 +225,8 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         }
 
         // Handshake (feature 40 §3 inv. 8): models whose cache disagreed recompute it.
-        for model_id in batch_models.into_wakes() {
-            run.models.wake_model(model_id);
+        for (model_id, pictures) in batch_models.into_wakes() {
+            run.models.wake_pictures(model_id, &pictures);
         }
 
         // Mark successfully processed pictures so they aren't re-evaluated unnecessarily.

@@ -21,11 +21,14 @@ use uuid::Uuid;
 /// After a write: the model recomputes and the pipeline re-projects; a slug change or merge under a
 /// primary tree runs as a tag rename.
 fn after_write(state: &AppState, user_id: Uuid, model_id: Uuid, edited: GroupEdited) {
-    if let Some(rename) = edited.rename {
-        state.routines.tag_rename.trigger(rename);
+    match edited.rename {
+        // The cascade wakes the model once the rename committed.
+        Some(rename) => state.routines.tag_rename.trigger(rename),
+        None => {
+            state.routines.models.wake_model(model_id);
+            state.routines.pipeline.trigger(user_id);
+        }
     }
-    state.routines.models.wake_model(model_id);
-    state.routines.pipeline.trigger(user_id);
 }
 
 /// `GET /grouping-models` — the caller's models, plus the starter concepts (§7.2).

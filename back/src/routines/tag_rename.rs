@@ -12,6 +12,7 @@ use crate::domain::routine::TagRenameInput;
 use crate::domain::tag::TagPath;
 use crate::infra::redis::Cache;
 use crate::infra::settings::keys;
+use crate::routines::models::ModelRoutines;
 use crate::routines::{Routine, RoutineHandle};
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
@@ -24,6 +25,7 @@ pub struct TagRenameRoutine {
     db: PgPool,
     cache: Arc<dyn Cache>,
     pipeline: RoutineHandle<Uuid>,
+    models: ModelRoutines,
     settings: Arc<Settings>,
 }
 
@@ -32,12 +34,14 @@ impl TagRenameRoutine {
         db: PgPool,
         cache: Arc<dyn Cache>,
         pipeline: RoutineHandle<Uuid>,
+        models: ModelRoutines,
         settings: Arc<Settings>,
     ) -> Self {
         Self {
             db,
             cache,
             pipeline,
+            models,
             settings,
         }
     }
@@ -82,6 +86,9 @@ impl Routine for TagRenameRoutine {
         );
         if outcome.needs_pipeline_wake() {
             self.pipeline.trigger(user_id);
+        }
+        for &model_id in &outcome.models {
+            self.models.wake_model(model_id);
         }
         Ok(())
     }

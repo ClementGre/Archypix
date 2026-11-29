@@ -179,7 +179,7 @@ async fn remove(
 }
 
 async fn refresh(db: &PgPool, model: Uuid) -> usize {
-    refresh_model(db, &text(), model)
+    refresh_model(db, &text(), model, None)
         .await
         .unwrap()
         .unwrap()
@@ -518,7 +518,7 @@ async fn scope_gates_and_tree_gates(db: PgPool) {
             .contains(&r("Kinds.Screenshot", "grouping"))
     );
 
-    refresh_model(&db, &text(), model).await.unwrap();
+    refresh_model(&db, &text(), model, None).await.unwrap();
     let members = GroupingRepository::member_pictures(&db, model, &[])
         .await
         .unwrap();
@@ -783,7 +783,7 @@ async fn endpoints_models_groups_and_pictures(db: PgPool) {
 
     let p = common::seed_analysed_picture(&db, user, "a", common::text_vector("screenshot")).await;
     common::run_pipeline(&db, user).await;
-    refresh_model(&db, &text(), id.parse().unwrap())
+    refresh_model(&db, &text(), id.parse().unwrap(), None)
         .await
         .unwrap();
     let (s, groups) = call("GET", format!("/grouping-models/{id}/groups"), None).await;
@@ -822,4 +822,106 @@ async fn endpoints_models_groups_and_pictures(db: PgPool) {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(tags["tags"][0]["sources"][0]["removable"], true);
+}
+
+// ── Review follow-ups ───────────────────────────────────────────────────────────
+
+/// A picture-level wake re-solves only those pictures.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn picture_wakes_resolve_only_their_pictures(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let p =
+        common::seed_analysed_picture(&db, k.user, "a", common::text_vector("screenshot")).await;
+    let q =
+        common::seed_analysed_picture(&db, k.user, "b", common::text_vector("screenshot")).await;
+    let r = refresh_model(&db, &text(), k.model, Some(&[p]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.flipped, 1);
+    let cached = GroupingRepository::derived(&db, k.model, None)
+        .await
+        .unwrap();
+    assert!(cached.contains_key(&p) && !cached.contains_key(&q));
+    assert_eq!(
+        refresh(&db, k.model).await,
+        1,
+        "the full scan picks up the other"
+    );
+}
+
+/// An encoder failure scores only the failed prompts as nothing, and the routine writes nothing.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn encoder_failure_keeps_cached_prompts_and_blocks_the_routine(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let p =
+        common::seed_analysed_picture(&db, k.user, "a", common::text_vector("screenshot")).await;
+    refresh(&db, k.model).await; // caches every prompt so far
+    let broken = Arc::new(TextEncoder::new(Box::new(|| {
+        Err(archypix_ml::MlError::Model("offline".into()))
+    })));
+    let trees = grouping::trees(&db, k.user).await.unwrap();
+    let model = GroupingRepository::get_model(&db, k.model)
+        .await
+        .unwrap()
+        .unwrap();
+    let loaded = grouping::load_model(&db, &broken, model.clone(), &trees)
+        .await
+        .unwrap();
+    assert_eq!(loaded.unembedded, 0, "cache hits need no encoder");
+    concept(&db, k.user, k.model, "Brand_new", None, false).await;
+    let loaded = grouping::load_model(&db, &broken, model, &trees)
+        .await
+        .unwrap();
+    assert_eq!(loaded.unembedded, 1);
+    assert!(
+        loaded
+            .concepts
+            .score(k.screenshot, &common::text_vector("screenshot"))
+            .unwrap()
+            > 0.9
+    );
+    assert!(refresh_model(&db, &broken, k.model, None).await.is_err());
+    assert!(
+        GroupingRepository::derived(&db, k.model, None)
+            .await
+            .unwrap()
+            .contains_key(&p)
+    );
+}
+
+/// Renaming above a root re-checks root overlap; scope gates follow a rename.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn root_renames_keep_roots_apart_and_scopes_follow(db: PgPool) {
+    let k = setup(&db, json!({"unmatched": "Other"})).await;
+    let other = new_model(&db, k.user, &["Photos.Mine"]).await;
+    concept(&db, k.user, other, "Car", None, false).await;
+    tree(&db, k.user, other, "Docs", json!({}), NewService::default())
+        .await
+        .unwrap();
+    let conflict = |e: Result<(), AppError>| matches!(e, Err(AppError::Conflict(_)));
+    assert!(conflict(rename(&db, k.user, "Kinds", "Docs.Kinds").await));
+    assert!(
+        conflict(rename(&db, k.user, "Docs", "Photos.Mine.Docs").await),
+        "onto its scope"
+    );
+    rename(&db, k.user, "Photos", "Pics").await.unwrap();
+    let m = GroupingRepository::get_model(&db, other)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.requires, ["Pics.Mine"]);
+
+    let bucket = board::create_group(
+        &db,
+        k.user,
+        k.model,
+        NewGroup {
+            slug: "Other".into(),
+            parent_id: None,
+            data: ConceptData::default(),
+        },
+    )
+    .await;
+    assert!(matches!(bucket, Err(AppError::BadRequest(_))));
 }

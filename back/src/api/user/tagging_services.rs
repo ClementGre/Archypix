@@ -1,4 +1,5 @@
 use crate::api::middleware::auth_user::AuthUser;
+use crate::domain::grouping::GroupingConfig;
 use crate::domain::segmentation::SegmentationConfig;
 use crate::domain::tagging::{
     NewService, RuleItem, ServiceConfig, ServicePatch, ServiceType, SharedMappingConfig,
@@ -190,10 +191,8 @@ fn check_prune(service_type: ServiceType, prune: Option<bool>) -> Result<(), App
 /// A grouping tree's changes reach its model's decisions: wake the model routine.
 fn wake_model(state: &AppState, svc_type: ServiceType, config: &serde_json::Value) {
     if svc_type == ServiceType::Grouping {
-        if let Some(id) = config.get("model_id").and_then(|v| v.as_str()) {
-            if let Ok(id) = id.parse() {
-                state.routines.models.wake_model(id);
-            }
+        if let Ok(cfg) = serde_json::from_value::<GroupingConfig>(config.clone()) {
+            state.routines.models.wake_model(cfg.model_id);
         }
     }
 }

@@ -330,8 +330,9 @@ Common to every kind:
   3. diff against `derived_members`;
   4. rewrite flipped rows, update `member_count` and the derived cover;
   5. invalidate the flipped pictures and wake the pipeline.
-- **Seeding:** a manual tag under the primary root whose group label has no group gets a group with
-  that slug.
+- **Seeding:** a manual tag under the primary root whose **first** label (below the layout levels)
+  names no group gets a top-level group with that slug; a deeper unknown label is a free subtag of
+  the deepest group it reaches. The `unmatched` label never seeds.
 - **Deleting a model** deletes its trees (each promoting or removing its tags, as today) and its
   state, after confirmation. Deleting a tree leaves the model. If it was the primary, the model reads
   no tag decisions until another tree is made primary.
@@ -555,7 +556,8 @@ A service of type `grouping` projects one model into one tag tree. It computes n
 The **asserted** groups of *p* are the groups named by *p*'s manual tags under the primary root:
 - skip the tree's layout levels;
 - take the group label;
-- a deeper manual tag asserts its group, and its suffix is ignored by the model.
+- a deeper manual tag asserts its group, and its suffix is ignored by the model;
+- only an unknown first label seeds a group (§7); concepts: the concept tree is walked label by label.
 
 Manual tags under read-only roots are ignored. A manual tag beats a rejection of the same group.
 
@@ -636,6 +638,9 @@ under a **primary** root, on each picture, it:
    - WebDAV DELETE: 409;
    - exception: inside a WebDAV transition that also adds under the same root
      (`Unknown/x` → `Bob/`), the bucket's removal is a no-op.
+
+Removing a path strictly below its group's path (a subtag, `Kinds.Screenshot.Mine`) records no
+rejection: only that tag goes (inv. 5). The asserting-manual-tag clause above covers stale paths.
 
 After removing T, no grouping tree produces anything at or under T for *p*, except the `unmatched`
 bucket, which may reappear. A later manual tag for the group wins over the rejection; the routine
@@ -1199,12 +1204,26 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Removing a subtag** strictly below its group's path (`Kinds.Screenshot.Mine`) rejects nothing: §10.3's
   "asserting manual tag" clause is read as covering stale paths only (the group's path is not an
   ancestor of the removed one), so subtags stay free (inv. 5).
-- **Wakes:** a decision write (manual add, `reject_under`) invalidates the picture; the pipeline run
-  that follows wakes the routine through the handshake. Board edits, tree saves, model edits and
-  analyses wake it directly; the routine runs at startup (`All` → users → models), no interval
-  backstop. Trashed rows are out on both sides; the pipeline gates scope on accumulated tags, the
+- **Wakes:** picture-level changes (a decision write, a recorded analysis) only invalidate the picture
+  and wake the pipeline; its handshake wakes the model **for those pictures only** (ids merged in a
+  shared pending map while the routine debounces — the routine input keeps only the latest trigger),
+  and the refresh re-solves just them. Board edits, tree saves, model / scope / settings edits and
+  renames (after the cascade commits) wake a full re-solve; so does startup (`All` → users →
+  models). No interval backstop. **Phase 4 must add** a direct routine wake (or a slow backstop) on
+  manual decision changes for pictures the pipeline does not re-run (e.g. a decision on a picture out
+  of every tree's gates, which probes must still learn from). Trashed rows are out on both sides; the pipeline gates scope on accumulated tags, the
   routine on stored tags — a disagreement costs one extra routine run, never a loop (the routine only
   invalidates flips).
+- **Encoder failures:** `TextEncoder::embed_cached` returns the cache hits and lists the misses it
+  could not embed; the pipeline scores those prompts as nothing (never embedded, so no tag derives
+  from them yet), the routine refuses to refresh (error, retried on the next wake) so no flip comes
+  from a missing prompt. The idle unloader skips while the tower is loading (`try_lock`).
+- The `unmatched` bucket is held while a picture has no analysis (no churn before it can be scored);
+  any first label equal to the bucket is neither a group nor a seed, and a concept may not take a
+  tree's bucket slug (`400`).
+- Renames: a rename at or above a grouping root re-checks root overlap (inv. 6) and the model's
+  renamed scope with the renamed root (`409`); the cascade also rewrites `grouping_models.requires` /
+  `excludes`.
 - `min_group_size` ≤ 1 skips the count check (counts trail the routine); a count crossing a larger
   minimum invalidates that group's members.
 - A merge leaves a tombstone whose slug is freed (set to its id) so the label can name a group again.

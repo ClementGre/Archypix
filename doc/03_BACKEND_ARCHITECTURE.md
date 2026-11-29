@@ -356,8 +356,8 @@ delta and a mid-flight edit re-enters the drain instead of being lost. See
 **ML analyses (40)** — analyses are content-keyed (`ml_analyses` / `ml_faces`, pgvector `halfvec`,
 keyed by the generated `pictures.ml_key`) and shared by every row carrying the key. The pipeline never
 computes one. `respond_job` records an `ml_analyze` product through `services::ml::record_analysis`
-for the key bound at claim: every row with that key turns `analyzed`, then the pipeline (debounced) and
-the `ModelRoutines` hook are woken for each affected user; a dead job (also from the watchdog) fails
+for the key bound at claim: every row with that key turns `analyzed`, then the pipeline (debounced) is
+woken for each affected user (its handshake wakes the models); a dead job (also from the watchdog) fails
 the key's rows that were analysable (received, or owned with thumbnails). Every status flip records
 the key it was decided for in `pictures.ml_status_key`; ML-only updates do not bump `updated_at` (the
 trigger skips them, so analyses never re-announce shared pictures); a flip that gains or loses an
@@ -383,9 +383,10 @@ tags under the model's primary root + rejections; pure `domain::grouping::concep
 the model's scope gates on the accumulated gating tags (trashed rows are out), and emits
 `root + path` per shown member, then the `unmatched` bucket; outputs feed `GateHistory` like any
 service. Shadow pruning is refused for grouping trees. **Handshake:** a solution that differs from
-`derived_members` (or a label awaiting a seeded group) wakes that model's routine after the batch; the
-routine (`services::grouping::refresh`) seeds groups, re-solves every in-scope picture (scope on stored
-tags), rewrites the cache and counts, garbage-collects rejections a manual tag overrides, and
+`derived_members` (or a label awaiting a seeded group) wakes that model's routine for those pictures
+after the batch (ids merged while it debounces); the routine (`services::grouping::refresh`) seeds
+groups, re-solves those pictures — or every in-scope one after a model, prompt or tree change (scope
+on stored tags; it refuses to run while a prompt cannot be embedded), rewrites the cache and counts, garbage-collects rejections a manual tag overrides, and
 invalidates only the flipped pictures (plus a group's members when its count crosses a tree's
 `min_group_size`), so the loop converges. **Corrections:** both user removal paths
 (`batch_edit_tags`, WebDAV `apply_transition`) call `grouping::corrections::reject_under` before

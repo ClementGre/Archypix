@@ -561,9 +561,8 @@ impl TagRepository {
         Ok(())
     }
 
-    /// Whether the picture carries a **locked** tag under any of `paths` (inclusive): a non-manual
-    /// row that is not removable per `removable` (feature 40 §10.3). WebDAV write-back answers
-    /// `409 Conflict` then — a live service still asserts the tag (06_webdav.md §7.2).
+    /// Whether the picture carries a row under `paths` that `removable` locks (feature 40 §10.3);
+    /// WebDAV write-back answers `409` then (06_webdav.md §7.2).
     #[tracing::instrument(skip(ex, paths, removable), fields(picture_id = %picture_id))]
     pub async fn has_locked_tag_under<'e, E>(
         ex: E,

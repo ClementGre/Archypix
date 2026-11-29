@@ -543,14 +543,15 @@ impl GroupingRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// One page of the user's live in-scope pictures after `after` (by id), with their embedding
-    /// and the manual tags under `root`.
-    #[tracing::instrument(skip(ex, model, root))]
+    /// One page of the user's live in-scope pictures (all, or among `ids`) after `after` (by id),
+    /// with their embedding and the manual tags under `root`.
+    #[tracing::instrument(skip(ex, model, root, ids))]
     pub async fn scoped_page<'e, E>(
         ex: E,
         model: &GroupingModel,
         root: Option<&str>,
         model_set: &str,
+        ids: Option<&[Uuid]>,
         after: Uuid,
         limit: i64,
     ) -> Result<Vec<ScopedPicture>, AppError>
@@ -558,21 +559,24 @@ impl GroupingRepository {
         E: Executor<'e, Database = Postgres>,
     {
         let mut q = QueryBuilder::<Postgres>::new(
-            "SELECT p.id, a.embedding::vector AS embedding, \
-             coalesce(array_agg(t.tag_path::text) FILTER (WHERE t.tag_path IS NOT NULL), '{}') AS manual \
-             FROM pictures p \
-             LEFT JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = ",
+            "SELECT p.id, (SELECT a.embedding::vector FROM ml_analyses a \
+             WHERE a.ml_key = p.ml_key AND a.model_set = ",
         );
         q.push_bind(model_set.to_string())
-            .push(" LEFT JOIN tags t ON t.picture_id = p.id AND t.source = 'manual' AND t.tag_path <@ ")
+            .push(
+                ") AS embedding, coalesce((SELECT array_agg(t.tag_path::text) FROM tags t \
+                 WHERE t.picture_id = p.id AND t.source = 'manual' AND t.tag_path <@ ",
+            )
             .push_bind(root.map(str::to_string))
-            .push("::ltree WHERE p.local_user_id = ")
+            .push("::ltree), '{}') AS manual FROM pictures p WHERE p.local_user_id = ")
             .push_bind(model.user_id)
             .push(" AND p.deleted_at IS NULL AND p.id > ")
             .push_bind(after);
+        if let Some(ids) = ids {
+            q.push(" AND p.id = ANY(").push_bind(ids.to_vec()).push(")");
+        }
         push_scope(&mut q, &model.requires, &model.excludes);
-        q.push(" GROUP BY p.id, a.embedding ORDER BY p.id LIMIT ")
-            .push_bind(limit);
+        q.push(" ORDER BY p.id LIMIT ").push_bind(limit);
         let rows = q.build().fetch_all(ex).await.map_err(map_sqlx_error)?;
         rows.into_iter()
             .map(|r| {

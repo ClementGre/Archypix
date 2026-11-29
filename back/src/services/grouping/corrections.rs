@@ -1,7 +1,7 @@
 //! Corrections through tags (feature 40 §10): removability, removals recorded as rejections, and
 //! group renames / merges riding the tag-rename cascade.
 
-use super::{Tree, trees};
+use super::{Tree, scope_overlaps, trees};
 use crate::domain::grouping::concepts::ConceptData;
 use crate::domain::grouping::{GroupNode, GroupingConfig, Groups, Removability};
 use crate::domain::tag::{TagPath, TagSource};
@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// (`adding`) may remove that tree's `unmatched` bucket.
 pub fn removability(trees: &[Tree], adding: &[String]) -> Removability {
     let mut r = Removability::default();
-    for t in trees.iter().filter(|t| t.config.is_primary()) {
+    for t in trees.iter().filter(|t| t.is_primary()) {
         r.primary_services.push(t.service.id);
         let root = t.config.root_path();
         let adds_under = adding
@@ -43,10 +43,8 @@ where
     Ok(Groups::new(rows.iter().map(GroupNode::from).collect()))
 }
 
-/// Record the removal of `paths` from `picture_ids` under primary trees (§10.3), in the caller's
-/// transaction and before its `batch_remove`: a rejection for every group projected or asserted at
-/// or under a path, and the matching grouping rows deleted at once. The `unmatched` bucket and
-/// read-only trees are left alone (their rows are locked).
+/// Record removals under primary trees as rejections and drop their grouping rows at once (§10.3);
+/// call in the caller's transaction, before its `batch_remove`. Locked rows are left alone.
 pub async fn reject_under(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -60,7 +58,7 @@ pub async fn reject_under(
     let primaries: Vec<Tree> = trees(&mut *conn, user_id)
         .await?
         .into_iter()
-        .filter(|t| t.config.is_primary())
+        .filter(Tree::is_primary)
         .filter(|t| targets.iter().any(|p| p.overlaps(&t.config.root_path())))
         .collect();
     if primaries.is_empty() {
@@ -150,9 +148,7 @@ fn parent_of(cfg: &GroupingConfig, groups: &Groups, path: &TagPath) -> Option<Op
     exact(cfg, groups, &parent).map(Some)
 }
 
-/// Check a tag rename against the grouping trees (§10.3 hardcoding inventory): `409` when it
-/// renames under a read-only root, leaves a primary root, renames the `unmatched` bucket, or moves
-/// a group under a path that is not a group.
+/// Check a tag rename against the grouping trees (§10.3 inventory, §10.4); `409` on a violation.
 pub async fn validate_rename<'e, E>(
     ex: E,
     user_id: Uuid,
@@ -163,13 +159,43 @@ where
     E: Executor<'e, Database = Postgres> + Copy,
 {
     let conflict = |m: &str| Err(AppError::Conflict(m.to_string()));
-    for tree in trees(ex, user_id).await? {
+    let trees = trees(ex, user_id).await?;
+    // A renamed root may not land on another root (inv. 6) nor on its model's scope.
+    let models = GroupingRepository::list_models(ex, user_id).await?;
+    for tree in trees
+        .iter()
+        .filter(|t| old.is_ancestor_or_self(&t.config.root_path()))
+    {
+        let Some(moved) = tree.config.root_path().rename_under(old, new) else {
+            continue;
+        };
+        let clash = trees
+            .iter()
+            .filter(|o| !old.is_ancestor_or_self(&o.config.root_path()))
+            .any(|o| o.config.root_path().overlaps(&moved));
+        let scope = models
+            .iter()
+            .find(|m| m.id == tree.config.model_id)
+            .is_some_and(|m| {
+                let mut m = m.clone();
+                for arm in m.requires.iter_mut().chain(m.excludes.iter_mut()) {
+                    if let Some(r) = TagPath::from_ltree(arm.as_str()).rename_under(old, new) {
+                        *arm = r.as_ltree().to_string();
+                    }
+                }
+                scope_overlaps(&m, &moved)
+            });
+        if clash || scope {
+            return conflict("the renamed grouping root would overlap another root or its scope");
+        }
+    }
+    for tree in &trees {
         let cfg = &tree.config;
         let root = cfg.root_path();
         if !root.is_ancestor_of(old) {
             continue;
         }
-        if !cfg.is_primary() {
+        if !tree.is_primary() {
             return conflict("a read-only grouping tree cannot be renamed into");
         }
         if !root.is_ancestor_of(new) {
@@ -189,8 +215,7 @@ where
     Ok(())
 }
 
-/// The group side of a tag rename (§10.4), in the cascade's transaction: a free target label is a
-/// slug rename (or a move), an existing sibling is a merge. Root renames ride the config rename.
+/// The group side of a tag rename (§10.4) in the cascade's transaction: rename, move or merge.
 /// Returns the models touched.
 pub async fn rename(
     conn: &mut PgConnection,
@@ -201,7 +226,7 @@ pub async fn rename(
     let mut touched = Vec::new();
     for tree in trees(&mut *conn, user_id).await? {
         let cfg = &tree.config;
-        if !cfg.is_primary() || !cfg.root_path().is_ancestor_of(old) {
+        if !tree.is_primary() || !cfg.root_path().is_ancestor_of(old) {
             continue;
         }
         let groups = groups_of(&mut *conn, cfg.model_id).await?;

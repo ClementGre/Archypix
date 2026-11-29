@@ -2,7 +2,8 @@
 # Build context must be the repo root (workspace: back/ + common/).
 FROM rust:1.96-slim-trixie AS builder
 WORKDIR /workspace
-RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
+# g++: the statically linked ONNX Runtime needs libstdc++ (feature 40 §13.1).
+RUN apt-get update && apt-get install -y pkg-config libssl-dev g++ && rm -rf /var/lib/apt/lists/*
 
 COPY Cargo.toml Cargo.lock ./
 COPY common/Cargo.toml ./common/Cargo.toml
@@ -44,7 +45,7 @@ CMD ["archypix-back"]
 # Named volume on /workspace/target persists compiled deps across restarts.
 FROM rust:1.96-slim-trixie AS dev
 WORKDIR /workspace
-RUN apt-get update && apt-get install -y pkg-config libssl-dev curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y pkg-config libssl-dev g++ curl && rm -rf /var/lib/apt/lists/*
 EXPOSE 80
 HEALTHCHECK --interval=10s --timeout=3s --start-period=120s --retries=3 \
     CMD addr="${LISTEN_ADDR:-0.0.0.0:80}"; curl -f http://localhost:${addr##*:}/health || exit 1

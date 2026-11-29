@@ -7,7 +7,8 @@ use crate::routines::{Routine, RoutineHandle};
 use crate::services::grouping::refresh::refresh_model;
 use crate::services::ml::text::TextEncoder;
 use sqlx::PgPool;
-use std::sync::{Arc, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -23,10 +24,25 @@ pub enum ModelWake {
     Model(Uuid),
 }
 
+/// What a model's next run re-solves: `None` every in-scope picture, else these pictures. Wakes
+/// merge here while the routine debounces (its input keeps only the latest trigger).
+pub type Pending = Arc<Mutex<HashMap<Uuid, Option<HashSet<Uuid>>>>>;
+
+fn mark(pending: &Pending, model_id: Uuid, pictures: Option<&[Uuid]>) {
+    let mut map = pending.lock().expect("model wake lock");
+    let slot = map.entry(model_id).or_insert_with(|| Some(HashSet::new()));
+    match (pictures, slot.as_mut()) {
+        (None, _) => *slot = None,
+        (Some(ids), Some(set)) => set.extend(ids),
+        (Some(_), None) => {}
+    }
+}
+
 /// Trigger handle for the model routine.
 #[derive(Clone)]
 pub struct ModelRoutines {
     handle: RoutineHandle<ModelWake>,
+    pending: Pending,
 }
 
 impl Default for ModelRoutines {
@@ -34,21 +50,31 @@ impl Default for ModelRoutines {
     fn default() -> Self {
         Self {
             handle: RoutineHandle::disconnected(),
+            pending: Pending::default(),
         }
     }
 }
 
 impl ModelRoutines {
-    pub fn new(handle: RoutineHandle<ModelWake>) -> Self {
-        Self { handle }
+    /// `pending` is the routine's ([`ModelRoutine::pending`]).
+    pub fn new(handle: RoutineHandle<ModelWake>, pending: Pending) -> Self {
+        Self { handle, pending }
     }
 
-    /// Wake every model of `user_id` (debounced) after its analyses or decisions changed.
+    /// Wake every model of `user_id` for a full re-solve (debounced).
     pub fn wake_user(&self, user_id: Uuid) {
         self.handle.trigger_debounced(ModelWake::User(user_id));
     }
 
+    /// A full re-solve: groups, prompts, scope or settings changed.
     pub fn wake_model(&self, model_id: Uuid) {
+        mark(&self.pending, model_id, None);
+        self.handle.trigger_debounced(ModelWake::Model(model_id));
+    }
+
+    /// Re-solve only `pictures` (the pipeline handshake).
+    pub fn wake_pictures(&self, model_id: Uuid, pictures: &[Uuid]) {
+        mark(&self.pending, model_id, Some(pictures));
         self.handle.trigger_debounced(ModelWake::Model(model_id));
     }
 }
@@ -58,6 +84,7 @@ pub struct ModelRoutine {
     text: Arc<TextEncoder>,
     pipeline: RoutineHandle<Uuid>,
     handle: Arc<OnceLock<RoutineHandle<ModelWake>>>,
+    pending: Pending,
 }
 
 impl ModelRoutine {
@@ -67,7 +94,12 @@ impl ModelRoutine {
             text,
             pipeline,
             handle: Arc::new(OnceLock::new()),
+            pending: Pending::default(),
         }
+    }
+
+    pub fn pending(&self) -> Pending {
+        self.pending.clone()
     }
 
     /// Set to the routine's own handle after `spawn` (the fan-out triggers itself).
@@ -112,11 +144,21 @@ impl Routine for ModelRoutine {
             }
             ModelWake::User(user) => {
                 for m in GroupingRepository::list_models(&self.db, user).await? {
+                    mark(&self.pending, m.id, None);
                     self.me().trigger(ModelWake::Model(m.id));
                 }
             }
             ModelWake::Model(id) => {
-                if let Some(r) = refresh_model(&self.db, &self.text, id).await? {
+                let scope = self.pending.lock().expect("model wake lock").remove(&id);
+                let pictures: Option<Vec<Uuid>> = scope.flatten().map(|s| s.into_iter().collect());
+                if pictures.as_ref().is_some_and(Vec::is_empty) {
+                    return Ok(());
+                }
+                let refreshed = refresh_model(&self.db, &self.text, id, pictures.as_deref()).await;
+                if refreshed.is_err() {
+                    mark(&self.pending, id, pictures.as_deref());
+                }
+                if let Some(r) = refreshed? {
                     tracing::debug!(model_id = %id, seeded = r.seeded, rewritten = r.rewritten,
                         flipped = r.flipped, "model refreshed");
                     if r.flipped > 0 {

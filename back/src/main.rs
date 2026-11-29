@@ -317,10 +317,11 @@ fn start_routines(
     // Grouping models (feature 40 §7): woken by the pipeline handshake, analyses and decisions.
     let model_routine = ModelRoutine::new(db.clone(), text.clone(), pipeline_handle.clone());
     let model_cell = model_routine.handle_cell();
+    let model_pending = model_routine.pending();
     let (model_handle, model_status, model_join) =
         routines::spawn_with_status(model_routine, RoutineStatus::default(), shutdown_rx.clone());
     let _ = model_cell.set(model_handle.clone());
-    let models = ModelRoutines::new(model_handle.clone());
+    let models = ModelRoutines::new(model_handle.clone(), model_pending);
     let _ = pipeline_models_cell.set(models.clone());
     routine_joins.push(model_join);
     routine_entries.push(RoutineEntry {
@@ -329,13 +330,12 @@ fn start_routines(
         trigger: Arc::new(model_handle),
     });
 
-    // ML drain + GC (feature 40 §5.3–§5.4). The drain wakes the pipeline and the model routines.
+    // ML drain + GC (feature 40 §5.3–§5.4). The drain wakes the pipeline (its handshake, the models).
     let (ml_drain_handle, ml_drain_status, ml_drain_join) = routines::spawn_with_status(
         MlDrainRoutine::new(
             db.clone(),
             settings.clone(),
             pipeline_handle.clone(),
-            models.clone(),
         ),
         RoutineStatus::default(),
         shutdown_rx.clone(),
@@ -377,6 +377,7 @@ fn start_routines(
             db.clone(),
             cache.clone(),
             pipeline_handle.clone(),
+            models.clone(),
             settings.clone(),
         ),
         RoutineStatus::default(),

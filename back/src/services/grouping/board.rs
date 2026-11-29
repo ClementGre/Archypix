@@ -1,7 +1,7 @@
 //! Model and group management (feature 40 §7, §10.4, §15): the endpoints' service layer.
 
 use super::corrections::{merge, validate_rename};
-use super::{Tree, scope_overlaps, trees};
+use super::{Tree, primary_tree, scope_overlaps, trees};
 use crate::domain::grouping::concepts::ConceptData;
 use crate::domain::grouping::{
     GroupNode, GroupingKind, GroupingModel, Groups, ModelGroup, parse_slug,
@@ -179,9 +179,8 @@ pub async fn list_groups(
     owned_model(db, user_id, model_id).await?;
     let rows = GroupingRepository::list_groups(db, model_id).await?;
     let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
-    let primary = model_trees(trees(db, user_id).await?, model_id)
-        .into_iter()
-        .find(|t| t.config.is_primary());
+    let trees = trees(db, user_id).await?;
+    let primary = primary_tree(&trees, model_id);
     let paths: Vec<Option<String>> = rows
         .iter()
         .map(|g| {
@@ -231,7 +230,7 @@ pub struct NewGroup {
     pub data: ConceptData,
 }
 
-/// Create a concept (§15). A taken slug among its siblings is a `409`.
+/// Create a concept (§15). A taken sibling slug is a `409`; a tree's `unmatched` label a `400`.
 pub async fn create_group(
     db: &PgPool,
     user_id: Uuid,
@@ -242,6 +241,16 @@ pub async fn create_group(
     let slug = parse_slug(&g.slug).map_err(AppError::BadRequest)?;
     if let Some(parent) = g.parent_id {
         owned_group(db, user_id, model_id, parent).await?;
+    }
+    let bucket = trees(db, user_id).await?.iter().any(|t| {
+        t.config.model_id == model_id
+            && t.config.select.subtree == g.parent_id
+            && t.config.unmatched.as_deref() == Some(slug.as_str())
+    });
+    if bucket {
+        return Err(AppError::BadRequest(format!(
+            "{slug} is a tree's unmatched bucket"
+        )));
     }
     let data = g.data.validate().map_err(AppError::BadRequest)?;
     let data = serde_json::to_value(data).expect("concept data serializes");
@@ -300,9 +309,8 @@ pub async fn update_group(
         .filter(|s| *s != row.slug);
 
     let mut out = GroupEdited::default();
-    let primary = model_trees(trees(db, user_id).await?, model_id)
-        .into_iter()
-        .find(|t| t.config.is_primary());
+    let trees = trees(db, user_id).await?;
+    let primary = primary_tree(&trees, model_id);
     let mut direct_slug = slug.as_deref();
     if let (Some(slug), Some(tree)) = (slug.as_deref(), &primary) {
         if let Some(old) = tree.config.group_path(&groups, group_id) {
@@ -357,9 +365,8 @@ pub async fn merge_group(
             "cannot merge a group into itself or its subtree".into(),
         ));
     }
-    let primary = model_trees(trees(db, user_id).await?, model_id)
-        .into_iter()
-        .find(|t| t.config.is_primary());
+    let trees = trees(db, user_id).await?;
+    let primary = primary_tree(&trees, model_id);
     let paths = primary.as_ref().and_then(|t| {
         Some((
             t.config.group_path(&groups, group_id)?,
@@ -393,10 +400,8 @@ pub async fn delete_group(
     group_id: Uuid,
 ) -> Result<(), AppError> {
     let (_, _, groups) = owned_group(db, user_id, model_id, group_id).await?;
-    let path = model_trees(trees(db, user_id).await?, model_id)
-        .into_iter()
-        .find(|t| t.config.is_primary())
-        .and_then(|t| t.config.group_path(&groups, group_id));
+    let trees = trees(db, user_id).await?;
+    let path = primary_tree(&trees, model_id).and_then(|t| t.config.group_path(&groups, group_id));
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let subtree: Vec<Uuid> = groups
         .iter()

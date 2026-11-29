@@ -2,7 +2,6 @@
 //! completions, ML job responses and received pictures, with an interval backstop.
 
 use crate::infra::settings::keys;
-use crate::routines::models::ModelRoutines;
 use crate::routines::{Routine, RoutineHandle};
 use crate::services::ml;
 use archypix_common::settings::Settings;
@@ -19,21 +18,14 @@ pub struct MlDrainRoutine {
     db: PgPool,
     settings: Arc<Settings>,
     pipeline: RoutineHandle<Uuid>,
-    models: ModelRoutines,
 }
 
 impl MlDrainRoutine {
-    pub fn new(
-        db: PgPool,
-        settings: Arc<Settings>,
-        pipeline: RoutineHandle<Uuid>,
-        models: ModelRoutines,
-    ) -> Self {
+    pub fn new(db: PgPool, settings: Arc<Settings>, pipeline: RoutineHandle<Uuid>) -> Self {
         Self {
             db,
             settings,
             pipeline,
-            models,
         }
     }
 }
@@ -65,7 +57,7 @@ impl Routine for MlDrainRoutine {
 
     async fn run(&self, _input: ()) -> anyhow::Result<()> {
         let report = ml::drain(&self.db, &self.settings).await?;
-        ml::wake_readers(&self.pipeline, &self.models, &report.users);
+        ml::wake_readers(&self.pipeline, &report.users);
         debug!(
             reused = report.reused,
             unsupported = report.unsupported,
