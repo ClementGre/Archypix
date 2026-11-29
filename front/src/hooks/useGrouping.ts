@@ -1,4 +1,4 @@
-import {keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {
     createGroup,
     createModel,
@@ -46,7 +46,6 @@ export function useModelGroups(modelId: string | null) {
 export function useModelPictures(modelId: string, group: string | null, state: ModelPictureState, variant: PictureVariant) {
     return useInfiniteQuery({
         queryKey: queryKeys.modelPictures(modelId, group, state, variant),
-        placeholderData: keepPreviousData,
         initialPageParam: 1,
         queryFn: ({pageParam}) =>
             listModelPictures(modelId, {group, state, page: pageParam as number, page_size: 50, thumbnail: variant}),

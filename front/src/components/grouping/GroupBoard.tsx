@@ -38,10 +38,13 @@ import {
 } from '@/components/ui/alert-dialog'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {useGroupingMutations} from '@/hooks/useGrouping'
-import {useTagTree, useWriteTagMeta} from '@/hooks/useTags'
+import {useTagTree} from '@/hooks/useTags'
+import {useQueryClient} from '@tanstack/react-query'
+import {upsertTagMeta} from '@/api/tags'
+import {flushTagMeta} from '@/lib/tagMetaQueue'
 import {useSelectionStore} from '@/stores/selection'
 import {apiErrorMessage} from '@/api/client'
-import {buildGroupTree, groupName, type GroupTreeNode, subtreeIds} from '@/lib/models'
+import {buildGroupTree, descendantIds, groupName, type GroupTreeNode, subtreeIds} from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
 import type {ModelGroup, TagCover} from '@/lib/types'
 
@@ -158,7 +161,7 @@ export function GroupBoard({modelId, groups, pick, onPick}: {
                 <span className="ml-5 italic">Pictures in no concept</span>
             </button>
             <BoardDialogs modelId={modelId} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
-                          onDeleted={(id) => picked === id && onPick(null)}/>
+                          onRemoved={(ids, into) => picked && ids.has(picked) && onPick(into ? {group: into} : null)}/>
         </div>
     )
 }
@@ -169,7 +172,7 @@ function GroupActions({modelId, group, onDialog}: {
     onDialog: (d: BoardDialog | 'merge') => void
 }) {
     const {updateGroup} = useGroupingMutations()
-    const writeTagMeta = useWriteTagMeta()
+    const qc = useQueryClient()
     const includeIds = useSelectionStore((s) => s.includeIds)
     const query = useSelectionStore((s) => s.query)
     const single = query === null && includeIds.length === 1 ? includeIds[0] : null
@@ -204,8 +207,14 @@ function GroupActions({modelId, group, onDialog}: {
                     </DropdownMenuItem>
                     {group.path && single && (
                         <DropdownMenuItem onSelect={() => {
-                            writeTagMeta({tag_path: group.path!, cover_picture_id: single})
-                            toast.success(`Cover set for ${groupName(group)}`)
+                            // Direct rather than queued, so the outcome is reported; pending queued writes go first.
+                            void flushTagMeta()
+                                .then(() => upsertTagMeta([{tag_path: group.path!, cover_picture_id: single}]))
+                                .then(() => {
+                                    toast.success(`Cover set for ${groupName(group)}`)
+                                    void qc.invalidateQueries({queryKey: ['tags']})
+                                })
+                                .catch((e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}))
                         }}>
                             <ImageIcon className="mr-2 h-4 w-4"/> Use selected photo as cover
                         </DropdownMenuItem>
@@ -220,25 +229,29 @@ function GroupActions({modelId, group, onDialog}: {
     )
 }
 
-function BoardDialogs({modelId, groups, dialog, onClose, onDeleted}: {
+function BoardDialogs({modelId, groups, dialog, onClose, onRemoved}: {
     modelId: string
     groups: ModelGroup[]
     dialog: BoardDialog | null
     onClose: () => void
-    onDeleted: (groupId: string) => void
+    /** The removed subtree's ids; `into` is the merge target. */
+    onRemoved: (ids: Set<string>, into: string | null) => void
 }) {
     const {createGroup, updateGroup, mergeGroup, deleteGroup} = useGroupingMutations()
     const [text, setText] = useState('')
+    const [label, setLabel] = useState<string | null>(null)
     const [into, setInto] = useState<string>('')
     const [syncedFor, setSyncedFor] = useState<BoardDialog | null>(null)
     if (dialog !== syncedFor) {
         setSyncedFor(dialog)
         setText(dialog?.kind === 'rename' ? dialog.group.slug : '')
         setInto('')
+        setLabel(null)
     }
     const onError = (e: unknown) => toast.error(apiErrorMessage(e))
     const done = {onSuccess: onClose, onError}
-    const slug = TagPath.slugify(text)
+    // A non-Latin name slugifies to `untitled`: the label is editable for that case.
+    const slug = dialog?.kind === 'new' && label !== null ? TagPath.slugify(label) : TagPath.slugify(text)
 
     const submit = () => {
         if (!dialog) return
@@ -247,7 +260,14 @@ function BoardDialogs({modelId, groups, dialog, onClose, onDeleted}: {
         } else if (dialog.kind === 'rename') {
             updateGroup.mutate({modelId, groupId: dialog.group.id, body: {slug}}, done)
         } else if (dialog.kind === 'merge') {
-            mergeGroup.mutate({modelId, groupId: dialog.node.group.id, into}, done)
+            const ids = subtreeIds(dialog.node)
+            mergeGroup.mutate({modelId, groupId: dialog.node.group.id, into}, {
+                onSuccess: () => {
+                    onRemoved(ids, into)
+                    onClose()
+                },
+                onError,
+            })
         }
     }
 
@@ -289,7 +309,13 @@ function BoardDialogs({modelId, groups, dialog, onClose, onDeleted}: {
                             <Input id="group-name" autoFocus value={text} onChange={(e) => setText(e.target.value)}
                                    onKeyDown={(e) => e.key === 'Enter' && text.trim() && submit()}
                                    placeholder={dialog?.kind === 'new' ? 'e.g. receipt' : undefined}/>
-                            {text.trim() && <p className="font-mono text-[11px] text-muted-foreground">Tag label: {slug}</p>}
+                            {dialog?.kind === 'new' ? (
+                                <>
+                                    <Label htmlFor="group-label" className="text-xs text-muted-foreground">Tag label</Label>
+                                    <Input id="group-label" value={label ?? TagPath.slugify(text)} onChange={(e) => setLabel(e.target.value)}
+                                           className="h-8 font-mono text-xs"/>
+                                </>
+                            ) : text.trim() && <p className="font-mono text-[11px] text-muted-foreground">Tag label: {slug}</p>}
                             {dialog?.kind === 'rename' && dialog.group.path && (
                                 <p className="text-xs text-muted-foreground">
                                     Renames the tag everywhere. A label already taken by a sibling merges into it.
@@ -320,10 +346,10 @@ function BoardDialogs({modelId, groups, dialog, onClose, onDeleted}: {
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
                         <Button variant="destructive" onClick={() => {
                             if (dialog?.kind !== 'delete') return
-                            const id = dialog.group.id
-                            deleteGroup.mutate({modelId, groupId: id}, {
+                            const ids = descendantIds(groups, dialog.group.id)
+                            deleteGroup.mutate({modelId, groupId: dialog.group.id}, {
                                 onSuccess: () => {
-                                    onDeleted(id)
+                                    onRemoved(ids, null)
                                     onClose()
                                 },
                                 onError,

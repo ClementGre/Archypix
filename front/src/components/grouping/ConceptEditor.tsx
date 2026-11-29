@@ -43,20 +43,27 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
         setSynced(serverKey)
     }
     const [prompt, setPrompt] = useState('')
-    const dirty = JSON.stringify(draft) !== serverKey
+    const dirty = JSON.stringify(draft) !== serverKey || !!prompt.trim()
     const learned = group.data.learned
     const defaultCut = learned ? PROBE_DEFAULT_THRESHOLD : CONCEPT_DEFAULT_THRESHOLD
 
-    const addPrompt = () => {
+    const withPending = (d: Draft): Draft => {
         const p = prompt.trim()
-        if (p && !draft.prompts.includes(p)) setDraft({...draft, prompts: [...draft.prompts, p]})
+        return p && !d.prompts.includes(p) ? {...d, prompts: [...d.prompts, p]} : d
+    }
+    const addPrompt = () => {
+        setDraft(withPending(draft))
         setPrompt('')
     }
+    // The prompt still being typed is saved too.
     const save = () =>
         updateGroup.mutate(
-            {modelId: group.model_id, groupId: group.id, body: draft},
+            {modelId: group.model_id, groupId: group.id, body: withPending(draft)},
             {
-                onSuccess: () => toast.success('Concept saved'),
+                onSuccess: () => {
+                    setPrompt('')
+                    toast.success('Concept saved')
+                },
                 // A new prompt is embedded on save: 503 while the text encoder is unavailable.
                 onError: (e) => toast.error(apiErrorMessage(e)),
             },

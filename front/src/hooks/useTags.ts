@@ -138,6 +138,8 @@ function applyPatch(items: TagListItem[], patch: TagMetaPatch): TagListItem[] {
     }
     const found = items.find((i) => i.path === tag_path)
     const merged: TagMeta = {...(found?.meta ?? base), ...fields, tag_path}
+    // A new cover without a focus drops the old one (the server may fill a face box on refetch).
+    if ('cover_picture_id' in fields && !('cover_focus' in fields)) merged.cover_focus = null
     // An explicit cover wins at once; clearing it leaves the derived fallback to the next refetch.
     const cover = 'cover_picture_id' in fields
         ? merged.cover_picture_id

@@ -96,7 +96,14 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
         setSyncedKey(serverKey)
     }
     const set = (patch: Partial<GroupingConfig>) => setDraft((d) => ({...d, ...patch}))
-    const setSelect = (patch: NonNullable<GroupingConfig['select']>) => set({select: {...draft.select, ...patch}})
+    // Empty choices are dropped, so clearing one leaves `select` absent and the draft clean.
+    const setSelect = (patch: NonNullable<GroupingConfig['select']>) => {
+        const next = {...draft.select, ...patch}
+        if (!next.include?.length) delete next.include
+        if (!next.exclude?.length) delete next.exclude
+        if (!next.subtree) delete next.subtree
+        set({select: Object.keys(next).length ? next : undefined})
+    }
     useReportDraft(onDraft, draft, JSON.stringify(draft) !== serverKey)
 
     const {data: groups = []} = useModelGroups(draft.model_id || null)

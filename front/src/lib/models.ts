@@ -42,6 +42,13 @@ export function buildGroupTree(groups: ModelGroup[]): GroupTreeNode[] {
     return roots
 }
 
+/** A group and every descendant's id, from the flat list. */
+export function descendantIds(groups: ModelGroup[], id: string): Set<string> {
+    const out = new Set([id])
+    for (const g of groups) if (g.parent_id && out.has(g.parent_id)) out.add(g.id)
+    return out
+}
+
 /** A group and every descendant's id — a merge target may not sit inside the merged subtree. */
 export function subtreeIds(node: GroupTreeNode): Set<string> {
     const out = new Set<string>()

@@ -9,6 +9,7 @@ import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {TagPathField} from '@/components/tags/TagMetaFields'
 import {useGroupingModels} from '@/hooks/useGrouping'
+import {useTaggingServices} from '@/hooks/useTaggingServices'
 import {createGroup, createModel} from '@/api/grouping'
 import {createService} from '@/api/tagging'
 import {apiErrorMessage} from '@/api/client'
@@ -27,33 +28,54 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
 }) {
     const qc = useQueryClient()
     const {data} = useGroupingModels()
+    const {data: services} = useTaggingServices()
     const starters = data?.starter_concepts ?? []
     const [name, setName] = useState('Kinds')
     const [root, setRoot] = useState('/Kinds')
     const [picked, setPicked] = useState<string[] | null>(null)
     const [pending, setPending] = useState(false)
     const chosen = picked ?? starters
+    const wire = rootToWire(root)
+    // Grouping roots never overlap (§3 inv. 6): checked up front, so the model is not created for nothing.
+    const overlap = !!wire && (services ?? []).some((s) => {
+        if (s.service_type !== 'grouping') return false
+        const r = s.config.root
+        return r === wire || r.startsWith(`${wire}.`) || wire.startsWith(`${r}.`)
+    })
+
+    const close = (o: boolean) => {
+        onOpenChange(o)
+        if (o) return
+        setName('Kinds')
+        setRoot('/Kinds')
+        setPicked(null)
+    }
 
     const submit = async () => {
         setPending(true)
+        let modelId: string | null = null
         try {
-            const model = await createModel({kind: 'concepts', name: name.trim()})
-            for (const label of chosen) await createGroup(model.id, {slug: starterSlug(label), prompts: [label]})
-            const wire = rootToWire(root)
-            if (wire) await createService({service_type: 'grouping', config: {model_id: model.id, root: wire, primary: true}})
-            onOpenChange(false)
-            onCreated(model.id)
+            modelId = (await createModel({kind: 'concepts', name: name.trim()})).id
+            for (const label of chosen) await createGroup(modelId, {slug: starterSlug(label), prompts: [label]})
+            if (wire) await createService({service_type: 'grouping', config: {model_id: modelId, root: wire, primary: true}})
         } catch (err) {
-            toast.error(apiErrorMessage(err))
+            toast.error(modelId ? 'The model was created, but setting it up failed' : 'Could not create the model', {
+                description: apiErrorMessage(err),
+            })
         } finally {
             setPending(false)
             void qc.invalidateQueries({queryKey: ['tagging']})
             invalidatePicturesAndTags(qc)
         }
+        // Once the model exists, finish on its page rather than offering to create it again.
+        if (modelId) {
+            close(false)
+            onCreated(modelId)
+        }
     }
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={close}>
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>New concepts model</DialogTitle>
@@ -67,7 +89,9 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                         <Label htmlFor="model-name">Name</Label>
                         <Input id="model-name" value={name} onChange={(e) => setName(e.target.value)} className="h-8"/>
                     </div>
-                    <TagPathField label="Primary tree root (empty for none)" value={root} onChange={setRoot}/>
+                    <TagPathField label="Primary tree root (empty for none)" value={root} onChange={setRoot}>
+                        {overlap && <p className="text-[11px] text-destructive">Another grouping tree already uses this root or overlaps it.</p>}
+                    </TagPathField>
                     {starters.length > 0 && (
                         <div className="space-y-1.5">
                             <Label>Starter concepts</Label>
@@ -86,8 +110,8 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                     )}
                 </div>
                 <DialogFooter>
-                    <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-                    <Button onClick={() => void submit()} disabled={pending}>
+                    <Button variant="ghost" onClick={() => close(false)}>Cancel</Button>
+                    <Button onClick={() => void submit()} disabled={pending || overlap}>
                         {pending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin"/>}
                         Create
                     </Button>
