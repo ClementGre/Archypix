@@ -183,8 +183,19 @@ async fn resolve_covers(
 ) -> Result<(), AppError> {
     let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
     let mut groups = crate::services::grouping::group_covers(&mut conn, user_id).await?;
+    let mut covered: Vec<String> = groups.keys().cloned().collect();
+    covered.extend(
+        items
+            .iter()
+            .filter(|i| {
+                i.meta
+                    .as_ref()
+                    .is_some_and(|m| m.cover_picture_id.is_some())
+            })
+            .map(|i| i.path.clone()),
+    );
     let mut recent: HashMap<String, Uuid> =
-        TagRepository::latest_picture_by_path(&mut *conn, user_id)
+        TagRepository::latest_picture_by_path(&mut *conn, user_id, &covered)
             .await?
             .into_iter()
             .collect();

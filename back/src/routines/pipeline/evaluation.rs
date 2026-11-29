@@ -58,7 +58,18 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
 
     let prune_opts: Vec<PruneOptions> = services.iter().map(PruneOptions::from).collect();
     // Grouping models projected by an enabled tree (feature 40 §9).
-    let models = RunModels::load(db, run.text, user_id, &services).await?;
+    let models = RunModels::load(db, run.text, user_id, &services, &configs).await?;
+    for svc in services
+        .iter()
+        .filter(|s| !configs.get(&s.id).is_none_or(|c| c.prompts().is_empty()))
+    {
+        let error = models
+            .blocked(svc.id)
+            .then_some("concept_score prompt embeddings unavailable: tags kept as they were");
+        if error.is_some() || svc.last_error_at.is_some() {
+            TaggingServiceRepository::set_error(db, svc.id, error).await?;
+        }
+    }
 
     // ── Find dirty pictures ───────────────────────────────────────────────────
     let dirty = PipelineRepository::find_dirty_for_user(db, user_id).await?;
@@ -94,11 +105,20 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         // re-derived from scratch each run, so prior-run pipeline tags must not influence
         // `requires`/`excludes` (a stale tag could otherwise keep a service firing).
         let mut base_by_pic: HashMap<Uuid, Vec<(TagPath, Origin)>> = HashMap::new();
+        // A blocked rule service keeps its stored rows (feature 40 §11).
+        let mut kept: HashMap<(Uuid, Uuid), Vec<TagPath>> = HashMap::new();
         for tag in all_tags {
             let origin = match tag.source {
                 TagSource::Manual => Origin::Manual,
                 TagSource::IncomingShare => Origin::IncomingShare,
-                _ => continue,
+                _ => {
+                    if let Some(sid) = tag.source_id.filter(|s| models.blocked(*s)) {
+                        kept.entry((tag.picture_id, sid))
+                            .or_default()
+                            .push(TagPath::from_ltree(tag.tag_path));
+                    }
+                    continue;
+                }
             };
             base_by_pic
                 .entry(tag.picture_id)
@@ -197,6 +217,9 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                         &manual,
                         history.tags(),
                     ),
+                    _ if models.blocked(service.id) => {
+                        kept.remove(&(picture.id, service.id)).unwrap_or_default()
+                    }
                     _ => config.evaluate(&input, incoming_share_ids).tags_to_add,
                 };
                 let source = config.source().as_str();
@@ -211,7 +234,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                 }));
                 history.produce(idx, tags);
             }
-            batch_models.settle(picture.id, &manual);
+            batch_models.settle(picture.id, picture.trashed, &manual, history.tags());
             let prune = history.plan(&prune_opts);
 
             if let Err(e) = apply_picture_tags(db, picture.id, &produced, &prune).await {

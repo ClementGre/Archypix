@@ -452,15 +452,9 @@ fn parse_concept_score(value: &Value, path: &str) -> Result<Predicate, String> {
     let prompt = obj
         .get("prompt")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .ok_or_else(|| format!("{}: 'prompt' must be a non-empty string", at(path)))?;
-    if prompt.chars().count() > 200 {
-        return Err(format!(
-            "{}: 'prompt' is limited to 200 characters",
-            at(path)
-        ));
-    }
+        .ok_or_else(|| format!("{}: 'prompt' must be a string", at(path)))?;
+    let prompt = crate::domain::grouping::concepts::validate_prompt(prompt)
+        .map_err(|e| format!("{}: {e}", at(path)))?;
     let min = match obj.get("min") {
         None => archypix_ml::thresholds::CONCEPT_DEFAULT_THRESHOLD,
         Some(v) => num_value(v, "min", path)? as f32,
@@ -468,10 +462,7 @@ fn parse_concept_score(value: &Value, path: &str) -> Result<Predicate, String> {
     if !(0.0..=1.0).contains(&min) {
         return Err(format!("{}: 'min' must be in [0, 1]", at(path)));
     }
-    Ok(Predicate::ConceptScore {
-        prompt: prompt.to_string(),
-        min,
-    })
+    Ok(Predicate::ConceptScore { prompt, min })
 }
 
 fn parse_children(

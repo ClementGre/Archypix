@@ -44,6 +44,8 @@ pub enum PageFilter<'a> {
     /// With a manual tag under the root or a rejection: the model's examples.
     Decided,
     Analysed,
+    /// Analysed, with a cached member of this group.
+    MembersOf(Uuid),
 }
 
 /// Fields a model update changes; `None` leaves one unchanged.
@@ -61,6 +63,7 @@ pub struct GroupPatch<'a> {
     pub slug: Option<&'a str>,
     pub parent_id: Option<Option<Uuid>>,
     pub hidden: Option<bool>,
+    /// Replaces `data`, except the routine-owned `probe` key (see `set_group_data_key`).
     pub data: Option<&'a Value>,
     pub merged_into: Option<Uuid>,
 }
@@ -307,7 +310,10 @@ impl GroupingRepository {
                    slug = coalesce($3, slug),
                    parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END,
                    hidden = coalesce($6, hidden),
-                   data = coalesce($7, data),
+                   data = CASE WHEN $7::jsonb IS NULL THEN data
+                               WHEN data ? 'probe'
+                               THEN ($7::jsonb - 'probe') || jsonb_build_object('probe', data -> 'probe')
+                               ELSE $7::jsonb - 'probe' END,
                    merged_into = coalesce($8, merged_into)
                WHERE id = $1 AND model_id = $2
                RETURNING id, model_id, slug, parent_id, hidden, merged_into, member_count,
@@ -698,6 +704,14 @@ impl GroupingRepository {
             }
             PageFilter::Analysed => {
                 q.push(" AND a.id IS NOT NULL");
+            }
+            PageFilter::MembersOf(group) => {
+                q.push(
+                    " AND a.id IS NOT NULL AND EXISTS (SELECT 1 FROM derived_members d \
+                     WHERE d.picture_id = p.id AND d.group_id = ",
+                )
+                .push_bind(group)
+                .push(")");
             }
         }
         push_scope(&mut q, &model.requires, &model.excludes);

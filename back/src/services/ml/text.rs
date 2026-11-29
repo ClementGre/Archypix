@@ -107,6 +107,20 @@ impl TextEncoder {
         }
         Ok(Embedded { vectors, missing })
     }
+
+    /// Embed and cache `texts`, or `503` when the encoder cannot (a rule save, feature 40 §11).
+    pub async fn embed_all(
+        self: &Arc<Self>,
+        db: &PgPool,
+        texts: &[String],
+    ) -> Result<(), AppError> {
+        if texts.is_empty() || self.embed_cached(db, texts).await?.missing.is_empty() {
+            return Ok(());
+        }
+        Err(AppError::ServiceUnavailable(
+            "the text encoder is unavailable: prompts cannot be embedded".into(),
+        ))
+    }
 }
 
 /// Text embeddings found or computed, and the texts that could not be embedded.

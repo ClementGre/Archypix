@@ -252,22 +252,25 @@ pub fn scope_overlaps(model: &GroupingModel, root: &TagPath) -> bool {
 pub struct RunModels {
     models: HashMap<Uuid, LoadedModel>,
     prompts: HashMap<String, Vec<f32>>,
+    /// Rule services with a prompt the encoder could not embed: they keep their tags this run.
+    blocked: HashSet<Uuid>,
 }
 
 impl RunModels {
-    /// Fails while a rule prompt cannot be embedded: no tag may derive from it (the run retries).
     pub async fn load(
         db: &PgPool,
         text: &Arc<TextEncoder>,
         user_id: Uuid,
         services: &[TaggingService],
+        configs: &HashMap<Uuid, ServiceConfig>,
     ) -> Result<Self, AppError> {
         let enabled = || services.iter().filter(|s| s.enabled);
-        let mut prompts: Vec<String> = enabled()
-            .filter(|s| s.service_type == ServiceType::Rule)
-            .filter_map(|s| ServiceConfig::parse(s.service_type, &s.config).ok())
-            .flat_map(|c| c.prompts())
-            .collect();
+        let rule_prompts = || {
+            enabled()
+                .filter_map(|s| Some((s.id, configs.get(&s.id)?.prompts())))
+                .filter(|(_, p)| !p.is_empty())
+        };
+        let mut prompts: Vec<String> = rule_prompts().flat_map(|(_, p)| p.to_vec()).collect();
         prompts.sort();
         prompts.dedup();
         let embedded = if prompts.is_empty() {
@@ -275,14 +278,14 @@ impl RunModels {
         } else {
             text.embed_cached(db, &prompts).await?
         };
-        if !embedded.missing.is_empty() {
-            return Err(AppError::ServiceUnavailable(
-                "rule prompt embeddings unavailable".into(),
-            ));
-        }
+        let blocked = rule_prompts()
+            .filter(|(_, p)| p.iter().any(|p| embedded.missing.contains(p)))
+            .map(|(id, _)| id)
+            .collect();
         let mut run = Self {
             models: HashMap::new(),
             prompts: embedded.vectors,
+            blocked,
         };
         let used: HashSet<Uuid> = enabled()
             .filter(|s| s.service_type == ServiceType::Grouping)
@@ -304,6 +307,11 @@ impl RunModels {
 
     pub fn is_empty(&self) -> bool {
         self.models.is_empty() && self.prompts.is_empty()
+    }
+
+    /// A rule service whose prompts are not all embedded (feature 40 §11): it fails closed.
+    pub fn blocked(&self, service_id: Uuid) -> bool {
+        self.blocked.contains(&service_id)
     }
 }
 
@@ -405,21 +413,27 @@ impl<'a> BatchModels<'a> {
             .collect()
     }
 
-    /// After a picture's services ran: a model that did not solve it (out of its trees' gates or
-    /// scope, trashed) but holds state or decisions for it re-solves it, since learning reads every
-    /// in-scope decision (§7.2).
-    pub fn settle(&mut self, picture_id: Uuid, manual: &[TagPath]) {
+    /// After a picture's services ran: a model that did not solve it re-solves it when it caches a
+    /// member for it, or when the picture is live, in scope (on the final `gating` tags) and holds
+    /// a decision (out of every tree's gates), since learning reads every in-scope decision (§7.2).
+    pub fn settle(
+        &mut self,
+        picture_id: Uuid,
+        trashed: bool,
+        manual: &[TagPath],
+        gating: &[TagPath],
+    ) {
         for (id, model) in &self.run.models {
             if self.solved.contains_key(&(*id, picture_id)) {
                 continue;
             }
-            let decided = model.primary.as_ref().is_some_and(|c| {
-                let root = c.root_path();
-                manual.iter().any(|t| root.is_ancestor_of(t))
-            });
-            if decided
-                || has_key(&self.derived, *id, picture_id)
-                || has_key(&self.rejections, *id, picture_id)
+            let decided = || {
+                let root = model.primary.as_ref().map(GroupingConfig::root_path);
+                root.is_some_and(|r| manual.iter().any(|t| r.is_ancestor_of(t)))
+                    || has_key(&self.rejections, *id, picture_id)
+            };
+            if has_key(&self.derived, *id, picture_id)
+                || (!trashed && model.in_scope(gating) && decided())
             {
                 self.wake.entry(*id).or_default().push(picture_id);
             }

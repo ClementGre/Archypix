@@ -139,9 +139,10 @@ image embedding against a text prompt (any language).
 
 The prompt is trimmed (1–200 chars). It names no concept group: concepts are queried by text, their
 group tags reach rules through gates. A picture without an analysis reads as missing (never matches).
-`PipelineInput.concept_scores` carries each rule prompt's score; the pipeline embeds the prompts up
-front (text encoder + `ml_text_embeddings` cache) and fails the run, retried later, while one cannot
-be embedded, so no tag derives from a missing prompt.
+`PipelineInput.concept_scores` carries each rule prompt's score. Saving a rule embeds its prompts
+(text encoder + `ml_text_embeddings` cache) and is a `503` when the encoder cannot; in the pipeline a
+still-missing prompt fails that rule service closed (it keeps its stored tags, records
+`last_error_msg`) while the rest of the run proceeds.
 
 ---
 

@@ -175,6 +175,8 @@ async fn validate_config(
         ),
         other => other,
     };
+    // Embedded (and cached) now, so the pipeline rarely meets a missing prompt (feature 40 §11).
+    state.text.embed_all(&state.db, config.prompts()).await?;
     Ok(config.to_value())
 }
 

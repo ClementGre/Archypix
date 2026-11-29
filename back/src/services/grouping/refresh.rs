@@ -77,13 +77,16 @@ pub async fn refresh_model(
         loaded = load_model(db, text, loaded.model, &trees).await?;
         decided = read_decided(db, &loaded, &rejections, false).await?;
     }
-    let probes = match loaded.model.kind {
+    let learned = match loaded.model.kind {
         GroupingKind::Concepts => learn(db, &mut loaded, &rejections, decided).await?,
-        GroupingKind::People | GroupingKind::Timeline => Vec::new(),
+        GroupingKind::People | GroupingKind::Timeline => Learned {
+            probes: Vec::new(),
+            rescore: false,
+        },
     };
-    report.learned = probes.len();
+    report.learned = learned.probes.len();
     // A changed probe rescores every picture: learning is retroactive (§7.2).
-    let pictures = pictures.filter(|_| probes.is_empty());
+    let pictures = pictures.filter(|_| !learned.rescore);
     let solved = solve_all(db, &loaded, &rejections, pictures).await?;
 
     let derived = GroupingRepository::derived(db, model_id, pictures).await?;
@@ -119,7 +122,7 @@ pub async fn refresh_model(
         .collect();
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    for (group_id, probe) in &probes {
+    for (group_id, probe) in &learned.probes {
         let value = probe
             .as_ref()
             .map(|p| serde_json::to_value(p).expect("probe serializes"));
@@ -151,7 +154,9 @@ pub async fn refresh_model(
     }
     GroupingRepository::delete_rejections(&mut *tx, model_id, &solved.shadowed).await?;
     GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
-    GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
+    if !rewrite.is_empty() || learned.rescore {
+        GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
+    }
     // A group crossing a tree's `min_group_size` flips every one of its members.
     let crossed: Vec<Uuid> = GroupingRepository::list_groups(&mut *tx, model_id)
         .await?
@@ -239,21 +244,53 @@ async fn read_decided(
     Ok(out)
 }
 
-/// Retrain the probes whose examples changed (§7.2) and apply them to `loaded`; returns them
-/// (`None`: back to zero-shot) for writing.
+/// Probes to write (`None`: back to zero-shot), and whether any changes scores.
+struct Learned {
+    probes: Vec<(Uuid, Option<Probe>)>,
+    rescore: bool,
+}
+
+/// Each concept's examples gain its siblings' positives (§7.2: children compete under one parent).
+fn with_siblings(
+    loaded: &LoadedModel,
+    mut examples: HashMap<Uuid, Examples>,
+) -> HashMap<Uuid, Examples> {
+    let groups = loaded.groups();
+    let ids: Vec<Uuid> = loaded.concepts.concepts.keys().copied().collect();
+    for id in ids {
+        let parent = groups.get(id).and_then(|n| n.parent_id);
+        let own: HashSet<Uuid> = examples
+            .get(&id)
+            .map(|e| e.positives.iter().map(|(p, _)| *p).collect())
+            .unwrap_or_default();
+        let mut seen = own.clone();
+        let siblings: Vec<(Uuid, Vec<f32>)> = groups
+            .children(parent)
+            .filter(|n| n.id != id)
+            .filter_map(|n| examples.get(&n.id))
+            .flat_map(|e| e.positives.iter())
+            .filter(|(p, _)| seen.insert(*p))
+            .cloned()
+            .collect();
+        examples.entry(id).or_default().siblings = siblings;
+    }
+    examples
+}
+
+/// Retrain the probes whose examples changed (§7.2) and apply them to `loaded`.
 async fn learn(
     db: &PgPool,
     loaded: &mut LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
     decided: Decided,
-) -> Result<Vec<(Uuid, Option<Probe>)>, AppError> {
+) -> Result<Learned, AppError> {
+    let examples = with_siblings(loaded, decided.examples);
     let stale: Vec<(Uuid, Option<String>)> = loaded
         .concepts
         .concepts
         .iter()
         .filter_map(|(id, c)| {
-            let digest = decided
-                .examples
+            let digest = examples
                 .get(id)
                 .filter(|e| e.learnable())
                 .map(|e| e.digest(&c.prompts));
@@ -261,56 +298,78 @@ async fn learn(
             (digest.as_deref() != stored).then_some((*id, digest))
         })
         .collect();
+    let mut out = Learned {
+        probes: Vec::new(),
+        rescore: false,
+    };
     if stale.is_empty() {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     let mut examples = HashMap::new();
-    let mut background = Vec::new();
+    // Background per parent: where the concept is scored (§7.2 hierarchy).
+    let mut background: HashMap<Option<Uuid>, Vec<(Uuid, Vec<f32>)>> = HashMap::new();
     if stale.iter().any(|(_, d)| d.is_some()) {
-        examples = read_decided(db, loaded, rejections, true).await?.examples;
-        let sq = ScopeQuery {
-            root: None,
-            model_set: MODEL_SET,
-            filter: PageFilter::Analysed,
-            embeddings: true,
-        };
-        background =
-            GroupingRepository::scoped_page(db, &loaded.model, &sq, Uuid::nil(), PROBE_BACKGROUND)
-                .await?
-                .into_iter()
-                .filter_map(|p| Some((p.id, p.embedding?)))
-                .collect();
+        let decided = read_decided(db, loaded, rejections, true).await?;
+        examples = with_siblings(loaded, decided.examples);
+        for (id, _) in stale.iter().filter(|(_, d)| d.is_some()) {
+            let parent = loaded.groups().get(*id).and_then(|n| n.parent_id);
+            if background.contains_key(&parent) {
+                continue;
+            }
+            let sq = ScopeQuery {
+                root: None,
+                model_set: MODEL_SET,
+                filter: parent.map_or(PageFilter::Analysed, PageFilter::MembersOf),
+                embeddings: true,
+            };
+            let sample = GroupingRepository::scoped_page(
+                db,
+                &loaded.model,
+                &sq,
+                Uuid::nil(),
+                PROBE_BACKGROUND,
+            )
+            .await?
+            .into_iter()
+            .filter_map(|p| Some((p.id, p.embedding?)))
+            .collect();
+            background.insert(parent, sample);
+        }
     }
     let jobs: Vec<_> = stale
         .into_iter()
         .map(|(id, digest)| {
+            let parent = loaded.groups().get(id).and_then(|n| n.parent_id);
             let prompts = loaded.concepts.concepts[&id].prompts.clone();
-            (
-                id,
-                digest,
-                examples.remove(&id).unwrap_or_default(),
-                prompts,
-            )
+            let ex = examples.remove(&id).unwrap_or_default();
+            (id, digest, ex, prompts, parent)
         })
         .collect();
     let trained = tokio::task::spawn_blocking(move || {
         jobs.into_iter()
-            .map(|(id, digest, ex, prompts)| {
-                (id, digest.and_then(|d| ex.train(d, &prompts, &background)))
+            .map(|(id, digest, ex, prompts, parent)| {
+                let bg = background.get(&parent).map_or(&[][..], Vec::as_slice);
+                (id, digest.and_then(|d| ex.train(d, &prompts, bg)))
             })
             .collect::<Vec<_>>()
     })
     .await
     .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-    let mut changed = Vec::new();
     for (id, probe) in trained {
         let concept = loaded.concepts.concepts.get_mut(&id).expect("listed above");
-        if concept.probe != probe {
-            concept.probe = probe.clone();
-            changed.push((id, probe));
+        if concept.probe == probe {
+            continue;
         }
+        let weights = |p: &Option<Probe>| {
+            p.as_ref()
+                .filter(|p| p.is_trained())
+                .map(|p| (p.weights.clone(), p.bias))
+        };
+        out.rescore |= weights(&concept.probe) != weights(&probe);
+        concept.probe = probe.clone();
+        out.probes.push((id, probe));
     }
-    Ok(changed)
+    Ok(out)
 }
 
 /// Solve the live in-scope pictures (all, or `pictures`), streaming by id (§7.2 "retroactive").

@@ -195,6 +195,9 @@ impl TaggingService {
 pub struct RuleConfig {
     #[serde(default)]
     pub rules: Vec<RuleItem>,
+    /// The rules' `concept_score` prompts, collected by [`ServiceConfig::parse`] (feature 40 §11).
+    #[serde(skip)]
+    pub prompts: Vec<String>,
 }
 
 /// One rule: a structured JSONB predicate tree (feature 13) → an assigned tag.
@@ -253,13 +256,15 @@ impl ServiceConfig {
             ServiceType::Rule => {
                 let input: RuleConfigInput = serde_json::from_value(value.clone())
                     .map_err(|e| format!("invalid rule config: {e}"))?;
+                let mut prompts = Vec::new();
                 let rules = input
                     .rules
                     .into_iter()
                     .enumerate()
                     .map(|(i, r)| {
                         Predicate::parse(&r.predicate)
-                            .map_err(|e| format!("rules[{i}].predicate: {e}"))?;
+                            .map_err(|e| format!("rules[{i}].predicate: {e}"))?
+                            .prompts(&mut prompts);
                         let assign_tag = parse_assign_tag(&r.assign_tag)
                             .map_err(|e| format!("rules[{i}].assign_tag: {e}"))?;
                         Ok(RuleItem {
@@ -269,7 +274,9 @@ impl ServiceConfig {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                Ok(ServiceConfig::Rule(RuleConfig { rules }))
+                prompts.sort();
+                prompts.dedup();
+                Ok(ServiceConfig::Rule(RuleConfig { rules, prompts }))
             }
             ServiceType::SharedTagMapping => {
                 let cfg: SharedMappingConfig = serde_json::from_value(value.clone())
@@ -320,16 +327,11 @@ impl ServiceConfig {
     }
 
     /// The rules' `concept_score` prompts (feature 40 §11).
-    pub fn prompts(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if let ServiceConfig::Rule(c) = self {
-            for rule in &c.rules {
-                if let Ok(p) = Predicate::parse(&rule.predicate) {
-                    p.prompts(&mut out);
-                }
-            }
+    pub fn prompts(&self) -> &[String] {
+        match self {
+            ServiceConfig::Rule(c) => &c.prompts,
+            _ => &[],
         }
-        out
     }
 
     /// The `tag_source` this service's produced tags are stored under.

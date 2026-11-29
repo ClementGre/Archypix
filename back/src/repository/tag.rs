@@ -175,11 +175,12 @@ impl TagRepository {
             .collect())
     }
 
-    /// Per direct tag path, the user's most recently captured live picture carrying it.
-    #[tracing::instrument(skip(ex), fields(user_id = %local_user_id))]
+    /// Per direct tag path (but `except`), the user's most recently captured live picture on it.
+    #[tracing::instrument(skip(ex, except), fields(user_id = %local_user_id))]
     pub async fn latest_picture_by_path<'e, E>(
         ex: E,
         local_user_id: Uuid,
+        except: &[String],
     ) -> Result<Vec<(String, Uuid)>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
@@ -189,8 +190,10 @@ impl TagRepository {
                FROM tags tg
                JOIN pictures p ON p.id = tg.picture_id
                WHERE p.local_user_id = $1 AND p.deleted_at IS NULL
+                 AND NOT tg.tag_path = ANY($2::text[]::ltree[])
                ORDER BY tg.tag_path, p.captured_at DESC NULLS LAST, p.id"#,
             local_user_id,
+            except,
         )
         .fetch_all(ex)
         .await

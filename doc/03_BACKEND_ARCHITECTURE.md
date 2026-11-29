@@ -377,9 +377,9 @@ carries. See `doc/features/40_ml_workers.md` §5.
 **Grouping trees (40)** — a `grouping` service projects one **model** (`grouping_models`, groups in
 `model_groups`) into a tag tree under its `root` (`tag_source = grouping`). `RunModels` loads every
 model an enabled tree references (groups + prompt embeddings through the text encoder's
-`ml_text_embeddings` cache) and the rules' `concept_score` prompts (an unembeddable rule prompt fails
-the run, retried by the sweep; `PipelineInput::concept_scores` carries each prompt's zero-shot
-score); per batch, `BatchModels` loads the analyses, rejections and cached
+`ml_text_embeddings` cache) and the rules' `concept_score` prompts (a rule service whose prompt
+cannot be embedded fails closed: it keeps its stored rows and records `last_error_msg`;
+`PipelineInput::concept_scores` carries each prompt's zero-shot score); per batch, `BatchModels` loads the analyses, rejections and cached
 members, and at a tree's position solves the picture **lazily, once per model** (decisions = manual
 tags under the model's primary root + rejections; pure `domain::grouping::concepts::solve`), checks
 the model's scope gates on the accumulated gating tags (trashed rows are out), and emits

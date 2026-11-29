@@ -8,7 +8,7 @@ use archypix_ml::thresholds::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// `model_groups.data` of a concept.
@@ -35,14 +35,11 @@ impl ConceptData {
     pub fn validate(mut self) -> Result<Self, String> {
         self.prompts = self
             .prompts
-            .into_iter()
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
-            .collect();
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| validate_prompt(p))
+            .collect::<Result<_, _>>()?;
         self.prompts.dedup();
-        if self.prompts.iter().any(|p| p.chars().count() > 200) {
-            return Err("a prompt is limited to 200 characters".into());
-        }
         if let Some(t) = self.threshold {
             if !(0.0..=1.0).contains(&t) {
                 return Err("threshold must be in [0, 1]".into());
@@ -58,11 +55,23 @@ impl ConceptData {
             ..self.clone()
         })
         .expect("concept data serializes");
-        if let Some(p) = &self.probe {
+        if let Some(p) = self.probe.as_ref().filter(|p| p.is_trained()) {
             v["learned"] = serde_json::json!({"positives": p.positives, "negatives": p.negatives});
         }
         v
     }
+}
+
+/// A concept or `concept_score` prompt: trimmed, 1–200 characters.
+pub fn validate_prompt(raw: &str) -> Result<String, String> {
+    let p = raw.trim();
+    if p.is_empty() {
+        return Err("a prompt must not be empty".into());
+    }
+    if p.chars().count() > 200 {
+        return Err("a prompt is limited to 200 characters".into());
+    }
+    Ok(p.to_string())
 }
 
 /// A logistic-regression probe over the image embedding (§7.2).
@@ -80,6 +89,11 @@ pub struct Probe {
 }
 
 impl Probe {
+    /// No weights: the examples had no negatives, so zero-shot stays (the digest is kept).
+    pub fn is_trained(&self) -> bool {
+        !self.weights.is_empty()
+    }
+
     pub fn score(&self, embedding: &[f32]) -> f32 {
         sigmoid(dot(&self.weights, embedding) + self.bias)
     }
@@ -104,8 +118,12 @@ pub struct Concept {
 }
 
 impl Concept {
+    fn trained(&self) -> Option<&Probe> {
+        self.probe.as_ref().filter(|p| p.is_trained())
+    }
+
     pub fn threshold(&self) -> f32 {
-        self.threshold.unwrap_or(match self.probe {
+        self.threshold.unwrap_or(match self.trained() {
             Some(_) => PROBE_DEFAULT_THRESHOLD,
             None => CONCEPT_DEFAULT_THRESHOLD,
         })
@@ -113,7 +131,7 @@ impl Concept {
 
     /// The probe once learned, else zero-shot max over prompts; `None` with neither.
     pub fn score(&self, embedding: &[f32]) -> Option<f32> {
-        if let Some(p) = &self.probe {
+        if let Some(p) = self.trained() {
             return Some(p.score(embedding));
         }
         self.prompts
@@ -130,19 +148,28 @@ pub fn prompt_score(prompt: &[f32], embedding: &[f32]) -> f32 {
 
 // ── Learning (§7.2) ──────────────────────────────────────────────────────────────
 
-/// Unlabelled in-scope pictures sampled as weak negatives: positives alone cannot place a boundary.
+/// Unlabelled pictures sampled as weak negatives (positives alone cannot place a boundary), from
+/// where the concept is scored: its parent's members, or the model scope for a top concept.
 pub const PROBE_BACKGROUND: i64 = 500;
-const ITERATIONS: usize = 200;
+/// Salts the digest: bump with the hyperparameters below so stored probes retrain.
+const PROBE_VERSION: &[u8] = b"probe-v2";
+const MAX_ITERATIONS: usize = 1000;
 const RATE: f32 = 2.0;
 const L2: f32 = 1e-3;
-/// A rejection weighs this many background samples.
+/// Stop once an iteration lowers the loss by less than this.
+const TOLERANCE: f32 = 1e-6;
+/// A rejection weighs this many background samples, a sibling concept's positive this many.
 const REJECTION_WEIGHT: f32 = 4.0;
+const SIBLING_WEIGHT: f32 = 2.0;
+/// A prompt's text embedding against one image positive: a weak, cross-modal hint.
+const PROMPT_WEIGHT: f32 = 0.25;
 
-/// One concept's examples: pictures asserting it and pictures rejecting it, with embeddings.
-#[derive(Debug, Default)]
+/// One concept's examples: pictures asserting it, rejecting it, and asserting a sibling concept.
+#[derive(Debug, Default, Clone)]
 pub struct Examples {
     pub positives: Vec<(Uuid, Vec<f32>)>,
     pub rejections: Vec<(Uuid, Vec<f32>)>,
+    pub siblings: Vec<(Uuid, Vec<f32>)>,
 }
 
 impl Examples {
@@ -154,7 +181,12 @@ impl Examples {
     /// Stable digest of the decisions and prompt embeddings a probe would learn from.
     pub fn digest(&self, prompts: &[Vec<f32>]) -> String {
         let mut h = Sha256::new();
-        for (tag, set) in [("p", &self.positives), ("n", &self.rejections)] {
+        h.update(PROBE_VERSION);
+        for (tag, set) in [
+            ("p", &self.positives),
+            ("n", &self.rejections),
+            ("s", &self.siblings),
+        ] {
             let mut ids: Vec<Uuid> = set.iter().map(|(id, _)| *id).collect();
             ids.sort();
             h.update(tag);
@@ -169,8 +201,9 @@ impl Examples {
         hex::encode(&h.finalize()[..16])
     }
 
-    /// Train the probe: positives and prompt embeddings against rejections and `background`
-    /// (excluding this concept's examples), classes balanced, L2-regularised gradient descent.
+    /// Train the probe (`None` below 3 positives): positives and prompts against rejections,
+    /// siblings' positives and `background` (minus these examples), classes balanced, centred,
+    /// L2-regularised gradient descent. Without any negative it is an untrained marker.
     pub fn train(
         &self,
         digest: String,
@@ -180,38 +213,45 @@ impl Examples {
         if !self.learnable() {
             return None;
         }
-        let known = |id: &Uuid| {
-            self.positives.iter().any(|(p, _)| p == id)
-                || self.rejections.iter().any(|(n, _)| n == id)
-        };
-        let pos: Vec<&[f32]> = self
+        let known: HashSet<Uuid> = [&self.positives, &self.rejections, &self.siblings]
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| *id)
+            .collect();
+        let pos: Vec<(&[f32], f32)> = self
             .positives
             .iter()
-            .map(|(_, e)| e.as_slice())
-            .chain(prompts.iter().map(Vec::as_slice))
+            .map(|(_, e)| (e.as_slice(), 1.0))
+            .chain(prompts.iter().map(|p| (p.as_slice(), PROMPT_WEIGHT)))
             .collect();
-        let mut neg: Vec<(&[f32], f32)> = self
+        let neg: Vec<(&[f32], f32)> = self
             .rejections
             .iter()
             .map(|(_, e)| (e.as_slice(), REJECTION_WEIGHT))
+            .chain(
+                self.siblings
+                    .iter()
+                    .map(|(_, e)| (e.as_slice(), SIBLING_WEIGHT)),
+            )
+            .chain(
+                background
+                    .iter()
+                    .filter(|(id, _)| !known.contains(id))
+                    .map(|(_, e)| (e.as_slice(), 1.0)),
+            )
             .collect();
-        neg.extend(
-            background
+        let (weights, bias) = if neg.is_empty() {
+            (Vec::new(), 0.0)
+        } else {
+            let total = |s: &[(&[f32], f32)]| s.iter().map(|(_, w)| w).sum::<f32>();
+            let (pt, nt) = (total(&pos), total(&neg));
+            let samples: Vec<(&[f32], f32, f32)> = pos
                 .iter()
-                .filter(|(id, _)| !known(id))
-                .map(|(_, e)| (e.as_slice(), 1.0)),
-        );
-        if neg.is_empty() {
-            return None;
-        }
-        let neg_total: f32 = neg.iter().map(|(_, w)| w).sum();
-        let pos_weight = 0.5 / pos.len() as f32;
-        let samples: Vec<(&[f32], f32, f32)> = pos
-            .iter()
-            .map(|x| (*x, 1.0, pos_weight))
-            .chain(neg.iter().map(|(x, w)| (*x, 0.0, 0.5 * w / neg_total)))
-            .collect();
-        let (weights, bias) = gradient_descent(&samples);
+                .map(|(x, w)| (*x, 1.0, 0.5 * w / pt))
+                .chain(neg.iter().map(|(x, w)| (*x, 0.0, 0.5 * w / nt)))
+                .collect();
+            gradient_descent(&samples)
+        };
         Some(Probe {
             weights,
             bias,
@@ -222,27 +262,46 @@ impl Examples {
     }
 }
 
-/// Weighted logistic regression over `(x, label, weight)`; weights sum to 1.
+/// Weighted logistic regression over `(x, label, weight)`, weights summing to 1. Trains on
+/// centred inputs and folds the centre into the bias, so the probe scores raw embeddings.
 fn gradient_descent(samples: &[(&[f32], f32, f32)]) -> (Vec<f32>, f32) {
     let dim = samples.first().map_or(0, |s| s.0.len());
+    let mut mean = vec![0.0f32; dim];
+    for (x, _, c) in samples {
+        mean.iter_mut()
+            .zip(x.iter())
+            .for_each(|(m, xi)| *m += c * xi);
+    }
+    let xs: Vec<Vec<f32>> = samples
+        .iter()
+        .map(|(x, _, _)| x.iter().zip(&mean).map(|(a, m)| a - m).collect())
+        .collect();
     let (mut w, mut b) = (vec![0.0f32; dim], 0.0f32);
     let mut grad = vec![0.0f32; dim];
-    for _ in 0..ITERATIONS {
+    let mut last = f32::INFINITY;
+    for _ in 0..MAX_ITERATIONS {
         grad.fill(0.0);
-        let mut gb = 0.0;
-        for (x, y, c) in samples {
-            let err = c * (sigmoid(dot(&w, x) + b) - y);
-            for (g, xi) in grad.iter_mut().zip(x.iter()) {
-                *g += err * xi;
-            }
+        let (mut gb, mut loss) = (0.0, 0.0);
+        for (x, (_, y, c)) in xs.iter().zip(samples) {
+            let z = dot(&w, x) + b;
+            // softplus(z) − y·z, stable for large |z|.
+            loss += c * (z.max(0.0) + (-z.abs()).exp().ln_1p() - y * z);
+            let err = c * (sigmoid(z) - y);
+            grad.iter_mut().zip(x).for_each(|(g, xi)| *g += err * xi);
             gb += err;
         }
+        loss += 0.5 * L2 * dot(&w, &w);
+        if last - loss < TOLERANCE {
+            break;
+        }
+        last = loss;
         for (wi, g) in w.iter_mut().zip(&grad) {
             *wi -= RATE * (g + L2 * *wi);
         }
         b -= RATE * gb;
     }
-    (w, b)
+    let bias = b - dot(&w, &mean);
+    (w, bias)
 }
 
 // ── The model ────────────────────────────────────────────────────────────────────
@@ -468,7 +527,7 @@ mod tests {
             positives: (0..n)
                 .map(|i| (Uuid::new_v4(), noisy(10 + i as u64, Some(&v), 0.04)))
                 .collect(),
-            rejections: vec![],
+            ..Default::default()
         };
         let background: Vec<_> = (0..40)
             .map(|i| (Uuid::new_v4(), noisy(100 + i, None, 1.0)))
@@ -480,17 +539,54 @@ mod tests {
             .expect("learnable");
         assert!(probe.score(&noisy(99, Some(&v), 0.06)) > PROBE_DEFAULT_THRESHOLD);
         assert!(probe.score(&noisy(98, None, 1.0)) < PROBE_DEFAULT_THRESHOLD);
-        assert!(
-            three.train(String::new(), &[], &[]).is_none(),
-            "no negatives"
-        );
+        let marker = three.train("d".into(), &[], &[]).unwrap();
+        assert!(!marker.is_trained(), "no negatives: a digest marker only");
 
         let concept = Concept {
             probe: Some(probe),
             ..Default::default()
         };
         assert_eq!(concept.threshold(), PROBE_DEFAULT_THRESHOLD);
-        assert_eq!(Concept::default().threshold(), CONCEPT_DEFAULT_THRESHOLD);
+        let zero_shot = Concept {
+            probe: Some(marker),
+            prompts: vec![v.clone()],
+            ..Default::default()
+        };
+        assert_eq!(zero_shot.threshold(), CONCEPT_DEFAULT_THRESHOLD);
+        assert!(zero_shot.score(&v).unwrap() > 0.99);
+    }
+
+    /// A sibling's positives teach the boundary between children of one parent.
+    #[test]
+    fn sibling_positives_are_negatives() {
+        let (dog, cat) = (noisy(2, None, 1.0), noisy(3, None, 1.0));
+        let animal = noisy(4, None, 1.0);
+        let near = |seed: u64, base: &[f32]| noisy(seed, Some(&mix(base, &animal)), 0.04);
+        let ex = Examples {
+            positives: (0..3)
+                .map(|i| (Uuid::new_v4(), near(20 + i, &dog)))
+                .collect(),
+            siblings: (0..3)
+                .map(|i| (Uuid::new_v4(), near(30 + i, &cat)))
+                .collect(),
+            ..Default::default()
+        };
+        // The parent's members: all animals, more cats than dogs.
+        let background: Vec<_> = (0..20)
+            .map(|i| {
+                (
+                    Uuid::new_v4(),
+                    near(40 + i, if i % 4 == 0 { &dog } else { &cat }),
+                )
+            })
+            .collect();
+        let probe = ex.train(ex.digest(&[]), &[], &background).unwrap();
+        assert!(probe.score(&near(98, &dog)) > PROBE_DEFAULT_THRESHOLD);
+        assert!(probe.score(&near(99, &cat)) < PROBE_DEFAULT_THRESHOLD);
+    }
+
+    fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
+        a.iter().zip(b).map(|(a, b)| a + b).collect()
     }
 
     #[test]
@@ -498,7 +594,7 @@ mod tests {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let ex = |ids: [Uuid; 2]| Examples {
             positives: ids.iter().map(|id| (*id, vec![])).collect(),
-            rejections: vec![],
+            ..Default::default()
         };
         let p = [vec![0.5, 0.5]];
         assert_eq!(ex([a, b]).digest(&p), ex([b, a]).digest(&p));

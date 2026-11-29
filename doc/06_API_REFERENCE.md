@@ -1486,8 +1486,9 @@ type RulePredicate =
 
 `concept_score` matches when the picture's SigLIP 2 zero-shot score on `prompt` (trimmed, 1–200
 chars, any language) is ≥ `min` (∈ [0, 1], default `0.01`); a picture without an analysis never
-matches. The pipeline embeds rule prompts up front and retries the run later while one cannot be
-embedded.
+matches. Creating or updating a rule embeds its prompts: `503` when the text encoder is unavailable.
+Should one still be missing at evaluation, that service keeps its current tags and reports it in
+`last_error_msg` until it runs again.
 
 Fields: `captured_at` / `ingested_at` / `updated_at` (date), `gps_lat`/`gps_lng`/`gps_alt`,
 `iso_speed`, `f_number`, `focal_length_mm`, `exposure_time` (s), `orientation`, `camera_brand`,

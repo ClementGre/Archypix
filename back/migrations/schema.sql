@@ -740,7 +740,7 @@ ALTER TABLE ONLY public.user_storage
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
 
-CREATE INDEX idx_derived_members_group ON public.derived_members USING btree (group_id);
+CREATE INDEX idx_derived_members_group_score ON public.derived_members USING btree (group_id, score DESC NULLS LAST);
 
 CREATE INDEX idx_derived_members_picture ON public.derived_members USING btree (picture_id);
 

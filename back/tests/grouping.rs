@@ -7,7 +7,7 @@ mod common;
 use archypix_back::domain::grouping::GroupingKind;
 use archypix_back::domain::grouping::concepts::ConceptData;
 use archypix_back::domain::tag::TagPath;
-use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType};
+use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType, TaggingService};
 use archypix_back::infra::redis::Cache;
 use archypix_back::repository::grouping::GroupingRepository;
 use archypix_back::repository::picture::ResolvedSelection;
@@ -22,6 +22,7 @@ use archypix_back::services::tags::{self, TagBatchOutcome};
 use archypix_common::error::AppError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -201,7 +202,9 @@ async fn handshake_wakes(db: &PgPool, user: Uuid, pictures: &[Uuid]) -> bool {
     let services = TaggingServiceRepository::list_enabled_by_owner(db, user)
         .await
         .unwrap();
-    let run = RunModels::load(db, &text(), user, &services).await.unwrap();
+    let run = RunModels::load(db, &text(), user, &services, &configs(&services))
+        .await
+        .unwrap();
     let mut batch = BatchModels::load(db, &run, pictures).await.unwrap();
     let tags = TagRepository::list_for_pictures(db, pictures)
         .await
@@ -223,6 +226,13 @@ async fn handshake_wakes(db: &PgPool, user: Uuid, pictures: &[Uuid]) -> bool {
         }
     }
     !batch.into_wakes().is_empty()
+}
+
+fn configs(services: &[TaggingService]) -> HashMap<Uuid, ServiceConfig> {
+    services
+        .iter()
+        .filter_map(|s| Some((s.id, ServiceConfig::parse(s.service_type, &s.config).ok()?)))
+        .collect()
 }
 
 async fn tree_cfg(
@@ -1058,12 +1068,13 @@ async fn decisions_out_of_tree_gates_wake_the_model(db: PgPool) {
     let services = TaggingServiceRepository::list_enabled_by_owner(&db, user)
         .await
         .unwrap();
-    let run = RunModels::load(&db, &text(), user, &services)
+    let run = RunModels::load(&db, &text(), user, &services, &configs(&services))
         .await
         .unwrap();
     let mut batch = BatchModels::load(&db, &run, &[p, idle]).await.unwrap();
-    batch.settle(p, &[TagPath::from_ltree("Kinds.Screenshot")]);
-    batch.settle(idle, &[]);
+    let decision = [TagPath::from_ltree("Kinds.Screenshot")];
+    batch.settle(p, false, &decision, &decision);
+    batch.settle(idle, false, &[], &[]);
     assert_eq!(batch.into_wakes().get(&model), Some(&vec![p]));
 
     refresh_model(&db, &text(), model, Some(&[p]))
@@ -1176,4 +1187,110 @@ async fn cover_resolution_order(db: PgPool) {
         cover(&tree, "Kinds.Screenshot"),
         Some((weaker, CoverSource::Explicit, Some(focus)))
     );
+}
+
+/// A rule prompt the encoder cannot embed: saving refuses (503); in the pipeline that service alone
+/// fails closed, keeping its tags, while the others run.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn unembeddable_rule_prompts_fail_closed_per_service(db: PgPool) {
+    use archypix_back::routines::models::ModelRoutines;
+    use archypix_back::routines::pipeline::{PipelineRun, evaluation};
+    let user = common::seed_user_bare(&db).await;
+    let rule = |prompt: &str, tag: &str| {
+        let mut pred = json!({"concept_score": {"prompt": prompt, "min": 0.5}});
+        if prompt.is_empty() {
+            pred = json!({"and": []});
+        }
+        ServiceConfig::parse(
+            ServiceType::Rule,
+            &json!({"rules": [{"predicate": pred, "assign_tag": tag}]}),
+        )
+        .unwrap()
+    };
+    let broken = Arc::new(TextEncoder::new(Box::new(|| {
+        Err(archypix_ml::MlError::Model("offline".into()))
+    })));
+    let dunes = rule("dunes", "Auto.Dunes");
+    assert!(matches!(
+        broken.embed_all(&db, dunes.prompts()).await,
+        Err(AppError::ServiceUnavailable(_))
+    ));
+
+    let beach = rule("beach", "Auto.Beach");
+    let svc = TaggingServiceRepository::create(
+        &db,
+        user,
+        ServiceType::Rule,
+        &NewService::default(),
+        &beach.to_value(),
+    )
+    .await
+    .unwrap();
+    TaggingServiceRepository::create(
+        &db,
+        user,
+        ServiceType::Rule,
+        &NewService::default(),
+        &rule("", "Auto.All").to_value(),
+    )
+    .await
+    .unwrap();
+    let p = common::seed_analysed_picture(&db, user, "a", common::text_vector("beach")).await;
+    common::run_pipeline(&db, user).await;
+    assert_eq!(
+        rows(&db, p).await,
+        [r("Auto.All", "rule"), r("Auto.Beach", "rule")]
+    );
+
+    // The prompt changes behind the API (no warm cache) while the encoder is down.
+    TaggingServiceRepository::set_config(&db, user, svc.id, ServiceType::Rule, &dunes.to_value())
+        .await
+        .unwrap();
+    let q = common::seed_analysed_picture(&db, user, "b", common::text_vector("dunes")).await;
+    let settings = archypix_back::infra::settings::test_settings_with(&[]);
+    let (federation, cache) = common::make_federation(&settings);
+    let models = ModelRoutines::default();
+    let waker = RoutineHandle::<Uuid>::disconnected();
+    let run = PipelineRun {
+        db: &db,
+        federation: &federation,
+        cache: cache.as_ref(),
+        settings: &settings,
+        waker: &waker,
+        text: &broken,
+        models: &models,
+    };
+    evaluation::run_for_user(&run, user).await.unwrap();
+    assert_eq!(
+        rows(&db, p).await,
+        [r("Auto.All", "rule"), r("Auto.Beach", "rule")],
+        "kept as they were"
+    );
+    assert_eq!(
+        rows(&db, q).await,
+        [r("Auto.All", "rule")],
+        "the other rule ran"
+    );
+    let blocked = TaggingServiceRepository::get_by_owner_and_id(&db, user, svc.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(blocked.last_error_msg.is_some());
+
+    // The encoder is back: the rule re-derives and its error clears.
+    sqlx::query("UPDATE pictures SET last_pipeline_run_at = NULL")
+        .execute(&db)
+        .await
+        .unwrap();
+    common::run_pipeline(&db, user).await;
+    assert_eq!(rows(&db, p).await, [r("Auto.All", "rule")]);
+    assert_eq!(
+        rows(&db, q).await,
+        [r("Auto.All", "rule"), r("Auto.Dunes", "rule")]
+    );
+    let healed = TaggingServiceRepository::get_by_owner_and_id(&db, user, svc.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(healed.last_error_msg.is_none());
 }

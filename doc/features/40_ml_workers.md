@@ -1258,19 +1258,25 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 **Phase 4.**
 - **Probe negatives:** rejections alone cannot place a boundary (most concepts have none), so the
-  probe trains positives (+ prompt embeddings) against the rejections **and a background sample**:
-  the first `PROBE_BACKGROUND` (500) analysed in-scope pictures by (random v4) id, minus the
-  concept's own examples. Classes are balanced, a rejection weighs 4 background samples, L2 `1e-3`,
-  200 full-batch gradient-descent steps (rate 2) in `spawn_blocking`. No negatives at all → no probe.
+  probe trains positives against the rejections, the **siblings' positives** (concepts of the same
+  parent compete) and a **background sample** taken where the concept is scored: up to
+  `PROBE_BACKGROUND` (500) analysed pictures by (random v4) id among the parent's cached members, or
+  the whole scope for a top concept, minus the concept's examples. Weights per sample: rejection 4,
+  sibling positive 2, background 1, image positive 1, prompt text embedding 0.25 (a cross-modal hint);
+  classes balanced. Inputs are centred (the centre folded into the bias), L2 `1e-3`, full-batch
+  gradient descent (rate 2) until the loss improves by < `1e-6` (≤ 1000 steps), in `spawn_blocking`;
+  deterministic. No negative at all → an **untrained marker** (no weights, digest kept) so the run
+  does not retrain every time; zero-shot stays.
 - **Storage:** `data.probe` = `{weights (base64 f32 LE), bias, positives, negatives, examples}`,
-  written only by the routine (one key, `jsonb_set`, in the refresh transaction); the board shows
-  `data.learned {positives, negatives}` instead. A board edit rewriting `data` with a stale probe
-  self-heals on the next run (digest mismatch).
-- **Retraining** is gated by `examples`, a digest of the analysed decided ids (positives, rejections)
-  and the prompt vectors: the background drifting does not retrain. A changed probe (trained,
-  replaced or dropped below 3 positives) widens the run to a full re-solve; only flips invalidate.
-  Each run reads the decided pictures (manual tag under the primary root, or a rejection) by id only,
-  and their vectors plus the background only when a digest changed. Seeding moved to that pass.
+  written only by the routine (`set_group_data_key`, in the refresh transaction); `update_group`
+  replaces `data` in SQL except the `probe` key. The board shows `data.learned {positives,
+  negatives}` instead.
+- **Retraining** is gated by `examples`, a digest salted with the training version (`probe-v2`) over
+  the analysed decided ids (positives, rejections, siblings' positives) and the prompt vectors: the
+  background drifting does not retrain. A probe whose scoring changes widens the run to a full
+  re-solve (a marker does not); only flips invalidate. Each run reads the decided pictures (manual tag
+  under the primary root, or a rejection) by id only, and their vectors plus the backgrounds only
+  when a digest changed. Seeding moved to that pass.
 - **Threshold calibration note:** a probe's output is a balanced-class probability, not on the
   zero-shot scale, so `threshold` unset defaults per scorer (`CONCEPT_DEFAULT_THRESHOLD` 0.01 zero-shot,
   `PROBE_DEFAULT_THRESHOLD` 0.5 probe). A user threshold applies to whichever scorer is active: an
@@ -1278,21 +1284,25 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   `learned` and offer a reset. Probe calibration on real photos is open (stub-vector tests only).
 - **Carry-over wake:** done in the pipeline, not in the tag writers: every decision write already
   invalidates its picture, so after a picture's services ran, `BatchModels::settle` wakes each model
-  that did not solve it (tree gates or scope failed, trashed) but holds a primary manual tag, a
-  rejection or a cached member for it. No interval backstop. A decided picture out of the model's
-  scope wakes a no-op re-solve on each of its pipeline runs.
-- **`concept_score`:** `{"concept_score": {"prompt", "min"?}}` (default `CONCEPT_DEFAULT_THRESHOLD`),
-  zero-shot only (`concepts::prompt_score`), pre-scored per picture into
-  `PipelineInput::concept_scores`. `RunModels` embeds every enabled rule's prompts up front; one it
-  cannot embed **fails the user's run** (retried by the poll sweep) rather than reading as missing,
-  which `not` would turn into a tag. No warm-up on rule save.
+  that did not solve it when it caches a member for the picture, or when the picture is live, in the
+  model's scope (final gating tags) and holds a primary manual tag or a rejection (out of every
+  tree's gates). No interval backstop.
+- **`concept_score`:** `{"concept_score": {"prompt", "min"?}}` (default `CONCEPT_DEFAULT_THRESHOLD`;
+  one `concepts::validate_prompt` for rule and concept prompts), zero-shot only, pre-scored per
+  picture into `PipelineInput::concept_scores`; prompts are collected once by `ServiceConfig::parse`.
+  A rule save embeds its prompts and is a `503` when the encoder cannot (the persistent cache makes
+  later misses rare). In the pipeline a still-missing prompt **fails closed for that rule service
+  only**: it keeps its stored rows (no add, no removal), records `last_error_msg` (cleared once it
+  runs again) and the rest of the run proceeds.
 - **Covers:** `model_groups.cover_*` is the routine's derived cover, the best-scored live member for
-  every kind (`refresh_covers`, focus = the member's face box; phase 11 replaces it for timeline
-  kinds). `GET /tags` items gain `cover {picture_id, focus, source}`; group covers come from every
-  enabled tree's group paths. `tag_metadata.cover_focus real[4]` (migration 0028); a deleted cover
-  leaves its focus, dropped on read. `PUT /tags/meta` accepts `cover_focus` (faces-mode *use as
-  cover*); a new cover without it takes the face box of the group placed on that picture (empty
-  until phase 6 places faces). `SharedTagMeta.cover_focus` is additive (`ShareAnnounce` stays v1).
+  every kind (`refresh_covers`, focus = the member's face box; run only when rows were rewritten or a
+  scoring probe changed; index `derived_members (group_id, score DESC)`; phase 11 replaces it for
+  timeline kinds). `GET /tags` items gain `cover {picture_id, focus, source}`; group covers come from
+  every enabled tree's group paths, and the most-recent query skips paths already covered.
+  `tag_metadata.cover_focus real[4]` (migration 0028); a deleted cover leaves its focus, dropped on
+  read. `PUT /tags/meta` accepts `cover_focus` (faces-mode *use as cover*); a new cover without it
+  takes the face box of the group placed on that picture (empty until phase 6 places faces).
+  `SharedTagMeta.cover_focus` is additive (`ShareAnnounce` stays v1).
 
 ---
 
