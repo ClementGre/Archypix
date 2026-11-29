@@ -15,8 +15,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import {TagPathField} from '@/components/tags/TagMetaFields'
 import {ModelPicker} from '@/components/grouping/ModelPicker'
-import {useModelGroups} from '@/hooks/useGrouping'
-import {groupName, rootToWire} from '@/lib/models'
+import {useGroupingModel, useModelGroups} from '@/hooks/useGrouping'
+import {groupName, peopleCategories, rootToWire} from '@/lib/models'
 import {TagPath} from '@/lib/utils'
 import type {GroupingConfig, GroupingServiceDetail, ModelGroup} from '@/lib/types'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
@@ -57,7 +57,29 @@ function GroupSetField({label, groups, values, onChange}: {
     values: string[]
     onChange: (next: string[]) => void
 }) {
-    const names = groups.filter((g) => values.includes(g.id)).map(groupName)
+    const options = groups.map((g) => ({value: g.id, label: g.path ? TagPath.toDisplay(g.path) : groupName(g), short: groupName(g)}))
+    return <SetField label={label} options={options} values={values} onChange={onChange} empty="No groups yet."/>
+}
+
+/** Plain names (people categories). */
+function NameSetField({label, names, values, onChange}: {
+    label: string
+    names: string[]
+    values: string[]
+    onChange: (next: string[]) => void
+}) {
+    const options = names.map((n) => ({value: n, label: n, short: n}))
+    return <SetField label={label} options={options} values={values} onChange={onChange} empty="No categories."/>
+}
+
+function SetField({label, options, values, onChange, empty}: {
+    label: string
+    options: { value: string; label: string; short: string }[]
+    values: string[]
+    onChange: (next: string[]) => void
+    empty: string
+}) {
+    const names = options.filter((o) => values.includes(o.value)).map((o) => o.short)
     return (
         <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">{label}</Label>
@@ -69,15 +91,15 @@ function GroupSetField({label, groups, values, onChange}: {
                     </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
-                    {groups.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">No groups yet.</p>}
-                    {groups.map((g) => (
+                    {options.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{empty}</p>}
+                    {options.map((o) => (
                         <DropdownMenuCheckboxItem
-                            key={g.id}
-                            checked={values.includes(g.id)}
+                            key={o.value}
+                            checked={values.includes(o.value)}
                             onSelect={(e) => e.preventDefault()}
-                            onCheckedChange={(on) => onChange(on ? [...values, g.id] : values.filter((v) => v !== g.id))}
+                            onCheckedChange={(on) => onChange(on ? [...values, o.value] : values.filter((v) => v !== o.value))}
                         >
-                            {g.path ? TagPath.toDisplay(g.path) : groupName(g)}
+                            {o.label}
                         </DropdownMenuCheckboxItem>
                     ))}
                 </DropdownMenuContent>
@@ -86,7 +108,7 @@ function GroupSetField({label, groups, values, onChange}: {
     )
 }
 
-/** Type editor of a `grouping` service (feature 40 §8): generic options, plus the concepts kind's. */
+/** Type editor of a `grouping` service (feature 40 §8): generic options, plus the kind's. */
 export function GroupingEditor({service, onDraft}: { service: GroupingServiceDetail; onDraft: (d: ConfigDraft) => void }) {
     const serverKey = JSON.stringify(service.config)
     const [draft, setDraft] = useState<GroupingConfig>(service.config)
@@ -102,12 +124,23 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
         if (!next.include?.length) delete next.include
         if (!next.exclude?.length) delete next.exclude
         if (!next.subtree) delete next.subtree
+        if (!next.categories?.length) delete next.categories
         set({select: Object.keys(next).length ? next : undefined})
     }
     useReportDraft(onDraft, draft, JSON.stringify(draft) !== serverKey)
 
+    const {data: model} = useGroupingModel(draft.model_id || null)
     const {data: groups = []} = useModelGroups(draft.model_id || null)
     const select = draft.select ?? {}
+    const people = model?.kind === 'people'
+    const faces = draft.faces_per_picture ?? {}
+    const setFaces = (patch: { min?: number; max?: number }) => {
+        const next = {...faces, ...patch}
+        if (next.min == null) delete next.min
+        if (next.max == null) delete next.max
+        set({faces_per_picture: Object.keys(next).length ? next : undefined})
+    }
+    const bound = (v: string) => (v === '' ? undefined : Math.max(0, Math.round(Number(v)) || 0))
 
     return (
         <div className="space-y-4 text-sm">
@@ -144,20 +177,57 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                 </div>
             </div>
 
+            {people && (
+                <div className="space-y-2 rounded-lg border p-3">
+                    <h4 className="text-xs font-medium text-muted-foreground">People</h4>
+                    <label className="flex items-start gap-2">
+                        <Checkbox checked={draft.unnamed ?? true} onCheckedChange={(v) => set({unnamed: v === true ? undefined : false})} className="mt-0.5"/>
+                        <span>
+                            Unnamed people
+                            <span className="block text-xs text-muted-foreground">Tags the people the model found but you have not named (Person_N).</span>
+                        </span>
+                    </label>
+                    <label className="flex items-start gap-2">
+                        <Checkbox checked={draft.by_category ?? false} onCheckedChange={(v) => set({by_category: v === true || undefined})}
+                                  className="mt-0.5"/>
+                        <span>
+                            By category
+                            <span className="block text-xs text-muted-foreground">One level per category: root / Family / Alice.</span>
+                        </span>
+                    </label>
+                    <div className="space-y-1">
+                        <Label className="text-xs text-muted-foreground">Faces on the picture</Label>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <NumberInput min={0} value={faces.min ?? ''} placeholder="any" className="h-8 w-20 text-xs"
+                                         onChange={(e) => setFaces({min: bound(e.target.value)})}/>
+                            to
+                            <NumberInput min={0} value={faces.max ?? ''} placeholder="any" className="h-8 w-20 text-xs"
+                                         onChange={(e) => setFaces({max: bound(e.target.value)})}/>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a tree of portraits. Shows only people on a face.</p>
+                    </div>
+                </div>
+            )}
+
             <div className="space-y-2 rounded-lg border p-3">
                 <h4 className="text-xs font-medium text-muted-foreground">Selection</h4>
-                <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Concept subtree</Label>
-                    <Select value={select.subtree ?? WHOLE} onValueChange={(v) => setSelect({subtree: v === WHOLE ? undefined : v})}>
-                        <SelectTrigger className="h-8 text-xs"><SelectValue/></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value={WHOLE}>The whole concept tree</SelectItem>
-                            {groups.map((g) => (
-                                <SelectItem key={g.id} value={g.id}>{g.path ? TagPath.toDisplay(g.path) : groupName(g)}</SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
+                {people ? (
+                    <NameSetField label="Only these categories" names={peopleCategories(model).all} values={select.categories ?? []}
+                                  onChange={(categories) => setSelect({categories})}/>
+                ) : (
+                    <div className="space-y-1">
+                        <Label className="text-xs text-muted-foreground">Concept subtree</Label>
+                        <Select value={select.subtree ?? WHOLE} onValueChange={(v) => setSelect({subtree: v === WHOLE ? undefined : v})}>
+                            <SelectTrigger className="h-8 text-xs"><SelectValue/></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={WHOLE}>The whole concept tree</SelectItem>
+                                {groups.map((g) => (
+                                    <SelectItem key={g.id} value={g.id}>{g.path ? TagPath.toDisplay(g.path) : groupName(g)}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                )}
                 <div className="grid gap-2 sm:grid-cols-2">
                     <GroupSetField label="Only these groups" groups={groups} values={select.include ?? []}
                                    onChange={(include) => setSelect({include})}/>

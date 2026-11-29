@@ -53,6 +53,9 @@ interface LightboxState extends Persisted {
     fullscreen: boolean
     /** Request the original blob at presign time instead of the `large` thumbnail (session-only). */
     originalQuality: boolean
+    /** Faces mode (feature 40 §16): face boxes over the picture, kept across ←/→ (session-only). */
+    facesMode: boolean
+    setFacesMode: (v: boolean) => void
     setFullscreen: (v: boolean) => void
     toggleTopBar: () => void
     toggleCarousel: () => void
@@ -63,6 +66,8 @@ export const useLightboxStore = create<LightboxState>((set, get) => ({
     ...load(),
     fullscreen: false,
     originalQuality: false,
+    facesMode: false,
+    setFacesMode: (v) => set({facesMode: v}),
     setFullscreen: (v) => set({fullscreen: v}),
     toggleTopBar: () => {
         const s = get()

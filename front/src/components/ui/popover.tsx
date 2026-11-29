@@ -12,12 +12,15 @@ const PopoverAnchor = PopoverPrimitive.Anchor
 
 const PopoverContent = React.forwardRef<
     React.ElementRef<typeof PopoverPrimitive.Content>,
-    React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({className, align = "center", side, sideOffset = 4, collisionPadding = 8, ...props}, ref) => {
+    React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & {
+        /** Portal target, e.g. the fullscreen element (outside it nothing paints). */
+        container?: HTMLElement | null
+    }
+>(({className, align = "center", side, sideOffset = 4, collisionPadding = 8, container, ...props}, ref) => {
     // A left/right side only flips, never shifts horizontally — on a phone neither side has room, so drop below.
     const mobile = useIsMobile()
     return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={container}>
         <PopoverPrimitive.Content
             ref={ref}
             align={align}

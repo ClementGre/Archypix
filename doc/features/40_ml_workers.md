@@ -1126,7 +1126,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 ### Checklist
 
 - [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
-- [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
+- [x] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
 
@@ -1382,6 +1382,24 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   bucket is a `409`. Rule person ids are validated on save (live or merged people of the model) and
   resolve through `merged_into` when evaluated.
 - W1–W6 live in the `vfs.rs` suite (they need its WebDAV helpers).
+
+**Phase 7.**
+- **`/people` is the model page** (`ModelView`) on the get-or-created people model; `/models` links the people model there,
+  and the nav entry shows only while faces are on. The board groups people by category (single default category: no
+  header) and has no *new* (people come from tags and faces). A picked person toggles members / face unknown
+  (`state=face_unknown&group=`); the model-wide lists are *Tagged, face unknown*, *Faces nobody is on* (`pool`), *Pictures with
+  no one* (`unmatched`).
+- **Suggestions not built:** named-people merge suggestions (and, phase 8, conflicting hints) have no API; the board
+  offers manual merge only.
+- **Faces mode** is a session flag, still images only (F stays Vidstack's full screen on video). Boxes ride
+  `OrientedContainImage`'s new `overlay` (display frame, zoomed with the image), mapped through the draft orientation.
+  Ineligible faces are drawn faint so they can still be pinned. *New person* sends the typed name slugified (no display name).
+  The face menu portals into the fullscreen element when there is one.
+- **`ModelPicker`** offers *People* (get-or-create) when the model does not exist; the rule builder and board read the existing
+  model only (`usePeopleGroups`), so browsing never creates it. Rule descriptions name people from the board.
+- **Faces switch** is a Profile card applied at once (off confirmed). `ChipListInput` was factored out of the concept prompts
+  and edits the people categories; `useSetTagCover` serves the board's and faces mode's *use as cover*.
+- Not checked in a browser (the dev login for `alice` was refused); `npm run build` and lint on the changed lines only.
 
 ---
 

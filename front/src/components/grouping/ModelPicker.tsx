@@ -5,15 +5,26 @@ import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue} from '@/components/ui/select'
-import {useGroupingMutations, useGroupingModels} from '@/hooks/useGrouping'
+import {useQueryClient} from '@tanstack/react-query'
+import {useFacesEnabled, useGroupingMutations, useGroupingModels} from '@/hooks/useGrouping'
+import {getPeopleModel} from '@/api/grouping'
 import {apiErrorMessage} from '@/api/client'
 
 const NEW = '__new__'
+const PEOPLE = '__people__'
 
-/** Pick the model a grouping tree projects, or create a concepts model on the spot (feature 40 §7). */
+/** Pick the model a grouping tree projects, or create a concepts model (or the people model) on
+ *  the spot (feature 40 §7). */
 export function ModelPicker({value, onChange}: { value: string | null; onChange: (id: string) => void }) {
+    const qc = useQueryClient()
     const {data} = useGroupingModels()
     const {createModel} = useGroupingMutations()
+    const offerPeople = useFacesEnabled() && !!data && !data.models.some((m) => m.kind === 'people')
+    const pickPeople = () =>
+        getPeopleModel().then((m) => {
+            void qc.invalidateQueries({queryKey: ['grouping']})
+            onChange(m.id)
+        }, (e) => toast.error(apiErrorMessage(e)))
     const [creating, setCreating] = useState(false)
     const [name, setName] = useState('')
 
@@ -49,7 +60,8 @@ export function ModelPicker({value, onChange}: { value: string | null; onChange:
                     <Button size="sm" variant="ghost" className="h-8" onClick={() => setCreating(false)}>Cancel</Button>
                 </div>
             ) : (
-                <Select value={value ?? undefined} onValueChange={(v) => (v === NEW ? setCreating(true) : onChange(v))}>
+                <Select value={value ?? undefined}
+                        onValueChange={(v) => (v === NEW ? setCreating(true) : v === PEOPLE ? void pickPeople() : onChange(v))}>
                     <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="Choose a model"/></SelectTrigger>
                     <SelectContent>
                         {(data?.models ?? []).map((m) => (
@@ -58,6 +70,7 @@ export function ModelPicker({value, onChange}: { value: string | null; onChange:
                             </SelectItem>
                         ))}
                         {!!data?.models.length && <SelectSeparator/>}
+                        {offerPeople && <SelectItem value={PEOPLE}>People (faces)</SelectItem>}
                         <SelectItem value={NEW}>
                             <span className="flex items-center gap-1"><Plus className="h-3.5 w-3.5"/> New concepts model…</span>
                         </SelectItem>

@@ -2,13 +2,13 @@
 // what the routine learned. One draft, one Save.
 
 import {useState} from 'react'
-import {AlertTriangle, Loader2, RotateCcw, Save, Sparkles, X} from 'lucide-react'
+import {AlertTriangle, Loader2, RotateCcw, Save, Sparkles} from 'lucide-react'
 import {toast} from 'sonner'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
-import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
+import {ChipListInput} from '@/components/common/ChipListInput'
 import {NumberInput} from '@/components/ui/number-input'
 import {useGroupingMutations} from '@/hooks/useGrouping'
 import {apiErrorMessage} from '@/api/client'
@@ -18,6 +18,7 @@ import {
     PROBE_DEFAULT_THRESHOLD,
     staleThreshold,
 } from '@/lib/models'
+import {withPendingChip} from '@/lib/utils'
 import type {ModelGroup} from '@/lib/types'
 
 interface Draft {
@@ -47,14 +48,7 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
     const learned = group.data.learned
     const defaultCut = learned ? PROBE_DEFAULT_THRESHOLD : CONCEPT_DEFAULT_THRESHOLD
 
-    const withPending = (d: Draft): Draft => {
-        const p = prompt.trim()
-        return p && !d.prompts.includes(p) ? {...d, prompts: [...d.prompts, p]} : d
-    }
-    const addPrompt = () => {
-        setDraft(withPending(draft))
-        setPrompt('')
-    }
+    const withPending = (d: Draft): Draft => ({...d, prompts: withPendingChip(d.prompts, prompt)})
     // The prompt still being typed is saved too.
     const save = () =>
         updateGroup.mutate(
@@ -93,26 +87,8 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
 
             <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Prompts (any language)</Label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                    {draft.prompts.map((p) => (
-                        <Badge key={p} variant="secondary" className="gap-1 pr-1 font-normal">
-                            {p}
-                            <button onClick={() => setDraft({...draft, prompts: draft.prompts.filter((x) => x !== p)})}
-                                    className="rounded-full p-0.5 hover:bg-foreground/10" aria-label={`Remove ${p}`}>
-                                <X className="h-2.5 w-2.5"/>
-                            </button>
-                        </Badge>
-                    ))}
-                    <Input
-                        value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && addPrompt()}
-                        onBlur={addPrompt}
-                        maxLength={200}
-                        placeholder="Add a prompt…"
-                        className="h-7 w-44 text-xs"
-                    />
-                </div>
+                <ChipListInput values={draft.prompts} onChange={(prompts) => setDraft({...draft, prompts})}
+                               pending={prompt} onPending={setPrompt} maxLength={200} placeholder="Add a prompt…"/>
             </div>
 
             <div className="space-y-1.5">

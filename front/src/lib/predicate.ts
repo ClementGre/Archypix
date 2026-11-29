@@ -4,16 +4,16 @@
 //
 // See doc/features/13_better_rules.md for the model the backend validates against.
 
-import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, RulePredicate} from './types'
+import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, PeopleCount, RulePredicate} from './types'
 import {CONCEPT_DEFAULT_THRESHOLD} from './models'
 
 export type FieldType = 'int' | 'float' | 'str' | 'date' | 'bool'
 
 /** Category a field belongs to, for the grouped field picker. */
-export type FieldGroup = 'Dates' | 'Camera' | 'Location' | 'File' | 'Ownership'
+export type FieldGroup = 'Dates' | 'Camera' | 'Location' | 'File' | 'Ownership' | 'People'
 
 /** Ordered list of groups for the picker. */
-export const FIELD_GROUPS: FieldGroup[] = ['Dates', 'Camera', 'Location', 'File', 'Ownership']
+export const FIELD_GROUPS: FieldGroup[] = ['Dates', 'Camera', 'Location', 'File', 'Ownership', 'People']
 
 export interface FieldDef {
     name: string
@@ -50,6 +50,9 @@ export const RULE_FIELDS: FieldDef[] = [
     {name: 'is_owned', label: 'Owned by me', type: 'bool', group: 'Ownership'},
     {name: 'owner', label: 'Owner', type: 'str', group: 'Ownership', nullable: false},
     {name: 'creator', label: 'Creator', type: 'str', group: 'Ownership', nullable: false},
+    // Feature 40 §11: eligible unflagged faces, and those nobody is placed on; missing outside the people scope.
+    {name: 'face_count', label: 'Faces', type: 'int', group: 'People'},
+    {name: 'unknown_face_count', label: 'Unknown faces', type: 'int', group: 'People'},
 ]
 
 export function fieldsByGroup(group: FieldGroup): FieldDef[] {
@@ -160,6 +163,8 @@ export type BNode =
     | { id: string; kind: 'gps_bbox'; box: GpsBbox }
     | { id: string; kind: 'gps_radius'; radius: GpsRadius }
     | { id: string; kind: 'concept_score'; score: ConceptScore }
+    | { id: string; kind: 'person'; person: string }
+    | { id: string; kind: 'people_count'; count: PeopleCount }
 
 export function defaultCond(type: FieldType): CondState {
     const op = operatorsFor(type)[0].op
@@ -191,6 +196,14 @@ export function newGpsRadiusNode(): BNode {
 
 export function newConceptScoreNode(): BNode {
     return {id: newId(), kind: 'concept_score', score: {prompt: '', min: CONCEPT_DEFAULT_THRESHOLD}}
+}
+
+export function newPersonNode(): BNode {
+    return {id: newId(), kind: 'person', person: ''}
+}
+
+export function newPeopleCountNode(): BNode {
+    return {id: newId(), kind: 'people_count', count: {min: 1}}
 }
 
 /** The default predicate for a brand-new rule: an empty AND group (matches everything). */
@@ -282,6 +295,10 @@ export function serialize(node: BNode): RulePredicate {
             return {gps_radius: node.radius}
         case 'concept_score':
             return {concept_score: {...node.score, prompt: node.score.prompt.trim()}}
+        case 'person':
+            return {person: node.person}
+        case 'people_count':
+            return {people_count: node.count}
     }
 }
 
@@ -309,6 +326,8 @@ export function deserialize(p: RulePredicate): BNode {
         if ('concept_score' in p) {
             return {id: newId(), kind: 'concept_score', score: p.concept_score as ConceptScore}
         }
+        if ('person' in p) return {id: newId(), kind: 'person', person: p.person as string}
+        if ('people_count' in p) return {id: newId(), kind: 'people_count', count: p.people_count as PeopleCount}
         if ('field' in p) {
             return fieldNodeFrom(p as FieldPredicate)
         }
@@ -445,19 +464,29 @@ function fieldLabel(name: string): string {
     return fieldDef(name)?.label ?? name
 }
 
-/** Render a stored predicate as a compact, readable expression for the rule list. */
-export function describePredicate(p: RulePredicate): string {
+/** Render a stored predicate as a compact, readable expression for the rule list; `people` names
+ *  person ids. */
+export function describePredicate(p: RulePredicate, people?: Map<string, string>): string {
+    const sub = (c: RulePredicate) => describePredicate(c, people)
+    const who = (id: string) => people?.get(id) ?? 'someone removed'
     if (p && typeof p === 'object') {
         if ('and' in p) {
-            const parts = (p.and as RulePredicate[]).map(describePredicate)
+            const parts = (p.and as RulePredicate[]).map(sub)
             return parts.length === 0 ? 'always' : parts.map(wrap).join(' AND ')
         }
         if ('or' in p) {
-            const parts = (p.or as RulePredicate[]).map(describePredicate)
+            const parts = (p.or as RulePredicate[]).map(sub)
             return parts.length === 0 ? 'never' : parts.map(wrap).join(' OR ')
         }
         if ('not' in p) {
-            return `NOT ${wrap(describePredicate(p.not as RulePredicate))}`
+            return `NOT ${wrap(sub(p.not as RulePredicate))}`
+        }
+        if ('person' in p) return `shows ${who(p.person as string)}`
+        if ('people_count' in p) {
+            const c = p.people_count as PeopleCount
+            const of = c.ids?.length ? ` of ${c.ids.map(who).join(', ')}` : c.category ? ` in ${c.category}` : ''
+            const range = c.min != null && c.max != null ? `${c.min}–${c.max}` : c.min != null ? `≥ ${c.min}` : `≤ ${c.max}`
+            return `people${of}: ${range}`
         }
         if ('gps_bbox' in p) {
             const b = p.gps_bbox as GpsBbox

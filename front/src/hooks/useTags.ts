@@ -9,6 +9,7 @@ import {
     listAllTagsWithSources,
     listPictureTags,
     renameTag,
+    upsertTagMeta,
 } from '@/api/tags'
 import {queryKeys} from '@/lib/constants'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
@@ -165,6 +166,19 @@ export function useResetTagMeta() {
             await deleteTagMeta(tagPaths)
         },
         onSuccess: () => void queryClient.invalidateQueries({queryKey: queryKeys.tags()}),
+    })
+}
+
+/** A tag's cover set directly rather than queued, so the outcome is reported; pending queued writes
+ *  go first. Without `cover_focus` the server takes the face of the person placed there (§12). */
+export function useSetTagCover() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (v: { tag_path: string; cover_picture_id: string; cover_focus?: number[] }) => {
+            await flushTagMeta()
+            await upsertTagMeta([v])
+        },
+        onSuccess: () => void queryClient.invalidateQueries({queryKey: ['tags']}),
     })
 }
 

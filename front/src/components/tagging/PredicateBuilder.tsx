@@ -1,5 +1,6 @@
 // A nested block composer for the structured rule predicate tree (feature 13): AND / OR / NOT
-// groups containing field-condition leaves, GPS-area leaves and `concept_score` leaves (feature 40 §11).
+// groups containing field-condition leaves, GPS-area leaves and the ML leaves (`concept_score`,
+// `person`, `people_count`; feature 40 §11).
 //
 // One root @dnd-kit DndContext spans the whole tree, so a node can be dragged BETWEEN levels —
 // out of an AND into its parent, into a sibling OR, etc. Each group is a SortableContext over its
@@ -12,7 +13,7 @@ import type {DragEndEvent, DragStartEvent} from '@dnd-kit/core'
 import {closestCenter, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors} from '@dnd-kit/core'
 import {SortableContext, useSortable, verticalListSortingStrategy} from '@dnd-kit/sortable'
 import {CSS} from '@dnd-kit/utilities'
-import {ChevronsUpDown, GripVertical, MapPin, Plus, Sparkles, Trash2} from 'lucide-react'
+import {ChevronsUpDown, GripVertical, MapPin, Plus, Sparkles, Trash2, User, Users} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {NumberInput} from '@/components/ui/number-input'
@@ -22,7 +23,8 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList} from '@/components/ui/command'
 import {DateRangePicker} from '@/components/common/DateRangePicker'
 import {MapZonePopover, type Zone} from './MapZonePopover'
-import {CONCEPT_DEFAULT_THRESHOLD} from '@/lib/models'
+import {CONCEPT_DEFAULT_THRESHOLD, groupName, peopleCategories} from '@/lib/models'
+import {useFacesEnabled, usePeopleGroups} from '@/hooks/useGrouping'
 import {
     type BNode,
     type CondState,
@@ -40,6 +42,8 @@ import {
     newGpsBboxNode,
     newGpsRadiusNode,
     newGroupNode,
+    newPeopleCountNode,
+    newPersonNode,
     operatorsFor,
     SEASONS,
 } from '@/lib/predicate'
@@ -127,6 +131,9 @@ function NodeView(props: NodeViewProps) {
             return <GpsView {...props}/>
         case 'concept_score':
             return <ConceptScoreView {...props}/>
+        case 'person':
+        case 'people_count':
+            return <PeopleView {...props}/>
     }
 }
 
@@ -146,6 +153,7 @@ function currentOp(node: BNode): 'and' | 'or' | 'not' {
 
 function LogicalView({node, onChange, onRemove, isRoot}: NodeViewProps) {
     const op = currentOp(node)
+    const faces = useFacesEnabled()
 
     const setOp = (next: 'and' | 'or' | 'not') => {
         if (next === op) return
@@ -235,6 +243,8 @@ function LogicalView({node, onChange, onRemove, isRoot}: NodeViewProps) {
                     <AddButton label="GPS box" icon onClick={() => addChild(newGpsBboxNode())}/>
                     <AddButton label="GPS radius" icon onClick={() => addChild(newGpsRadiusNode())}/>
                     <AddButton label="Looks like…" onClick={() => addChild(newConceptScoreNode())}/>
+                    {faces && <AddButton label="Person" onClick={() => addChild(newPersonNode())}/>}
+                    {faces && <AddButton label="People count" onClick={() => addChild(newPeopleCountNode())}/>}
                 </div>
             )}
         </div>
@@ -643,6 +653,101 @@ function ConceptScoreView({node, onChange, onRemove}: NodeViewProps) {
                     className="h-6 w-6 text-muted-foreground hover:text-destructive"
                     onClick={onRemove}
                     aria-label="Remove concept score"
+                >
+                    <Trash2 className="h-3.5 w-3.5"/>
+                </Button>
+            )}
+        </div>
+    )
+}
+
+// ── People leaves (feature 40 §11) ───────────────────────────────────────────────
+
+const ANYONE = '__anyone__'
+
+function PeopleView({node, onChange, onRemove}: NodeViewProps) {
+    const {model, groups} = usePeopleGroups()
+    if (node.kind !== 'person' && node.kind !== 'people_count') return null
+    const people = groups.map((g) => ({id: g.id, name: groupName(g)}))
+    const personSelect = (value: string, onValue: (id: string) => void, placeholder: string) => (
+        <Select value={value || undefined} onValueChange={onValue}>
+            <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={placeholder}/></SelectTrigger>
+            <SelectContent>
+                {people.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">No people yet.</p>}
+                {people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+            </SelectContent>
+        </Select>
+    )
+
+    let body
+    if (node.kind === 'person') {
+        body = (
+            <>
+                <span className="flex items-center gap-1 text-xs font-medium">
+                    <User className="h-3.5 w-3.5 text-muted-foreground"/> Shows
+                </span>
+                {personSelect(node.person, (person) => onChange({...node, person}), 'Choose a person')}
+            </>
+        )
+    } else {
+        const c = node.count
+        const set = (patch: Partial<typeof c>) => {
+            const next = {...c, ...patch}
+            for (const k of ['ids', 'category', 'min', 'max'] as const) if (next[k] == null) delete next[k]
+            onChange({...node, count: next})
+        }
+        // `ids` and `category` are exclusive: one "among" choice.
+        const among = c.ids?.length ? 'ids' : c.category ? `cat:${c.category}` : ANYONE
+        body = (
+            <>
+                <span className="flex items-center gap-1 text-xs font-medium">
+                    <Users className="h-3.5 w-3.5 text-muted-foreground"/> People
+                </span>
+                <Select value={among} onValueChange={(v) => set(
+                    v === ANYONE ? {ids: undefined, category: undefined}
+                        : v === 'ids' ? {ids: c.ids ?? [], category: undefined}
+                            : {ids: undefined, category: v.slice(4)},
+                )}>
+                    <SelectTrigger className="h-7 w-36 text-xs"><SelectValue/></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value={ANYONE}>anyone</SelectItem>
+                        <SelectItem value="ids">among…</SelectItem>
+                        {peopleCategories(model).all.map((cat) => <SelectItem key={cat} value={`cat:${cat}`}>in {cat}</SelectItem>)}
+                    </SelectContent>
+                </Select>
+                {among === 'ids' && (
+                    <>
+                        {(c.ids ?? []).map((id) => (
+                            <span key={id} className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-xs">
+                                {people.find((p) => p.id === id)?.name ?? 'someone removed'}
+                                <button onClick={() => set({ids: c.ids!.filter((x) => x !== id)})} aria-label="Remove person"
+                                        className="text-muted-foreground hover:text-foreground">×</button>
+                            </span>
+                        ))}
+                        {personSelect('', (id) => !c.ids?.includes(id) && set({ids: [...(c.ids ?? []), id]}), 'Add a person')}
+                    </>
+                )}
+                <span className="text-xs text-muted-foreground">from</span>
+                <NumVal value={c.min?.toString()} onChange={(v) => set({min: v === '' ? undefined : Math.max(0, Math.round(Number(v)))})}
+                        step="1" placeholder="0" width="w-16"/>
+                <span className="text-xs text-muted-foreground">to</span>
+                <NumVal value={c.max?.toString()} onChange={(v) => set({max: v === '' ? undefined : Math.max(0, Math.round(Number(v)))})}
+                        step="1" placeholder="any" width="w-16"/>
+            </>
+        )
+    }
+
+    return (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5">
+            {body}
+            <div className="flex-1"/>
+            {onRemove && (
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                    onClick={onRemove}
+                    aria-label="Remove people condition"
                 >
                     <Trash2 className="h-3.5 w-3.5"/>
                 </Button>

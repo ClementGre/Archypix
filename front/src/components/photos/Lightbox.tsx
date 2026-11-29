@@ -15,6 +15,7 @@ import {
     Minimize2,
     PanelTop,
     RotateCcw,
+    ScanFace,
     RotateCw,
     Sparkles,
     Trash2,
@@ -41,6 +42,8 @@ import {ZoomableArea} from './ZoomableArea'
 import {LightboxCarousel} from './LightboxCarousel'
 import {RevealToggle, SensitiveBadge, VeilFill} from './SensitiveVeil'
 import {useVeil} from '@/hooks/useSensitive'
+import {useFacesEnabled} from '@/hooks/useGrouping'
+import {FaceOverlay, FaceStatus} from '@/components/faces/FaceOverlay'
 
 // Keyboard shortcuts for the full-screen player (Vidstack `keyTarget="document"`, so they work
 // without focusing the player). ArrowLeft/Right are deliberately left unbound — the Lightbox uses
@@ -59,14 +62,16 @@ const MEDIA_KEY_SHORTCUTS = {
     slowDown: ', <',
 } as const
 
-/** Still-image viewer: zoom/pan + rotate controls. Rotation auto-commits (see `useExifDraft`). */
-function LightboxImageWithDraft({picture, url, variant, blurhash, placeholderSrc, showRotate, onError}: {
+/** Still-image viewer: zoom/pan + rotate controls, and the face boxes in faces mode. Rotation
+ *  auto-commits (see `useExifDraft`). */
+function LightboxImageWithDraft({picture, url, variant, blurhash, placeholderSrc, showRotate, faces, onError}: {
     picture: PictureDetail
     url: string
     variant: PictureVariant
     blurhash?: string | null
     placeholderSrc?: string | null
     showRotate: boolean
+    faces: boolean
     onError?: React.ReactEventHandler<HTMLImageElement>
 }) {
     const exif = useExifDraft(picture)
@@ -87,6 +92,7 @@ function LightboxImageWithDraft({picture, url, variant, blurhash, placeholderSrc
                     onLoad={() => recordImage(picture.id, variant, url, true)}
                     onError={onError}
                     onClick={(e) => e.stopPropagation()}
+                    overlay={faces ? <FaceOverlay pictureId={picture.id} orientation={draftOrientation}/> : undefined}
                 />
             </ZoomableArea>
             <div
@@ -188,12 +194,13 @@ function LightboxVideo({src, mime, title, width, height}: {
 }
 
 /** Resolves the picture detail (for rotate) and renders the fitted image. */
-function LightboxImage({item, url, variant, loading, showRotate, onError}: {
+function LightboxImage({item, url, variant, loading, showRotate, faces, onError}: {
     item: PictureListItem
     url: string | null
     variant: PictureVariant
     loading: boolean
     showRotate: boolean
+    faces: boolean
     onError?: React.ReactEventHandler<HTMLImageElement>
 }) {
     const source = usePictureSource()
@@ -269,7 +276,7 @@ function LightboxImage({item, url, variant, loading, showRotate, onError}: {
     // blurhash / reused-thumbnail placeholder.
     if (detail && url && !source.readOnly) {
         return <LightboxImageWithDraft picture={detail} url={url} variant={variant} blurhash={item.blurhash} placeholderSrc={placeholderSrc}
-                                       showRotate={showRotate} onError={onError}/>
+                                       showRotate={showRotate} faces={faces} onError={onError}/>
     }
     return (
         <OrientedContainImage
@@ -360,6 +367,9 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
     const toggleCarousel = useLightboxStore((s) => s.toggleCarousel)
     const toggleOriginalQuality = useLightboxStore((s) => s.toggleOriginalQuality)
     const setFullscreen = useLightboxStore((s) => s.setFullscreen)
+    const facesMode = useLightboxStore((s) => s.facesMode)
+    const setFacesMode = useLightboxStore((s) => s.setFacesMode)
+    const facesAllowed = useFacesEnabled() && !source.readOnly
 
     // When the chrome is hidden (top bar off), each control re-appears while the mouse is near its
     // edge: top → top bar, left/right → nav arrows, bottom → rotate buttons.
@@ -492,6 +502,22 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
         enabled: !!current,
     })
 
+    // Faces mode is for still images; on a video Vidstack keeps F for full screen.
+    const media = isPlayableMedia(detail?.mime_type) && source.canDownload
+    const facesHere = facesAllowed && !media
+    const showFaces = facesHere && facesMode && veil === 'visible'
+    useEffect(() => {
+        if (!open || !facesHere) return
+        const onKey = (e: KeyboardEvent) => {
+            if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 'f') return
+            const t = e.target as HTMLElement | null
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+            setFacesMode(!useLightboxStore.getState().facesMode)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [open, facesHere, setFacesMode])
+
     const [downloading, setDownloading] = useState(false)
     const download = async () => {
         if (!current) return
@@ -548,6 +574,13 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                 </div>
 
                 <RevealToggle id={current.id} sensitive={current.sensitive} className={ICON_BTN}/>
+
+                {facesHere && (
+                    <ToggleButton active={facesMode} onClick={() => setFacesMode(!facesMode)}
+                                  title={facesMode ? 'Hide faces (F)' : 'Show faces (F)'}>
+                        <ScanFace className="h-4 w-4"/>
+                    </ToggleButton>
+                )}
 
                 {/* View controls: original quality, carousel, top-bar pin, fullscreen. */}
                 {source.canDownload && (
@@ -650,7 +683,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
 
                 {veil === 'visible' ? (
                     <LightboxImage item={current} url={url} variant={shownVariant} loading={urlData === undefined}
-                                   showRotate={showRotate} onError={onImgError}/>
+                                   showRotate={showRotate} faces={showFaces} onError={onImgError}/>
                 ) : (
                     <OrientedContainImage
                         alt={current.filename ?? ''}
@@ -677,6 +710,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                 >
                     <ChevronRight className="h-6 w-6"/>
                 </button>
+                {showFaces && <FaceStatus pictureId={current.id}/>}
             </div>
 
             {/* Carousel below the image (in flow, so it never covers it). */}

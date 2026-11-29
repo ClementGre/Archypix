@@ -45,6 +45,7 @@ import {TagPicker} from '@/components/tags/TagPicker'
 import {Section} from '@/components/photos/detail/Section'
 import {CreatorField} from '@/components/photos/detail/CreatorField'
 import {CopiesSection} from '@/components/photos/detail/CopiesSection'
+import {FacesSection} from '@/components/faces/FacesSection'
 import {OverwrittenBadge} from '@/components/photos/detail/OverwrittenBadge'
 import {ConfirmDialog} from '@/components/common/ConfirmDialog'
 import {displayDimensions, OrientedContainImage} from '@/components/photos/OrientedImage'
@@ -765,6 +766,8 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                         <TagChips tags={regularTags} onRemove={removeTag} onTagClick={onTagClick}/>
                     )}
                 </Section>
+
+                {!isMedia && <FacesSection pictureId={id}/>}
 
                 {sharedToMeTags.length > 0 && (
                     <Section id="shared-with-you" title="Shared with you" count={sharedToMeTags.length} defaultOpen={false}>

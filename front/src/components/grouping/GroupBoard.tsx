@@ -1,5 +1,6 @@
-// The group board (feature 40 §16): the model's groups as a tree with covers and counts, and the
-// board edits — new / rename / merge / hide / delete, and setting a cover from the selected photo.
+// The group board (feature 40 §16): the model's groups as a tree (concepts) or by category (people)
+// with covers and counts, the model-wide lists, and the board edits — new / rename / merge / hide /
+// delete, and setting a cover from the selected photo.
 
 import {useMemo, useState} from 'react'
 import {
@@ -38,18 +39,25 @@ import {
 } from '@/components/ui/alert-dialog'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {useGroupingMutations} from '@/hooks/useGrouping'
-import {useTagTree} from '@/hooks/useTags'
-import {useQueryClient} from '@tanstack/react-query'
-import {upsertTagMeta} from '@/api/tags'
-import {flushTagMeta} from '@/lib/tagMetaQueue'
+import {useSetTagCover, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
 import {apiErrorMessage} from '@/api/client'
-import {buildGroupTree, descendantIds, groupName, type GroupTreeNode, subtreeIds} from '@/lib/models'
+import {
+    buildGroupTree,
+    descendantIds,
+    groupName,
+    type GroupTreeNode,
+    kindCopy,
+    type ModelList,
+    peopleCategories,
+    subtreeIds,
+} from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
-import type {ModelGroup, TagCover} from '@/lib/types'
+import type {GroupingModel, ModelGroup, TagCover} from '@/lib/types'
 
-/** Which list the members grid shows: a group's members, or the in-scope pictures no group holds. */
-export type BoardPick = { group: string } | 'unmatched' | null
+/** What the members grid shows: a group's members (or, people, its face-unknown pictures), a
+ *  model-wide list, or (null) every member. */
+export type BoardPick = { group: string; faceUnknown?: boolean } | ModelList | null
 
 type BoardDialog =
     | { kind: 'new'; parent: ModelGroup | null }
@@ -72,12 +80,25 @@ function useGroupCovers(groups: ModelGroup[]): Map<string, TagCover> {
     }, [items, groups])
 }
 
-export function GroupBoard({modelId, groups, pick, onPick}: {
-    modelId: string
+/** People by category, named before unnamed; a single (default) category shows no header. */
+function peopleSections(model: GroupingModel, tree: GroupTreeNode[]): [string | null, GroupTreeNode[]][] {
+    const {all, fallback} = peopleCategories(model)
+    const sorted = [...tree].sort((a, b) => Number(!!a.group.data.unnamed) - Number(!!b.group.data.unnamed))
+    if (all.length === 1) return [[null, sorted]]
+    return all
+        .map((c): [string, GroupTreeNode[]] => [c, sorted.filter((n) => (n.group.data.category ?? fallback) === c)])
+        .filter(([, nodes]) => nodes.length > 0)
+}
+
+export function GroupBoard({model, groups, pick, onPick}: {
+    model: GroupingModel
     groups: ModelGroup[]
     pick: BoardPick
     onPick: (p: BoardPick) => void
 }) {
+    const modelId = model.id
+    const people = model.kind === 'people'
+    const copy = kindCopy(model.kind)
     const tree = useMemo(() => buildGroupTree(groups), [groups])
     const covers = useGroupCovers(groups)
     const [dialog, setDialog] = useState<BoardDialog | null>(null)
@@ -118,7 +139,7 @@ export function GroupBoard({modelId, groups, pick, onPick}: {
                         </span>
                     )}
                     <span className="min-w-0 flex-1">
-                        <span className="block truncate">{groupName(g)}</span>
+                        <span className={cn('block truncate', g.data.unnamed && 'italic text-muted-foreground')}>{groupName(g)}</span>
                         <span className="block truncate font-mono text-[10px] text-muted-foreground">
                             {g.path ? TagPath.toDisplay(g.path) : g.slug}
                         </span>
@@ -129,7 +150,8 @@ export function GroupBoard({modelId, groups, pick, onPick}: {
                     )}
                     {g.hidden && <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Hidden"/>}
                     <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.member_count}</span>
-                    <GroupActions modelId={modelId} group={g} onDialog={(d) => setDialog(d === 'merge' ? {kind: 'merge', node} : d)}/>
+                    <GroupActions modelId={modelId} group={g} people={people}
+                                  onDialog={(d) => setDialog(d === 'merge' ? {kind: 'merge', node} : d)}/>
                 </div>
                 {expanded && node.children.length > 0 && <ul>{node.children.map((c) => row(c, depth + 1))}</ul>}
             </li>
@@ -139,40 +161,51 @@ export function GroupBoard({modelId, groups, pick, onPick}: {
     return (
         <div className="space-y-1">
             <div className="flex items-center justify-between">
-                <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Concepts</h3>
-                <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => setDialog({kind: 'new', parent: null})}>
-                    <Plus className="h-3.5 w-3.5"/> New concept
-                </Button>
+                <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{copy.groups}</h3>
+                {!people && (
+                    <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => setDialog({kind: 'new', parent: null})}>
+                        <Plus className="h-3.5 w-3.5"/> New concept
+                    </Button>
+                )}
             </div>
             {tree.length === 0 ? (
-                <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-                    No concepts yet. Create one, or tag a picture under the primary tree's root.
-                </p>
+                <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">{copy.empty}</p>
+            ) : people ? (
+                peopleSections(model, tree).map(([category, nodes]) => (
+                    <div key={category ?? ''}>
+                        {category && <h4 className="mt-2 px-1 text-[11px] font-medium text-muted-foreground">{category}</h4>}
+                        <ul>{nodes.map((n) => row(n, 0))}</ul>
+                    </div>
+                ))
             ) : (
                 <ul>{tree.map((n) => row(n, 0))}</ul>
             )}
-            <button
-                onClick={() => onPick('unmatched')}
-                className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/60',
-                    pick === 'unmatched' && 'bg-primary/10 text-foreground',
-                )}
-            >
-                <span className="ml-5 italic">Pictures in no concept</span>
-            </button>
-            <BoardDialogs modelId={modelId} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
+            {copy.lists.map(([list, label]) => (
+                <button
+                    key={list}
+                    onClick={() => onPick(list)}
+                    className={cn(
+                        'flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/60',
+                        pick === list && 'bg-primary/10 text-foreground',
+                    )}
+                >
+                    <span className="ml-5 italic">{label}</span>
+                </button>
+            ))}
+            <BoardDialogs modelId={modelId} people={people} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
                           onRemoved={(ids, into) => picked && ids.has(picked) && onPick(into ? {group: into} : null)}/>
         </div>
     )
 }
 
-function GroupActions({modelId, group, onDialog}: {
+function GroupActions({modelId, group, people, onDialog}: {
     modelId: string
     group: ModelGroup
+    people: boolean
     onDialog: (d: BoardDialog | 'merge') => void
 }) {
     const {updateGroup} = useGroupingMutations()
-    const qc = useQueryClient()
+    const setCover = useSetTagCover()
     const includeIds = useSelectionStore((s) => s.includeIds)
     const query = useSelectionStore((s) => s.query)
     const single = query === null && includeIds.length === 1 ? includeIds[0] : null
@@ -181,15 +214,17 @@ function GroupActions({modelId, group, onDialog}: {
         <span onClick={(e) => e.stopPropagation()}>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" aria-label="Concept actions"
+                    <Button variant="ghost" size="icon" aria-label={people ? 'Person actions' : 'Concept actions'}
                             className="h-6 w-6 text-muted-foreground opacity-0 group-hover/row:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100">
                         <MoreHorizontal className="h-4 w-4"/>
                     </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => onDialog({kind: 'new', parent: group})}>
-                        <Plus className="mr-2 h-4 w-4"/> New sub-concept…
-                    </DropdownMenuItem>
+                    {!people && (
+                        <DropdownMenuItem onSelect={() => onDialog({kind: 'new', parent: group})}>
+                            <Plus className="mr-2 h-4 w-4"/> New sub-concept…
+                        </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem onSelect={() => onDialog({kind: 'rename', group})}>
                         <Pencil className="mr-2 h-4 w-4"/> Rename…
                     </DropdownMenuItem>
@@ -206,16 +241,10 @@ function GroupActions({modelId, group, onDialog}: {
                         {group.hidden ? 'Show in trees' : 'Hide from trees'}
                     </DropdownMenuItem>
                     {group.path && single && (
-                        <DropdownMenuItem onSelect={() => {
-                            // Direct rather than queued, so the outcome is reported; pending queued writes go first.
-                            void flushTagMeta()
-                                .then(() => upsertTagMeta([{tag_path: group.path!, cover_picture_id: single}]))
-                                .then(() => {
-                                    toast.success(`Cover set for ${groupName(group)}`)
-                                    void qc.invalidateQueries({queryKey: ['tags']})
-                                })
-                                .catch((e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}))
-                        }}>
+                        <DropdownMenuItem onSelect={() => setCover.mutate({tag_path: group.path!, cover_picture_id: single}, {
+                            onSuccess: () => toast.success(`Cover set for ${groupName(group)}`),
+                            onError: (e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}),
+                        })}>
                             <ImageIcon className="mr-2 h-4 w-4"/> Use selected photo as cover
                         </DropdownMenuItem>
                     )}
@@ -229,8 +258,9 @@ function GroupActions({modelId, group, onDialog}: {
     )
 }
 
-function BoardDialogs({modelId, groups, dialog, onClose, onRemoved}: {
+function BoardDialogs({modelId, people, groups, dialog, onClose, onRemoved}: {
     modelId: string
+    people: boolean
     groups: ModelGroup[]
     dialog: BoardDialog | null
     onClose: () => void
@@ -238,6 +268,7 @@ function BoardDialogs({modelId, groups, dialog, onClose, onRemoved}: {
     onRemoved: (ids: Set<string>, into: string | null) => void
 }) {
     const {createGroup, updateGroup, mergeGroup, deleteGroup} = useGroupingMutations()
+    const copy = kindCopy(people ? 'people' : 'concepts')
     const [text, setText] = useState('')
     const [label, setLabel] = useState<string | null>(null)
     const [into, setInto] = useState<string>('')
@@ -292,7 +323,7 @@ function BoardDialogs({modelId, groups, dialog, onClose, onRemoved}: {
                     {dialog?.kind === 'merge' ? (
                         <div className="space-y-2 text-sm">
                             <Select value={into} onValueChange={setInto}>
-                                <SelectTrigger className="h-8"><SelectValue placeholder="Choose a concept"/></SelectTrigger>
+                                <SelectTrigger className="h-8"><SelectValue placeholder={`Choose a ${copy.group}`}/></SelectTrigger>
                                 <SelectContent>
                                     {mergeTargets.map((g) => (
                                         <SelectItem key={g.id} value={g.id}>{g.path ? TagPath.toDisplay(g.path) : groupName(g)}</SelectItem>
@@ -300,7 +331,7 @@ function BoardDialogs({modelId, groups, dialog, onClose, onRemoved}: {
                                 </SelectContent>
                             </Select>
                             <p className="text-xs text-muted-foreground">
-                                Its examples, rejections and prompts move to the target; its sub-concepts follow it.
+                                {copy.merge}
                             </p>
                         </div>
                     ) : (
@@ -338,8 +369,7 @@ function BoardDialogs({modelId, groups, dialog, onClose, onRemoved}: {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Delete {dialog?.kind === 'delete' ? groupName(dialog.group) : ''}?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            The concept, its sub-concepts, its rejections and your manual tags under its path are
-                            deleted, so it does not come back from those tags. To stop it tagging, hide it instead.
+                            {copy.remove}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

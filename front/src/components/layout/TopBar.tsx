@@ -1,6 +1,6 @@
 import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
-import {Boxes, Images, LogOut, Moon, Network, PanelLeft, PanelRight, RefreshCw, Shield, Sun, Upload, User as UserIcon, Wand2,} from 'lucide-react'
+import {Boxes, Images, LogOut, Moon, Network, PanelLeft, PanelRight, RefreshCw, Shield, Sun, Upload, User as UserIcon, Users, Wand2,} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Avatar, AvatarFallback} from '@/components/ui/avatar'
 import {
@@ -18,6 +18,7 @@ import {useUIStore} from '@/stores/ui'
 import {useUploadStore} from '@/stores/upload'
 import {useUnsavedChanges} from '@/stores/unsavedChanges'
 import {useIsMobile} from '@/hooks/useMediaQuery'
+import {useFacesEnabled} from '@/hooks/useGrouping'
 import {logout} from '@/api/auth'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {cn} from '@/lib/utils'
@@ -28,12 +29,15 @@ interface NavItem {
     icon: typeof Images
     end?: boolean
     adminOnly?: boolean
+    /** Shown only while the user's faces are on (feature 40 §17). */
+    faces?: boolean
 }
 
 const NAV: NavItem[] = [
     {to: '/', label: 'Gallery', icon: Images, end: true},
     {to: '/tagging', label: 'Tagging services', icon: Wand2},
     {to: '/models', label: 'Models', icon: Boxes},
+    {to: '/people', label: 'People', icon: Users, faces: true},
 ]
 
 function initials(name: string): string {
@@ -73,7 +77,8 @@ export function TopBar() {
             queryClient.invalidateQueries({queryKey: [key]}),
         )
 
-    const items = NAV.filter((n) => !n.adminOnly || user?.is_admin)
+    const faces = useFacesEnabled()
+    const items = NAV.filter((n) => (!n.adminOnly || user?.is_admin) && (!n.faces || faces))
 
     // On mobile the toggles drive the overlay drawers; on desktop the docked panels.
     const onToggleLeft = () => (isMobile ? toggleMobileDrawer('left') : toggleLeft())

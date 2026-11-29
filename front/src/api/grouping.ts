@@ -1,14 +1,23 @@
 import {apiClient} from './client'
 import type {
+    FaceChoice,
     GroupingModel,
     MlStatusCounts,
     ModelGroup,
     ModelKind,
+    PeopleSettings,
+    PictureFaces,
     PictureListResponse,
     PictureVariant,
 } from '@/lib/types'
 
 const BASE = '/api/authenticated/grouping-models'
+
+/** The one people model, created on first use; `409` while the user's faces are off. */
+export async function getPeopleModel(): Promise<GroupingModel> {
+    const {data} = await apiClient.get<GroupingModel>(`${BASE}/people`)
+    return data
+}
 
 export async function listModels(): Promise<{ models: GroupingModel[]; starter_concepts: string[] }> {
     const {data} = await apiClient.get(BASE)
@@ -34,6 +43,7 @@ export interface ModelPatch {
     name?: string
     requires?: string[]
     excludes?: string[]
+    settings?: PeopleSettings
 }
 
 export async function updateModel(id: string, body: ModelPatch): Promise<GroupingModel> {
@@ -63,13 +73,17 @@ export async function createGroup(modelId: string, body: NewGroupBody): Promise<
     return data
 }
 
-/** `threshold: null` resets it to the active scorer's default. */
+/** `threshold: null` resets it to the active scorer's default; people: `category` / `identity` null
+ *  reset to the default category / unlink. */
 export interface GroupPatch {
     slug?: string
     hidden?: boolean
     prompts?: string[]
     threshold?: number | null
     exclusive?: boolean
+    category?: string | null
+    identity?: string | null
+    share_name?: boolean
 }
 
 export async function updateGroup(modelId: string, groupId: string, body: GroupPatch): Promise<void> {
@@ -84,7 +98,7 @@ export async function deleteGroup(modelId: string, groupId: string): Promise<voi
     await apiClient.delete(`${BASE}/${modelId}/groups/${groupId}`)
 }
 
-export type ModelPictureState = 'members' | 'unmatched'
+export type ModelPictureState = 'members' | 'unmatched' | 'face_unknown' | 'pool'
 
 export async function listModelPictures(modelId: string, params: {
     group?: string | null
@@ -97,6 +111,17 @@ export async function listModelPictures(modelId: string, params: {
     const {data} = await apiClient.get<PictureListResponse>(`${BASE}/${modelId}/pictures`, {
         params: {...rest, ...(group ? {group} : {})},
     })
+    return data
+}
+
+export async function getPictureFaces(pictureId: string): Promise<PictureFaces> {
+    const {data} = await apiClient.get<PictureFaces>(`/api/authenticated/pictures/${pictureId}/faces`)
+    return data
+}
+
+/** Returns the re-solved faces. */
+export async function editFace(pictureId: string, faceId: string, person: FaceChoice): Promise<PictureFaces> {
+    const {data} = await apiClient.put<PictureFaces>(`/api/authenticated/pictures/${pictureId}/faces/${faceId}`, {person})
     return data
 }
 

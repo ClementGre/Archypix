@@ -17,6 +17,7 @@ export async function updateSettings(body: {
     trash_retention_days?: number
     hemisphere?: Hemisphere
     sensitive_display_mode?: SensitiveDisplayMode
+    faces_enabled?: boolean
 }): Promise<UserSettings> {
     const {data} = await apiClient.patch<UserSettings>('/api/authenticated/settings', body)
     return data

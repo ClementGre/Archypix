@@ -69,6 +69,8 @@ export const queryKeys = {
     modelPictures: (id: string, group: string | null, state: string, variant: string) =>
         ['grouping', 'pictures', id, group, state, variant] as const,
     mlStatus: () => ['grouping', 'ml-status'] as const,
+    peopleModel: () => ['grouping', 'people'] as const,
+    pictureFaces: (id: string) => ['grouping', 'faces', id] as const,
     settings: () => ['settings'] as const,
     storage: () => ['storage'] as const,
     invites: () => ['invites'] as const,

@@ -1,0 +1,42 @@
+// Faces (feature 40 §10.5): boxes come normalised in the raw-pixel frame; the viewer shows the
+// picture oriented, so a box is mapped through the same EXIF orientation as the image.
+
+import type {FaceView, ModelGroup, PictureFaces} from '@/lib/types'
+import {groupName} from '@/lib/models'
+
+type Pt = [number, number]
+
+// The raw → display map of a normalised point, matching `orientationTransform` (flip, then rotate cw).
+const ORIENT: Record<number, (p: Pt) => Pt> = {
+    1: ([u, v]) => [u, v],
+    2: ([u, v]) => [1 - u, v],
+    3: ([u, v]) => [1 - u, 1 - v],
+    4: ([u, v]) => [u, 1 - v],
+    5: ([u, v]) => [v, u],
+    6: ([u, v]) => [1 - v, u],
+    7: ([u, v]) => [1 - v, 1 - u],
+    8: ([u, v]) => [v, 1 - u],
+}
+
+/** A raw-frame `[x, y, w, h]` box in the displayed (oriented) frame, still normalised. */
+export function orientBox(bbox: number[], orientation?: number | null): [number, number, number, number] {
+    const f = ORIENT[orientation ?? 1] ?? ORIENT[1]
+    const [x, y, w, h] = bbox
+    const [a, b] = [f([x, y]), f([x + w, y + h])]
+    return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])]
+}
+
+/** A face nobody is placed on that could still be someone (the pool, plus held faces). */
+export const isUnknownFace = (f: FaceView) => !f.person && f.eligible && !f.not_a_person
+
+/** Display names of the people model's groups, by id. */
+export function personNames(groups: ModelGroup[]): Map<string, string> {
+    return new Map(groups.map((g) => [g.id, groupName(g)]))
+}
+
+export const personName = (names: Map<string, string>, ref: { person_id: string; slug: string }) =>
+    names.get(ref.person_id) ?? ref.slug
+
+/** Faces worth drawing: placed, pinned or flagged ones, plus eligible ones. */
+export const shownFaces = (faces: PictureFaces) =>
+    faces.faces.filter((f) => f.eligible || f.person || f.pin || f.not_a_person)

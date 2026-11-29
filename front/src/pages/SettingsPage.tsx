@@ -1,13 +1,24 @@
 import {useEffect, useState} from 'react'
 import {useNavigate} from 'react-router-dom'
-import {Eye, HardDrive, Loader2, Ticket, Trash2, UserCog, Users} from 'lucide-react'
+import {Eye, HardDrive, Loader2, ScanFace, Ticket, Trash2, UserCog, Users} from 'lucide-react'
 import {toast} from 'sonner'
+import {useQueryClient} from '@tanstack/react-query'
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Button} from '@/components/ui/button'
 import {RadioGroup, RadioGroupItem} from '@/components/ui/radio-group'
 import {Skeleton} from '@/components/ui/skeleton'
+import {Switch} from '@/components/ui/switch'
+import {
+    AlertDialog,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import {NumberInput} from '@/components/ui/number-input'
 import {STORAGE_SEGMENT_CLASS, StorageBar} from '@/components/StorageBar'
 import {InvitesManager} from '@/components/admin/InvitesManager'
@@ -17,6 +28,7 @@ import {apiErrorMessage} from '@/api/client'
 import {useSettings, useStorage, useUpdateProfile, useUpdateSettings} from '@/hooks/useSettings'
 import {useInvitations, useInviteMutations, useInvites, useRegistrationInfo} from '@/hooks/useInvites'
 import {cn, formatBytes} from '@/lib/utils'
+import {invalidatePicturesAndTags} from '@/lib/invalidation'
 import type {Hemisphere, SensitiveDisplayMode, VersioningMode} from '@/lib/types'
 
 // ---------- Account (profile + library) — one form, explicit Save ----------
@@ -231,6 +243,62 @@ function AccountCard() {
     )
 }
 
+// ---------- Faces (feature 40 §17) — applied at once: turning it off deletes data ----------
+
+function FacesCard() {
+    const qc = useQueryClient()
+    const {data: settings} = useSettings()
+    const update = useUpdateSettings()
+    const [confirm, setConfirm] = useState(false)
+    const set = (faces_enabled: boolean) =>
+        update.mutate({faces_enabled}, {
+            onSuccess: () => {
+                setConfirm(false)
+                // The people model and every board, face and tag derived from it go or come.
+                void qc.invalidateQueries({queryKey: ['tagging']})
+                invalidatePicturesAndTags(qc)
+                toast.success(faces_enabled ? 'Face recognition is on' : 'Face recognition is off')
+            },
+            onError: (e) => toast.error('Could not change face recognition', {description: apiErrorMessage(e)}),
+        })
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle className="flex items-center gap-2"><ScanFace className="h-4 w-4"/>Faces</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+                <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-1">
+                        <Label htmlFor="faces-enabled">Recognise people</Label>
+                        <p className="text-xs text-muted-foreground">
+                            Groups the faces in your pictures into people you can name and tag. Face data stays on
+                            your instance, and travels only with pictures you share.
+                        </p>
+                    </div>
+                    <Switch id="faces-enabled" checked={settings?.faces_enabled ?? false} disabled={!settings || update.isPending}
+                            onCheckedChange={(on) => (on ? set(true) : setConfirm(true))}/>
+                </div>
+            </CardContent>
+            <AlertDialog open={confirm} onOpenChange={setConfirm}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Turn face recognition off?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Your people, their learned faces, pins and corrections, and your “not a person” marks are
+                            deleted, along with the people trees and the tags they produced. Tags you added yourself
+                            stay as ordinary tags. There is no undo.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <Button variant="destructive" disabled={update.isPending} onClick={() => set(false)}>Turn off</Button>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </Card>
+    )
+}
+
 // ---------- Storage (feature 22) ----------
 
 function formatUsage(bytes: number): string {
@@ -384,6 +452,7 @@ export default function SettingsPage() {
             <div className="mx-auto max-w-2xl space-y-6">
                 <h1 className="text-xl font-semibold">Profile</h1>
                 <AccountCard/>
+                <FacesCard/>
                 <StorageCard/>
                 <InvitesCard/>
             </div>

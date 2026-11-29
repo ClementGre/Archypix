@@ -11,6 +11,8 @@ import {type ConfigDraft, useReportDraft} from './useReportDraft'
 import {TagPath} from '@/lib/utils'
 import {type BNode, describePredicate, deserialize, newRootNode, serialize} from '@/lib/predicate'
 import type {RuleConfig, RuleTaggingRule} from '@/lib/types'
+import {usePeopleGroups} from '@/hooks/useGrouping'
+import {personNames} from '@/lib/faces'
 
 // Local draft rule — keeps a stable key so React/dnd can track unsaved rows.
 interface DraftRule {
@@ -118,6 +120,7 @@ function RuleRow({
 }) {
     const {attributes, listeners, setNodeRef, transform, transition, isDragging} = useSortable({id: rule.key})
     const style = {transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1}
+    const {groups: people} = usePeopleGroups()
 
     if (editing) {
         return (
@@ -133,7 +136,7 @@ function RuleRow({
                     aria-label="Drag to reorder">
                 <GripVertical className="h-3.5 w-3.5"/>
             </button>
-            <code className="flex-1 font-mono text-xs">{describePredicate(rule.predicate)}</code>
+            <code className="flex-1 font-mono text-xs">{describePredicate(rule.predicate, personNames(people))}</code>
             <span className="text-muted-foreground">→</span>
             <span className="flex-1">{rule.assign_tag ? TagPath.toDisplay(rule.assign_tag) : <em className="text-muted-foreground">no tag</em>}</span>
             <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={onEdit}>

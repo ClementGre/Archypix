@@ -11,6 +11,7 @@ import TagsPage from '@/pages/TagsPage'
 import TaggingPage from '@/pages/TaggingPage'
 import ModelsPage from '@/pages/ModelsPage'
 import ModelPage from '@/pages/ModelPage'
+import PeoplePage from '@/pages/PeoplePage'
 import SharesPage from '@/pages/SharesPage'
 import SettingsPage from '@/pages/SettingsPage'
 import AdminPage from '@/pages/AdminPage'
@@ -49,6 +50,7 @@ export default function App() {
                             <Route path="/tagging/:id" element={<TaggingPage/>}/>
                             <Route path="/models" element={<ModelsPage/>}/>
                             <Route path="/models/:id" element={<ModelPage/>}/>
+                            <Route path="/people" element={<PeoplePage/>}/>
                             <Route path="/shares" element={<SharesPage/>}/>
                             <Route path="/settings" element={<SettingsPage/>}/>
                         </Route>

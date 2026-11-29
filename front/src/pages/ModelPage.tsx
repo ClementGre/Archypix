@@ -1,5 +1,6 @@
 // A grouping model's page (feature 40 §16): settings and scope gates, its trees, the group board,
-// and the selected group's concept editor over its members grid.
+// and the selected group's concept or person editor over its members grid. `/people` is the same
+// page on the people model.
 
 import {useEffect, useState} from 'react'
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom'
@@ -9,6 +10,7 @@ import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
+import {Label} from '@/components/ui/label'
 import {Skeleton} from '@/components/ui/skeleton'
 import {
     AlertDialog,
@@ -30,19 +32,63 @@ import {SERVICE_TYPE_COLOR} from '@/components/tagging/serviceTypes'
 import {NewGroupingDialog} from '@/components/tagging/NewGroupingDialog'
 import {type BoardPick, GroupBoard} from '@/components/grouping/GroupBoard'
 import {ConceptEditor} from '@/components/grouping/ConceptEditor'
+import {PersonEditor} from '@/components/grouping/PersonEditor'
+import {ChipListInput} from '@/components/common/ChipListInput'
 import {useGroupingModel, useGroupingMutations, useModelGroups, useModelPictures} from '@/hooks/useGrouping'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {hasSelection, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {apiErrorMessage} from '@/api/client'
-import {groupName} from '@/lib/models'
-import {TagPath} from '@/lib/utils'
-import type {GroupingModel, GroupingServiceDetail} from '@/lib/types'
+import type {ModelPictureState} from '@/api/grouping'
+import {groupName, kindCopy, type ModelList} from '@/lib/models'
+import {cn, TagPath, withPendingChip} from '@/lib/utils'
+import type {GroupingModel, GroupingServiceDetail, PeopleSettings} from '@/lib/types'
+
+/** The people model's settings (§7.1); categories are tag labels. */
+function PeopleSettingsFields({settings, onChange, pending, onPending}: {
+    settings: PeopleSettings
+    onChange: (s: PeopleSettings) => void
+    pending: string
+    onPending: (text: string) => void
+}) {
+    return (
+        <div className="space-y-3 rounded-lg border p-3 text-sm">
+            <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Categories</Label>
+                <ChipListInput values={settings.categories ?? []} onChange={(categories) => onChange({...settings, categories})}
+                               pending={pending} onPending={onPending} normalize={TagPath.slugify}
+                               placeholder="e.g. Family"/>
+                <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">People without one go to</span>
+                    <Input value={settings.default_category ?? 'Others'} className="h-7 w-32 font-mono text-xs"
+                           onChange={(e) => onChange({...settings, default_category: e.target.value})}
+                           onBlur={(e) => onChange({...settings, default_category: TagPath.slugify(e.target.value) || 'Others'})}/>
+                </div>
+            </div>
+            <label className="flex items-start gap-2">
+                <Checkbox checked={(settings.after_removal ?? 'reassign') === 'hold'} className="mt-0.5"
+                          onCheckedChange={(v) => onChange({...settings, after_removal: v === true ? 'hold' : 'reassign'})}/>
+                <span>
+                    Hold a face once its person is removed
+                    <span className="block text-xs text-muted-foreground">
+                        Otherwise the model offers that face to the next most likely person.
+                    </span>
+                </span>
+            </label>
+        </div>
+    )
+}
 
 function ModelSettings({model}: { model: GroupingModel }) {
     const {updateModel} = useGroupingMutations()
-    const server = {name: model.name, requires: model.requires, excludes: model.excludes}
+    const people = model.kind === 'people'
+    const server = {
+        name: model.name,
+        requires: model.requires,
+        excludes: model.excludes,
+        ...(people ? {settings: model.settings as PeopleSettings} : {}),
+    }
     const serverKey = JSON.stringify(server)
     const [draft, setDraft] = useState(server)
     const [synced, setSynced] = useState(serverKey)
@@ -50,11 +96,28 @@ function ModelSettings({model}: { model: GroupingModel }) {
         setDraft(server)
         setSynced(serverKey)
     }
-    const dirty = JSON.stringify(draft) !== serverKey
+    const [category, setCategory] = useState('')
+    const dirty = JSON.stringify(draft) !== serverKey || !!category.trim()
+    // The category still being typed is saved too.
     const save = () =>
         updateModel.mutate(
-            {id: model.id, body: {...draft, name: draft.name.trim()}},
-            {onSuccess: () => toast.success('Model saved'), onError: (e) => toast.error(apiErrorMessage(e))},
+            {
+                id: model.id,
+                body: {
+                    ...draft,
+                    name: draft.name.trim(),
+                    ...(draft.settings
+                        ? {settings: {...draft.settings, categories: withPendingChip(draft.settings.categories ?? [], category, TagPath.slugify)}}
+                        : {}),
+                },
+            },
+            {
+                onSuccess: () => {
+                    setCategory('')
+                    toast.success('Model saved')
+                },
+                onError: (e) => toast.error(apiErrorMessage(e)),
+            },
         )
 
     return (
@@ -75,6 +138,10 @@ function ModelSettings({model}: { model: GroupingModel }) {
                 <TagListField label="Excludes" values={draft.excludes} onChange={(excludes) => setDraft({...draft, excludes})}
                               excludePaths={draft.requires} color="red" allowCreate={false} emptyHint="None"/>
             </div>
+            {draft.settings && (
+                <PeopleSettingsFields settings={draft.settings} onChange={(settings) => setDraft({...draft, settings})}
+                                      pending={category} onPending={setCategory}/>
+            )}
         </section>
     )
 }
@@ -152,26 +219,29 @@ function ModelTrees({modelId, trees}: { modelId: string; trees: GroupingServiceD
     )
 }
 
-function MembersGrid({modelId, pick}: { modelId: string; pick: BoardPick }) {
+function MembersGrid({model, pick}: { model: GroupingModel; pick: BoardPick }) {
     const variant = useGridVariant()
     const group = typeof pick === 'object' && pick ? pick.group : null
-    const state = pick === 'unmatched' ? 'unmatched' : 'members'
-    const q = useModelPictures(modelId, group, state, variant)
+    const state: ModelPictureState = typeof pick === 'string' ? pick : pick?.faceUnknown ? 'face_unknown' : 'members'
+    const q = useModelPictures(model.id, group, state, variant)
     const clear = useSelectionStore((s) => s.clear)
-    useEffect(() => clear(), [clear, modelId, group, state])
+    useEffect(() => clear(), [clear, model.id, group, state])
+    const empty = kindCopy(model.kind).lists.find(([l]) => l === state)?.[2]
     return (
         <GroupedGridProvider>
             <div className="p-3" onMouseDown={(e) => e.target === e.currentTarget && clear()}>
-                <FlatStream sectionKey={`model:${modelId}:${group ?? state}`} query={q}
-                            empty={state === 'unmatched' ? 'Every analysed picture in scope is in a concept.' : 'No pictures here yet.'}/>
+                <FlatStream sectionKey={`model:${model.id}:${group ?? ''}:${state}`} query={q}
+                            empty={group ? 'No pictures here yet.' : empty ?? 'No pictures here yet.'}/>
             </div>
             <GridLightbox/>
         </GroupedGridProvider>
     )
 }
 
-export default function ModelPage() {
-    const {id = ''} = useParams<{ id: string }>()
+const LISTS = new Set<string>(['unmatched', 'face_unknown', 'pool'])
+
+/** A model's page body, for `/models/:id` and `/people` (feature 40 §16). */
+export function ModelView({id}: { id: string }) {
     const [sp, setSp] = useSearchParams()
     const {data: model, isLoading, error} = useGroupingModel(id)
     const {data: groups = []} = useModelGroups(id)
@@ -180,12 +250,18 @@ export default function ModelPage() {
         (s): s is GroupingServiceDetail => s.service_type === 'grouping' && s.config.model_id === id,
     )
 
-    const pick: BoardPick = sp.get('state') === 'unmatched' ? 'unmatched' : sp.get('group') ? {group: sp.get('group')!} : null
+    const state = sp.get('state')
+    const pick: BoardPick = sp.get('group')
+        ? {group: sp.get('group')!, faceUnknown: state === 'face_unknown'}
+        : state && LISTS.has(state) ? (state as ModelList) : null
     const setPick = (p: BoardPick) =>
         setSp(() => {
             const next = new URLSearchParams()
-            if (p === 'unmatched') next.set('state', 'unmatched')
-            else if (p) next.set('group', p.group)
+            if (typeof p === 'string') next.set('state', p)
+            else if (p) {
+                next.set('group', p.group)
+                if (p.faceUnknown) next.set('state', 'face_unknown')
+            }
             return next
         })
     const picked = typeof pick === 'object' && pick ? groups.find((g) => g.id === pick.group) ?? null : null
@@ -199,6 +275,8 @@ export default function ModelPage() {
     if (error || !model) {
         return <p className="p-5 text-sm text-destructive">{error ? apiErrorMessage(error) : 'Model not found.'}</p>
     }
+    const people = model.kind === 'people'
+    const listLabel = kindCopy(model.kind).lists.find(([l]) => l === pick)?.[1]
 
     return (
         <div className="flex md:h-full">
@@ -208,20 +286,31 @@ export default function ModelPage() {
                 </Link>
                 <ModelSettings model={model}/>
                 <ModelTrees modelId={model.id} trees={trees}/>
-                <GroupBoard modelId={model.id} groups={groups} pick={pick} onPick={setPick}/>
+                <GroupBoard model={model} groups={groups} pick={pick} onPick={setPick}/>
             </div>
 
             <div className={`${pick ? 'flex' : 'hidden lg:flex'} min-w-0 flex-1 flex-col md:overflow-y-auto`}>
                 <div className="space-y-3 border-b p-4">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Button variant="ghost" size="icon" onClick={() => setPick(null)} aria-label="Back to the board"
                                 className="-ml-2 h-8 w-8 text-muted-foreground lg:hidden">
                             <ArrowLeft className="h-4 w-4"/>
                         </Button>
                         <h2 className="min-w-0 flex-1 truncate text-base font-semibold">
-                            {picked ? groupName(picked) : pick === 'unmatched' ? 'Pictures in no concept' : 'All members'}
+                            {picked ? groupName(picked) : listLabel ?? 'All members'}
                         </h2>
-                        {picked && <span className="text-xs tabular-nums text-muted-foreground">{picked.member_count} members</span>}
+                        {picked && people && (
+                            <div className="flex rounded-md border p-0.5 text-xs">
+                                {([false, true] as const).map((fu) => (
+                                    <button key={String(fu)} onClick={() => setPick({group: picked.id, faceUnknown: fu})}
+                                            className={cn('rounded px-2 py-0.5', (typeof pick === 'object' && !!pick?.faceUnknown) === fu
+                                                ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+                                        {fu ? 'Face unknown' : `${picked.member_count} members`}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {picked && !people && <span className="text-xs tabular-nums text-muted-foreground">{picked.member_count} members</span>}
                         {picked?.path && (
                             <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs">
                                 <Link to={`/?tag=${encodeURIComponent(picked.path)}`}>Open tag <ArrowUpRight className="h-3.5 w-3.5"/></Link>
@@ -231,8 +320,9 @@ export default function ModelPage() {
                     {picked && model.kind === 'concepts' && (
                         <ConceptEditor key={picked.id} group={picked} hasChildren={groups.some((g) => g.parent_id === picked.id)}/>
                     )}
+                    {picked && people && <PersonEditor key={picked.id} model={model} group={picked}/>}
                 </div>
-                <MembersGrid modelId={model.id} pick={pick}/>
+                <MembersGrid model={model} pick={pick}/>
             </div>
 
             <SidePanel
@@ -246,4 +336,9 @@ export default function ModelPage() {
             </SidePanel>
         </div>
     )
+}
+
+export default function ModelPage() {
+    const {id = ''} = useParams<{ id: string }>()
+    return <ModelView id={id}/>
 }

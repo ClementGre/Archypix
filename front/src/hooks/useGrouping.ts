@@ -4,8 +4,11 @@ import {
     createModel,
     deleteGroup,
     deleteModel,
+    editFace,
     getMlStatus,
     getModel,
+    getPeopleModel,
+    getPictureFaces,
     type GroupPatch,
     listGroups,
     listModelPictures,
@@ -19,10 +22,53 @@ import {
 } from '@/api/grouping'
 import {queryKeys} from '@/lib/constants'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
-import type {PictureVariant} from '@/lib/types'
+import {useSettings} from '@/hooks/useSettings'
+import type {FaceChoice, PictureVariant} from '@/lib/types'
 
 export function useGroupingModels() {
     return useQuery({queryKey: queryKeys.groupingModels(), queryFn: listModels})
+}
+
+/** The user's *faces* setting (feature 40 §17): off hides every people surface. */
+export function useFacesEnabled(): boolean {
+    return useSettings().data?.faces_enabled ?? false
+}
+
+/** Get-or-create: only the People page calls it, so merely browsing never creates the model. */
+export function usePeopleModel() {
+    const enabled = useFacesEnabled()
+    return useQuery({queryKey: queryKeys.peopleModel(), queryFn: getPeopleModel, enabled})
+}
+
+/** The people model, if it exists yet, and its groups. */
+export function usePeopleGroups() {
+    const {data} = useGroupingModels()
+    const model = data?.models.find((m) => m.kind === 'people') ?? null
+    const {data: groups = []} = useModelGroups(model?.id ?? null)
+    return {model, groups}
+}
+
+export function usePictureFaces(pictureId: string | null, enabled = true) {
+    const faces = useFacesEnabled()
+    return useQuery({
+        queryKey: queryKeys.pictureFaces(pictureId ?? ''),
+        enabled: !!pictureId && faces && enabled,
+        queryFn: () => getPictureFaces(pictureId!),
+    })
+}
+
+/** The response is the re-solved faces; tags and boards follow through the pipeline. */
+export function useEditFace() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: (v: { pictureId: string; faceId: string; person: FaceChoice }) =>
+            editFace(v.pictureId, v.faceId, v.person),
+        onSuccess: (faces, v) => {
+            qc.setQueryData(queryKeys.pictureFaces(v.pictureId), faces)
+            void qc.invalidateQueries({queryKey: queryKeys.groupingModels()})
+            invalidatePicturesAndTags(qc)
+        },
+    })
 }
 
 export function useGroupingModel(id: string | null) {

@@ -212,3 +212,9 @@ export const TagPath = {
         return wire === PROTECTED_PREFIX || wire.startsWith(`${PROTECTED_PREFIX}.`)
     },
 }
+
+/** `values` with a still-typed chip appended (a Save sends what is being typed too). */
+export function withPendingChip(values: string[], pending: string, normalize = (s: string) => s.trim()): string[] {
+    const v = pending.trim() && normalize(pending)
+    return v && !values.includes(v) ? [...values, v] : values
+}

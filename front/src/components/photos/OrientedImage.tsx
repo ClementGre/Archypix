@@ -166,6 +166,8 @@ interface OrientedContainImageProps {
     srcOriented?: boolean
     /** Rendered in the sized box **instead of** the image and its placeholders (a sensitive veil). */
     cover?: React.ReactNode
+    /** Rendered over the image in the sized box (display frame), e.g. face boxes. */
+    overlay?: React.ReactNode
 }
 
 /**
@@ -190,6 +192,7 @@ export function OrientedContainImage({
                                          onClick,
                                          srcOriented,
                                          cover: coverNode,
+                                         overlay,
                                      }: OrientedContainImageProps) {
     const {width: dW, height: dH} = displayDimensions(width, height, orientation)
     const aspect = dW && dH ? dW / dH : 1
@@ -292,6 +295,7 @@ export function OrientedContainImage({
                         />
                     )}
                     </>}
+                    {overlay}
                 </div>
             )}
         </div>

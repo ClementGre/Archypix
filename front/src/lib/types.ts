@@ -517,7 +517,17 @@ export type RulePredicate =
     | { gps_bbox: GpsBbox }
     | { gps_radius: GpsRadius }
     | { concept_score: ConceptScore }
+    | { person: string }
+    | { people_count: PeopleCount }
     | FieldPredicate
+
+/** How many of the picture's people (feature 40 §11): `ids` and `category` are exclusive; ≥ 1 bound. */
+export interface PeopleCount {
+    ids?: string[]
+    category?: string
+    min?: number
+    max?: number
+}
 
 /** Zero-shot score of a text prompt (feature 40 §11); `min` defaults to `CONCEPT_DEFAULT_THRESHOLD`. */
 export interface ConceptScore {
@@ -633,7 +643,11 @@ export interface GroupingConfig {
     unmatched?: string
     unnamed?: boolean
     min_group_size?: number
-    select?: { include?: string[]; exclude?: string[]; subtree?: string }
+    select?: { include?: string[]; exclude?: string[]; subtree?: string; categories?: string[] }
+    /** People: `<root>.<category>.<person>`. */
+    by_category?: boolean
+    /** People: eligible unflagged faces on the picture. */
+    faces_per_picture?: { min?: number; max?: number }
 }
 
 // ---------- Grouping models (feature 40 §7) ----------
@@ -661,6 +675,24 @@ export interface ConceptData {
     learned?: { positives: number; negatives: number }
 }
 
+export interface PersonData {
+    /** `@user:domain`. */
+    identity?: string
+    share_name?: boolean
+    /** Absent: the model's default category. */
+    category?: string
+    /** Auto-named `Person_N`; a slug change clears it. */
+    unnamed?: true
+    prototypes?: number
+}
+
+/** People model settings (feature 40 §7.1). */
+export interface PeopleSettings {
+    after_removal?: 'reassign' | 'hold'
+    categories?: string[]
+    default_category?: string
+}
+
 export interface ModelGroup {
     id: string
     model_id: string
@@ -670,13 +702,44 @@ export interface ModelGroup {
     member_count: number
     cover_picture_id: string | null
     cover_focus: number[] | null
-    data: ConceptData
+    /** The kind's fields: concepts or people. */
+    data: Partial<ConceptData> & PersonData
     /** Its path in the primary tree, when the model has one. */
     path: string | null
     display_name: string | null
     created_at: string
     updated_at: string
 }
+
+/** `GET /pictures/{id}/faces` (feature 40 §10.5); boxes are `[x, y, w, h]`, normalised, raw frame. */
+export interface PictureFaces {
+    model_id: string | null
+    analysed: boolean
+    in_scope: boolean
+    faces: FaceView[]
+    /** Asserted people placed on no face. */
+    face_unknown: PersonRef[]
+}
+
+export interface PersonRef {
+    person_id: string
+    slug: string
+    path: string | null
+}
+
+export interface FaceView {
+    id: string
+    index: number
+    bbox: [number, number, number, number]
+    score: number
+    eligible: boolean
+    not_a_person: boolean
+    pin: { person_id: string | null; state: 'pinned' | 'hold' } | null
+    person: (PersonRef & { how: 'pin' | 'manual' | 'auto'; score: number | null }) | null
+}
+
+/** A face edit: a person id, a new person's label, *not a person*, or `null` (unpin and unflag). */
+export type FaceChoice = string | { new: string } | 'not_a_person' | null
 
 export interface MlStatusCounts {
     pending: number
@@ -729,6 +792,8 @@ export interface UserSettings {
     hemisphere: Hemisphere
     /** How the web viewer renders sensitive pictures (feature 38 §3). */
     sensitive_display_mode: SensitiveDisplayMode
+    /** Feature 40 §17: off deletes the people model and the face flags. */
+    faces_enabled: boolean
     created_at: string
     updated_at: string
 }
