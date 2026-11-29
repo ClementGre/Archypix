@@ -1,5 +1,5 @@
 //! Decision thresholds, versioned with [`crate::MODEL_SET`] (§4.3). The `calibrate` values are
-//! provisional until phase 6 records the `SIM_*` calibration.
+//! provisional until `onnx::tests::calibrate_face_thresholds` runs on a labelled face-pair set (feature 40 §19).
 
 /// YuNet score to keep a detection.
 pub const FACE_MIN_SCORE: f32 = 0.60;

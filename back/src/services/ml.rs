@@ -46,6 +46,7 @@ pub async fn record_analysis(
     };
     ml::validate(analysis).map_err(AppError::BadRequest)?;
     MlRepository::insert_analysis(conn, &cfg.ml_key, MlOrigin::Local, analysis).await?;
+    MlRepository::remap_face_refs(conn, MODEL_SET, Some(&cfg.ml_key)).await?;
     Ok(users(
         &MlRepository::mark_analyzed(&mut *conn, &cfg.ml_key).await?,
     ))
@@ -78,6 +79,12 @@ pub async fn drain(db: &PgPool, settings: &Settings) -> Result<DrainReport, AppE
     }
     let batch = settings.get(keys::ML_DRAIN_BATCH);
     let stale = until_drained(batch, || MlRepository::reset_stale(db, batch)).await?;
+    MlRepository::remap_face_refs(
+        &mut *db.acquire().await.map_err(map_sqlx_error)?,
+        MODEL_SET,
+        None,
+    )
+    .await?;
     let reused = until_drained(batch, || MlRepository::reuse_pending(db, MODEL_SET, batch)).await?;
     let unsupported = until_drained(batch, || MlRepository::mark_unsupported(db, batch)).await?;
 

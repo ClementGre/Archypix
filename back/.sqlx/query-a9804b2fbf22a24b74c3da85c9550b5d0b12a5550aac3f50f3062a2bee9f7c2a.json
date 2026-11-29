@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT picture_id, group_id, how, score FROM derived_members\n              WHERE model_id = $1 AND ($2::uuid[] IS NULL OR picture_id = ANY($2))",
+  "query": "SELECT picture_id, group_id, how, score, face_id, anchored FROM derived_members\n              WHERE model_id = $1 AND ($2::uuid[] IS NULL OR picture_id = ANY($2))",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,28 @@
             "name": "score"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "face_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "derived_members",
+            "name": "face_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "anchored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "derived_members",
+            "name": "anchored"
+          }
+        }
       }
     ],
     "parameters": {
@@ -58,8 +80,10 @@
       false,
       false,
       false,
-      true
+      true,
+      true,
+      false
     ]
   },
-  "hash": "136f70b5905c3c3709cf3939da631a84ac609f20896a4695d21a9a4137eed957"
+  "hash": "a9804b2fbf22a24b74c3da85c9550b5d0b12a5550aac3f50f3062a2bee9f7c2a"
 }

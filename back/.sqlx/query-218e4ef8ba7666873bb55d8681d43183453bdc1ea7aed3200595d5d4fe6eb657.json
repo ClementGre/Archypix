@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, kind AS \"kind: GroupingKind\", name,\n                      requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                      settings, created_at, updated_at\n               FROM grouping_models WHERE id = $1",
+  "query": "UPDATE grouping_models SET\n                   name = coalesce($3, name),\n                   requires = coalesce($4::text[]::ltree[], requires),\n                   excludes = coalesce($5::text[]::ltree[], excludes),\n                   settings = coalesce($6, settings)\n               WHERE id = $1 AND user_id = $2\n               RETURNING id, user_id, kind AS \"kind: GroupingKind\", name,\n                         requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                         settings, state, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -83,6 +83,17 @@
       },
       {
         "ordinal": 7,
+        "name": "state",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamp",
         "origin": {
@@ -93,7 +104,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "updated_at",
         "type_info": "Timestamp",
         "origin": {
@@ -106,7 +117,12 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Uuid",
+        "Varchar",
+        "TextArray",
+        "TextArray",
+        "Jsonb"
       ]
     },
     "nullable": [
@@ -118,8 +134,9 @@
       null,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "29ba8d2f2f6d5c78841b0f127cf8a08a57edca1a3c7bb039bd1f4da34805433e"
+  "hash": "218e4ef8ba7666873bb55d8681d43183453bdc1ea7aed3200595d5d4fe6eb657"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO user_settings\n                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode)\n               VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),\n                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode))\n               ON CONFLICT (user_id) DO UPDATE SET\n                   versioning_mode = COALESCE($2, user_settings.versioning_mode),\n                   trash_retention_days = COALESCE($3, user_settings.trash_retention_days),\n                   hemisphere = COALESCE($4, user_settings.hemisphere),\n                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode)\n               RETURNING user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                         trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                         sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                         created_at, updated_at",
+  "query": "INSERT INTO user_settings\n                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode,\n                    faces_enabled)\n               VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),\n                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),\n                       $6)\n               ON CONFLICT (user_id) DO UPDATE SET\n                   versioning_mode = COALESCE($2, user_settings.versioning_mode),\n                   trash_retention_days = COALESCE($3, user_settings.trash_retention_days),\n                   hemisphere = COALESCE($4, user_settings.hemisphere),\n                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode),\n                   faces_enabled = COALESCE($6, user_settings.faces_enabled)\n               RETURNING user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                         trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                         sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                         faces_enabled, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 5,
+        "name": "faces_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "faces_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamp",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "updated_at",
         "type_info": "Timestamp",
         "origin": {
@@ -153,7 +164,8 @@
               ]
             }
           }
-        }
+        },
+        "Bool"
       ]
     },
     "nullable": [
@@ -162,9 +174,10 @@
       false,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "373da0d303a23edce00bdfaad07fa75046b83b0d077cd4f80d1f92f366f3440c"
+  "hash": "d34a9900fd49b973e8916f2e8ed210d585008926e20eb9a380023fad3d9bc942"
 }

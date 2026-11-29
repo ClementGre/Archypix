@@ -199,6 +199,12 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                 owner,
                 creator,
                 concept_scores: batch_models.concept_scores(picture.id),
+                people: batch_models.people_facts(
+                    picture.id,
+                    picture.trashed,
+                    &manual,
+                    history.tags(),
+                ),
             };
 
             for (idx, service) in services.iter().enumerate() {

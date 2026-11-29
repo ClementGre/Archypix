@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH m AS (\n                   SELECT DISTINCT ON (p.local_user_id, o.id)\n                          p.local_user_id AS user_id, o.id AS old_face, n.id AS new_face\n                     FROM pictures p\n                     JOIN ml_analyses oa ON oa.ml_key = p.ml_status_key AND oa.model_set = $1\n                     JOIN ml_faces o ON o.analysis_id = oa.id\n                     JOIN ml_analyses na ON na.ml_key = p.ml_key AND na.model_set = $1\n                     JOIN ml_faces n ON n.analysis_id = na.id\n                    WHERE p.ml_status = 'pending' AND p.ml_status_key IS NOT NULL\n                      AND p.ml_status_key <> p.ml_key AND ($2::text IS NULL OR p.ml_key = $2)\n                      AND bbox_iou(o.bbox, n.bbox) >= 0.5\n                    ORDER BY p.local_user_id, o.id, bbox_iou(o.bbox, n.bbox) DESC, n.id),\n               pins AS (\n                   INSERT INTO face_pins (model_id, face_id, person_id, state)\n                   SELECT fp.model_id, m.new_face, fp.person_id, fp.state FROM m\n                     JOIN face_pins fp ON fp.face_id = m.old_face\n                     JOIN grouping_models g ON g.id = fp.model_id AND g.user_id = m.user_id\n                   ON CONFLICT (model_id, face_id) DO NOTHING)\n               INSERT INTO face_flags (user_id, face_id, not_a_person)\n               SELECT ff.user_id, m.new_face, ff.not_a_person FROM m\n                 JOIN face_flags ff ON ff.face_id = m.old_face AND ff.user_id = m.user_id\n               ON CONFLICT (user_id, face_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "354bc0ccf4ca3a648d5301ed4ae1cdf01044d8546c52251b7ae7006d5a558353"
+}

@@ -3,9 +3,8 @@
 use super::corrections::{merge, validate_rename};
 use super::{Tree, primary_tree, scope_overlaps, trees};
 use crate::domain::grouping::concepts::ConceptData;
-use crate::domain::grouping::{
-    GroupNode, GroupingKind, GroupingModel, Groups, ModelGroup, parse_slug,
-};
+use crate::domain::grouping::people::{PeopleSettings, PersonData, parse_identity};
+use crate::domain::grouping::{GroupingKind, GroupingModel, Groups, ModelGroup, parse_slug};
 use crate::domain::routine::TagRenameInput;
 use crate::domain::tag::TagPath;
 use crate::repository::grouping::{GroupPatch, GroupingRepository, ModelPatch};
@@ -30,9 +29,14 @@ fn parse_tags(paths: &[String]) -> Result<Vec<String>, AppError> {
         .collect()
 }
 
-fn settings_object(v: Option<Value>) -> Result<Value, AppError> {
-    match v.unwrap_or_else(|| serde_json::json!({})) {
-        o @ Value::Object(_) => Ok(o),
+/// A model's settings, validated per kind (people: [`PeopleSettings`], normalised).
+fn settings_object(kind: GroupingKind, v: Option<Value>) -> Result<Value, AppError> {
+    match (kind, v.unwrap_or_else(|| serde_json::json!({}))) {
+        (GroupingKind::People, v) => {
+            let s = PeopleSettings::parse(&v).map_err(AppError::BadRequest)?;
+            Ok(serde_json::to_value(s).expect("settings serialize"))
+        }
+        (_, o @ Value::Object(_)) => Ok(o),
         _ => Err(AppError::BadRequest("settings must be an object".into())),
     }
 }
@@ -73,10 +77,18 @@ pub async fn create_model(
     user_id: Uuid,
     m: NewModel,
 ) -> Result<GroupingModel, AppError> {
-    if m.kind != GroupingKind::Concepts {
-        return Err(AppError::BadRequest(
-            "only concepts models can be created yet".into(),
-        ));
+    match m.kind {
+        GroupingKind::Concepts => {}
+        GroupingKind::People => {
+            return Err(AppError::BadRequest(
+                "the people model is GET /grouping-models/people".into(),
+            ));
+        }
+        GroupingKind::Timeline => {
+            return Err(AppError::BadRequest(
+                "timeline models cannot be created yet".into(),
+            ));
+        }
     }
     GroupingRepository::create_model(
         db,
@@ -85,9 +97,51 @@ pub async fn create_model(
         m.name.trim(),
         &parse_tags(&m.requires)?,
         &parse_tags(&m.excludes)?,
-        &settings_object(m.settings)?,
+        &settings_object(m.kind, m.settings)?,
     )
     .await
+}
+
+/// The user's people model, created on first use (§7) with the default settings.
+pub async fn people_model(db: &PgPool, user_id: Uuid) -> Result<GroupingModel, AppError> {
+    let existing = GroupingRepository::list_models(db, user_id).await?;
+    if let Some(m) = existing
+        .into_iter()
+        .find(|m| m.kind == GroupingKind::People)
+    {
+        return Ok(m);
+    }
+    let settings = settings_object(GroupingKind::People, None)?;
+    match GroupingRepository::create_model(
+        db,
+        user_id,
+        GroupingKind::People,
+        "People",
+        &[],
+        &[],
+        &settings,
+    )
+    .await
+    {
+        // A concurrent first use won the unique index.
+        Err(AppError::Conflict(_)) => GroupingRepository::list_models(db, user_id)
+            .await?
+            .into_iter()
+            .find(|m| m.kind == GroupingKind::People)
+            .ok_or(AppError::NotFound),
+        r => r,
+    }
+}
+
+/// The user's people model, if any.
+pub async fn find_people_model(
+    db: &PgPool,
+    user_id: Uuid,
+) -> Result<Option<GroupingModel>, AppError> {
+    Ok(GroupingRepository::list_models(db, user_id)
+        .await?
+        .into_iter()
+        .find(|m| m.kind == GroupingKind::People))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -108,7 +162,10 @@ pub async fn update_model(
     let mut model = owned_model(db, user_id, model_id).await?;
     let requires = e.requires.as_deref().map(parse_tags).transpose()?;
     let excludes = e.excludes.as_deref().map(parse_tags).transpose()?;
-    let settings = e.settings.map(|s| settings_object(Some(s))).transpose()?;
+    let settings = e
+        .settings
+        .map(|s| settings_object(model.kind, Some(s)))
+        .transpose()?;
     let rescoped = requires.is_some() || excludes.is_some();
     model.requires = requires.clone().unwrap_or(model.requires);
     model.excludes = excludes.clone().unwrap_or(model.excludes);
@@ -176,9 +233,9 @@ pub async fn list_groups(
     user_id: Uuid,
     model_id: Uuid,
 ) -> Result<Vec<GroupView>, AppError> {
-    owned_model(db, user_id, model_id).await?;
+    let model = owned_model(db, user_id, model_id).await?;
     let rows = GroupingRepository::list_groups(db, model_id).await?;
-    let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
+    let groups = Groups::from_rows(&model, &rows);
     let trees = trees(db, user_id).await?;
     let primary = primary_tree(&trees, model_id);
     let paths: Vec<Option<String>> = rows
@@ -194,7 +251,7 @@ pub async fn list_groups(
         .into_iter()
         .zip(paths)
         .map(|(mut group, path)| {
-            group.data = ConceptData::from_group(&group).public();
+            group.data = public_data(model.kind, &group);
             let display_name = path.as_ref().and_then(|p| {
                 meta.iter()
                     .find(|m| &m.tag_path == p)
@@ -209,6 +266,14 @@ pub async fn list_groups(
         .collect())
 }
 
+/// A group's `data` as the board shows it (no vectors).
+pub fn public_data(kind: GroupingKind, g: &ModelGroup) -> Value {
+    match kind {
+        GroupingKind::People => PersonData::from_group(g).public(),
+        _ => ConceptData::from_group(g).public(),
+    }
+}
+
 async fn owned_group(
     db: &PgPool,
     user_id: Uuid,
@@ -217,7 +282,7 @@ async fn owned_group(
 ) -> Result<(GroupingModel, Vec<ModelGroup>, Groups), AppError> {
     let model = owned_model(db, user_id, model_id).await?;
     let rows = GroupingRepository::list_groups(db, model_id).await?;
-    let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
+    let groups = Groups::from_rows(&model, &rows);
     groups.get(group_id).ok_or(AppError::NotFound)?;
     Ok((model, rows, groups))
 }
@@ -238,7 +303,11 @@ pub async fn create_group(
     model_id: Uuid,
     g: NewGroup,
 ) -> Result<ModelGroup, AppError> {
-    owned_model(db, user_id, model_id).await?;
+    if owned_model(db, user_id, model_id).await?.kind != GroupingKind::Concepts {
+        return Err(AppError::BadRequest(
+            "only concepts are created here (people come from tags and faces)".into(),
+        ));
+    }
     let slug = parse_slug(&g.slug).map_err(AppError::BadRequest)?;
     if let Some(parent) = g.parent_id {
         owned_group(db, user_id, model_id, parent).await?;
@@ -275,6 +344,19 @@ pub struct GroupEdit {
     )]
     pub threshold: Option<Option<f32>>,
     pub exclusive: Option<bool>,
+    /// People: `null` puts the person in the default category.
+    #[serde(
+        default,
+        deserialize_with = "crate::domain::tag_metadata::present_field"
+    )]
+    pub category: Option<Option<String>>,
+    /// People: an `@user:domain`, `null` to unlink.
+    #[serde(
+        default,
+        deserialize_with = "crate::domain::tag_metadata::present_field"
+    )]
+    pub identity: Option<Option<String>>,
+    pub share_name: Option<bool>,
 }
 
 /// What an edit leaves to the caller: a rename for the tag-rename cascade (a primary tree exists).
@@ -292,20 +374,8 @@ pub async fn update_group(
     group_id: Uuid,
     e: GroupEdit,
 ) -> Result<GroupEdited, AppError> {
-    let (_, rows, groups) = owned_group(db, user_id, model_id, group_id).await?;
+    let (model, rows, groups) = owned_group(db, user_id, model_id, group_id).await?;
     let row = rows.iter().find(|g| g.id == group_id).expect("checked");
-    let mut data = ConceptData::from_group(row);
-    if let Some(p) = e.prompts {
-        data.prompts = p;
-    }
-    if let Some(t) = e.threshold {
-        data.threshold = t;
-    }
-    if let Some(x) = e.exclusive {
-        data.exclusive = x;
-    }
-    let data = data.validate().map_err(AppError::BadRequest)?;
-    let data = serde_json::to_value(data).expect("concept data serializes");
     let slug = e
         .slug
         .as_deref()
@@ -313,6 +383,7 @@ pub async fn update_group(
         .transpose()
         .map_err(AppError::BadRequest)?
         .filter(|s| *s != row.slug);
+    let data = edited_data(&model, &groups, row, &e, slug.is_some())?;
 
     let mut out = GroupEdited::default();
     let trees = trees(db, user_id).await?;
@@ -347,12 +418,66 @@ pub async fn update_group(
         ..Default::default()
     };
     GroupingRepository::update_group(&mut *tx, model_id, group_id, &patch).await?;
-    if e.hidden.is_some_and(|h| h != row.hidden) || direct_slug.is_some() {
+    if e.hidden.is_some_and(|h| h != row.hidden) || direct_slug.is_some() || e.category.is_some() {
         let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[group_id]).await?;
         PipelineRepository::invalidate(&mut *tx, &members).await?;
     }
     tx.commit().await.map_err(map_sqlx_error)?;
     Ok(out)
+}
+
+/// A group's new `data` after `e`, validated for its model's kind.
+fn edited_data(
+    model: &GroupingModel,
+    groups: &Groups,
+    row: &ModelGroup,
+    e: &GroupEdit,
+    renamed: bool,
+) -> Result<Value, AppError> {
+    let bad = |m: &str| Err(AppError::BadRequest(m.to_string()));
+    let people = model.kind == GroupingKind::People;
+    let concept_edit = e.prompts.is_some() || e.threshold.is_some() || e.exclusive.is_some();
+    let person_edit = e.category.is_some() || e.identity.is_some() || e.share_name.is_some();
+    if (people && concept_edit) || (!people && person_edit) {
+        return bad("these fields do not apply to this model's kind");
+    }
+    if !people {
+        let mut data = ConceptData::from_group(row);
+        if let Some(p) = e.prompts.clone() {
+            data.prompts = p;
+        }
+        if let Some(t) = e.threshold {
+            data.threshold = t;
+        }
+        if let Some(x) = e.exclusive {
+            data.exclusive = x;
+        }
+        let data = data.validate().map_err(AppError::BadRequest)?;
+        return Ok(serde_json::to_value(data).expect("concept data serializes"));
+    }
+    let mut data = PersonData::from_group(row);
+    if let Some(c) = &e.category {
+        data.category = match c.as_deref().map(parse_slug).transpose() {
+            Ok(Some(c)) if groups.is_level(&c) => groups.stored_category(&c),
+            Ok(None) => None,
+            Ok(Some(c)) => return bad(&format!("{c} is not a category of the model")),
+            Err(m) => return bad(&m),
+        };
+    }
+    if let Some(i) = &e.identity {
+        data.identity = i
+            .as_deref()
+            .map(parse_identity)
+            .transpose()
+            .map_err(AppError::BadRequest)?;
+    }
+    if let Some(s) = e.share_name {
+        data.share_name = s;
+    }
+    if renamed {
+        data.unnamed = false;
+    }
+    Ok(serde_json::to_value(data).expect("person data serializes"))
 }
 
 /// Merge `group_id` into `into` (§10.4). Under a primary tree this is the tag rename of its path
@@ -364,7 +489,7 @@ pub async fn merge_group(
     group_id: Uuid,
     into: Uuid,
 ) -> Result<GroupEdited, AppError> {
-    let (_, _, groups) = owned_group(db, user_id, model_id, group_id).await?;
+    let (model, _, groups) = owned_group(db, user_id, model_id, group_id).await?;
     groups.get(into).ok_or(AppError::NotFound)?;
     if group_id == into || groups.is_under_or_self(into, group_id) {
         return Err(AppError::BadRequest(
@@ -391,7 +516,7 @@ pub async fn merge_group(
     }
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[group_id]).await?;
-    merge(&mut tx, model_id, group_id, into).await?;
+    merge(&mut tx, model.kind, model_id, group_id, into).await?;
     PipelineRepository::invalidate(&mut *tx, &members).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     Ok(GroupEdited::default())

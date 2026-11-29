@@ -2459,3 +2459,185 @@ async fn webdav_removal_under_a_grouping_tree(db: PgPool) {
     let tags = tags_of(db, user, other).await;
     assert!(tags.contains(&"Kinds.Screenshot".to_string()) && !tags.contains(&"Kinds.Other".to_string()));
 }
+
+// ── People over WebDAV (feature 40 §10.6 W1–W6) ───────────────────────────────
+
+/// Record eligible `faces` on a `seed_full_picture` row (its key is `{file_hash}:1`).
+async fn record_faces(db: &PgPool, pic: Uuid, bytes: &[u8], faces: &[Vec<f32>]) {
+    let hash = archypix_common::hash::hash_bytes(&bytes.to_vec()).unwrap();
+    common::record_analysis_for(
+        db,
+        pic,
+        &format!("{hash}:1"),
+        common::text_vector("x"),
+        faces,
+    )
+    .await;
+}
+
+async fn face_person(state: &AppState, user: Uuid, pic: Uuid, face: usize) -> Option<String> {
+    let text = Arc::new(archypix_back::services::ml::text::TextEncoder::stub());
+    archypix_back::services::grouping::faces::picture_faces(&state.db, &text, user, pic)
+        .await
+        .unwrap()
+        .faces[face]
+        .person
+        .as_ref()
+        .map(|p| p.slug.clone())
+}
+
+/// W1–W6: a WebDAV mirror over `People` and a `Family` static node with one mirror per person.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn webdav_people_transitions(db: PgPool) {
+    use archypix_back::domain::grouping::people::{PersonData, Prototype};
+    use archypix_back::repository::grouping::GroupingRepository;
+    use archypix_back::services::grouping::{board, refresh::refresh_model};
+    let (state, _storage) = state_with_storage(db);
+    let db = &state.db;
+    let user = common::seed_user(db, "alice", "pw").await;
+    let model = board::people_model(db, user).await.unwrap().id;
+    common::seed_grouping_tree(db, user, model, "People", serde_json::json!({}))
+        .await
+        .unwrap();
+    let data = PersonData {
+        prototypes: vec![Prototype {
+            face: Uuid::new_v4(),
+            vector: common::face_vector(&[(0, 1.0)]),
+        }],
+        ..Default::default()
+    };
+    GroupingRepository::create_group(
+        db,
+        model,
+        "Alice",
+        None,
+        &serde_json::to_value(data).unwrap(),
+    )
+    .await
+    .unwrap();
+    let alice_face = || common::face_vector(&[(0, 0.95), (300, 0.31)]);
+    let stranger = |a: usize| common::face_vector(&[(a, 1.0)]);
+    let settle = || async {
+        common::run_pipeline(db, user).await;
+        let text = Arc::new(archypix_back::services::ml::text::TextEncoder::stub());
+        refresh_model(db, &text, model, None).await.unwrap();
+        common::run_pipeline(db, user).await;
+    };
+    let w1 = seed_full_picture(&state, user, "w1.jpg", "image/jpeg", b"w1", "Misc").await;
+    // w1 and w3 are distinct from w6: Bob's and Dan's prototypes come from them.
+    let w1_face = common::face_vector(&[(0, 0.8), (301, 0.6)]);
+    record_faces(db, w1, b"w1", &[w1_face, stranger(100)]).await;
+    let w2 = seed_full_picture(&state, user, "w2.jpg", "image/jpeg", b"w2", "Misc").await;
+    record_faces(db, w2, b"w2", &[stranger(101)]).await;
+    let w3 = seed_full_picture(&state, user, "w3.jpg", "image/jpeg", b"w3", "Misc").await;
+    record_faces(db, w3, b"w3", &[common::face_vector(&[(0, 0.85), (302, 0.53)])]).await;
+    let w6 = seed_full_picture(&state, user, "w6.jpg", "image/jpeg", b"w6", "Misc").await;
+    record_faces(db, w6, b"w6", &[alice_face(), stranger(102)]).await;
+    settle().await;
+    assert!(
+        tags_of(db, user, w2)
+            .await
+            .contains(&"People.Unknown".to_string())
+    );
+
+    let cfg = serde_json::json!({"safeDeleteMode": "singleBranch", "nodes": [
+        {"id": "p", "kind": "mirror", "name": "People", "tagRoot": "People", "keepDir": true},
+        {"id": "f", "kind": "static", "name": "Family", "children": [
+            {"id": "fa", "kind": "mirror", "name": "Alice", "tagRoot": "People.Alice", "keepDir": true},
+            {"id": "fb", "kind": "mirror", "name": "Bob", "tagRoot": "People.Bob", "keepDir": true}]}]});
+    let h = make_hierarchy(db, user, cfg).await;
+    let vfs = Vfs::load(&state, user, h, false).await.unwrap();
+    // W4: the bucket is not deletable.
+    assert!(matches!(
+        vfs.delete(&seg(&["People", "Unknown", "w2.jpg"])).await,
+        Err(AppError::Conflict(_))
+    ));
+    // W1: the orphaned face goes to the new person; W2: as P7; W3: a copy acts as a move.
+    vfs.move_(
+        &seg(&["People", "Alice", "w1.jpg"]),
+        &seg(&["People", "Bob", "w1.jpg"]),
+    )
+    .await
+    .unwrap();
+    vfs.move_(
+        &seg(&["People", "Unknown", "w2.jpg"]),
+        &seg(&["People", "Carol", "w2.jpg"]),
+    )
+    .await
+    .unwrap();
+    vfs.copy(
+        &seg(&["People", "Alice", "w3.jpg"]),
+        &seg(&["People", "Dan", "w3.jpg"]),
+    )
+    .await
+    .unwrap();
+    settle().await;
+    assert_eq!(
+        face_person(&state, user, w1, 0).await.as_deref(),
+        Some("Bob"),
+        "W1"
+    );
+    assert!(
+        !tags_of(db, user, w1)
+            .await
+            .contains(&"People.Alice".to_string())
+    );
+    assert_eq!(
+        face_person(&state, user, w2, 0).await.as_deref(),
+        Some("Carol"),
+        "W2"
+    );
+    assert!(
+        !tags_of(db, user, w2)
+            .await
+            .contains(&"People.Unknown".to_string())
+    );
+    assert_eq!(
+        face_person(&state, user, w3, 0).await.as_deref(),
+        Some("Dan"),
+        "W3"
+    );
+    assert!(
+        !tags_of(db, user, w3)
+            .await
+            .contains(&"People.Alice".to_string())
+    );
+    // W6: the Family folders are `People.*` tags (Bob is known now).
+    let vfs = Vfs::load(&state, user, h, false).await.unwrap();
+    vfs.move_(
+        &seg(&["Family", "Alice", "w6.jpg"]),
+        &seg(&["Family", "Bob", "w6.jpg"]),
+    )
+    .await
+    .unwrap();
+    settle().await;
+    assert_eq!(
+        face_person(&state, user, w6, 0).await.as_deref(),
+        Some("Bob"),
+        "W6"
+    );
+
+    // W5: a PUT into a person's folder is a manual tag; once analysed, the face is solved.
+    let vfs = Vfs::load(&state, user, h, false).await.unwrap();
+    put(
+        &vfs,
+        &["People", "Frank", "w5.jpg"],
+        b"w5",
+        Some("image/jpeg"),
+    )
+    .await
+    .unwrap();
+    let w5 = pic_by_hash(db, user, b"w5").await.id;
+    assert!(
+        tags_of(db, user, w5)
+            .await
+            .contains(&"People.Frank".to_string())
+    );
+    record_faces(db, w5, b"w5", &[stranger(103)]).await;
+    settle().await;
+    assert_eq!(
+        face_person(&state, user, w5, 0).await.as_deref(),
+        Some("Frank"),
+        "W5"
+    );
+}

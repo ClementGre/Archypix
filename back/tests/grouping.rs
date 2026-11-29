@@ -887,7 +887,8 @@ async fn encoder_failure_keeps_cached_prompts_and_blocks_the_routine(db: PgPool)
     assert_eq!(loaded.unembedded, 1);
     assert!(
         loaded
-            .concepts
+            .concepts()
+            .unwrap()
             .score(k.screenshot, &common::text_vector("screenshot"))
             .unwrap()
             > 0.9

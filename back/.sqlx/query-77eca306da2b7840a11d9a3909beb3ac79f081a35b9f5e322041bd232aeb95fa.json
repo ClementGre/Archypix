@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE model_groups SET\n                   slug = coalesce($3, slug),\n                   parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END,\n                   hidden = coalesce($6, hidden),\n                   data = CASE WHEN $7::jsonb IS NULL THEN data\n                               WHEN data ? 'probe'\n                               THEN ($7::jsonb - 'probe') || jsonb_build_object('probe', data -> 'probe')\n                               ELSE $7::jsonb - 'probe' END,\n                   merged_into = coalesce($8, merged_into)\n               WHERE id = $1 AND model_id = $2\n               RETURNING id, model_id, slug, parent_id, hidden, merged_into, member_count,\n                         cover_picture_id, cover_focus, data, created_at, updated_at",
+  "query": "UPDATE model_groups SET\n                   slug = coalesce($3, slug),\n                   parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END,\n                   hidden = coalesce($6, hidden),\n                   data = CASE WHEN $7::jsonb IS NULL THEN data\n                               ELSE ($7::jsonb - '{probe,prototypes}'::text[])\n                                    || jsonb_strip_nulls(jsonb_build_object(\n                                           'probe', data -> 'probe', 'prototypes', data -> 'prototypes'))\n                               END,\n                   merged_into = coalesce($8, merged_into)\n               WHERE id = $1 AND model_id = $2\n               RETURNING id, model_id, slug, parent_id, hidden, merged_into, member_count,\n                         cover_picture_id, cover_focus, data, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -163,5 +163,5 @@
       false
     ]
   },
-  "hash": "7ed0a6e31f363384d461e0e3b4c3bd513de73d5fc38bf0c9088eb75bc625ffb8"
+  "hash": "77eca306da2b7840a11d9a3909beb3ac79f081a35b9f5e322041bd232aeb95fa"
 }

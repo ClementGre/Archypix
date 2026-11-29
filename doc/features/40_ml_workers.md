@@ -1125,7 +1125,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 ### Checklist
 
-- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [ ] Phase 6
+- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
 - [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
@@ -1327,6 +1327,50 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - `useGalleryParams.update` off `/` now navigates to the gallery with the patch (the selection panel on a model
   page links tags there).
 - Not checked in a browser (no dev account); `npm run build` and lint on the changed lines only.
+
+**Phase 6.**
+- **`SIM_*` not calibrated:** no labelled face-pair set was fetched (LFW has no clear licence, and
+  downloading needed a go-ahead this run did not have). `onnx::tests::calibrate_face_thresholds`
+  (`#[ignore]`, LFW layout: `ML_FACE_PAIRS` + `ML_FACE_DIR`) prints the cosine and TAR at FAR 10 /
+  5 / 1 / 0.5 / 0.1 %. Suggested mapping: `SIM_AUTO` at FAR 1 %, `SIM_PLAUSIBLE` at 10 %, `SIM_SAME`
+  at 1 %, `SIM_MERGE` at 0.1 %. Values stay provisional (0.45 / 0.30 / 0.50 / 0.55); the tests derive
+  their vectors from the constants.
+- **Solver reading of §9.2 / §10.6:** only a person **without** prototypes is forced (as many free
+  faces as unplaced asserted people with exactly one new, or one orphaned face and one unplaced
+  person); a known person needs `SIM_PLAUSIBLE` on a free face. The joint assignment weighs each
+  pair by `sim − the automatic pick it displaces`, so a known person takes the face of the weakest
+  automatic pick (P5). F1 therefore re-places Alice on f2 whenever she is plausible there (not only
+  when she beats Carol). An orphan is a held face or one whose nearest person is rejected at
+  ≥ `SIM_PLAUSIBLE`. Manual placements anchor when they beat the person's runner-up face by `MARGIN`.
+- **Face-unknown people are emitted as tags** (§9.2), so the catalogue's "Bob(M)" reads as M+S rows
+  with no face (the face API lists them under `face_unknown`).
+- **`after_removal: hold`** is a `hold` pin written by `reject_under` on the faces the removed person
+  sat on; a held face is never auto-assigned nor in the pool, but stays available to asserted people
+  (so W1 also works under hold) and counts for `unmatched`.
+- **Schema additions:** `derived_members.anchored` (prototype material), `grouping_models.state`
+  (routine-owned: the `Person_N` counter, discovery's last run and pool digest), nullable
+  `user_settings.faces_enabled` (unset follows `ml_faces_default_for_new_users`, a new instance
+  setting), `bbox_iou()`. Prototypes are `data.prototypes = [{face, vector (base64 f32)}]`, main first;
+  `update_group` preserves them like `probe`.
+- **Re-analysis:** a pending row keeps its previous `ml_status_key`; `remap_face_refs` copies pins and
+  flags (IoU ≥ 0.5) before the row turns `analyzed` (recording and reuse); old pins are not deleted
+  (a copy may still show them) and go with the GC, which spares an analysis a pending row remaps from.
+- **Routine:** prototypes are rebuilt only for people whose rows changed; a person with no anchored
+  face keeps its last prototypes (bootstrapped and discovered ones survive until placed). Changed
+  prototypes re-solve their pictures (exact range scan, not HNSW), members and manual tags, ≤ 4 rounds
+  per run. Discovery runs on the SQL pool (≤ 2000 most recent faces) when the pool digest changed and
+  the backlog is drained or an hour passed; HDBSCAN never returns its root, so an empty result checks
+  the whole pool as one cluster; a cluster keeps faces ≥ `SIM_AUTO` to its medoid (≥ 3). Auto-merge
+  skips an unnamed person with manual tags (merging would re-seed it).
+- **Seeds under a category level** (`People.Family.Dan`) create the person in that category; a first
+  label that is a category and no group is skipped as a layout level by every tree (stale paths).
+  Moving `People.Family.Alice` → `People.Others.Alice` by rename sets the category; renaming the level
+  is a `409` (G3).
+- **API:** `POST /grouping-models` refuses `people` (use `GET /grouping-models/people`); board
+  `POST …/groups` creates concepts only. Face endpoints and get-or-create are `409` when the user's
+  faces are off. People rule ids are not validated on save.
+- W1–W6 live in the `vfs.rs` suite (they need its WebDAV helpers). `face_unknown` / `pool` listing
+  states are not covered by a test.
 
 ---
 

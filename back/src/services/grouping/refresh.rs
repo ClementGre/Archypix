@@ -1,30 +1,38 @@
-//! The model routine's work (feature 40 §7): seed groups, learn probes, re-solve the in-scope
-//! pictures, diff the derived cache, and invalidate only the pictures whose placements flipped.
+//! The model routine's work (feature 40 §7): seed groups, learn (concept probes, person
+//! prototypes, discovery), re-solve the in-scope pictures, diff the derived cache, and invalidate
+//! only the pictures whose placements flipped.
 
-use super::{LoadedModel, load_model, trees};
+use super::people::{self as learn_people, Grown};
+use super::{LoadedModel, PictureInput, load_model, trees};
 use crate::domain::grouping::concepts::{Examples, PROBE_BACKGROUND, Probe};
-use crate::domain::grouping::{GroupingKind, Member, differs};
+use crate::domain::grouping::people::Face;
+use crate::domain::grouping::{GroupingKind, Member, Seed, differs};
 use crate::domain::tag::TagPath;
 use crate::repository::grouping::{
     DerivedRow, GroupingRepository, PageFilter, ScopeQuery, ScopedPicture,
 };
+use crate::repository::ml::MlRepository;
 use crate::repository::pipeline::PipelineRepository;
 use crate::services::ml::text::TextEncoder;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
+use serde_json::json;
 use sqlx::PgPool;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
 const PAGE: i64 = 1000;
+/// Re-solve rounds per run while person prototypes keep changing; the rest converges on the next
+/// wake (the handshake).
+const MAX_ROUNDS: usize = 4;
 
 /// What one refresh changed.
 #[derive(Debug, Default)]
 pub struct Refresh {
     pub user_id: Uuid,
     pub seeded: u64,
-    /// Probes trained or dropped (each makes the run a full re-solve).
+    /// Probes trained or dropped, or persons whose prototypes changed.
     pub learned: usize,
     pub rewritten: usize,
     /// Pictures invalidated for the pipeline.
@@ -40,14 +48,14 @@ struct Solved {
 /// The decided pictures (a manual tag under the primary root or a rejection), as examples per
 /// group, and the labels awaiting a seeded group.
 #[derive(Default)]
-struct Decided {
-    examples: HashMap<Uuid, Examples>,
-    seeds: Vec<String>,
+pub(super) struct Decided {
+    pub examples: HashMap<Uuid, Examples>,
+    pub seeds: Vec<Seed>,
 }
 
 /// Refresh `model_id` over every in-scope picture, or only `pictures` (a picture-level wake);
-/// `None` when the model no longer exists. A changed probe widens the run to every picture.
-/// Refuses while a prompt cannot be embedded.
+/// `None` when the model no longer exists. A changed probe widens the run to every picture; changed
+/// prototypes re-solve the pictures they may move. Refuses while a prompt cannot be embedded.
 #[tracing::instrument(skip(db, text, pictures), fields(pictures = pictures.map(<[Uuid]>::len)))]
 pub async fn refresh_model(
     db: &PgPool,
@@ -73,42 +81,26 @@ pub async fn refresh_model(
     };
     let mut decided = read_decided(db, &loaded, &rejections, false).await?;
     if !decided.seeds.is_empty() {
-        report.seeded = GroupingRepository::seed_top_groups(db, model_id, &decided.seeds).await?;
+        let seeds: Vec<(String, serde_json::Value)> = decided
+            .seeds
+            .iter()
+            .map(|s| {
+                let data = s
+                    .category
+                    .as_ref()
+                    .map_or(json!({}), |c| json!({ "category": c }));
+                (s.slug.clone(), data)
+            })
+            .collect();
+        report.seeded = GroupingRepository::seed_top_groups(db, model_id, &seeds).await?;
         loaded = load_model(db, text, loaded.model, &trees).await?;
         decided = read_decided(db, &loaded, &rejections, false).await?;
     }
     let learned = match loaded.model.kind {
-        GroupingKind::Concepts => learn(db, &mut loaded, &rejections, decided).await?,
-        GroupingKind::People | GroupingKind::Timeline => Learned {
-            probes: Vec::new(),
-            rescore: false,
-        },
+        GroupingKind::Concepts => learn(db, &mut loaded, &rejections, &decided).await?,
+        GroupingKind::People | GroupingKind::Timeline => Learned::default(),
     };
     report.learned = learned.probes.len();
-    // A changed probe rescores every picture: learning is retroactive (§7.2).
-    let pictures = pictures.filter(|_| !learned.rescore);
-    let solved = solve_all(db, &loaded, &rejections, pictures).await?;
-
-    let derived = GroupingRepository::derived(db, model_id, pictures).await?;
-    let pictures: BTreeSet<Uuid> = derived
-        .keys()
-        .chain(solved.members.keys())
-        .copied()
-        .collect();
-    let none = Vec::new();
-    let mut rewrite = Vec::new();
-    let mut flipped: HashSet<Uuid> = HashSet::new();
-    for pid in pictures {
-        let new = solved.members.get(&pid).unwrap_or(&none);
-        let old = derived.get(&pid).unwrap_or(&none);
-        let placed: Vec<_> = old.iter().map(|m| (m.group_id, m.how)).collect();
-        if differs(new, &placed, &[]) {
-            flipped.insert(pid);
-            rewrite.push(pid);
-        } else if new.iter().any(|m| !old.contains(m)) {
-            rewrite.push(pid);
-        }
-    }
 
     let old_counts: HashMap<Uuid, i32> = loaded
         .groups()
@@ -121,8 +113,123 @@ pub async fn refresh_model(
         .map(|t| t.config.min_group_size)
         .collect();
 
+    // A changed probe rescores every picture: learning is retroactive (§7.2).
+    let mut targets: Option<Vec<Uuid>> =
+        pictures.filter(|_| !learned.rescore).map(<[Uuid]>::to_vec);
+    let mut probes = Some(learned.probes);
+    let mut grown = false;
+    let mut flipped_all: HashSet<Uuid> = HashSet::new();
+    let mut touched_all: HashSet<Uuid> = HashSet::new();
+    for _ in 0..MAX_ROUNDS {
+        let round = resolve(db, &loaded, &rejections, targets.as_deref(), probes.take()).await?;
+        report.rewritten += round.rewritten;
+        flipped_all.extend(round.flipped);
+        if loaded.people().is_none() {
+            break;
+        }
+        // People: rebuild the prototypes of the people whose placements moved (§7.1).
+        let touched: Vec<Uuid> = match targets {
+            None => loaded.groups().iter().map(|g| g.id).collect(),
+            Some(_) => round.touched.into_iter().collect(),
+        };
+        touched_all.extend(&touched);
+        let mut changed = learn_people::refresh_prototypes(db, &mut loaded, &touched).await?;
+        let mut extra = Vec::new();
+        // Once prototypes settle: bootstrap, discovery and auto-merge (§7.1).
+        if changed.is_empty() && !grown {
+            grown = true;
+            let g: Grown = learn_people::grow(db, &mut loaded, &decided).await?;
+            if g.regrouped {
+                loaded = load_model(db, text, loaded.model, &trees).await?;
+            }
+            changed = learn_people::refresh_prototypes(db, &mut loaded, &g.changed).await?;
+            for p in g.changed {
+                if !changed.contains(&p) {
+                    changed.push(p);
+                }
+            }
+            extra = g.pictures;
+        }
+        report.learned += changed.len();
+        if changed.is_empty() && extra.is_empty() {
+            break;
+        }
+        let mut next = learn_people::affected(db, &loaded, &changed, &decided).await?;
+        next.extend(extra);
+        next.sort();
+        next.dedup();
+        targets = Some(next);
+    }
+
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    for (group_id, probe) in &learned.probes {
+    GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
+    if report.rewritten > 0 || learned.rescore || !touched_all.is_empty() {
+        GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
+    }
+    // A group crossing a tree's `min_group_size` flips every one of its members.
+    let crossed: Vec<Uuid> = GroupingRepository::list_groups(&mut *tx, model_id)
+        .await?
+        .iter()
+        .filter(|g| {
+            let old = old_counts.get(&g.id).copied().unwrap_or(0);
+            mins.iter().any(|&m| (old >= m) != (g.member_count >= m))
+        })
+        .map(|g| g.id)
+        .collect();
+    let mut crossed_flips = Vec::new();
+    if !crossed.is_empty() {
+        crossed_flips = GroupingRepository::member_pictures(&mut *tx, model_id, &crossed).await?;
+        crossed_flips.retain(|p| !flipped_all.contains(p));
+        PipelineRepository::invalidate(&mut *tx, &crossed_flips).await?;
+    }
+    tx.commit().await.map_err(map_sqlx_error)?;
+    report.flipped = flipped_all.len() + crossed_flips.len();
+    Ok(Some(report))
+}
+
+/// One round's outcome.
+struct Round {
+    rewritten: usize,
+    flipped: Vec<Uuid>,
+    /// Groups in the old or new members of the rewritten pictures.
+    touched: HashSet<Uuid>,
+}
+
+/// Solve `targets` (all when `None`), rewrite the rows that changed and invalidate the flipped
+/// pictures, in one transaction (with the round's probes, when given).
+async fn resolve(
+    db: &PgPool,
+    loaded: &LoadedModel,
+    rejections: &HashMap<Uuid, HashSet<Uuid>>,
+    targets: Option<&[Uuid]>,
+    probes: Option<Vec<(Uuid, Option<Probe>)>>,
+) -> Result<Round, AppError> {
+    let model_id = loaded.model.id;
+    let solved = solve_all(db, loaded, rejections, targets).await?;
+    let derived = GroupingRepository::derived(db, model_id, targets).await?;
+    let pictures: BTreeSet<Uuid> = derived
+        .keys()
+        .chain(solved.members.keys())
+        .copied()
+        .collect();
+    let none = Vec::new();
+    let mut rewrite = Vec::new();
+    let mut flipped = Vec::new();
+    let mut touched = HashSet::new();
+    for pid in pictures {
+        let new = solved.members.get(&pid).unwrap_or(&none);
+        let old = derived.get(&pid).unwrap_or(&none);
+        let flip = differs(new, old, &[]);
+        if flip || new.iter().any(|m| !old.contains(m)) {
+            rewrite.push(pid);
+            touched.extend(new.iter().chain(old).map(|m| m.group_id));
+        }
+        if flip {
+            flipped.push(pid);
+        }
+    }
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    for (group_id, probe) in probes.iter().flatten() {
         let value = probe
             .as_ref()
             .map(|p| serde_json::to_value(p).expect("probe serializes"));
@@ -153,44 +260,24 @@ pub async fn refresh_model(
         GroupingRepository::replace_derived(&mut *tx, model_id, chunk, &rows).await?;
     }
     GroupingRepository::delete_rejections(&mut *tx, model_id, &solved.shadowed).await?;
-    GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
-    if !rewrite.is_empty() || learned.rescore {
-        GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
-    }
-    // A group crossing a tree's `min_group_size` flips every one of its members.
-    let crossed: Vec<Uuid> = GroupingRepository::list_groups(&mut *tx, model_id)
-        .await?
-        .iter()
-        .filter(|g| {
-            let old = old_counts.get(&g.id).copied().unwrap_or(0);
-            mins.iter().any(|&m| (old >= m) != (g.member_count >= m))
-        })
-        .map(|g| g.id)
-        .collect();
-    if !crossed.is_empty() {
-        flipped.extend(GroupingRepository::member_pictures(&mut *tx, model_id, &crossed).await?);
-        flipped.extend(
-            derived
-                .iter()
-                .filter(|(_, ms)| ms.iter().any(|m| crossed.contains(&m.group_id)))
-                .map(|(pid, _)| *pid),
-        );
-    }
-    let flipped: Vec<Uuid> = flipped.into_iter().collect();
     PipelineRepository::invalidate(&mut *tx, &flipped).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
-    report.rewritten = rewrite.len();
-    report.flipped = flipped.len();
-    Ok(Some(report))
+    Ok(Round {
+        rewritten: rewrite.len(),
+        flipped,
+        touched,
+    })
 }
 
-/// Page through the in-scope pictures matching `filter`.
+/// Page through the in-scope pictures matching `filter`; with `faces`, each page's faces come along
+/// (by picture).
 async fn for_each_page(
     db: &PgPool,
     loaded: &LoadedModel,
     filter: PageFilter<'_>,
     embeddings: bool,
-    mut f: impl FnMut(ScopedPicture),
+    faces: bool,
+    mut f: impl FnMut(ScopedPicture, &HashMap<Uuid, Vec<Face>>),
 ) -> Result<(), AppError> {
     let sq = ScopeQuery {
         root: loaded.primary.as_ref().map(|c| c.root.as_str()),
@@ -202,7 +289,13 @@ async fn for_each_page(
     loop {
         let page = GroupingRepository::scoped_page(db, &loaded.model, &sq, after, PAGE).await?;
         let next = (page.len() as i64 == PAGE).then(|| page.last().map(|p| p.id));
-        page.into_iter().for_each(&mut f);
+        let by_picture = if faces {
+            let ids: Vec<Uuid> = page.iter().filter(|p| p.analysed).map(|p| p.id).collect();
+            MlRepository::faces(db, &ids, MODEL_SET).await?
+        } else {
+            HashMap::new()
+        };
+        page.into_iter().for_each(|p| f(p, &by_picture));
         match next.flatten() {
             Some(last) => after = last,
             None => return Ok(()),
@@ -211,40 +304,48 @@ async fn for_each_page(
 }
 
 /// Examples come from analysed pictures only; `embeddings` loads their vectors (else ids only,
-/// enough for the digest).
-async fn read_decided(
+/// enough for the digest and for people).
+pub(super) async fn read_decided(
     db: &PgPool,
     loaded: &LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
     embeddings: bool,
 ) -> Result<Decided, AppError> {
     let mut out = Decided::default();
-    for_each_page(db, loaded, PageFilter::Decided, embeddings, |p| {
-        let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
-        let d = loaded.decisions(&manual, rejections.get(&p.id).cloned().unwrap_or_default());
-        for s in d.seeds {
-            if !out.seeds.contains(&s) {
-                out.seeds.push(s);
+    for_each_page(
+        db,
+        loaded,
+        PageFilter::Decided,
+        embeddings,
+        false,
+        |p, _| {
+            let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
+            let d = loaded.decisions(&manual, rejections.get(&p.id).cloned().unwrap_or_default());
+            for s in d.seeds {
+                if !out.seeds.iter().any(|o| o.slug == s.slug) {
+                    out.seeds.push(s);
+                }
             }
-        }
-        if !p.analysed {
-            return;
-        }
-        let e = p.embedding.unwrap_or_default();
-        for g in &d.asserted {
-            let ex = out.examples.entry(*g).or_default();
-            ex.positives.push((p.id, e.clone()));
-        }
-        for g in &d.rejected {
-            let ex = out.examples.entry(*g).or_default();
-            ex.rejections.push((p.id, e.clone()));
-        }
-    })
+            if !p.analysed {
+                return;
+            }
+            let e = p.embedding.unwrap_or_default();
+            for g in &d.asserted {
+                let ex = out.examples.entry(*g).or_default();
+                ex.positives.push((p.id, e.clone()));
+            }
+            for g in &d.rejected {
+                let ex = out.examples.entry(*g).or_default();
+                ex.rejections.push((p.id, e.clone()));
+            }
+        },
+    )
     .await?;
     Ok(out)
 }
 
 /// Probes to write (`None`: back to zero-shot), and whether any changes scores.
+#[derive(Default)]
 struct Learned {
     probes: Vec<(Uuid, Option<Probe>)>,
     rescore: bool,
@@ -256,7 +357,7 @@ fn with_siblings(
     mut examples: HashMap<Uuid, Examples>,
 ) -> HashMap<Uuid, Examples> {
     let groups = loaded.groups();
-    let ids: Vec<Uuid> = loaded.concepts.concepts.keys().copied().collect();
+    let ids: Vec<Uuid> = groups.iter().map(|n| n.id).collect();
     for id in ids {
         let parent = groups.get(id).and_then(|n| n.parent_id);
         let own: HashSet<Uuid> = examples
@@ -282,11 +383,13 @@ async fn learn(
     db: &PgPool,
     loaded: &mut LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
-    decided: Decided,
+    decided: &Decided,
 ) -> Result<Learned, AppError> {
-    let examples = with_siblings(loaded, decided.examples);
-    let stale: Vec<(Uuid, Option<String>)> = loaded
-        .concepts
+    let Some(concepts) = loaded.concepts() else {
+        return Ok(Learned::default());
+    };
+    let examples = with_siblings(loaded, decided.examples.clone());
+    let stale: Vec<(Uuid, Option<String>)> = concepts
         .concepts
         .iter()
         .filter_map(|(id, c)| {
@@ -298,10 +401,7 @@ async fn learn(
             (digest.as_deref() != stored).then_some((*id, digest))
         })
         .collect();
-    let mut out = Learned {
-        probes: Vec::new(),
-        rescore: false,
-    };
+    let mut out = Learned::default();
     if stale.is_empty() {
         return Ok(out);
     }
@@ -336,11 +436,12 @@ async fn learn(
             background.insert(parent, sample);
         }
     }
+    let concepts = loaded.concepts().expect("a concepts model");
     let jobs: Vec<_> = stale
         .into_iter()
         .map(|(id, digest)| {
             let parent = loaded.groups().get(id).and_then(|n| n.parent_id);
-            let prompts = loaded.concepts.concepts[&id].prompts.clone();
+            let prompts = concepts.concepts[&id].prompts.clone();
             let ex = examples.remove(&id).unwrap_or_default();
             (id, digest, ex, prompts, parent)
         })
@@ -355,8 +456,11 @@ async fn learn(
     })
     .await
     .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+    let super::KindModel::Concepts(concepts) = &mut loaded.kind else {
+        unreachable!("checked above")
+    };
     for (id, probe) in trained {
-        let concept = loaded.concepts.concepts.get_mut(&id).expect("listed above");
+        let concept = concepts.concepts.get_mut(&id).expect("listed above");
         if concept.probe == probe {
             continue;
         }
@@ -384,13 +488,20 @@ async fn solve_all(
         shadowed: Vec::new(),
     };
     let filter = pictures.map_or(PageFilter::All, PageFilter::Ids);
-    for_each_page(db, loaded, filter, true, |p| {
+    let faces = loaded.people().is_some();
+    for_each_page(db, loaded, filter, !faces, faces, |p, by_picture| {
         let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
         let rejected = rejections.get(&p.id).cloned().unwrap_or_default();
         let d = loaded.decisions(&manual, rejected.clone());
         out.shadowed
             .extend(rejected.difference(&d.rejected).map(|g| (p.id, *g)));
-        let members = loaded.solve(p.embedding.as_deref(), &d);
+        let input = PictureInput {
+            embedding: p.embedding.as_deref(),
+            faces: p
+                .analysed
+                .then(|| by_picture.get(&p.id).map_or(&[][..], Vec::as_slice)),
+        };
+        let members = loaded.solve(input, &d).members;
         if !members.is_empty() {
             out.members.insert(p.id, members);
         }

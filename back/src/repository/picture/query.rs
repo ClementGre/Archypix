@@ -257,16 +257,33 @@ impl PictureRepository {
             Self::render_predicate(q, predicate);
         }
         if let Some(g) = &filter.grouping {
-            let negate = g.state == GroupingState::Unmatched;
-            q.push(if negate { " AND NOT EXISTS" } else { " AND EXISTS" })
-                .push(" (SELECT 1 FROM derived_members dm WHERE dm.picture_id = p.id AND dm.model_id = ")
-                .push_bind(g.model_id);
-            if let (Some(group), false) = (g.group_id, negate) {
-                q.push(" AND dm.group_id = ").push_bind(group);
+            use crate::repository::grouping::{push_pool_face, push_scope};
+            match g.state {
+                GroupingState::Pool => {
+                    q.push(
+                        " AND EXISTS (SELECT 1 FROM ml_analyses a JOIN ml_faces f ON f.analysis_id = a.id \
+                         WHERE a.ml_key = p.ml_key AND a.model_set = ",
+                    )
+                    .push_bind(archypix_ml::MODEL_SET);
+                    push_pool_face(q, g.model_id);
+                    q.push(")");
+                }
+                state => {
+                    let negate = state == GroupingState::Unmatched;
+                    q.push(if negate { " AND NOT EXISTS" } else { " AND EXISTS" })
+                        .push(" (SELECT 1 FROM derived_members dm WHERE dm.picture_id = p.id AND dm.model_id = ")
+                        .push_bind(g.model_id);
+                    if state == GroupingState::FaceUnknown {
+                        q.push(" AND dm.face_id IS NULL AND dm.how = 'manual'");
+                    }
+                    if let (Some(group), false) = (g.group_id, negate) {
+                        q.push(" AND dm.group_id = ").push_bind(group);
+                    }
+                    q.push(")");
+                }
             }
-            q.push(")");
-            if negate {
-                crate::repository::grouping::push_scope(q, &g.requires, &g.excludes);
+            if matches!(g.state, GroupingState::Unmatched | GroupingState::Pool) {
+                push_scope(q, &g.requires, &g.excludes);
             }
         }
     }

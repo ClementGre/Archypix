@@ -48,4 +48,17 @@ pub struct PipelineInput {
     /// Zero-shot score of the picture's analysis per rule prompt (feature 40 §11); empty without
     /// an analysis.
     pub concept_scores: HashMap<String, f32>,
+    /// The people model's solution (feature 40 §11); `None` outside its scope or without one.
+    pub people: Option<PeopleFacts>,
+}
+
+/// What the people rule leaves read of a picture (feature 40 §11).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PeopleFacts {
+    /// Eligible, unflagged faces; `None` before the picture is analysed.
+    pub faces: Option<i64>,
+    /// Pool faces (eligible, nobody placed).
+    pub unknown_faces: Option<i64>,
+    /// Members: person id and category.
+    pub persons: Vec<(Uuid, Option<String>)>,
 }

@@ -184,7 +184,7 @@ tags by themselves: grouping services project what models conclude from them. Se
 
 ### 3.7 Grouping services and models
 
-A **model** is a user-level grouping of one kind — `concepts` today (people and timeline follow) —
+A **model** is a user-level grouping of one kind — `concepts`, `people` (one per user; timeline follows) —
 holding **groups** (a concept tree: `Document › Receipt`, with prompts, a threshold and an
 `exclusive` flag), **scope gates** (`requires` / `excludes` over tags: what it learns from and may tag)
 and settings. A **grouping service** (a tagging service of type `grouping`) projects one model into
@@ -199,7 +199,17 @@ one tag tree under its `root` (`Kinds.Document.Receipt`); it computes nothing. R
   three positives the model routine trains a per-concept **probe** (logistic regression over the
   embedding: positives and prompts against rejections and a sample of unlabelled in-scope pictures),
   retrained when the examples change and applied retroactively to every in-scope picture.
+- **Membership** (people): per picture, pinned faces first, then the manually tagged people on the
+  free faces (a known person on a plausible face, a new one only when forced: as many free faces as
+  unplaced people, or one orphaned face), then automatic people on eligible faces near their
+  prototypes (≤ 4 medoids of the person's anchored faces). A tagged person on no face is *face
+  unknown*. The routine bootstraps a new person's prototypes from group photos, discovers unnamed
+  `Person_N` in the pool (HDBSCAN) and merges them into a named person when close. Persons carry a
+  category (`by_category` trees nest `People.Family.Alice`), an identity and `share_name`. The face
+  API pins a face to a person (adding the manual tag), flags *not a person*, or unpins. Users may
+  turn faces off (`faces_enabled`), which deletes the people model; manual tags stay.
 - **Rules** can query concepts by text: `concept_score(prompt) ≥ t` (zero-shot, no group named).
+  People rules: `person(id)`, `people_count`, and the `face_count` / `unknown_face_count` fields.
 - **Covers:** a tag's cover is its explicit one (with an optional focus box, shared with it), else
   for a group path the group's derived cover (concepts: the best-scored member), else its most
   recent direct capture.

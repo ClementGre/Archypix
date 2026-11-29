@@ -44,6 +44,9 @@ async-trait = "0.1"
 tempfile = "3.27.0"
 regex = "1"
 pgvector = { version = "=0.4.2", features = ["sqlx", "halfvec"] }
+pathfinding = "=4.16.0"
+petal-clustering = "=0.14.0"
+ndarray = "=0.17.2"
 
 [features]
 default = ["onnx"]

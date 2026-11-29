@@ -4,6 +4,7 @@
 //! users for the caller to wake. A flip that gains or loses an analysis also invalidates the row for
 //! users whose pipeline reads analyses (`reads_analyses`, §3 invariant 7).
 
+use crate::domain::grouping::people::Face;
 use crate::domain::ml::{MlStatus, MlStatusCounts};
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::transfer::MlAnalysis;
@@ -216,7 +217,8 @@ impl MlRepository {
     }
 
     /// Up to `limit` live rows back to `pending`: their status was decided for another key
-    /// (orientation or content changed), or they are `unsupported` and gained a thumbnail.
+    /// (orientation or content changed), or they are `unsupported` and gained a thumbnail. They keep
+    /// `ml_status_key`, the key pins are remapped from ([`Self::remap_face_refs`]).
     #[tracing::instrument(skip(ex))]
     pub async fn reset_stale<'e, E>(ex: E, limit: i64) -> Result<Flipped, AppError>
     where
@@ -226,7 +228,7 @@ impl MlRepository {
         sqlx::query_as!(
             Flip,
             r#"WITH u AS (
-                   UPDATE pictures SET ml_status = 'pending', ml_status_key = NULL,
+                   UPDATE pictures SET ml_status = 'pending',
                           last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END
                     WHERE id IN (
                         SELECT id FROM pictures
@@ -297,7 +299,8 @@ impl MlRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// Delete up to `limit` analyses whose key no picture row carries (faces cascade).
+    /// Delete up to `limit` analyses whose key no picture row carries (faces cascade), sparing those a
+    /// pending row will remap its pins from.
     #[tracing::instrument(skip(ex))]
     pub async fn delete_orphans<'e, E>(ex: E, limit: i64) -> Result<u64, AppError>
     where
@@ -307,6 +310,8 @@ impl MlRepository {
             "DELETE FROM ml_analyses WHERE id IN (
                  SELECT a.id FROM ml_analyses a
                   WHERE NOT EXISTS (SELECT 1 FROM pictures p WHERE p.ml_key = a.ml_key)
+                    AND NOT EXISTS (SELECT 1 FROM pictures p
+                                     WHERE p.ml_status = 'pending' AND p.ml_status_key = a.ml_key)
                   LIMIT $1)",
             limit,
         )
@@ -357,6 +362,87 @@ impl MlRepository {
         .await
         .map_err(map_sqlx_error)
     }
+    /// Re-analysis (§7.1): copy the pins and flags on the faces of a pending row's previous
+    /// analysis (`ml_status_key`) onto the face of its current one with IoU ≥ 0.5 in the raw frame,
+    /// for that row's user. `ml_key` limits it to rows carrying that key. Call before the flip.
+    #[tracing::instrument(skip(conn))]
+    pub async fn remap_face_refs(
+        conn: &mut PgConnection,
+        model_set: &str,
+        ml_key: Option<&str>,
+    ) -> Result<(), AppError> {
+        // `m`: the best new face for every old face of a remapping row, with its user.
+        sqlx::query!(
+            r#"WITH m AS (
+                   SELECT DISTINCT ON (p.local_user_id, o.id)
+                          p.local_user_id AS user_id, o.id AS old_face, n.id AS new_face
+                     FROM pictures p
+                     JOIN ml_analyses oa ON oa.ml_key = p.ml_status_key AND oa.model_set = $1
+                     JOIN ml_faces o ON o.analysis_id = oa.id
+                     JOIN ml_analyses na ON na.ml_key = p.ml_key AND na.model_set = $1
+                     JOIN ml_faces n ON n.analysis_id = na.id
+                    WHERE p.ml_status = 'pending' AND p.ml_status_key IS NOT NULL
+                      AND p.ml_status_key <> p.ml_key AND ($2::text IS NULL OR p.ml_key = $2)
+                      AND bbox_iou(o.bbox, n.bbox) >= 0.5
+                    ORDER BY p.local_user_id, o.id, bbox_iou(o.bbox, n.bbox) DESC, n.id),
+               pins AS (
+                   INSERT INTO face_pins (model_id, face_id, person_id, state)
+                   SELECT fp.model_id, m.new_face, fp.person_id, fp.state FROM m
+                     JOIN face_pins fp ON fp.face_id = m.old_face
+                     JOIN grouping_models g ON g.id = fp.model_id AND g.user_id = m.user_id
+                   ON CONFLICT (model_id, face_id) DO NOTHING)
+               INSERT INTO face_flags (user_id, face_id, not_a_person)
+               SELECT ff.user_id, m.new_face, ff.not_a_person FROM m
+                 JOIN face_flags ff ON ff.face_id = m.old_face AND ff.user_id = m.user_id
+               ON CONFLICT (user_id, face_id) DO NOTHING"#,
+            model_set,
+            ml_key,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// The faces of each picture's analysis under `model_set`.
+    #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
+    pub async fn faces<'e, E>(
+        ex: E,
+        picture_ids: &[Uuid],
+        model_set: &str,
+    ) -> Result<HashMap<Uuid, Vec<Face>>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        type Row = (Uuid, Uuid, i16, Vector, f32, bool, Vec<f32>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT p.id, f.id, f.face_index, f.embedding::vector, f.score, f.eligible, f.bbox
+               FROM pictures p
+               JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = $2
+               JOIN ml_faces f ON f.analysis_id = a.id
+              WHERE p.id = ANY($1)
+              ORDER BY p.id, f.face_index",
+        )
+        .bind(picture_ids)
+        .bind(model_set)
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut out: HashMap<Uuid, Vec<Face>> = HashMap::new();
+        for (pid, id, index, v, score, eligible, bbox) in rows {
+            let bbox = <[f32; 4]>::try_from(bbox.as_slice()).unwrap_or_default();
+            out.entry(pid).or_default().push(Face {
+                id,
+                index,
+                embedding: v.to_vec(),
+                score,
+                eligible,
+                bbox,
+            });
+        }
+        Ok(out)
+    }
+
     /// The image embedding of each picture analysed under `model_set`.
     #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
     pub async fn embeddings<'e, E>(

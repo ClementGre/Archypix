@@ -311,6 +311,7 @@ Get the current user's settings.
   trash_retention_days: number;   // days a trashed owned picture is kept before physical purge (default 30)
   hemisphere: "north" | "south";  // season-grouping convention (feature 34 §3); the viewer's, not the photo's
   sensitive_display_mode: "visible" | "blurred" | "redacted" | "hidden"; // feature 38 §3 (default "blurred")
+  faces_enabled: boolean;  // feature 40 §17; unset follows ml_faces_default_for_new_users
     created_at: string;
     updated_at: string;
 }
@@ -330,6 +331,7 @@ Update settings. Every field is optional; an omitted field keeps its current val
   trash_retention_days ? : number;  // 1–3650; 400 if out of range
   hemisphere ? : "north" | "south";
   sensitive_display_mode ? : "visible" | "blurred" | "redacted" | "hidden";
+  faces_enabled ? : boolean;  // false deletes the people model and the face flags (manual tags stay)
 }
 ```
 
@@ -378,8 +380,9 @@ awaiting analysis" indicator.
 
 #### Grouping models (feature 40 §7, §15)
 
-A **model** (`people` | `concepts` | `timeline`; only `concepts` can be created yet, other kinds are a
-`400`) holds **groups**, its **scope gates** and settings. A `grouping` tagging service (§6.8) projects
+A **model** (`people` | `concepts` | `timeline`) holds **groups**, its **scope gates** and settings.
+`POST` creates `concepts` models; the one people model comes from `GET /grouping-models/people`;
+`timeline` is a `400` until phase 11. A `grouping` tagging service (§6.8) projects
 one model into one tag tree.
 
 ```ts
@@ -391,12 +394,18 @@ interface GroupingModel {
 interface Group {
     id: string; model_id: string; slug: string; parent_id: string | null; hidden: boolean;
     merged_into: null; member_count: number;
-    cover_picture_id: string | null;  // derived by the routine (concepts: the best-scored member)
+    cover_picture_id: string | null;  // derived by the routine (concepts: the best-scored member;
+                                      //   people: the main prototype's face, else the best eligible one)
     cover_focus: number[] | null;     // [x, y, w, h] of its face (people), raw frame
     created_at: string; updated_at: string;
     data: {                           // concepts
         prompts: string[]; threshold?: number; exclusive: boolean;
         learned?: { positives: number; negatives: number };  // a probe replaced zero-shot (≥ 3 positives)
+    } | {                             // people
+        identity?: string;            // "@user:domain"
+        share_name: boolean; category?: string;  // absent: the default category
+        unnamed?: true;               // auto-named Person_N (a slug change clears it)
+        prototypes: number;           // how many (≤ 4)
     };
     path: string | null;          // its path in the primary tree, when the model has one
     display_name: string | null;  // tag_metadata at `path`
@@ -405,6 +414,7 @@ interface Group {
 
 | Endpoint | Body / query | Response |
 |:--|:--|:--|
+| `GET /grouping-models/people` | — | `GroupingModel`, created on first use; `409` when the user's faces are off |
 | `GET /grouping-models` | — | `{ models: GroupingModel[]; starter_concepts: string[] }` (`ml_concepts_default_list`) |
 | `POST /grouping-models` | `{ kind, name?, requires?, excludes?, settings? }` | `GroupingModel` |
 | `GET /grouping-models/{id}` | — | `GroupingModel` |
@@ -412,10 +422,12 @@ interface Group {
 | `DELETE /grouping-models/{id}?promote_tags=` | — | `{ deleted: true }`; its trees are deleted (tags promoted or removed), then its state |
 | `GET /grouping-models/{id}/groups` | — | `Group[]` (live groups, parents first) |
 | `POST /grouping-models/{id}/groups` | `{ slug, parent_id?, prompts?, threshold?, exclusive? }` | the group; `409` on a taken sibling slug |
-| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug?, hidden?, prompts?, threshold? (null resets), exclusive? }` | `{ ok: true }` |
+| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug?, hidden?, category? (null: default), identity? (null unlinks), share_name? }` | `{ ok: true }`; `400` on another kind's fields |
 | `POST /grouping-models/{id}/groups/{gid}/merge` | `{ into }` | `{ ok: true }` |
 | `DELETE /grouping-models/{id}/groups/{gid}` | — | `{ deleted: true }` |
-| `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched`), + every `GET /pictures` list param | `PictureListResult` |
+| `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched` \| `face_unknown` \| `pool`), + every `GET /pictures` list param | `PictureListResult` |
+| `GET /pictures/{id}/faces` | — | `PictureFaces` (below); `409` when faces are off |
+| `PUT /pictures/{id}/faces/{face_id}` | `{ person: <group id> \| {"new": "<label>"} \| "not_a_person" \| null }` | the re-solved `PictureFaces` |
 
 - With a primary tree, a slug change or a merge **is a tag rename** of the group's path (the
   tag-rename cascade renames or merges the group with its manual tags; `409`s as for
@@ -423,8 +435,33 @@ interface Group {
   `PATCH` (merge instead).
 - A board delete also removes the group's manual tags under the primary root (else they would re-seed
   it) and deletes its subtree.
-- `state=unmatched` lists in-scope live pictures with no cached member. `face_unknown` / `pool` come
-  with the people model.
+- `state=unmatched` lists in-scope live pictures with no cached member; `face_unknown` those with a
+  person tagged but on no face (of `group`, or anyone); `pool` those with an eligible face nobody is
+  placed on (unflagged, unpinned).
+- `POST /grouping-models/{id}/groups` creates concepts only (people come from tags and faces).
+- People settings: `{ after_removal?: "reassign" | "hold", categories?: string[], default_category?:
+  string (default "Others") }`, unknown keys a `400`.
+
+```ts
+interface PictureFaces {
+    model_id: string | null;  // null until the people model exists
+    analysed: boolean; in_scope: boolean;
+    faces: {
+        id: string; index: number; bbox: [number, number, number, number];  // [x, y, w, h], raw frame
+        score: number; eligible: boolean; not_a_person: boolean;
+        pin: { person_id: string | null; state: "pinned" | "hold" } | null;
+        person: { person_id: string; slug: string; path: string | null;
+                  how: "pin" | "manual" | "auto"; score: number | null } | null;
+    }[];
+    face_unknown: { person_id: string; slug: string; path: string | null }[];
+}
+```
+
+`PUT` (one transaction): a person (or `{"new"}`, an existing top-level slug reuses it) pins the face
+to it, unflags it, unpins that person from the picture's other faces and adds the person's manual tag
+under the primary root; on a one-face picture the previous person's manual tags go, as a rejection.
+`"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. The model routine
+and the pipeline are woken for the picture.
 - `threshold` applies to the concept's active scorer; unset, it defaults to `0.01` for zero-shot and
   `0.5` once a probe is learned.
 
@@ -1471,9 +1508,18 @@ interface GroupingConfig {
     unmatched?: string;       // slug of the bucket for in-scope pictures with nothing under the root
     unnamed?: boolean;        // default true
     min_group_size?: number;  // default 1
-    select?: { include?: string[]; exclude?: string[]; subtree?: string };  // group ids of the model
+    select?: {
+        include?: string[]; exclude?: string[];  // group ids of the model
+        subtree?: string;                        // concepts
+        categories?: string[];                   // people: of the model's categories
+    };
+    by_category?: boolean;    // people: People.<category>.<person>; the level is renamed only via display_name (409)
+    faces_per_picture?: { min?: number; max?: number };  // people: eligible unflagged faces
 }
 ```
+
+A people primary tree created without `unmatched` gets `"Unknown"`. People options on a concepts tree
+(and `select.subtree` on a people tree) are a `400`.
 
 **`RuleTaggingRule.predicate` — structured predicate tree (feature 13):**
 
@@ -1489,6 +1535,8 @@ type RulePredicate =
         | { gps_bbox: { lat_min; lat_max; lon_min; lon_max } }
         | { gps_radius: { lat; lng; km } }
         | { concept_score: { prompt: string; min?: number } }  // feature 40 §11, see below
+        | { person: string }                    // a member of the people model (group id)
+        | { people_count: { ids?: string[]; category?: string; min?: number; max?: number } }
         | ({ field: string } & Record<string, unknown>);  // typed field condition leaf
 ```
 

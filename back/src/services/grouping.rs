@@ -3,13 +3,16 @@
 
 pub mod board;
 pub mod corrections;
+pub mod faces;
+pub mod people;
 pub mod refresh;
 
 use crate::domain::grouping::concepts::{ConceptData, ConceptModel, prompt_score};
+use crate::domain::grouping::people::{Face, FaceSolution, PeopleModel, PeopleSettings};
 use crate::domain::grouping::{
-    Decisions, GroupNode, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup,
-    differs,
+    Decisions, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup, differs,
 };
+use crate::domain::pipeline::PeopleFacts;
 use crate::domain::tag::TagPath;
 use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_decision};
 use crate::repository::grouping::GroupingRepository;
@@ -60,31 +63,100 @@ where
         .collect())
 }
 
+/// A model's groups with its layout levels (`model_id` must exist).
+pub async fn model_groups(
+    conn: &mut PgConnection,
+    model_id: Uuid,
+) -> Result<(GroupingModel, Vec<ModelGroup>, Groups), AppError> {
+    let model = GroupingRepository::get_model(&mut *conn, model_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let rows = GroupingRepository::list_groups(&mut *conn, model_id).await?;
+    let groups = Groups::from_rows(&model, &rows);
+    Ok((model, rows, groups))
+}
+
+/// What a kind solves with.
+#[derive(Debug, Clone)]
+pub enum KindModel {
+    Concepts(ConceptModel),
+    People(PeopleModel),
+    /// Phase 11.
+    Timeline,
+}
+
 /// A model with its state, ready to solve (§9).
 #[derive(Debug, Clone)]
 pub struct LoadedModel {
     pub model: GroupingModel,
-    pub concepts: ConceptModel,
+    pub groups: Groups,
+    pub kind: KindModel,
     /// The enabled primary tree, whose manual tags are the decisions.
     pub primary: Option<GroupingConfig>,
     /// Prompts the text encoder failed on (never embedded, so no tag derives from them yet).
     pub unembedded: usize,
 }
 
+/// One picture's inputs to a solve; `faces` is `None` before the picture is analysed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureInput<'a> {
+    pub embedding: Option<&'a [f32]>,
+    pub faces: Option<&'a [Face]>,
+}
+
+/// A picture's solve: members, plus the face counts for people.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Solution {
+    pub members: Vec<Member>,
+    pub faces: Option<FaceSolution>,
+}
+
 impl LoadedModel {
     pub fn groups(&self) -> &Groups {
-        &self.concepts.groups
+        &self.groups
+    }
+
+    pub fn people(&self) -> Option<&PeopleModel> {
+        match &self.kind {
+            KindModel::People(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn concepts(&self) -> Option<&ConceptModel> {
+        match &self.kind {
+            KindModel::Concepts(c) => Some(c),
+            _ => None,
+        }
     }
 
     pub fn decisions(&self, manual: &[TagPath], rejected: HashSet<Uuid>) -> Decisions {
         Decisions::read(self.groups(), self.primary.as_ref(), manual, rejected)
     }
 
-    pub fn solve(&self, embedding: Option<&[f32]>, d: &Decisions) -> Vec<Member> {
-        match self.model.kind {
-            GroupingKind::Concepts => self.concepts.solve(embedding, d),
-            // Created from phases 6 / 11 on.
-            GroupingKind::People | GroupingKind::Timeline => Vec::new(),
+    pub fn solve(&self, input: PictureInput<'_>, d: &Decisions) -> Solution {
+        match &self.kind {
+            KindModel::Concepts(c) => Solution {
+                members: c.solve(&self.groups, input.embedding, d),
+                faces: None,
+            },
+            KindModel::People(p) => {
+                let mut fs = p.solve(input.faces.unwrap_or_default(), d);
+                Solution {
+                    members: std::mem::take(&mut fs.members),
+                    faces: input.faces.map(|_| fs),
+                }
+            }
+            KindModel::Timeline => Solution::default(),
+        }
+    }
+
+    /// Whether the `unmatched` bucket may apply: analysed (no churn before), and for people an
+    /// eligible free face (§9.2).
+    pub fn unmatched_due(&self, s: &Solution, analysed: bool) -> bool {
+        match &self.kind {
+            KindModel::People(_) => s.faces.as_ref().is_some_and(|f| f.free_eligible > 0),
+            _ => analysed,
         }
     }
 
@@ -92,9 +164,29 @@ impl LoadedModel {
     pub fn in_scope(&self, tags: &[TagPath]) -> bool {
         gate_decision(true, &self.model.requires, &self.model.excludes, tags).fired()
     }
+
+    /// The people rule leaves' view of a solution (§11).
+    pub fn facts(&self, s: &Solution) -> PeopleFacts {
+        PeopleFacts {
+            faces: s.faces.as_ref().map(|f| f.eligible as i64),
+            unknown_faces: s.faces.as_ref().map(|f| f.pool.len() as i64),
+            persons: s
+                .members
+                .iter()
+                .map(|m| {
+                    let cat = self
+                        .groups
+                        .get(m.group_id)
+                        .and_then(|n| self.groups.category(n));
+                    (m.group_id, cat.map(str::to_string))
+                })
+                .collect(),
+        }
+    }
 }
 
-/// Load `model` with its groups and prompt embeddings; prompts the encoder failed on score nothing.
+/// Load `model` with its groups and kind state (prompt embeddings, or prototypes, pins and flags);
+/// prompts the encoder failed on score nothing.
 pub async fn load_model(
     db: &PgPool,
     text: &Arc<TextEncoder>,
@@ -102,21 +194,37 @@ pub async fn load_model(
     trees: &[Tree],
 ) -> Result<LoadedModel, AppError> {
     let rows = GroupingRepository::list_groups(db, model.id).await?;
-    let mut prompts: Vec<String> = rows
-        .iter()
-        .flat_map(|g| ConceptData::from_group(g).prompts)
-        .collect();
-    prompts.sort();
-    prompts.dedup();
-    let embedded = text.embed_cached(db, &prompts).await?;
-    let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
-    let concepts = ConceptModel::new(groups, &rows, |p| embedded.vectors.get(p).cloned());
+    let groups = Groups::from_rows(&model, &rows);
+    let mut unembedded = 0;
+    let kind = match model.kind {
+        GroupingKind::Concepts => {
+            let mut prompts: Vec<String> = rows
+                .iter()
+                .flat_map(|g| ConceptData::from_group(g).prompts)
+                .collect();
+            prompts.sort();
+            prompts.dedup();
+            let embedded = text.embed_cached(db, &prompts).await?;
+            unembedded = embedded.missing.len();
+            KindModel::Concepts(ConceptModel::new(&rows, |p| {
+                embedded.vectors.get(p).cloned()
+            }))
+        }
+        GroupingKind::People => {
+            let mut people = PeopleModel::new(&rows, &PeopleSettings::read(&model.settings));
+            people.pins = GroupingRepository::pins(db, model.id).await?;
+            people.flags = GroupingRepository::flags(db, model.user_id).await?;
+            KindModel::People(people)
+        }
+        GroupingKind::Timeline => KindModel::Timeline,
+    };
     let primary = primary_tree(trees, model.id).map(|t| t.config.clone());
     Ok(LoadedModel {
         model,
-        concepts,
+        groups,
+        kind,
         primary,
-        unembedded: embedded.missing.len(),
+        unembedded,
     })
 }
 
@@ -132,8 +240,9 @@ async fn groups_by_path(
         if !tree.service.enabled {
             continue;
         }
-        let rows = GroupingRepository::list_groups(&mut *conn, tree.config.model_id).await?;
-        let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
+        let Ok((_, rows, groups)) = model_groups(&mut *conn, tree.config.model_id).await else {
+            continue;
+        };
         for g in rows {
             if let Some(path) = tree.config.group_path(&groups, g.id) {
                 out.push((path, tree.config.model_id, g));
@@ -178,8 +287,12 @@ pub async fn face_focus(
 
 // ── Tree validation (§8) ────────────────────────────────────────────────────────────
 
+/// The `unmatched` bucket a new people primary gets by default (§8).
+pub const PEOPLE_UNMATCHED: &str = "Unknown";
+
 /// Validate a `grouping` config on save (§8): ownership, one primary per model (default: the first
-/// tree), no root or scope overlap, groups of the model. `service_id` is the tree itself.
+/// tree), no root or scope overlap, groups of the model, kind options. `service_id` is the tree
+/// itself (`None` on create).
 pub async fn validate_tree(
     db: &PgPool,
     user_id: Uuid,
@@ -191,8 +304,22 @@ pub async fn validate_tree(
         .await?
         .filter(|m| m.user_id == user_id)
         .ok_or(AppError::NotFound)?;
-    if model.kind != GroupingKind::Concepts {
-        return bad("only concepts models have trees yet".into());
+    match model.kind {
+        GroupingKind::Concepts => {
+            if let Some(opt) = cfg.people_options().first() {
+                return bad(format!("{opt} is a people tree option"));
+            }
+        }
+        GroupingKind::People => {
+            if cfg.select.subtree.is_some() {
+                return bad("select.subtree is a concepts tree option".into());
+            }
+            let labels = PeopleSettings::read(&model.settings).labels();
+            if let Some(c) = cfg.select.categories.iter().find(|c| !labels.contains(c)) {
+                return bad(format!("{c} is not a category of the model"));
+            }
+        }
+        GroupingKind::Timeline => return bad("timeline models have no trees yet".into()),
     }
     let root = cfg.root_path();
     let others: Vec<Tree> = trees(db, user_id)
@@ -218,6 +345,9 @@ pub async fn validate_tree(
         return bad("the model already has a primary tree".into());
     }
     cfg.primary = Some(primary);
+    if model.kind == GroupingKind::People && primary && service_id.is_none() {
+        cfg.unmatched.get_or_insert_with(|| PEOPLE_UNMATCHED.into());
+    }
     let groups: HashSet<Uuid> = GroupingRepository::list_groups(db, model.id)
         .await?
         .iter()
@@ -247,8 +377,8 @@ pub fn scope_overlaps(model: &GroupingModel, root: &TagPath) -> bool {
 
 // ── The pipeline's view (§9) ─────────────────────────────────────────────────────────
 
-/// What a pipeline run reads from ML: the models referenced by an enabled grouping tree, and the
-/// rules' `concept_score` prompt embeddings (§11).
+/// What a pipeline run reads from ML: the models referenced by an enabled grouping tree (and the
+/// people model when a rule reads it), and the rules' `concept_score` prompt embeddings (§11).
 pub struct RunModels {
     models: HashMap<Uuid, LoadedModel>,
     prompts: HashMap<String, Vec<f32>>,
@@ -292,12 +422,13 @@ impl RunModels {
             .filter_map(|s| s.grouping_config().ok())
             .map(|c| c.model_id)
             .collect();
-        if used.is_empty() {
+        let people_rules = enabled().any(|s| configs.get(&s.id).is_some_and(|c| c.reads_people()));
+        if used.is_empty() && !people_rules {
             return Ok(run);
         }
         let trees = trees(db, user_id).await?;
         for model in GroupingRepository::list_models(db, user_id).await? {
-            if used.contains(&model.id) {
+            if used.contains(&model.id) || (people_rules && model.kind == GroupingKind::People) {
                 let loaded = load_model(db, text, model, &trees).await?;
                 run.models.insert(loaded.model.id, loaded);
             }
@@ -313,6 +444,10 @@ impl RunModels {
     pub fn blocked(&self, service_id: Uuid) -> bool {
         self.blocked.contains(&service_id)
     }
+
+    fn reads_faces(&self) -> bool {
+        self.models.values().any(|m| m.people().is_some())
+    }
 }
 
 fn has_key<V>(m: &HashMap<Uuid, HashMap<Uuid, V>>, model: Uuid, picture: Uuid) -> bool {
@@ -323,9 +458,10 @@ fn has_key<V>(m: &HashMap<Uuid, HashMap<Uuid, V>>, model: Uuid, picture: Uuid) -
 pub struct BatchModels<'a> {
     run: &'a RunModels,
     embeddings: HashMap<Uuid, Vec<f32>>,
+    faces: HashMap<Uuid, Vec<Face>>,
     rejections: HashMap<Uuid, HashMap<Uuid, HashSet<Uuid>>>,
     derived: HashMap<Uuid, HashMap<Uuid, Vec<Member>>>,
-    solved: HashMap<(Uuid, Uuid), Vec<Member>>,
+    solved: HashMap<(Uuid, Uuid), Solution>,
     wake: HashMap<Uuid, Vec<Uuid>>,
 }
 
@@ -338,6 +474,7 @@ impl<'a> BatchModels<'a> {
         let mut b = Self {
             run,
             embeddings: HashMap::new(),
+            faces: HashMap::new(),
             rejections: HashMap::new(),
             derived: HashMap::new(),
             solved: HashMap::new(),
@@ -347,6 +484,9 @@ impl<'a> BatchModels<'a> {
             return Ok(b);
         }
         b.embeddings = MlRepository::embeddings(db, picture_ids, MODEL_SET).await?;
+        if run.reads_faces() {
+            b.faces = MlRepository::faces(db, picture_ids, MODEL_SET).await?;
+        }
         for &id in run.models.keys() {
             b.rejections.insert(
                 id,
@@ -360,6 +500,39 @@ impl<'a> BatchModels<'a> {
         Ok(b)
     }
 
+    fn input(&self, picture_id: Uuid) -> PictureInput<'_> {
+        let embedding = self.embeddings.get(&picture_id).map(Vec::as_slice);
+        // An analysed picture without faces has none.
+        let faces = embedding.map(|_| self.faces.get(&picture_id).map_or(&[][..], Vec::as_slice));
+        PictureInput { embedding, faces }
+    }
+
+    /// The model's cached solve of a picture, solving it on first need (the handshake compares it
+    /// with the derived cache).
+    fn solve(&mut self, model: &LoadedModel, picture_id: Uuid, manual: &[TagPath]) -> &Solution {
+        let key = (model.model.id, picture_id);
+        if !self.solved.contains_key(&key) {
+            let rejected = self
+                .rejections
+                .get(&key.0)
+                .and_then(|r| r.get(&picture_id))
+                .cloned()
+                .unwrap_or_default();
+            let d = model.decisions(manual, rejected);
+            let solution = model.solve(self.input(picture_id), &d);
+            let cached = self
+                .derived
+                .get(&key.0)
+                .and_then(|m| m.get(&picture_id))
+                .map_or(&[][..], Vec::as_slice);
+            if differs(&solution.members, cached, &d.seeds) {
+                self.wake.entry(key.0).or_default().push(picture_id);
+            }
+            self.solved.insert(key, solution);
+        }
+        &self.solved[&key]
+    }
+
     /// The tags tree `cfg` emits for a picture at its pipeline position: scope gates on the
     /// accumulated `gating` tags, then the lazily solved members (§9 step 3). Trashed rows are out.
     pub fn project(
@@ -370,35 +543,44 @@ impl<'a> BatchModels<'a> {
         manual: &[TagPath],
         gating: &[TagPath],
     ) -> Vec<TagPath> {
-        let Some(model) = self.run.models.get(&cfg.model_id) else {
+        let run = self.run;
+        let Some(model) = run.models.get(&cfg.model_id) else {
             return Vec::new();
         };
         if trashed || !model.in_scope(gating) {
             return Vec::new();
         }
-        let key = (model.model.id, picture_id);
-        if !self.solved.contains_key(&key) {
-            let rejected = self
-                .rejections
-                .get(&key.0)
-                .and_then(|r| r.get(&picture_id))
-                .cloned()
-                .unwrap_or_default();
-            let d = model.decisions(manual, rejected);
-            let members = model.solve(self.embeddings.get(&picture_id).map(Vec::as_slice), &d);
-            let cached: Vec<_> = self
-                .derived
-                .get(&key.0)
-                .and_then(|m| m.get(&picture_id))
-                .map(|m| m.iter().map(|m| (m.group_id, m.how)).collect())
-                .unwrap_or_default();
-            if differs(&members, &cached, &d.seeds) {
-                self.wake.entry(key.0).or_default().push(picture_id);
-            }
-            self.solved.insert(key, members);
-        }
         let analysed = self.embeddings.contains_key(&picture_id);
-        cfg.project(model.groups(), &self.solved[&key], gating, analysed)
+        let solution = self.solve(model, picture_id, manual);
+        if let Some(range) = cfg.faces_per_picture {
+            if !solution
+                .faces
+                .as_ref()
+                .is_some_and(|f| range.contains(f.eligible))
+            {
+                return Vec::new();
+            }
+        }
+        let due = model.unmatched_due(solution, analysed);
+        cfg.project(model.groups(), &solution.members, gating, due)
+    }
+
+    /// The people model's solution for the rule leaves (§11), on the base `gating` tags; `None`
+    /// without the model, out of its scope, or trashed.
+    pub fn people_facts(
+        &mut self,
+        picture_id: Uuid,
+        trashed: bool,
+        manual: &[TagPath],
+        gating: &[TagPath],
+    ) -> Option<PeopleFacts> {
+        let run = self.run;
+        let model = run.models.values().find(|m| m.people().is_some())?;
+        if trashed || !model.in_scope(gating) {
+            return None;
+        }
+        let solution = self.solve(model, picture_id, manual).clone();
+        Some(model.facts(&solution))
     }
 
     /// The rules' prompt scores for a picture (`PipelineInput::concept_scores`).

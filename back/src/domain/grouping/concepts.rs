@@ -306,17 +306,15 @@ fn gradient_descent(samples: &[(&[f32], f32, f32)]) -> (Vec<f32>, f32) {
 
 // ── The model ────────────────────────────────────────────────────────────────────
 
-/// The concepts of one model, keyed by group id, over its group tree.
+/// The concepts of one model, keyed by group id (the group tree is the model's [`Groups`]).
 #[derive(Debug, Clone, Default)]
 pub struct ConceptModel {
-    pub groups: Groups,
     pub concepts: HashMap<Uuid, Concept>,
 }
 
 impl ConceptModel {
     /// `embed` looks a prompt up in the embedding cache; a missing prompt scores nothing.
     pub fn new<'a>(
-        groups: Groups,
         rows: impl IntoIterator<Item = &'a ModelGroup>,
         embed: impl Fn(&str) -> Option<Vec<f32>>,
     ) -> Self {
@@ -333,7 +331,7 @@ impl ConceptModel {
                 (g.id, concept)
             })
             .collect();
-        Self { groups, concepts }
+        Self { concepts }
     }
 
     pub fn score(&self, id: Uuid, embedding: &[f32]) -> Option<f32> {
@@ -342,21 +340,21 @@ impl ConceptModel {
 
     /// `in(G) = manual(G) ∨ (score ≥ threshold ∧ ¬rejected(G))`, top-down: a child is scored only
     /// where its parent holds, and an exclusive parent keeps one child (a manual one wins).
-    pub fn solve(&self, embedding: Option<&[f32]>, d: &Decisions) -> Vec<Member> {
+    pub fn solve(&self, groups: &Groups, embedding: Option<&[f32]>, d: &Decisions) -> Vec<Member> {
         let mut out = Vec::new();
-        self.solve_level(None, embedding, d, &mut out);
+        self.solve_level(groups, None, embedding, d, &mut out);
         out
     }
 
     fn solve_level(
         &self,
+        groups: &Groups,
         parent: Option<Uuid>,
         embedding: Option<&[f32]>,
         d: &Decisions,
         out: &mut Vec<Member>,
     ) {
-        let mut held: Vec<Member> = self
-            .groups
+        let mut held: Vec<Member> = groups
             .children(parent)
             .filter_map(|n| {
                 let score = embedding.and_then(|e| self.score(n.id, e));
@@ -369,11 +367,7 @@ impl ConceptModel {
                     }
                     How::Auto
                 };
-                Some(Member {
-                    group_id: n.id,
-                    how,
-                    score,
-                })
+                Some(Member::new(n.id, how, score))
             })
             .collect();
         let exclusive = parent
@@ -397,7 +391,7 @@ impl ConceptModel {
         for m in held {
             let id = m.group_id;
             out.push(m);
-            self.solve_level(Some(id), embedding, d, out);
+            self.solve_level(groups, Some(id), embedding, d, out);
         }
     }
 }
@@ -415,7 +409,7 @@ mod tests {
     }
 
     /// Kinds: Screenshot (prompt e0), Document (e1, exclusive) → Receipt (e2), Letter (e3).
-    fn model() -> (ConceptModel, [Uuid; 4]) {
+    fn model() -> (ConceptModel, Groups, [Uuid; 4]) {
         let ids = [
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -426,8 +420,7 @@ mod tests {
             id: ids[i],
             parent_id: p.map(|p| ids[p]),
             slug: s.into(),
-            hidden: false,
-            member_count: 0,
+            ..Default::default()
         };
         let groups = Groups::new(vec![
             n(0, None, "Screenshot"),
@@ -447,7 +440,7 @@ mod tests {
             )
         };
         let concepts = HashMap::from([c(0, false), c(1, true), c(2, false), c(3, false)]);
-        (ConceptModel { groups, concepts }, ids)
+        (ConceptModel { concepts }, groups, ids)
     }
 
     fn groups_of(m: &[Member]) -> Vec<(Uuid, How)> {
@@ -456,7 +449,7 @@ mod tests {
 
     #[test]
     fn zero_shot_uses_siglip_scale_and_bias() {
-        let (m, ids) = model();
+        let (m, _, ids) = model();
         // cos = 1 → certain; cos = 0 → sigmoid(bias) ≈ 0.
         assert!(m.score(ids[0], &unit(0)).unwrap() > 0.99);
         assert!(m.score(ids[0], &unit(1)).unwrap() < 1e-6);
@@ -464,21 +457,21 @@ mod tests {
 
     #[test]
     fn children_only_where_the_parent_holds() {
-        let (m, ids) = model();
+        let (m, g, ids) = model();
         let e = [0.0, 0.0, 1.0, 0.0]; // Receipt-like, not Document-like
-        assert!(m.solve(Some(&e), &Decisions::default()).is_empty());
+        assert!(m.solve(&g, Some(&e), &Decisions::default()).is_empty());
         let both = [0.0, 0.7, 0.7, 0.0];
         assert_eq!(
-            groups_of(&m.solve(Some(&both), &Decisions::default())),
+            groups_of(&m.solve(&g, Some(&both), &Decisions::default())),
             [(ids[1], How::Auto), (ids[2], How::Auto)]
         );
     }
 
     #[test]
     fn manual_wins_rejection_blocks_and_exclusive_keeps_one() {
-        let (m, ids) = model();
+        let (m, g, ids) = model();
         let e = [0.0, 0.6, 0.15, 0.152]; // both children pass, Letter scores higher
-        let auto = m.solve(Some(&e), &Decisions::default());
+        let auto = m.solve(&g, Some(&e), &Decisions::default());
         assert_eq!(groups_of(&auto), [(ids[1], How::Auto), (ids[3], How::Auto)]);
 
         let d = Decisions {
@@ -486,7 +479,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            groups_of(&m.solve(Some(&e), &d)),
+            groups_of(&m.solve(&g, Some(&e), &d)),
             [(ids[1], How::Manual), (ids[2], How::Manual)]
         );
 
@@ -494,13 +487,13 @@ mod tests {
             rejected: HashSet::from([ids[1]]),
             ..Default::default()
         };
-        assert!(m.solve(Some(&e), &d).is_empty());
+        assert!(m.solve(&g, Some(&e), &d).is_empty());
         // No analysis: only manual groups.
         let d = Decisions {
             asserted: HashSet::from([ids[0]]),
             ..Default::default()
         };
-        assert_eq!(groups_of(&m.solve(None, &d)), [(ids[0], How::Manual)]);
+        assert_eq!(groups_of(&m.solve(&g, None, &d)), [(ids[0], How::Manual)]);
     }
 
     /// Deterministic pseudo-random unit vectors in 768-d.

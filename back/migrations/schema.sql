@@ -116,6 +116,15 @@ CREATE TYPE public.versioning_mode AS ENUM (
     'full_versioning'
 );
 
+CREATE FUNCTION public.bbox_iou(a real[], b real[]) RETURNS real
+    LANGUAGE sql IMMUTABLE
+    AS $$
+    SELECT CASE WHEN u > 0 THEN (i / u)::real ELSE 0 END
+      FROM (SELECT i, a[3] * a[4] + b[3] * b[4] - i AS u
+              FROM (SELECT greatest(0, least(a[1] + a[3], b[1] + b[3]) - greatest(a[1], b[1]))
+                         * greatest(0, least(a[2] + a[4], b[2] + b[4]) - greatest(a[2], b[2])) AS i) x) y
+$$;
+
 CREATE FUNCTION public.get_pictures_under_tag(tag_prefix public.ltree) RETURNS TABLE(picture_id uuid)
     LANGUAGE plpgsql STABLE
     AS $$
@@ -302,7 +311,25 @@ CREATE TABLE public.derived_members (
     face_id uuid,
     how text NOT NULL,
     score real,
+    anchored boolean DEFAULT false NOT NULL,
     CONSTRAINT derived_members_how_check CHECK ((how = ANY (ARRAY['pin'::text, 'manual'::text, 'auto'::text])))
+);
+
+CREATE TABLE public.face_flags (
+    user_id uuid NOT NULL,
+    face_id uuid NOT NULL,
+    not_a_person boolean DEFAULT true NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
+);
+
+CREATE TABLE public.face_pins (
+    model_id uuid NOT NULL,
+    face_id uuid NOT NULL,
+    person_id uuid,
+    state text NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    CONSTRAINT face_pins_check CHECK (((state = 'pinned'::text) = (person_id IS NOT NULL))),
+    CONSTRAINT face_pins_state_check CHECK ((state = ANY (ARRAY['pinned'::text, 'hold'::text])))
 );
 
 CREATE TABLE public.grouping_models (
@@ -314,7 +341,8 @@ CREATE TABLE public.grouping_models (
     excludes public.ltree[] DEFAULT '{}'::public.ltree[] NOT NULL,
     settings jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
-    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
+    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    state jsonb DEFAULT '{}'::jsonb NOT NULL
 );
 
 CREATE TABLE public.hierarchies (
@@ -611,7 +639,8 @@ CREATE TABLE public.user_settings (
     created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     hemisphere public.hemisphere DEFAULT 'north'::public.hemisphere NOT NULL,
-    sensitive_display_mode public.sensitive_display_mode DEFAULT 'blurred'::public.sensitive_display_mode NOT NULL
+    sensitive_display_mode public.sensitive_display_mode DEFAULT 'blurred'::public.sensitive_display_mode NOT NULL,
+    faces_enabled boolean
 );
 
 CREATE TABLE public.user_storage (
@@ -640,6 +669,12 @@ ALTER TABLE ONLY public.app_settings
 
 ALTER TABLE ONLY public.derived_members
     ADD CONSTRAINT derived_members_pkey PRIMARY KEY (model_id, picture_id, group_id);
+
+ALTER TABLE ONLY public.face_flags
+    ADD CONSTRAINT face_flags_pkey PRIMARY KEY (user_id, face_id);
+
+ALTER TABLE ONLY public.face_pins
+    ADD CONSTRAINT face_pins_pkey PRIMARY KEY (model_id, face_id);
 
 ALTER TABLE ONLY public.grouping_models
     ADD CONSTRAINT grouping_models_pkey PRIMARY KEY (id);
@@ -740,9 +775,17 @@ ALTER TABLE ONLY public.user_storage
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
 
+CREATE INDEX idx_derived_members_face ON public.derived_members USING btree (face_id) WHERE (face_id IS NOT NULL);
+
 CREATE INDEX idx_derived_members_group_score ON public.derived_members USING btree (group_id, score DESC NULLS LAST);
 
 CREATE INDEX idx_derived_members_picture ON public.derived_members USING btree (picture_id);
+
+CREATE INDEX idx_face_flags_face ON public.face_flags USING btree (face_id);
+
+CREATE INDEX idx_face_pins_face ON public.face_pins USING btree (face_id);
+
+CREATE INDEX idx_face_pins_person ON public.face_pins USING btree (person_id) WHERE (person_id IS NOT NULL);
 
 CREATE UNIQUE INDEX idx_grouping_models_one_people ON public.grouping_models USING btree (user_id) WHERE (kind = 'people'::public.grouping_kind);
 
@@ -799,6 +842,8 @@ CREATE INDEX idx_pictures_local_user ON public.pictures USING btree (local_user_
 CREATE INDEX idx_pictures_metadata ON public.pictures USING gin (metadata);
 
 CREATE INDEX idx_pictures_ml_key ON public.pictures USING btree (ml_key);
+
+CREATE INDEX idx_pictures_ml_previous_key ON public.pictures USING btree (ml_status_key) WHERE ((ml_status = 'pending'::public.ml_status) AND (ml_status_key IS NOT NULL));
 
 CREATE INDEX idx_pictures_ml_stale ON public.pictures USING btree (id) WHERE ((deleted_at IS NULL) AND (ml_status <> 'pending'::public.ml_status) AND ((ml_status_key IS DISTINCT FROM ml_key) OR ((ml_status = 'unsupported'::public.ml_status) AND (thumbnails_generated_at IS NOT NULL))));
 
@@ -903,6 +948,21 @@ ALTER TABLE ONLY public.derived_members
 
 ALTER TABLE ONLY public.derived_members
     ADD CONSTRAINT derived_members_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.face_flags
+    ADD CONSTRAINT face_flags_face_id_fkey FOREIGN KEY (face_id) REFERENCES public.ml_faces(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.face_flags
+    ADD CONSTRAINT face_flags_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.face_pins
+    ADD CONSTRAINT face_pins_face_id_fkey FOREIGN KEY (face_id) REFERENCES public.ml_faces(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.face_pins
+    ADD CONSTRAINT face_pins_model_id_fkey FOREIGN KEY (model_id) REFERENCES public.grouping_models(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.face_pins
+    ADD CONSTRAINT face_pins_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.model_groups(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.incoming_shares
     ADD CONSTRAINT fk_incoming_shares_mapping FOREIGN KEY (local_mapping_service_id) REFERENCES public.tagging_services(id) ON DELETE SET NULL;

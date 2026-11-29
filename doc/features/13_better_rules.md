@@ -144,6 +144,20 @@ group tags reach rules through gates. A picture without an analysis reads as mis
 still-missing prompt fails that rule service closed (it keeps its stored tags, records
 `last_error_msg`) while the rest of the run proceeds.
 
+### 2.5 People leaves (feature 40 §11)
+
+```jsonc
+{"person": "<person group id>"}
+{"people_count": {"category": "Family", "min": 4}}   // or "ids": [...]; exclusive; min and/or max
+{"field": "face_count", "min": 1, "max": 1}          // Int: eligible, unflagged faces
+{"field": "unknown_face_count", "min": 1}            // Int: pool faces (nobody placed)
+```
+
+They read the people model's per-picture solution (`PipelineInput.people`, solved on the manual and
+incoming-share tags, order-independent), not tags. Outside the people scope, without the model, or
+(for the counts) before the picture is analysed, they read as missing. Person ids are not checked on
+save (an unknown id never matches).
+
 ---
 
 ## 3. Rule structure (unchanged)

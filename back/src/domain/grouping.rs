@@ -2,6 +2,7 @@
 //! reads them, the `grouping` service config, and the projection of members into tags. Pure.
 
 pub mod concepts;
+pub mod people;
 
 use crate::domain::tag::{Tag, TagPath, TagSource};
 use chrono::NaiveDateTime;
@@ -29,6 +30,9 @@ pub struct GroupingModel {
     pub requires: Vec<String>,
     pub excludes: Vec<String>,
     pub settings: Value,
+    /// Written by the model routine only (people: [`people::ModelState`]).
+    #[serde(skip)]
+    pub state: Value,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }
@@ -51,7 +55,7 @@ pub struct ModelGroup {
 }
 
 /// How a derived member was placed (§2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {
     Pin,
@@ -84,6 +88,27 @@ pub struct Member {
     pub group_id: Uuid,
     pub how: How,
     pub score: Option<f32>,
+    /// People: the face it is placed on (`None`: face unknown).
+    pub face_id: Option<Uuid>,
+    /// People: the placement feeds the person's prototypes (§7.1).
+    pub anchored: bool,
+}
+
+impl Member {
+    pub fn new(group_id: Uuid, how: How, score: Option<f32>) -> Self {
+        Self {
+            group_id,
+            how,
+            score,
+            face_id: None,
+            anchored: false,
+        }
+    }
+
+    /// What the tags and the face API show (score and anchoring aside).
+    pub fn placement(&self) -> (Uuid, How, Option<Uuid>) {
+        (self.group_id, self.how, self.face_id)
+    }
 }
 
 /// serde for vectors in `model_groups.data`: base64 of little-endian `f32`s.
@@ -121,13 +146,17 @@ pub fn parse_slug(raw: &str) -> Result<String, String> {
 
 // ── The group tree ───────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GroupNode {
     pub id: Uuid,
     pub parent_id: Option<Uuid>,
     pub slug: String,
     pub hidden: bool,
     pub member_count: i32,
+    /// People: `data.category` as stored.
+    pub category: Option<String>,
+    /// People: auto-named (`Person_N`).
+    pub unnamed: bool,
 }
 
 impl From<&ModelGroup> for GroupNode {
@@ -138,6 +167,16 @@ impl From<&ModelGroup> for GroupNode {
             slug: g.slug.clone(),
             hidden: g.hidden,
             member_count: g.member_count,
+            category: g
+                .data
+                .get("category")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            unnamed: g
+                .data
+                .get("unnamed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 }
@@ -147,6 +186,15 @@ impl From<&ModelGroup> for GroupNode {
 pub struct Groups {
     nodes: Vec<GroupNode>,
     index: HashMap<Uuid, usize>,
+    /// People: the category labels, the default one last (the `by_category` layout level).
+    categories: Vec<String>,
+}
+
+/// A label naming no group, seeded by the routine (§7), with the layout level it was under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seed {
+    pub slug: String,
+    pub category: Option<String>,
 }
 
 /// What a label path under a primary root names (§9.1).
@@ -154,14 +202,48 @@ pub struct Groups {
 pub struct Resolution {
     /// The deepest group the labels walk to; a deeper suffix is a free subtag.
     pub group: Option<Uuid>,
-    /// A first label naming no group: seeded by the routine (§7).
-    pub seed: Option<String>,
+    /// A first label (below the layout levels) naming no group.
+    pub seed: Option<Seed>,
 }
 
 impl Groups {
     pub fn new(nodes: Vec<GroupNode>) -> Self {
         let index = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        Self { nodes, index }
+        Self {
+            nodes,
+            index,
+            categories: Vec::new(),
+        }
+    }
+
+    /// The live groups of `model` (rows from `list_groups`), with its layout levels.
+    pub fn from_rows(model: &GroupingModel, rows: &[ModelGroup]) -> Self {
+        let mut g = Self::new(rows.iter().map(GroupNode::from).collect());
+        if model.kind == GroupingKind::People {
+            g.categories = people::PeopleSettings::read(&model.settings).labels();
+        }
+        g
+    }
+
+    /// People: a category label (a layout level, not a group).
+    pub fn is_level(&self, label: &str) -> bool {
+        self.categories.iter().any(|c| c == label)
+    }
+
+    /// People: the node's category, the default one when unset or unknown.
+    pub fn category<'a>(&'a self, n: &'a GroupNode) -> Option<&'a str> {
+        let default = self.categories.last()?;
+        Some(
+            n.category
+                .as_deref()
+                .filter(|c| self.is_level(c))
+                .unwrap_or(default),
+        )
+    }
+
+    /// People: `category` as stored on a group (`None` for the default one).
+    pub fn stored_category(&self, label: &str) -> Option<String> {
+        (self.categories.last().map(String::as_str) != Some(label)).then(|| label.to_string())
     }
 
     pub fn get(&self, id: Uuid) -> Option<&GroupNode> {
@@ -205,11 +287,19 @@ impl Groups {
     }
 
     /// Walk `labels` down the tree (§9.1): the deepest matching group, or a seed when even the first
-    /// label names nothing.
+    /// label names nothing. A first label that is a layout level (and no group) is skipped, so
+    /// stale paths from another layout still assert by label (§10.1).
     pub fn resolve(&self, labels: &[&str]) -> Resolution {
         let Some(first) = labels.first() else {
             return Resolution::default();
         };
+        if self.child(None, first).is_none() && self.is_level(first) {
+            let mut r = self.resolve(&labels[1..]);
+            if let Some(s) = r.seed.as_mut() {
+                s.category = self.stored_category(first);
+            }
+            return r;
+        }
         let mut group = None;
         for label in labels {
             match self.child(group, label) {
@@ -217,7 +307,10 @@ impl Groups {
                 None => break,
             }
         }
-        let seed = group.is_none().then(|| first.to_string());
+        let seed = group.is_none().then(|| Seed {
+            slug: first.to_string(),
+            category: None,
+        });
         Resolution { group, seed }
     }
 }
@@ -228,7 +321,7 @@ impl Groups {
 pub struct Decisions {
     pub asserted: HashSet<Uuid>,
     pub rejected: HashSet<Uuid>,
-    pub seeds: Vec<String>,
+    pub seeds: Vec<Seed>,
 }
 
 impl Decisions {
@@ -252,7 +345,7 @@ impl Decisions {
                 d.asserted.extend(groups.chain(g).iter().map(|n| n.id));
             }
             if let Some(seed) = r.seed {
-                if !d.seeds.contains(&seed) {
+                if !d.seeds.iter().any(|s| s.slug == seed.slug) {
                     d.seeds.push(seed);
                 }
             }
@@ -265,13 +358,13 @@ impl Decisions {
 
 /// Whether the picture's solution differs from the derived cache (§3 inv. 8): placements, or a
 /// label still waiting for its group.
-pub fn differs(solution: &[Member], derived: &[(Uuid, How)], seeds: &[String]) -> bool {
+pub fn differs(solution: &[Member], derived: &[Member], seeds: &[Seed]) -> bool {
     if !seeds.is_empty() || solution.len() != derived.len() {
         return true;
     }
     solution
         .iter()
-        .any(|m| !derived.contains(&(m.group_id, m.how)))
+        .any(|m| !derived.iter().any(|d| d.placement() == m.placement()))
 }
 
 // ── The `grouping` service config (§8) ────────────────────────────────────────────
@@ -288,6 +381,25 @@ pub struct Select {
     /// Concepts: the tree shows this concept's subtree, the concept itself at the root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtree: Option<Uuid>,
+    /// People: only persons of these categories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+}
+
+/// People: a picture's eligible, unflagged face count must lie in `[min, max]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceRange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+}
+
+impl FaceRange {
+    pub fn contains(&self, n: usize) -> bool {
+        self.min.is_none_or(|m| n >= m as usize) && self.max.is_none_or(|m| n <= m as usize)
+    }
 }
 
 fn default_true() -> bool {
@@ -315,6 +427,11 @@ pub struct GroupingConfig {
     pub min_group_size: i32,
     #[serde(default)]
     pub select: Select,
+    /// People: nest persons under their category (`People.Family.Alice`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_category: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces_per_picture: Option<FaceRange>,
 }
 
 impl GroupingConfig {
@@ -325,7 +442,45 @@ impl GroupingConfig {
         if self.min_group_size < 1 {
             return Err("min_group_size must be ≥ 1".into());
         }
+        if let Some(FaceRange {
+            min: Some(a),
+            max: Some(b),
+        }) = self.faces_per_picture
+        {
+            if a > b {
+                return Err("faces_per_picture: min must be ≤ max".into());
+            }
+        }
+        self.select.categories = self
+            .select
+            .categories
+            .iter()
+            .map(|c| parse_slug(c))
+            .collect::<Result<_, _>>()?;
         Ok(self)
+    }
+
+    /// The options only a `people` tree takes (§8), by name.
+    pub fn people_options(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.by_category {
+            out.push("by_category");
+        }
+        if self.faces_per_picture.is_some() {
+            out.push("faces_per_picture");
+        }
+        if !self.select.categories.is_empty() {
+            out.push("select.categories");
+        }
+        out
+    }
+
+    /// A `root.<category>` path of a `by_category` tree: a derived level, not a group (§8).
+    pub fn is_level_path(&self, groups: &Groups, path: &TagPath) -> bool {
+        self.by_category
+            && path.labels_under(&self.root_path()).is_some_and(|l| {
+                l.len() == 1 && groups.child(None, l[0]).is_none() && groups.is_level(l[0])
+            })
     }
 
     pub fn is_primary(&self) -> bool {
@@ -382,6 +537,16 @@ impl GroupingConfig {
                 return false;
             }
         }
+        if !self.unnamed && node.unnamed && !s.include.contains(&node.id) {
+            return false;
+        }
+        if !s.categories.is_empty()
+            && !groups
+                .category(node)
+                .is_some_and(|c| s.categories.iter().any(|x| x == c))
+        {
+            return false;
+        }
         // With the default size there is nothing to wait for (the count trails the routine).
         self.min_group_size <= 1 || node.member_count >= self.min_group_size
     }
@@ -393,20 +558,28 @@ impl GroupingConfig {
             Some(sub) => chain.iter().position(|n| n.id == sub)? + 1,
             None => 0,
         };
+        let level = self
+            .by_category
+            .then(|| groups.category(chain.first()?))
+            .flatten();
         Some(
-            self.root_path()
-                .join(chain[skip..].iter().map(|n| n.slug.as_str())),
+            self.root_path().join(
+                level
+                    .into_iter()
+                    .chain(chain[skip..].iter().map(|n| n.slug.as_str())),
+            ),
         )
     }
 
     /// Tags this tree emits for a picture's members (§9 step 3). The `unmatched` bucket needs
-    /// `analysed` (held until the picture can be scored) and no gating tag under the root.
+    /// `unmatched_due` (concepts: analysed; people: and an eligible free face) and no gating tag
+    /// under the root.
     pub fn project(
         &self,
         groups: &Groups,
         members: &[Member],
         gating: &[TagPath],
-        analysed: bool,
+        unmatched_due: bool,
     ) -> Vec<TagPath> {
         let mut out: Vec<TagPath> = members
             .iter()
@@ -414,7 +587,7 @@ impl GroupingConfig {
             .filter(|n| self.shows(groups, n))
             .filter_map(|n| self.group_path(groups, n.id))
             .collect();
-        if out.is_empty() && analysed {
+        if out.is_empty() && unmatched_due {
             let root = self.root_path();
             if let Some(bucket) = self.unmatched_path() {
                 if !gating.iter().any(|t| root.is_ancestor_or_self(t)) {
@@ -462,8 +635,7 @@ mod tests {
             id,
             parent_id: parent,
             slug: slug.into(),
-            hidden: false,
-            member_count: 0,
+            ..Default::default()
         }
     }
 
@@ -484,6 +656,10 @@ mod tests {
         items.iter().map(|s| TagPath::from_ltree(*s)).collect()
     }
 
+    fn auto(id: Uuid) -> Member {
+        Member::new(id, How::Auto, None)
+    }
+
     #[test]
     fn resolve_walks_to_the_deepest_group_and_seeds_unknown_tops() {
         let (g, doc, receipt) = tree();
@@ -493,7 +669,10 @@ mod tests {
         );
         assert_eq!(g.resolve(&["Document", "Invoice"]).group, Some(doc));
         let r = g.resolve(&["Van", "Red"]);
-        assert_eq!((r.group, r.seed.as_deref()), (None, Some("Van")));
+        assert_eq!(
+            (r.group, r.seed.map(|s| s.slug)),
+            (None, Some("Van".to_string()))
+        );
     }
 
     #[test]
@@ -510,7 +689,13 @@ mod tests {
         let d = Decisions::read(&g, Some(&c), &manual, HashSet::from([doc]));
         assert_eq!(d.asserted, HashSet::from([doc, receipt]));
         assert!(d.rejected.is_empty());
-        assert_eq!(d.seeds, ["Van"]);
+        assert_eq!(
+            d.seeds,
+            [Seed {
+                slug: "Van".into(),
+                category: None
+            }]
+        );
         assert!(
             Decisions::read(&g, None, &manual, HashSet::new())
                 .asserted
@@ -521,41 +706,33 @@ mod tests {
     #[test]
     fn project_applies_select_hidden_and_unmatched() {
         let (mut g, doc, receipt) = tree();
-        let m = |id| Member {
-            group_id: id,
-            how: How::Auto,
-            score: None,
-        };
         let mut c = cfg("Kinds");
         c.unmatched = Some("Other".into());
         assert_eq!(
-            c.project(&g, &[m(doc), m(receipt)], &[], true),
+            c.project(&g, &[auto(doc), auto(receipt)], &[], true),
             tags(&["Kinds.Document.Receipt"])
         );
         assert_eq!(c.project(&g, &[], &[], true), tags(&["Kinds.Other"]));
-        assert!(
-            c.project(&g, &[], &[], false).is_empty(),
-            "held until analysed"
-        );
+        assert!(c.project(&g, &[], &[], false).is_empty(), "not due");
         // A tag under the root from any source suppresses the bucket.
         assert!(c.project(&g, &[], &tags(&["Kinds.Mine"]), true).is_empty());
 
         let mut sub = cfg("Documents");
         sub.select.subtree = Some(doc);
         assert_eq!(
-            sub.project(&g, &[m(doc), m(receipt)], &[], true),
+            sub.project(&g, &[auto(doc), auto(receipt)], &[], true),
             tags(&["Documents.Receipt"])
         );
 
         g.nodes[1].hidden = true;
         g = Groups::new(g.nodes);
         assert_eq!(
-            c.project(&g, &[m(doc), m(receipt)], &[], true),
+            c.project(&g, &[auto(doc), auto(receipt)], &[], true),
             tags(&["Kinds.Document"])
         );
         c.select.include = vec![receipt];
         assert_eq!(
-            c.project(&g, &[m(doc), m(receipt)], &[], true),
+            c.project(&g, &[auto(doc), auto(receipt)], &[], true),
             tags(&["Kinds.Document.Receipt"])
         );
     }
@@ -565,15 +742,63 @@ mod tests {
         let (mut g, doc, _) = tree();
         let mut c = cfg("Kinds");
         c.min_group_size = 2;
-        let m = [Member {
-            group_id: doc,
-            how: How::Auto,
-            score: None,
-        }];
+        let m = [auto(doc)];
         assert!(c.project(&g, &m, &[], true).is_empty());
         g.nodes[0].member_count = 2;
         g = Groups::new(g.nodes);
         assert_eq!(c.project(&g, &m, &[], true), tags(&["Kinds.Document"]));
+    }
+
+    /// People: categories nest under `by_category`, levels are skipped when reading tags, and
+    /// `unnamed` / `select.categories` filter.
+    #[test]
+    fn people_layout_levels() {
+        let (alice, carol, p7) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut a = node(alice, None, "Alice");
+        a.category = Some("Family".into());
+        let mut p = node(p7, None, "Person_7");
+        p.unnamed = true;
+        let mut g = Groups::new(vec![a, node(carol, None, "Carol"), p]);
+        g.categories = vec!["Family".into(), "Others".into()];
+        let mut c = cfg("People");
+        c.by_category = true;
+        assert_eq!(
+            c.project(&g, &[auto(alice), auto(carol), auto(p7)], &[], true),
+            tags(&[
+                "People.Family.Alice",
+                "People.Others.Carol",
+                "People.Others.Person_7"
+            ])
+        );
+        let manual = tags(&[
+            "People.Family.Alice",
+            "People.Carol",
+            "People.Family.Dan",
+            "People.Others",
+        ]);
+        let d = Decisions::read(&g, Some(&c), &manual, HashSet::new());
+        assert_eq!(
+            d.asserted,
+            HashSet::from([alice, carol]),
+            "stale flat paths still assert"
+        );
+        assert_eq!(
+            d.seeds,
+            [Seed {
+                slug: "Dan".into(),
+                category: Some("Family".into())
+            }]
+        );
+        assert!(c.is_level_path(&g, &TagPath::from_ltree("People.Family")));
+        assert!(!c.is_level_path(&g, &TagPath::from_ltree("People.Alice")));
+
+        c.unnamed = false;
+        c.select.categories = vec!["Others".into()];
+        assert_eq!(
+            c.project(&g, &[auto(alice), auto(carol), auto(p7)], &[], true),
+            tags(&["People.Others.Carol"])
+        );
+        assert!(c.people_options().contains(&"by_category"));
     }
 
     #[test]
@@ -583,20 +808,29 @@ mod tests {
         let mut c = cfg("Kinds");
         c.unmatched = Some("a.b".into());
         assert!(c.validate().is_err());
-        let bad = serde_json::json!({"model_id": Uuid::nil(), "root": "P", "by_category": true});
+        let mut c = cfg("People");
+        c.faces_per_picture = Some(FaceRange {
+            min: Some(3),
+            max: Some(1),
+        });
+        assert!(c.validate().is_err());
+        let bad = serde_json::json!({"model_id": Uuid::nil(), "root": "P", "nope": true});
         assert!(serde_json::from_value::<GroupingConfig>(bad).is_err());
     }
 
     #[test]
     fn differs_on_placement_or_pending_seed() {
         let g = Uuid::new_v4();
-        let sol = [Member {
-            group_id: g,
-            how: How::Manual,
-            score: None,
-        }];
-        assert!(!differs(&sol, &[(g, How::Manual)], &[]));
-        assert!(differs(&sol, &[(g, How::Auto)], &[]));
-        assert!(differs(&[], &[], &["Van".into()]));
+        let sol = [Member::new(g, How::Manual, Some(0.4))];
+        assert!(!differs(&sol, &[Member::new(g, How::Manual, None)], &[]));
+        assert!(differs(&sol, &[Member::new(g, How::Auto, None)], &[]));
+        let mut on_face = sol[0].clone();
+        on_face.face_id = Some(Uuid::new_v4());
+        assert!(differs(&[on_face], &sol, &[]), "the face moved");
+        let seed = Seed {
+            slug: "Van".into(),
+            category: None,
+        };
+        assert!(differs(&[], &[], &[seed]));
     }
 }

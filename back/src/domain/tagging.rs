@@ -198,6 +198,9 @@ pub struct RuleConfig {
     /// The rules' `concept_score` prompts, collected by [`ServiceConfig::parse`] (feature 40 §11).
     #[serde(skip)]
     pub prompts: Vec<String>,
+    /// A rule reads the people model (feature 40 §11).
+    #[serde(skip)]
+    pub people: bool,
 }
 
 /// One rule: a structured JSONB predicate tree (feature 13) → an assigned tag.
@@ -257,14 +260,16 @@ impl ServiceConfig {
                 let input: RuleConfigInput = serde_json::from_value(value.clone())
                     .map_err(|e| format!("invalid rule config: {e}"))?;
                 let mut prompts = Vec::new();
+                let mut people = false;
                 let rules = input
                     .rules
                     .into_iter()
                     .enumerate()
                     .map(|(i, r)| {
-                        Predicate::parse(&r.predicate)
-                            .map_err(|e| format!("rules[{i}].predicate: {e}"))?
-                            .prompts(&mut prompts);
+                        let p = Predicate::parse(&r.predicate)
+                            .map_err(|e| format!("rules[{i}].predicate: {e}"))?;
+                        p.prompts(&mut prompts);
+                        people |= p.reads_people();
                         let assign_tag = parse_assign_tag(&r.assign_tag)
                             .map_err(|e| format!("rules[{i}].assign_tag: {e}"))?;
                         Ok(RuleItem {
@@ -276,7 +281,11 @@ impl ServiceConfig {
                     .collect::<Result<Vec<_>, String>>()?;
                 prompts.sort();
                 prompts.dedup();
-                Ok(ServiceConfig::Rule(RuleConfig { rules, prompts }))
+                Ok(ServiceConfig::Rule(RuleConfig {
+                    rules,
+                    prompts,
+                    people,
+                }))
             }
             ServiceType::SharedTagMapping => {
                 let cfg: SharedMappingConfig = serde_json::from_value(value.clone())
@@ -332,6 +341,11 @@ impl ServiceConfig {
             ServiceConfig::Rule(c) => &c.prompts,
             _ => &[],
         }
+    }
+
+    /// Whether the rules read the people model (feature 40 §11).
+    pub fn reads_people(&self) -> bool {
+        matches!(self, ServiceConfig::Rule(c) if c.people)
     }
 
     /// The `tag_source` this service's produced tags are stored under.
@@ -449,6 +463,7 @@ mod tests {
             owner: "@alice:example.test".to_string(),
             creator: None,
             concept_scores: Default::default(),
+            people: None,
         }
     }
 

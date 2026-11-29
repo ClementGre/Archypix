@@ -9,6 +9,7 @@ use crate::services;
 use crate::services::grouping::board::{
     self, GroupEdit, GroupEdited, GroupView, ModelEdit, NewGroup, NewModel,
 };
+use crate::services::grouping::faces::{self, FaceEdit, PictureFaces};
 use crate::services::pictures::{PictureListParams, PictureListResult};
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -39,6 +40,49 @@ pub async fn list(auth: AuthUser, State(state): State<AppState>) -> Result<Json<
         "models": models,
         "starter_concepts": state.settings.get(keys::ML_CONCEPTS_DEFAULT_LIST),
     })))
+}
+
+/// `GET /grouping-models/people` — the people model, created on first use (feature 40 §7).
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn people(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<GroupingModel>, AppError> {
+    let user_id = auth.user_id()?;
+    services::user_settings::require_faces(&state.db, &state.settings, user_id).await?;
+    Ok(Json(board::people_model(&state.db, user_id).await?))
+}
+
+/// `GET /pictures/{id}/faces` (feature 40 §10.5).
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), picture_id = %id))]
+pub async fn faces(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<PictureFaces>, AppError> {
+    let user_id = auth.user_id()?;
+    services::user_settings::require_faces(&state.db, &state.settings, user_id).await?;
+    Ok(Json(
+        faces::picture_faces(&state.db, &state.text, user_id, id).await?,
+    ))
+}
+
+/// `PUT /pictures/{id}/faces/{face_id}` `{person}` — returns the re-solved faces.
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default(), picture_id = %id, face_id = %face_id))]
+pub async fn edit_face(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path((id, face_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<FaceEdit>,
+) -> Result<Json<PictureFaces>, AppError> {
+    let user_id = auth.user_id()?;
+    services::user_settings::require_faces(&state.db, &state.settings, user_id).await?;
+    let (model_id, out) =
+        faces::edit_face(&state.db, &state.text, user_id, id, face_id, body).await?;
+    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    state.routines.models.wake_pictures(model_id, &[id]);
+    state.routines.pipeline.trigger(user_id);
+    Ok(Json(out))
 }
 
 #[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]

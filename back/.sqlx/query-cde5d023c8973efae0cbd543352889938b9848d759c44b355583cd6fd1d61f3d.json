@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO grouping_models (user_id, kind, name, requires, excludes, settings)\n               VALUES ($1, $2, $3, $4::text[]::ltree[], $5::text[]::ltree[], $6)\n               RETURNING id, user_id, kind AS \"kind: GroupingKind\", name,\n                         requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                         settings, created_at, updated_at",
+  "query": "SELECT id, user_id, kind AS \"kind: GroupingKind\", name,\n                      requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                      settings, state, created_at, updated_at\n               FROM grouping_models WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -83,6 +83,17 @@
       },
       {
         "ordinal": 7,
+        "name": "state",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamp",
         "origin": {
@@ -93,7 +104,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "updated_at",
         "type_info": "Timestamp",
         "origin": {
@@ -106,23 +117,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        {
-          "Custom": {
-            "name": "grouping_kind",
-            "kind": {
-              "Enum": [
-                "people",
-                "concepts",
-                "timeline"
-              ]
-            }
-          }
-        },
-        "Varchar",
-        "TextArray",
-        "TextArray",
-        "Jsonb"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -134,8 +129,9 @@
       null,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "f630ea06633949d9bd69878fec44e320c267787be8e798fc216104de7890b356"
+  "hash": "cde5d023c8973efae0cbd543352889938b9848d759c44b355583cd6fd1d61f3d"
 }

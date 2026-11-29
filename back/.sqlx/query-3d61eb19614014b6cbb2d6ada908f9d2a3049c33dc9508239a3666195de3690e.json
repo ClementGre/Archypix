@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT face_id FROM face_flags WHERE user_id = $1 AND not_a_person",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "face_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "face_flags",
+            "name": "face_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3d61eb19614014b6cbb2d6ada908f9d2a3049c33dc9508239a3666195de3690e"
+}

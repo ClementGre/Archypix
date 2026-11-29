@@ -26,6 +26,22 @@ impl UserSettingsRepository {
         Ok(v.unwrap_or(30))
     }
 
+    /// The user's stored `faces_enabled` (`None`: unset or no row), without creating a row.
+    #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
+    pub async fn faces_enabled<'e, E>(ex: E, user_id: Uuid) -> Result<Option<bool>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let v = sqlx::query_scalar!(
+            "SELECT faces_enabled FROM user_settings WHERE user_id = $1",
+            user_id,
+        )
+        .fetch_optional(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(v.flatten())
+    }
+
     /// Get settings for the given user, inserting a default row if not yet present.
     #[tracing::instrument(skip(db), fields(user_id = %user_id))]
     pub async fn get_or_default(db: &PgPool, user_id: Uuid) -> Result<UserSettings, AppError> {
@@ -43,7 +59,7 @@ impl UserSettingsRepository {
             r#"SELECT user_id, versioning_mode as "versioning_mode: VersioningMode",
                       trash_retention_days, hemisphere as "hemisphere: Hemisphere",
                       sensitive_display_mode as "sensitive_display_mode: SensitiveDisplayMode",
-                      created_at, updated_at
+                      faces_enabled, created_at, updated_at
                FROM user_settings
                WHERE user_id = $1"#,
             user_id,
@@ -63,23 +79,27 @@ impl UserSettingsRepository {
         sqlx::query_as!(
             UserSettings,
             r#"INSERT INTO user_settings
-                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode)
+                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode,
+                    faces_enabled)
                VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),
-                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode))
+                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),
+                       $6)
                ON CONFLICT (user_id) DO UPDATE SET
                    versioning_mode = COALESCE($2, user_settings.versioning_mode),
                    trash_retention_days = COALESCE($3, user_settings.trash_retention_days),
                    hemisphere = COALESCE($4, user_settings.hemisphere),
-                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode)
+                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode),
+                   faces_enabled = COALESCE($6, user_settings.faces_enabled)
                RETURNING user_id, versioning_mode as "versioning_mode: VersioningMode",
                          trash_retention_days, hemisphere as "hemisphere: Hemisphere",
                          sensitive_display_mode as "sensitive_display_mode: SensitiveDisplayMode",
-                         created_at, updated_at"#,
+                         faces_enabled, created_at, updated_at"#,
             user_id,
             patch.versioning_mode as Option<VersioningMode>,
             patch.trash_retention_days,
             patch.hemisphere as Option<Hemisphere>,
             patch.sensitive_display_mode as Option<SensitiveDisplayMode>,
+            patch.faces_enabled,
         )
         .fetch_one(db)
         .await

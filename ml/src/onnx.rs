@@ -361,4 +361,84 @@ mod tests {
             );
         }
     }
+
+    /// `SIM_*` calibration (§4.3) on a labelled face-pair set in LFW layout: `ML_FACE_PAIRS` (a
+    /// `pairs.txt`: `name n1 n2` genuine, `name1 n1 name2 n2` impostor) over
+    /// `ML_FACE_DIR/<name>/<name>_<nnnn>.jpg`, the face nearest each image's centre. Prints the
+    /// cosine at each false-accept rate with its true-accept rate. Run with
+    /// `ML_FACE_PAIRS=… ML_FACE_DIR=… cargo test -p archypix-ml --features onnx -- --ignored --nocapture calibrate_face`.
+    #[tokio::test]
+    #[ignore]
+    async fn calibrate_face_thresholds() {
+        let dir = std::path::PathBuf::from(
+            std::env::var("ML_MODELS_DIR").unwrap_or_else(|_| "/models".into()),
+        );
+        registry::ensure_files(&dir, registry::VISION_FILES)
+            .await
+            .unwrap();
+        let engines = load_vision(&dir).unwrap();
+        let faces_dir =
+            std::path::PathBuf::from(std::env::var("ML_FACE_DIR").expect("ML_FACE_DIR"));
+        let pairs = std::fs::read_to_string(std::env::var("ML_FACE_PAIRS").expect("ML_FACE_PAIRS"))
+            .unwrap();
+        let mut cache: std::collections::HashMap<String, Option<Vec<f32>>> = Default::default();
+        let mut embed = |name: &str, n: &str| -> Option<Vec<f32>> {
+            let file = format!("{name}/{name}_{:04}.jpg", n.parse::<u32>().ok()?);
+            cache
+                .entry(file.clone())
+                .or_insert_with(|| {
+                    let img =
+                        preprocess::decode(&std::fs::read(faces_dir.join(&file)).ok()?).ok()?;
+                    let (cx, cy) = (img.width() as f32 / 2.0, img.height() as f32 / 2.0);
+                    let d = engines
+                        .detector
+                        .detect(&img)
+                        .ok()?
+                        .into_iter()
+                        .filter(|d| d.score >= crate::thresholds::FACE_MIN_SCORE)
+                        .min_by(|a, b| {
+                            let off = |d: &Detection| {
+                                (d.bbox[0] + d.bbox[2] / 2.0 - cx).powi(2)
+                                    + (d.bbox[1] + d.bbox[3] / 2.0 - cy).powi(2)
+                            };
+                            off(a).total_cmp(&off(b))
+                        })?;
+                    engines
+                        .face
+                        .embed(&preprocess::align_face(&img, &d.landmarks))
+                        .ok()
+                })
+                .clone()
+        };
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let (mut genuine, mut impostor, mut missed) = (Vec::new(), Vec::new(), 0);
+        for line in pairs.lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let (a, b, same) = match f.as_slice() {
+                [n, i, j] => (embed(n, i), embed(n, j), true),
+                [n, i, m, j] => (embed(n, i), embed(m, j), false),
+                _ => continue,
+            };
+            let (Some(a), Some(b)) = (a, b) else {
+                missed += 1;
+                continue;
+            };
+            if same {
+                genuine.push(dot(&a, &b))
+            } else {
+                impostor.push(dot(&a, &b))
+            }
+        }
+        impostor.sort_by(|a, b| b.total_cmp(a));
+        println!(
+            "{} genuine, {} impostor pairs, {missed} without a face",
+            genuine.len(),
+            impostor.len()
+        );
+        for far in [0.1, 0.05, 0.01, 0.005, 0.001] {
+            let t = impostor[((impostor.len() as f64 * far) as usize).min(impostor.len() - 1)];
+            let tar = genuine.iter().filter(|s| **s > t).count() as f64 / genuine.len() as f64;
+            println!("FAR {far:>6}: cosine {t:.3}, TAR {tar:.4}");
+        }
+    }
 }

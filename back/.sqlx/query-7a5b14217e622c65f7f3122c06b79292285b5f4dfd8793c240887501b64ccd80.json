@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE grouping_models SET\n                   name = coalesce($3, name),\n                   requires = coalesce($4::text[]::ltree[], requires),\n                   excludes = coalesce($5::text[]::ltree[], excludes),\n                   settings = coalesce($6, settings)\n               WHERE id = $1 AND user_id = $2\n               RETURNING id, user_id, kind AS \"kind: GroupingKind\", name,\n                         requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                         settings, created_at, updated_at",
+  "query": "INSERT INTO grouping_models (user_id, kind, name, requires, excludes, settings)\n               VALUES ($1, $2, $3, $4::text[]::ltree[], $5::text[]::ltree[], $6)\n               RETURNING id, user_id, kind AS \"kind: GroupingKind\", name,\n                         requires::text[] AS \"requires!\", excludes::text[] AS \"excludes!\",\n                         settings, state, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -83,6 +83,17 @@
       },
       {
         "ordinal": 7,
+        "name": "state",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "grouping_models",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamp",
         "origin": {
@@ -93,7 +104,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "updated_at",
         "type_info": "Timestamp",
         "origin": {
@@ -107,7 +118,18 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
+        {
+          "Custom": {
+            "name": "grouping_kind",
+            "kind": {
+              "Enum": [
+                "people",
+                "concepts",
+                "timeline"
+              ]
+            }
+          }
+        },
         "Varchar",
         "TextArray",
         "TextArray",
@@ -123,8 +145,9 @@
       null,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "8e69313ce1a27ba9bdd6493e8e51df01a74ebedffad9fa1961ce00e26256a23e"
+  "hash": "7a5b14217e622c65f7f3122c06b79292285b5f4dfd8793c240887501b64ccd80"
 }

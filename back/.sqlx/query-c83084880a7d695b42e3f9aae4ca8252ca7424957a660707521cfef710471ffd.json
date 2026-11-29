@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM face_pins fp\n              USING unnest($3::uuid[], $4::uuid[]) AS t(pic, grp), pictures p, ml_analyses a, ml_faces f\n              WHERE fp.model_id = $1 AND fp.person_id = t.grp AND p.id = t.pic\n                AND a.ml_key = p.ml_key AND a.model_set = $2\n                AND f.analysis_id = a.id AND fp.face_id = f.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c83084880a7d695b42e3f9aae4ca8252ca7424957a660707521cfef710471ffd"
+}

@@ -109,6 +109,10 @@ pub enum GroupingState {
     Members,
     /// In scope, member of nothing.
     Unmatched,
+    /// People: asserted by a manual tag, placed on no face (of `group_id`, or of anyone).
+    FaceUnknown,
+    /// People: in scope, with a pool face (eligible, nobody placed, unflagged, unpinned).
+    Pool,
 }
 
 #[derive(Debug, Clone)]
@@ -116,7 +120,7 @@ pub struct GroupingFilter {
     pub model_id: Uuid,
     pub group_id: Option<Uuid>,
     pub state: GroupingState,
-    /// The model's scope gates (for `unmatched`).
+    /// The model's scope gates (for `unmatched` and `pool`).
     pub requires: Vec<String>,
     pub excludes: Vec<String>,
 }

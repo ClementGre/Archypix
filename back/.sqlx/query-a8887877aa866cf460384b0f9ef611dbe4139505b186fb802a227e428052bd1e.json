@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO face_pins (model_id, face_id, person_id, state) VALUES ($1, $2, $3, $4)\n             ON CONFLICT (model_id, face_id)\n             DO UPDATE SET person_id = EXCLUDED.person_id, state = EXCLUDED.state",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a8887877aa866cf460384b0f9ef611dbe4139505b186fb802a227e428052bd1e"
+}

@@ -1,14 +1,17 @@
 //! Corrections through tags (feature 40 §10): removability, removals recorded as rejections, and
 //! group renames / merges riding the tag-rename cascade.
 
-use super::{Tree, scope_overlaps, trees};
+use super::{Tree, model_groups, scope_overlaps, trees};
 use crate::domain::grouping::concepts::ConceptData;
-use crate::domain::grouping::{GroupNode, GroupingConfig, Groups, Removability};
+use crate::domain::grouping::people::{AfterRemoval, PeopleSettings};
+use crate::domain::grouping::{GroupingConfig, GroupingKind, Groups, Removability};
 use crate::domain::tag::{TagPath, TagSource};
 use crate::repository::grouping::{GroupPatch, GroupingRepository};
 use crate::repository::tag::TagRepository;
-use archypix_common::error::AppError;
-use sqlx::{Executor, PgConnection, Postgres};
+use archypix_common::error::{AppError, map_sqlx_error};
+use archypix_ml::MODEL_SET;
+use serde_json::json;
+use sqlx::{Executor, PgConnection, PgPool, Postgres};
 use uuid::Uuid;
 
 /// Removable rows for a user (§10.3). A WebDAV transition also adding under a tree's root
@@ -35,16 +38,9 @@ where
     Ok(removability(&trees(ex, user_id).await?, &[]))
 }
 
-async fn groups_of<'e, E>(ex: E, model_id: Uuid) -> Result<Groups, AppError>
-where
-    E: Executor<'e, Database = Postgres>,
-{
-    let rows = GroupingRepository::list_groups(ex, model_id).await?;
-    Ok(Groups::new(rows.iter().map(GroupNode::from).collect()))
-}
-
-/// Record removals under primary trees as rejections and drop their grouping rows at once (§10.3);
-/// call in the caller's transaction, before its `batch_remove`. Locked rows are left alone.
+/// Record removals under primary trees as rejections, drop the removed people's pins (holding
+/// their faces under `after_removal: hold`) and the grouping rows at once (§10.3); call in the
+/// caller's transaction, before its `batch_remove`. Locked rows are left alone.
 pub async fn reject_under(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -67,7 +63,7 @@ pub async fn reject_under(
     let tags = TagRepository::list_for_pictures(&mut *conn, picture_ids).await?;
     for tree in primaries {
         let cfg = &tree.config;
-        let groups = groups_of(&mut *conn, cfg.model_id).await?;
+        let (model, _, groups) = model_groups(&mut *conn, cfg.model_id).await?;
         let bucket = cfg.unmatched_path();
         let applying: Vec<&TagPath> = targets
             .iter()
@@ -93,6 +89,11 @@ pub async fn reject_under(
         pairs.sort();
         pairs.dedup();
         GroupingRepository::insert_rejections(&mut *conn, cfg.model_id, &pairs).await?;
+        if model.kind == GroupingKind::People && !pairs.is_empty() {
+            let hold = PeopleSettings::read(&model.settings).after_removal == AfterRemoval::Hold;
+            GroupingRepository::unpin_removed(&mut *conn, model.id, MODEL_SET, &pairs, hold)
+                .await?;
+        }
         let removed: Vec<String> = applying.iter().map(|t| t.as_ltree().to_string()).collect();
         let keep: Vec<String> = bucket.iter().map(|b| b.as_ltree().to_string()).collect();
         TagRepository::remove_service_tags_under(
@@ -139,29 +140,28 @@ fn exact(cfg: &GroupingConfig, groups: &Groups, path: &TagPath) -> Option<Uuid> 
     (cfg.group_path(groups, g)? == *path).then_some(g)
 }
 
-/// The parent group a path's parent names in the tree (`Some(None)`: the top level).
+/// The parent group a path's parent names in the tree (`Some(None)`: the top level, also below a
+/// layout level).
 fn parent_of(cfg: &GroupingConfig, groups: &Groups, path: &TagPath) -> Option<Option<Uuid>> {
     let parent = path.ancestors().pop()?;
-    if parent == cfg.root_path() {
+    if parent == cfg.root_path() || cfg.is_level_path(groups, &parent) {
         return Some(cfg.select.subtree);
     }
     exact(cfg, groups, &parent).map(Some)
 }
 
 /// Check a tag rename against the grouping trees (§10.3 inventory, §10.4); `409` on a violation.
-pub async fn validate_rename<'e, E>(
-    ex: E,
+pub async fn validate_rename(
+    db: &PgPool,
     user_id: Uuid,
     old: &TagPath,
     new: &TagPath,
-) -> Result<(), AppError>
-where
-    E: Executor<'e, Database = Postgres> + Copy,
-{
+) -> Result<(), AppError> {
     let conflict = |m: &str| Err(AppError::Conflict(m.to_string()));
-    let trees = trees(ex, user_id).await?;
+    let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
+    let trees = trees(&mut *conn, user_id).await?;
     // A renamed root may not land on another root (inv. 6) nor on its model's scope.
-    let models = GroupingRepository::list_models(ex, user_id).await?;
+    let models = GroupingRepository::list_models(&mut *conn, user_id).await?;
     for tree in trees
         .iter()
         .filter(|t| old.is_ancestor_or_self(&t.config.root_path()))
@@ -207,7 +207,10 @@ where
         {
             return conflict("the unmatched bucket is not a group");
         }
-        let groups = groups_of(ex, cfg.model_id).await?;
+        let (_, _, groups) = model_groups(&mut conn, cfg.model_id).await?;
+        if cfg.is_level_path(&groups, old) {
+            return conflict("a derived level is renamed through its display name");
+        }
         if exact(cfg, &groups, old).is_some() && parent_of(cfg, &groups, new).is_none() {
             return conflict("a group can only move under another group or the root");
         }
@@ -229,21 +232,50 @@ pub async fn rename(
         if !tree.is_primary() || !cfg.root_path().is_ancestor_of(old) {
             continue;
         }
-        let groups = groups_of(&mut *conn, cfg.model_id).await?;
+        let (model, _, groups) = model_groups(&mut *conn, cfg.model_id).await?;
         let (Some(g), Some(parent)) = (exact(cfg, &groups, old), parent_of(cfg, &groups, new))
         else {
             continue;
         };
         let label = new.as_ltree().rsplit('.').next().unwrap_or_default();
         match groups.child(parent, label).filter(|t| t.id != g) {
-            Some(target) => merge(&mut *conn, cfg.model_id, g, target.id).await?,
+            Some(target) => merge(&mut *conn, model.kind, cfg.model_id, g, target.id).await?,
             None => {
+                let renamed = groups.get(g).is_some_and(|n| n.slug != label);
                 let patch = GroupPatch {
                     slug: Some(label),
                     parent_id: Some(parent),
                     ..Default::default()
                 };
                 GroupingRepository::update_group(&mut *conn, cfg.model_id, g, &patch).await?;
+                if renamed {
+                    // A chosen name: no longer `Person_N`.
+                    GroupingRepository::set_group_data_key(
+                        &mut *conn,
+                        cfg.model_id,
+                        g,
+                        "unnamed",
+                        None,
+                    )
+                    .await?;
+                }
+                // `People.Family.Alice` → `People.Others.Alice` moves Alice to another category.
+                if let Some(level) = new
+                    .ancestors()
+                    .pop()
+                    .filter(|p| cfg.is_level_path(&groups, p))
+                {
+                    let label = level.as_ltree().rsplit('.').next().unwrap_or_default();
+                    let cat = groups.stored_category(label).map(|c| json!(c));
+                    GroupingRepository::set_group_data_key(
+                        &mut *conn,
+                        cfg.model_id,
+                        g,
+                        "category",
+                        cat.as_ref(),
+                    )
+                    .await?;
+                }
             }
         }
         touched.push(cfg.model_id);
@@ -251,20 +283,26 @@ pub async fn rename(
     Ok(touched)
 }
 
-/// Merge `from` into `into` (§10.4): decisions and cache move, children follow (merging into
-/// same-named children), prompts are united, and `from` keeps a `merged_into` tombstone.
+/// Merge `from` into `into` (§10.4): decisions (rejections, pins) and cache move, children follow
+/// (merging into same-named children), concept prompts are united (person prototypes are rebuilt
+/// by the routine), and `from` keeps a `merged_into` tombstone.
 pub async fn merge(
     conn: &mut PgConnection,
+    kind: GroupingKind,
     model_id: Uuid,
     from: Uuid,
     into: Uuid,
 ) -> Result<(), AppError> {
     let rows = GroupingRepository::list_groups(&mut *conn, model_id).await?;
-    let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
+    let groups = Groups::new(
+        rows.iter()
+            .map(crate::domain::grouping::GroupNode::from)
+            .collect(),
+    );
     GroupingRepository::move_group_rows(&mut *conn, model_id, from, into).await?;
     for child in groups.children(Some(from)).cloned().collect::<Vec<_>>() {
         match groups.child(Some(into), &child.slug) {
-            Some(twin) => Box::pin(merge(&mut *conn, model_id, child.id, twin.id)).await?,
+            Some(twin) => Box::pin(merge(&mut *conn, kind, model_id, child.id, twin.id)).await?,
             None => {
                 let patch = GroupPatch {
                     parent_id: Some(Some(into)),
@@ -274,24 +312,26 @@ pub async fn merge(
             }
         }
     }
-    let data = |id: Uuid| {
-        rows.iter()
-            .find(|g| g.id == id)
-            .map(ConceptData::from_group)
-            .unwrap_or_default()
-    };
-    let mut target = data(into);
-    for p in data(from).prompts {
-        if !target.prompts.contains(&p) {
-            target.prompts.push(p);
+    if kind == GroupingKind::Concepts {
+        let data = |id: Uuid| {
+            rows.iter()
+                .find(|g| g.id == id)
+                .map(ConceptData::from_group)
+                .unwrap_or_default()
+        };
+        let mut target = data(into);
+        for p in data(from).prompts {
+            if !target.prompts.contains(&p) {
+                target.prompts.push(p);
+            }
         }
+        let target = serde_json::to_value(target).expect("concept data serializes");
+        let patch = GroupPatch {
+            data: Some(&target),
+            ..Default::default()
+        };
+        GroupingRepository::update_group(&mut *conn, model_id, into, &patch).await?;
     }
-    let target = serde_json::to_value(target).expect("concept data serializes");
-    let patch = GroupPatch {
-        data: Some(&target),
-        ..Default::default()
-    };
-    GroupingRepository::update_group(&mut *conn, model_id, into, &patch).await?;
     // The tombstone frees its slug, so the label can name a group again.
     let freed = format!("{from}");
     let tomb = GroupPatch {

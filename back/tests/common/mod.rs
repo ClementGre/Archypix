@@ -575,14 +575,62 @@ pub async fn record_embedding(
     content_hash: &str,
     embedding: Vec<f32>,
 ) {
+    record_analysis_for(db, picture_id, &format!("{content_hash}:1"), embedding, &[]).await;
+}
+
+/// A unit face embedding (512-d) from `(axis, weight)` parts.
+pub fn face_vector(parts: &[(usize, f32)]) -> Vec<f32> {
+    let mut v = vec![0.0; archypix_ml::FACE_EMBEDDING_DIM];
+    parts.iter().for_each(|(a, w)| v[*a] = *w);
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.iter().map(|x| x / n).collect()
+}
+
+/// An owned, thumbnailed picture analysed with eligible `faces` (face `i` boxed at `x = 0.2·i`).
+pub async fn seed_face_picture(
+    db: &PgPool,
+    user_id: Uuid,
+    content_hash: &str,
+    faces: &[Vec<f32>],
+) -> Uuid {
+    let id = seed_thumbnailed_picture(db, user_id, content_hash).await;
+    record_analysis_for(
+        db,
+        id,
+        &format!("{content_hash}:1"),
+        text_vector("face"),
+        faces,
+    )
+    .await;
+    id
+}
+
+/// Record an analysis for `ml_key` with image `embedding` and eligible `faces`.
+pub async fn record_analysis_for(
+    db: &PgPool,
+    picture_id: Uuid,
+    ml_key: &str,
+    embedding: Vec<f32>,
+    faces: &[Vec<f32>],
+) {
     let analysis = archypix_common::transfer::MlAnalysis {
         model_set: archypix_ml::MODEL_SET.into(),
         embedding,
-        faces: vec![],
+        faces: faces
+            .iter()
+            .enumerate()
+            .map(|(i, e)| archypix_common::transfer::MlFace {
+                bbox: [0.2 * i as f32, 0.1, 0.15, 0.15],
+                landmarks: [0.5; 10],
+                score: 0.95,
+                eligible: true,
+                embedding: e.clone(),
+            })
+            .collect(),
     };
     let cfg = archypix_back::domain::job::MlAnalyzeConfig {
         picture_id,
-        ml_key: format!("{content_hash}:1"),
+        ml_key: ml_key.to_string(),
         orientation: 1,
         faces: true,
     };
@@ -602,8 +650,7 @@ pub async fn seed_concepts_tree(
     unmatched: Option<&str>,
 ) -> (Uuid, Uuid) {
     use archypix_back::domain::grouping::concepts::ConceptData;
-    use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType};
-    use archypix_back::services::grouping::{self, board};
+    use archypix_back::services::grouping::board;
     let model = board::create_model(
         db,
         user_id,
@@ -633,13 +680,33 @@ pub async fn seed_concepts_tree(
             .await
             .unwrap();
     }
-    let raw = serde_json::json!({"model_id": model, "root": root, "unmatched": unmatched});
-    let Ok(ServiceConfig::Grouping(cfg)) = ServiceConfig::parse(ServiceType::Grouping, &raw) else {
-        panic!("grouping config")
-    };
-    let cfg = grouping::validate_tree(db, user_id, None, cfg)
+    let extra = serde_json::json!({"unmatched": unmatched});
+    let svc = seed_grouping_tree(db, user_id, model, root, extra)
         .await
         .unwrap();
+    (model, svc)
+}
+
+/// A `grouping` tree of `model` at `root` (`extra` options), through the API's validation.
+pub async fn seed_grouping_tree(
+    db: &PgPool,
+    user_id: Uuid,
+    model: Uuid,
+    root: &str,
+    extra: serde_json::Value,
+) -> Result<Uuid, archypix_common::error::AppError> {
+    use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType};
+    use archypix_common::error::AppError;
+    let mut raw = serde_json::json!({"model_id": model, "root": root});
+    raw.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let ServiceConfig::Grouping(cfg) =
+        ServiceConfig::parse(ServiceType::Grouping, &raw).map_err(AppError::BadRequest)?
+    else {
+        unreachable!()
+    };
+    let cfg = archypix_back::services::grouping::validate_tree(db, user_id, None, cfg).await?;
     let svc = archypix_back::repository::tagging::TaggingServiceRepository::create(
         db,
         user_id,
@@ -647,7 +714,6 @@ pub async fn seed_concepts_tree(
         &NewService::default(),
         &serde_json::to_value(cfg).unwrap(),
     )
-    .await
-    .unwrap();
-    (model, svc.id)
+    .await?;
+    Ok(svc.id)
 }

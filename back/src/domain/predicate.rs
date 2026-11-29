@@ -46,6 +46,10 @@ pub enum Field {
     IsOwned,
     Owner,
     Creator,
+    /// Eligible, unflagged faces (feature 40 §11).
+    FaceCount,
+    /// Pool faces: eligible, nobody placed.
+    UnknownFaceCount,
 }
 
 impl Field {
@@ -72,6 +76,8 @@ impl Field {
             "is_owned" => Field::IsOwned,
             "owner" => Field::Owner,
             "creator" => Field::Creator,
+            "face_count" => Field::FaceCount,
+            "unknown_face_count" => Field::UnknownFaceCount,
             _ => return None,
         })
     }
@@ -89,7 +95,9 @@ impl Field {
             | Field::Orientation
             | Field::FileSize
             | Field::Width
-            | Field::Height => BaseType::Int,
+            | Field::Height
+            | Field::FaceCount
+            | Field::UnknownFaceCount => BaseType::Int,
             Field::CameraBrand
             | Field::CameraModel
             | Field::Filename
@@ -130,6 +138,10 @@ impl Field {
             Field::IsOwned => FieldValue::Bool(input.is_owned),
             Field::Owner => FieldValue::Str(Some(input.owner.as_str())),
             Field::Creator => FieldValue::Str(input.creator.as_deref()),
+            Field::FaceCount => FieldValue::Int(input.people.as_ref().and_then(|p| p.faces)),
+            Field::UnknownFaceCount => {
+                FieldValue::Int(input.people.as_ref().and_then(|p| p.unknown_faces))
+            }
         }
     }
 }
@@ -332,6 +344,15 @@ pub enum Predicate {
         prompt: String,
         min: f32,
     },
+    /// A member of the people model (feature 40 §11).
+    Person(uuid::Uuid),
+    /// How many members are among `ids` / in `category` (all when neither), in `[min, max]`.
+    PeopleCount {
+        ids: Vec<uuid::Uuid>,
+        category: Option<String>,
+        min: Option<i64>,
+        max: Option<i64>,
+    },
 }
 
 impl Predicate {
@@ -341,7 +362,20 @@ impl Predicate {
             Predicate::And(c) | Predicate::Or(c) => c.iter().for_each(|p| p.prompts(out)),
             Predicate::Not(c) => c.prompts(out),
             Predicate::ConceptScore { prompt, .. } => out.push(prompt.clone()),
-            Predicate::GpsBbox { .. } | Predicate::GpsRadius { .. } | Predicate::Field { .. } => {}
+            _ => {}
+        }
+    }
+
+    /// Whether the tree reads the people model (its leaves or face counts).
+    pub fn reads_people(&self) -> bool {
+        match self {
+            Predicate::And(c) | Predicate::Or(c) => c.iter().any(Predicate::reads_people),
+            Predicate::Not(c) => c.reads_people(),
+            Predicate::Person(_) | Predicate::PeopleCount { .. } => true,
+            Predicate::Field { field, .. } => {
+                matches!(field, Field::FaceCount | Field::UnknownFaceCount)
+            }
+            _ => false,
         }
     }
 
@@ -380,6 +414,25 @@ impl Predicate {
             Predicate::ConceptScore { prompt, min } => {
                 input.concept_scores.get(prompt).is_some_and(|s| s >= min)
             }
+            // Outside the people scope or without the model: missing, never matches.
+            Predicate::Person(id) => input
+                .people
+                .as_ref()
+                .is_some_and(|p| p.persons.iter().any(|(q, _)| q == id)),
+            Predicate::PeopleCount {
+                ids,
+                category,
+                min,
+                max,
+            } => input.people.as_ref().is_some_and(|p| {
+                let n = p
+                    .persons
+                    .iter()
+                    .filter(|(id, _)| ids.is_empty() || ids.contains(id))
+                    .filter(|(_, c)| category.is_none() || c == category)
+                    .count() as i64;
+                min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
+            }),
         }
     }
 }
@@ -433,14 +486,77 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Predicate, Stri
         reject_extra_keys(obj, &["concept_score"], path)?;
         return parse_concept_score(v, &child_path(path, "concept_score"));
     }
+    if let Some(v) = obj.get("person") {
+        reject_extra_keys(obj, &["person"], path)?;
+        return uuid_value(v, &child_path(path, "person")).map(Predicate::Person);
+    }
+    if let Some(v) = obj.get("people_count") {
+        reject_extra_keys(obj, &["people_count"], path)?;
+        return parse_people_count(v, &child_path(path, "people_count"));
+    }
     if let Some(field_val) = obj.get("field") {
         return parse_field(obj, field_val, path);
     }
 
     Err(format!(
-        "{}: unrecognised predicate node (expected one of: and, or, not, gps_bbox, gps_radius, concept_score, field)",
+        "{}: unrecognised predicate node (expected one of: and, or, not, gps_bbox, gps_radius, concept_score, person, people_count, field)",
         at(path)
     ))
+}
+
+fn uuid_value(v: &Value, path: &str) -> Result<uuid::Uuid, String> {
+    v.as_str()
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        .ok_or_else(|| format!("{}: expected a person id", at(path)))
+}
+
+/// `{"people_count": {"ids"?: [...], "category"?: "Family", "min"?: n, "max"?: n}}` — `ids` and
+/// `category` are exclusive; at least one bound.
+fn parse_people_count(value: &Value, path: &str) -> Result<Predicate, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| format!("{}: expected an object", at(path)))?;
+    reject_extra_keys(obj, &["ids", "category", "min", "max"], path)?;
+    let ids = match obj.get("ids") {
+        None => Vec::new(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .enumerate()
+            .map(|(i, v)| uuid_value(v, &format!("{}.ids[{i}]", at(path))))
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(format!("{}: 'ids' must be an array", at(path))),
+    };
+    let category = match obj.get("category") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .map(crate::domain::grouping::parse_slug)
+                .ok_or_else(|| format!("{}: 'category' must be a string", at(path)))?
+                .map_err(|e| format!("{}: {e}", at(path)))?,
+        ),
+    };
+    if !ids.is_empty() && category.is_some() {
+        return Err(format!("{}: 'ids' and 'category' are exclusive", at(path)));
+    }
+    let bound = |k: &str| -> Result<Option<i64>, String> {
+        obj.get(k)
+            .map(|v| {
+                v.as_i64()
+                    .filter(|n| *n >= 0)
+                    .ok_or_else(|| format!("{}: '{k}' must be a non-negative integer", at(path)))
+            })
+            .transpose()
+    };
+    let (min, max) = (bound("min")?, bound("max")?);
+    if min.is_none() && max.is_none() {
+        return Err(format!("{}: needs 'min' or 'max'", at(path)));
+    }
+    Ok(Predicate::PeopleCount {
+        ids,
+        category,
+        min,
+        max,
+    })
 }
 
 /// `{"concept_score": {"prompt": "…", "min"?: 0.01}}`: the prompt is trimmed (1–200 chars), `min`
@@ -786,6 +902,7 @@ mod tests {
             owner: "@alice:example.test".to_string(),
             creator: None,
             concept_scores: Default::default(),
+            people: None,
         }
     }
 
@@ -1303,6 +1420,53 @@ mod tests {
         assert!(
             !pred.matches(&blank_input()),
             "no analysis reads as missing"
+        );
+    }
+
+    #[test]
+    fn people_leaves_read_the_solution() {
+        use crate::domain::pipeline::PeopleFacts;
+        let (alice, bob) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        for bad in [
+            json!({"person": "nope"}),
+            json!({"people_count": {"min": -1}}),
+            json!({"people_count": {}}),
+            json!({"people_count": {"ids": [alice], "category": "Family", "min": 1}}),
+        ] {
+            assert!(Predicate::parse(&bad).is_err(), "{bad}");
+        }
+        let input = PipelineInput {
+            people: Some(PeopleFacts {
+                faces: Some(3),
+                unknown_faces: Some(1),
+                persons: vec![(alice, Some("Family".into())), (bob, None)],
+            }),
+            ..blank_input()
+        };
+        let yes = |v: Value| {
+            let p = Predicate::parse(&v).unwrap();
+            assert!(p.reads_people());
+            p.matches(&input)
+        };
+        assert!(yes(json!({"person": alice.to_string()})));
+        assert!(yes(
+            json!({"people_count": {"category": "Family", "min": 1, "max": 1}})
+        ));
+        assert!(!yes(
+            json!({"people_count": {"ids": [bob.to_string()], "min": 2}})
+        ));
+        assert!(yes(json!({"field": "face_count", "eq": 3})));
+        assert!(yes(json!({"field": "unknown_face_count", "min": 1})));
+        let missing =
+            Predicate::parse(&json!({"field": "face_count", "is_present": false})).unwrap();
+        assert!(
+            missing.matches(&blank_input()),
+            "no people model reads as missing"
+        );
+        assert!(
+            !Predicate::parse(&json!({"person": alice.to_string()}))
+                .unwrap()
+                .matches(&blank_input())
         );
     }
 }

@@ -105,7 +105,9 @@ services/
   grouping.rs       # feature 40: load a model, tree validation, the pipeline's RunModels/BatchModels
     refresh.rs      # the model routine's work (seed, re-solve, diff, invalidate flipped)
     corrections.rs  # removability, reject_under, validate_rename / rename / merge
-    board.rs        # model + group CRUD behind /grouping-models
+    board.rs        # model + group CRUD behind /grouping-models, the people model get-or-create
+    people.rs       # people learning in the routine: prototypes, bootstrap, discovery, auto-merge
+    faces.rs        # the face API (GET / PUT /pictures/{id}/faces)
   pictures.rs       # the shared types (PictureVariant/ThumbnailSize, list params/items); the
                     #   functions live in pictures/
   pictures/
@@ -371,8 +373,11 @@ no thumbnail job in flight), then **enqueue**: once fewer than half of `ml_queue
 jobs are live, top them up to it, one per distinct key (idempotency key `ml:{ml_key}:{MODEL_SET}`,
 checked across owners), round-robin across users (`jobs.created_at` is `clock_timestamp()`, so a burst
 keeps its order); owned rows need `thumbnails_generated_at`. Trashed rows are skipped and keep their
-analysis; `ml_enabled = false` stops the drain. The daily `ml_gc` sweep deletes analyses no row
-carries. See `doc/features/40_ml_workers.md` §5.
+analysis; `ml_enabled = false` stops the drain. A `pending` row keeps its previous `ml_status_key`:
+before a row turns `analyzed` (recording, reuse) `MlRepository::remap_face_refs` copies the pins and
+face flags of its previous analysis's faces onto the new faces by box IoU ≥ 0.5. The daily `ml_gc`
+sweep deletes analyses no row carries and no pending row still remaps from. See
+`doc/features/40_ml_workers.md` §5.
 
 **Grouping trees (40)** — a `grouping` service projects one **model** (`grouping_models`, groups in
 `model_groups`) into a tag tree under its `root` (`tag_source = grouping`). `RunModels` loads every
@@ -400,8 +405,16 @@ invalidates only the flipped pictures (plus a group's members when its count cro
 `batch_remove` (rejections + immediate removal of the primary grouping rows); removability (manual ∪
 primary grouping minus `unmatched`) drives the WebDAV 409 (`has_locked_tag_under`), the dry-run count,
 `removable_count` and per-source `removable`. The tag-rename cascade calls `grouping::corrections::
-rename` (slug rename, move or merge) and rewrites a tree's `root`. See
-`doc/features/40_ml_workers.md` §7–§10.
+rename` (slug rename, move or merge) and rewrites a tree's `root`. **People:** the batch also loads
+the pictures' faces; `domain::grouping::people` solves pins → asserted people (`kuhn_munkres`) →
+automatic people, and its face counts drive the `unmatched` bucket, `faces_per_picture` and the
+people rule leaves (`PipelineInput::people`, solved on the base tags). Removals also drop the removed
+people's pins (or hold the face, `after_removal: hold`). The people refresh loops (≤ 4 rounds): after
+re-solving, it rebuilds the prototypes (k-medoids over `derived_members.anchored` faces) of the
+people whose rows changed and re-solves the pictures near their new prototypes (exact pgvector range
+scan), their members and their manual tags; once settled it bootstraps, discovers (HDBSCAN over the
+SQL pool, at most hourly unless the backlog is drained; counter in `grouping_models.state`) and
+auto-merges. See `doc/features/40_ml_workers.md` §7–§10.
 
 **Physical copy & content dedup (11)** — `POST /pictures/{id}/copy` copies a received (or owned)
 picture's bytes into the caller's library as a new owned identity with root-resolved `copy_source_*`

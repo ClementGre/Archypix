@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM face_pins WHERE model_id = $1 AND face_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d410ed77b4d9ca555af024d1c0f5c99df120f3b7652f3be656cd0d654148435f"
+}

@@ -188,6 +188,8 @@ pub mod keys {
     // ── ML (feature 40 §17) ──
     pub const ML_ENABLED: SettingKey<bool> = SettingKey::new("ml_enabled");
     pub const ML_FACES_ENABLED: SettingKey<bool> = SettingKey::new("ml_faces_enabled");
+    pub const ML_FACES_DEFAULT_FOR_NEW_USERS: SettingKey<bool> =
+        SettingKey::new("ml_faces_default_for_new_users");
     pub const ML_DRAIN_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_drain_interval_secs");
     pub const ML_DRAIN_BATCH: SettingKey<i64> = SettingKey::new("ml_drain_batch");
     pub const ML_QUEUE_CAP: SettingKey<i64> = SettingKey::new("ml_queue_cap");
@@ -366,6 +368,8 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Analyse pictures (image embedding + faces). Off: the drain enqueues nothing.", "true"),
         SettingSpec::new(ML_FACES_ENABLED, group::ML).default("true")
             .doc("Detect faces. Off: analyses carry no faces, instance-wide (bound when a job is claimed).", "true"),
+        SettingSpec::new(ML_FACES_DEFAULT_FOR_NEW_USERS, group::ML).default("true")
+            .doc("Faces and the people model for users who have not chosen (their faces_enabled setting).", "true"),
         SettingSpec::new(ML_DRAIN_INTERVAL_SECS, group::ML).default("60").routine("ml_drain")
             .doc("Backstop period of the ML drain (reuse, unsupported, stale, enqueue).", "60"),
         SettingSpec::new(ML_DRAIN_BATCH, group::ML).default("500").routine("ml_drain")
