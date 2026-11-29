@@ -366,6 +366,17 @@ impl Predicate {
         }
     }
 
+    /// The person ids its people leaves name.
+    pub fn person_ids(&self, out: &mut Vec<uuid::Uuid>) {
+        match self {
+            Predicate::And(c) | Predicate::Or(c) => c.iter().for_each(|p| p.person_ids(out)),
+            Predicate::Not(c) => c.person_ids(out),
+            Predicate::Person(id) => out.push(*id),
+            Predicate::PeopleCount { ids, .. } => out.extend(ids),
+            _ => {}
+        }
+    }
+
     /// Whether the tree reads the people model (its leaves or face counts).
     pub fn reads_people(&self) -> bool {
         match self {
@@ -418,13 +429,14 @@ impl Predicate {
             Predicate::Person(id) => input
                 .people
                 .as_ref()
-                .is_some_and(|p| p.persons.iter().any(|(q, _)| q == id)),
+                .is_some_and(|p| p.persons.iter().any(|(q, _)| *q == p.resolve(*id))),
             Predicate::PeopleCount {
                 ids,
                 category,
                 min,
                 max,
             } => input.people.as_ref().is_some_and(|p| {
+                let ids: Vec<uuid::Uuid> = ids.iter().map(|i| p.resolve(*i)).collect();
                 let n = p
                     .persons
                     .iter()
@@ -1440,6 +1452,7 @@ mod tests {
                 faces: Some(3),
                 unknown_faces: Some(1),
                 persons: vec![(alice, Some("Family".into())), (bob, None)],
+                aliases: Default::default(),
             }),
             ..blank_input()
         };

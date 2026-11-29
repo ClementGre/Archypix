@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE c(id, target) AS (\n                   SELECT id, merged_into FROM model_groups\n                    WHERE model_id = $1 AND merged_into IS NOT NULL\n                   UNION\n                   SELECT c.id, g.merged_into FROM c JOIN model_groups g ON g.id = c.target\n                    WHERE g.merged_into IS NOT NULL)\n               SELECT c.id AS \"id!\", c.target AS \"target!\" FROM c\n                 JOIN model_groups g ON g.id = c.target AND g.merged_into IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "target!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "2fd5e7eee179c99b1483a81d7d9bf945ff9a0e6931f40912ae85a5072816b018"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO user_settings\n                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode,\n                    faces_enabled)\n               VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),\n                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),\n                       $6)\n               ON CONFLICT (user_id) DO UPDATE SET\n                   versioning_mode = COALESCE($2, user_settings.versioning_mode),\n                   trash_retention_days = COALESCE($3, user_settings.trash_retention_days),\n                   hemisphere = COALESCE($4, user_settings.hemisphere),\n                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode),\n                   faces_enabled = COALESCE($6, user_settings.faces_enabled)\n               RETURNING user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                         trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                         sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                         faces_enabled, created_at, updated_at",
+  "query": "INSERT INTO user_settings\n                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode,\n                    faces_enabled)\n               VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),\n                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),\n                       COALESCE($6, faces_default()))\n               ON CONFLICT (user_id) DO UPDATE SET\n                   versioning_mode = COALESCE($2, user_settings.versioning_mode),\n                   trash_retention_days = COALESCE($3, user_settings.trash_retention_days),\n                   hemisphere = COALESCE($4, user_settings.hemisphere),\n                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode),\n                   faces_enabled = COALESCE($6, user_settings.faces_enabled)\n               RETURNING user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                         trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                         sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                         faces_enabled, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -174,10 +174,10 @@
       false,
       false,
       false,
-      true,
+      false,
       false,
       false
     ]
   },
-  "hash": "d34a9900fd49b973e8916f2e8ed210d585008926e20eb9a380023fad3d9bc942"
+  "hash": "3a3021f47573a67b49b1f5904b9e9a858095019c645aa952d628af3d59ade936"
 }

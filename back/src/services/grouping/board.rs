@@ -205,14 +205,25 @@ pub async fn delete_model(
     promote_tags: bool,
 ) -> Result<(), AppError> {
     owned_model(db, user_id, model_id).await?;
-    let trees = model_trees(trees(db, user_id).await?, model_id);
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    for t in &trees {
-        crate::services::tagging::retire_tags(&mut *tx, t.service.id, promote_tags).await?;
-        TaggingServiceRepository::delete(&mut *tx, user_id, t.service.id).await?;
-    }
-    GroupingRepository::delete_model(&mut *tx, user_id, model_id).await?;
+    delete_model_in(&mut tx, user_id, model_id, promote_tags).await?;
     tx.commit().await.map_err(map_sqlx_error)
+}
+
+/// [`delete_model`] in the caller's transaction (the model is the user's).
+pub async fn delete_model_in(
+    conn: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    model_id: Uuid,
+    promote_tags: bool,
+) -> Result<(), AppError> {
+    let trees = model_trees(trees(&mut *conn, user_id).await?, model_id);
+    for t in &trees {
+        crate::services::tagging::retire_tags(&mut *conn, t.service.id, promote_tags).await?;
+        TaggingServiceRepository::delete(&mut *conn, user_id, t.service.id).await?;
+    }
+    GroupingRepository::delete_model(&mut *conn, user_id, model_id).await?;
+    Ok(())
 }
 
 // ── Groups ─────────────────────────────────────────────────────────────────────

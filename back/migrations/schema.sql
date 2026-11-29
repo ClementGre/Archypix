@@ -125,6 +125,23 @@ CREATE FUNCTION public.bbox_iou(a real[], b real[]) RETURNS real
                          * greatest(0, least(a[2] + a[4], b[2] + b[4]) - greatest(a[2], b[2])) AS i) x) y
 $$;
 
+CREATE FUNCTION public.create_user_settings() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO user_settings (user_id, faces_enabled) VALUES (NEW.id, faces_default())
+    ON CONFLICT DO NOTHING;
+    RETURN NEW;
+END $$;
+
+CREATE FUNCTION public.faces_default() RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+    -- `true` mirrors the setting's code default.
+    SELECT coalesce((SELECT (value #>> '{}')::boolean FROM app_settings
+                      WHERE key = 'ml_faces_default_for_new_users'), true)
+$$;
+
 CREATE FUNCTION public.get_pictures_under_tag(tag_prefix public.ltree) RETURNS TABLE(picture_id uuid)
     LANGUAGE plpgsql STABLE
     AS $$
@@ -640,7 +657,7 @@ CREATE TABLE public.user_settings (
     updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     hemisphere public.hemisphere DEFAULT 'north'::public.hemisphere NOT NULL,
     sensitive_display_mode public.sensitive_display_mode DEFAULT 'blurred'::public.sensitive_display_mode NOT NULL,
-    faces_enabled boolean
+    faces_enabled boolean DEFAULT true NOT NULL
 );
 
 CREATE TABLE public.user_storage (
@@ -910,6 +927,8 @@ CREATE UNIQUE INDEX uq_picture_tag_manual ON public.tags USING btree (picture_id
 CREATE UNIQUE INDEX uq_picture_tag_source ON public.tags USING btree (picture_id, tag_path, source, source_id) WHERE (source <> 'manual'::public.tag_source);
 
 CREATE UNIQUE INDEX uq_received_picture ON public.pictures USING btree (local_user_id, remote_picture_id) WHERE (remote_picture_id IS NOT NULL);
+
+CREATE TRIGGER create_user_settings AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.create_user_settings();
 
 CREATE TRIGGER trg_user_storage_pictures_del BEFORE DELETE ON public.pictures FOR EACH ROW EXECUTE FUNCTION public.user_storage_pictures();
 

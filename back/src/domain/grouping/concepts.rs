@@ -1,7 +1,7 @@
 //! The concepts model (feature 40 §7.2): zero-shot scoring, learned probes and per-picture
 //! membership.
 
-use super::{Decisions, Groups, How, Member, ModelGroup};
+use super::{Decisions, Groups, How, Member, ModelGroup, dot};
 use archypix_ml::thresholds::{
     CONCEPT_DEFAULT_THRESHOLD, PROBE_DEFAULT_THRESHOLD, PROBE_MIN_POSITIVES,
 };
@@ -97,10 +97,6 @@ impl Probe {
     pub fn score(&self, embedding: &[f32]) -> f32 {
         sigmoid(dot(&self.weights, embedding) + self.bias)
     }
-}
-
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 fn sigmoid(x: f32) -> f32 {

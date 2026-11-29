@@ -369,7 +369,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(ML_FACES_ENABLED, group::ML).default("true")
             .doc("Detect faces. Off: analyses carry no faces, instance-wide (bound when a job is claimed).", "true"),
         SettingSpec::new(ML_FACES_DEFAULT_FOR_NEW_USERS, group::ML).default("true")
-            .doc("Faces and the people model for users who have not chosen (their faces_enabled setting).", "true"),
+            .doc("faces_enabled of a newly created user (faces and the people model).", "true"),
         SettingSpec::new(ML_DRAIN_INTERVAL_SECS, group::ML).default("60").routine("ml_drain")
             .doc("Backstop period of the ML drain (reuse, unsupported, stale, enqueue).", "60"),
         SettingSpec::new(ML_DRAIN_BATCH, group::ML).default("500").routine("ml_drain")

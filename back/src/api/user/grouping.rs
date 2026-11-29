@@ -49,7 +49,7 @@ pub async fn people(
     State(state): State<AppState>,
 ) -> Result<Json<GroupingModel>, AppError> {
     let user_id = auth.user_id()?;
-    services::user_settings::require_faces(&state.db, &state.settings, user_id).await?;
+    services::user_settings::require_faces(&state.db, user_id).await?;
     Ok(Json(board::people_model(&state.db, user_id).await?))
 }
 
@@ -61,7 +61,7 @@ pub async fn faces(
     Path(id): Path<Uuid>,
 ) -> Result<Json<PictureFaces>, AppError> {
     let user_id = auth.user_id()?;
-    services::user_settings::require_faces(&state.db, &state.settings, user_id).await?;
+    services::user_settings::require_faces(&state.db, user_id).await?;
     Ok(Json(
         faces::picture_faces(&state.db, &state.text, user_id, id).await?,
     ))
@@ -76,7 +76,7 @@ pub async fn edit_face(
     Json(body): Json<FaceEdit>,
 ) -> Result<Json<PictureFaces>, AppError> {
     let user_id = auth.user_id()?;
-    services::user_settings::require_faces(&state.db, &state.settings, user_id).await?;
+    services::user_settings::require_faces(&state.db, user_id).await?;
     let (model_id, out) =
         faces::edit_face(&state.db, &state.text, user_id, id, face_id, body).await?;
     services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;

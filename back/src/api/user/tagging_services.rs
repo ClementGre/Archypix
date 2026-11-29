@@ -178,6 +178,10 @@ async fn validate_config(
         ServiceConfig::Grouping(c) => ServiceConfig::Grouping(
             services::grouping::validate_tree(&state.db, user_id, service_id, c).await?,
         ),
+        ServiceConfig::Rule(c) => {
+            services::grouping::validate_person_ids(&state.db, user_id, &c.persons).await?;
+            ServiceConfig::Rule(c)
+        }
         other => other,
     };
     // Embedded (and cached) now, so the pipeline rarely meets a missing prompt (feature 40 §11).

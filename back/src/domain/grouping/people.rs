@@ -1,7 +1,7 @@
 //! The people model (feature 40 §7.1, §9.2): settings, person data, the per-picture face solver,
 //! prototypes (k-medoids), bootstrap, discovery (HDBSCAN) and auto-merge. Pure.
 
-use super::{Decisions, How, Member, ModelGroup, parse_slug};
+use super::{Decisions, How, Member, ModelGroup, dot, parse_slug};
 use archypix_ml::thresholds::{MARGIN, SIM_AUTO, SIM_MERGE, SIM_PLAUSIBLE, SIM_SAME};
 use pathfinding::kuhn_munkres::kuhn_munkres;
 use pathfinding::matrix::Matrix;
@@ -129,6 +129,9 @@ pub struct PersonData {
     /// Auto-named (`Person_N`): a slug change clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
+    /// Prototypes once rebuilt from anchored faces: without any left, they are dropped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anchored: bool,
     /// Written by the model routine only, the main prototype first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prototypes: Vec<Prototype>,
@@ -141,6 +144,7 @@ impl Default for PersonData {
             share_name: true,
             category: None,
             unnamed: false,
+            anchored: false,
             prototypes: Vec::new(),
         }
     }
@@ -220,10 +224,8 @@ pub struct PeopleModel {
     pub pins: HashMap<Uuid, Pin>,
     /// The user's *not a person* faces.
     pub flags: HashSet<Uuid>,
-}
-
-pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
+    /// Merged-away person → the live person it ended in.
+    pub aliases: HashMap<Uuid, Uuid>,
 }
 
 impl PeopleModel {
@@ -277,7 +279,8 @@ impl PeopleModel {
 
     /// §9.2: pins, then asserted people on free faces (plausible, forced or orphaned), then
     /// automatic people; what is left is the pool.
-    pub fn solve(&self, faces: &[Face], d: &Decisions) -> FaceSolution {
+    /// `prior`: the picture's cached members (an anchored automatic placement stays anchored).
+    pub fn solve(&self, faces: &[Face], d: &Decisions, prior: &[Member]) -> FaceSolution {
         let faces: Vec<&Face> = faces
             .iter()
             .filter(|f| !self.flags.contains(&f.id))
@@ -396,12 +399,13 @@ impl PeopleModel {
                 })
                 .copied()
                 .collect();
-            // Only a person without prototypes is forced; the known ones it leaves keep their faces
-            // in the joint assignment.
+            // Forced (capacity): as many free eligible faces as unplaced people, at most one new; or
+            // one orphaned face for one unplaced person (§9.2, §10.6 P2 / W1 / W3).
+            let eligible: Vec<&Face> = rest.iter().filter(|f| f.eligible).copied().collect();
             let forced: Option<(Vec<Uuid>, Vec<&Face>)> =
-                if new == 1 && rest.len() == unplaced.len() {
-                    Some((unplaced.clone(), rest))
-                } else if new == 1 && unplaced.len() == 1 && orphans.len() == 1 {
+                if new <= 1 && eligible.len() == unplaced.len() {
+                    Some((unplaced.clone(), eligible))
+                } else if unplaced.len() == 1 && orphans.len() == 1 {
                     Some((unplaced.clone(), orphans))
                 } else {
                     None
@@ -419,14 +423,12 @@ impl PeopleModel {
                     let (Some(j), p) = (j, people[i]) else {
                         continue;
                     };
-                    if self.known(p) {
-                        continue;
-                    }
                     let f = fs[j];
                     taken.insert(f.id);
                     placed.insert(p);
+                    let s = self.sim(p, &f.embedding);
                     out.members
-                        .push(member(p, How::Manual, None, Some(f.id), true));
+                        .push(member(p, How::Manual, s, Some(f.id), true));
                 }
             }
             unplaced.retain(|p| !placed.contains(p));
@@ -462,12 +464,16 @@ impl PeopleModel {
             let (f, p) = (rest[i], people[j]);
             let s = w[i][j].expect("assigned pairs are allowed");
             taken.insert(f.id);
+            // Hysteresis: an anchored placement that stays put stays anchored.
+            let kept = prior
+                .iter()
+                .any(|m| m.anchored && m.group_id == p && m.face_id == Some(f.id));
             out.members.push(member(
                 p,
                 How::Auto,
                 Some(s),
                 Some(f.id),
-                s >= SIM_AUTO + MARGIN,
+                kept || s >= SIM_AUTO + MARGIN,
             ));
         }
 
@@ -531,18 +537,13 @@ pub fn assign(w: &[Vec<Option<f32>>]) -> Vec<Option<usize>> {
 
 // ── Prototypes, bootstrap, discovery, merge (§7.1) ──────────────────────────────────
 
-/// Up to `k` medoids of `faces` (cosine), the medoid of the largest cluster first. Deterministic:
-/// a large set is sampled evenly by id.
+/// Up to `k` medoids of `faces` (cosine), the medoid of the largest cluster first; deterministic.
 pub fn medoids(faces: &[(Uuid, Vec<f32>)], k: usize) -> Vec<(Uuid, Vec<f32>)> {
     let mut faces: Vec<&(Uuid, Vec<f32>)> = faces.iter().collect();
     faces.sort_by_key(|(id, _)| *id);
     faces.dedup_by_key(|(id, _)| *id);
-    if faces.len() > MEDOID_SAMPLE {
-        let step = faces.len() as f64 / MEDOID_SAMPLE as f64;
-        faces = (0..MEDOID_SAMPLE)
-            .map(|i| faces[(i as f64 * step) as usize])
-            .collect();
-    }
+    // Face ids are random (v4): the smallest ones are a stable sample (a new face moves ≤ 1).
+    faces.truncate(MEDOID_SAMPLE);
     let n = faces.len();
     if n == 0 || k == 0 {
         return Vec::new();
@@ -605,9 +606,14 @@ pub fn medoids(faces: &[(Uuid, Vec<f32>)], k: usize) -> Vec<(Uuid, Vec<f32>)> {
     sizes.into_iter().map(|(m, _)| faces[m].clone()).collect()
 }
 
-/// A new person's first faces from group photos where they are tagged but unplaced (§7.1): each
-/// picture keeps the candidate most similar to the others; accepted only when every kept face is
-/// ≥ `SIM_SAME` to all the others and beats its picture's runner-up by `MARGIN`.
+/// Whether prototypes moved materially: some vector of either set is < 0.98 to all of the other.
+pub fn moved(old: &[Vec<f32>], new: &[Vec<f32>]) -> bool {
+    let far = |a: &[Vec<f32>], b: &[Vec<f32>]| a.iter().any(|x| b.iter().all(|y| dot(x, y) < 0.98));
+    old.is_empty() != new.is_empty() || far(old, new) || far(new, old)
+}
+
+/// A new person's first faces from group photos where they are tagged but unplaced (§7.1
+/// bootstrap: per picture the most shared candidate, kept only when conclusive).
 pub fn bootstrap(pictures: &[Vec<(Uuid, Vec<f32>)>]) -> Option<Vec<Uuid>> {
     if pictures.len() < 3 || pictures.iter().any(Vec::is_empty) {
         return None;
@@ -805,7 +811,8 @@ mod tests {
     fn automatic_placement_and_the_pool() {
         let w = world();
         let (f1, f2) = (face(v(0, 0.1)), face(v(9, 0.0)));
-        let s = w.m.solve(&[f1.clone(), f2.clone()], &Decisions::default());
+        let s =
+            w.m.solve(&[f1.clone(), f2.clone()], &Decisions::default(), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Auto, Some(f1.id))]);
         assert_eq!(
             (s.eligible, s.free_eligible, s.pool.clone()),
@@ -824,16 +831,36 @@ mod tests {
             (15, 0.1),
         ]));
         for p in [w.bob, w.dan] {
-            let s = w.m.solve(&[f1.clone()], &asserted(&[p]));
+            let s = w.m.solve(&[f1.clone()], &asserted(&[p]), &[]);
             assert_eq!(
                 placed(&s),
                 [(p, How::Manual, Some(f1.id))],
                 "plausible, or forced (P2)"
             );
         }
-        // A known person that fits no face is not forced: face unknown (F1).
-        let s = w.m.solve(&[face(v(4, 0.0))], &asserted(&[w.alice]));
+        // Capacity forces a known person too, even far from the face (F1, W3).
+        let f = face(v(4, 0.0));
+        let s = w.m.solve(&[f.clone()], &asserted(&[w.alice]), &[]);
+        assert_eq!(placed(&s), [(w.alice, How::Manual, Some(f.id))]);
+        // Two free faces for one known, implausible person: face unknown.
+        let s = w.m.solve(&[f, face(v(9, 0.0))], &asserted(&[w.alice]), &[]);
         assert!(placed(&s).contains(&(w.alice, How::Manual, None)));
+    }
+
+    #[test]
+    fn anchoring_has_hysteresis_and_prototypes_move_materially() {
+        let w = world();
+        let c = SIM_AUTO + MARGIN / 2.0;
+        let f1 = face(mix(&[(0, c), (15, (1.0 - c * c).sqrt())]));
+        let s = w.m.solve(&[f1.clone()], &Decisions::default(), &[]);
+        assert!(!s.members[0].anchored, "below SIM_AUTO + MARGIN");
+        let mut prior = s.members[0].clone();
+        prior.anchored = true;
+        let s = w.m.solve(&[f1.clone()], &Decisions::default(), &[prior]);
+        assert!(s.members[0].anchored, "stays anchored in place");
+        assert!(!moved(&[v(0, 0.0)], &[v(0, 0.05)]));
+        assert!(moved(&[v(0, 0.0)], &[v(0, 0.0), v(6, 0.0)]));
+        assert!(moved(&[v(0, 0.0)], &[]));
     }
 
     /// A new person is placed only when forced: as many free faces as unplaced asserted people.
@@ -841,7 +868,8 @@ mod tests {
     fn forced_needs_a_match_of_counts() {
         let w = world();
         let (f1, f2) = (face(v(0, 0.1)), face(v(4, 0.1)));
-        let s = w.m.solve(&[f1.clone(), f2.clone()], &asserted(&[w.dan]));
+        let s =
+            w.m.solve(&[f1.clone(), f2.clone()], &asserted(&[w.dan]), &[]);
         let mut want = vec![
             (w.alice, How::Auto, Some(f1.id)),
             (w.carol, How::Auto, Some(f2.id)),
@@ -861,7 +889,7 @@ mod tests {
             rejected: HashSet::from([w.alice]),
             ..Default::default()
         };
-        let s = w.m.solve(&[f1.clone(), f2, f3], &d);
+        let s = w.m.solve(&[f1.clone(), f2, f3], &d, &[]);
         assert_eq!(placed(&s), [(w.dan, How::Manual, Some(f1.id))]);
     }
 
@@ -875,10 +903,10 @@ mod tests {
             rejected: HashSet::from([w.alice]),
             ..Default::default()
         };
-        let s = w.m.solve(&[f1.clone()], &d);
+        let s = w.m.solve(&[f1.clone()], &d, &[]);
         assert_eq!(placed(&s), [(w.bob, How::Auto, Some(f1.id))], "reassign");
         w.m.pins.insert(f1.id, Pin::Hold);
-        let s = w.m.solve(&[f1.clone()], &d);
+        let s = w.m.solve(&[f1.clone()], &d, &[]);
         assert!(s.members.is_empty() && s.pool.is_empty());
         assert_eq!(
             s.free_eligible, 1,
@@ -892,12 +920,12 @@ mod tests {
         let f1 = face(v(0, 0.1));
         let mut m = w.m.clone();
         m.pins.insert(f1.id, Pin::Person(w.alice));
-        let s = m.solve(&[f1.clone()], &asserted(&[w.bob]));
+        let s = m.solve(&[f1.clone()], &asserted(&[w.bob]), &[]);
         let mut want = vec![(w.alice, How::Pin, Some(f1.id)), (w.bob, How::Manual, None)];
         want.sort();
         assert_eq!(placed(&s), want, "P3");
 
-        let s = w.m.solve(&[f1.clone()], &asserted(&[w.alice, w.bob]));
+        let s = w.m.solve(&[f1.clone()], &asserted(&[w.alice, w.bob]), &[]);
         let mut want = vec![
             (w.alice, How::Manual, Some(f1.id)),
             (w.bob, How::Manual, None),
@@ -907,7 +935,7 @@ mod tests {
 
         let mut m = w.m.clone();
         m.flags.insert(f1.id);
-        let s = m.solve(&[f1.clone()], &asserted(&[w.alice]));
+        let s = m.solve(&[f1.clone()], &asserted(&[w.alice]), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Manual, None)], "F3");
         assert_eq!((s.eligible, s.free_eligible), (0, 0));
     }
@@ -923,14 +951,16 @@ mod tests {
             (2, b),
             (11, (1.0 - (a + 0.15).powi(2) - b * b).sqrt()),
         ]));
-        let before = w.m.solve(&[f1.clone(), f2.clone()], &Decisions::default());
+        let before =
+            w.m.solve(&[f1.clone(), f2.clone()], &Decisions::default(), &[]);
         let mut want = vec![
             (w.alice, How::Auto, Some(f1.id)),
             (w.carol, How::Auto, Some(f2.id)),
         ];
         want.sort();
         assert_eq!(placed(&before), want);
-        let after = w.m.solve(&[f1.clone(), f2.clone()], &asserted(&[w.bob]));
+        let after =
+            w.m.solve(&[f1.clone(), f2.clone()], &asserted(&[w.bob]), &[]);
         let mut want = vec![
             (w.bob, How::Manual, Some(f1.id)),
             (w.carol, How::Auto, Some(f2.id)),
@@ -944,9 +974,9 @@ mod tests {
         let w = world();
         let mut f1 = face(v(0, 0.1));
         f1.eligible = false;
-        let s = w.m.solve(&[f1.clone()], &Decisions::default());
+        let s = w.m.solve(&[f1.clone()], &Decisions::default(), &[]);
         assert!(s.members.is_empty() && s.pool.is_empty() && s.eligible == 0);
-        let s = w.m.solve(&[f1.clone()], &asserted(&[w.alice]));
+        let s = w.m.solve(&[f1.clone()], &asserted(&[w.alice]), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Manual, Some(f1.id))]);
     }
 

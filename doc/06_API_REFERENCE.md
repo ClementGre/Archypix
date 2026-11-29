@@ -311,7 +311,7 @@ Get the current user's settings.
   trash_retention_days: number;   // days a trashed owned picture is kept before physical purge (default 30)
   hemisphere: "north" | "south";  // season-grouping convention (feature 34 §3); the viewer's, not the photo's
   sensitive_display_mode: "visible" | "blurred" | "redacted" | "hidden"; // feature 38 §3 (default "blurred")
-  faces_enabled: boolean;  // feature 40 §17; unset follows ml_faces_default_for_new_users
+  faces_enabled: boolean;  // feature 40 §17; ml_faces_default_for_new_users when the user is created
     created_at: string;
     updated_at: string;
 }
@@ -460,7 +460,8 @@ interface PictureFaces {
 `PUT` (one transaction): a person (or `{"new"}`, an existing top-level slug reuses it) pins the face
 to it, unflags it, unpins that person from the picture's other faces and adds the person's manual tag
 under the primary root; on a one-face picture the previous person's manual tags go, as a rejection.
-`"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. The model routine
+`"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. A trashed
+picture is a `409`, so is `{"new"}` naming a category or the `unmatched` bucket. The model routine
 and the pipeline are woken for the picture.
 - `threshold` applies to the concept's active scorer; unset, it defaults to `0.01` for zero-shot and
   `0.5` once a probe is learned.
@@ -1535,7 +1536,7 @@ type RulePredicate =
         | { gps_bbox: { lat_min; lat_max; lon_min; lon_max } }
         | { gps_radius: { lat; lng; km } }
         | { concept_score: { prompt: string; min?: number } }  // feature 40 §11, see below
-        | { person: string }                    // a member of the people model (group id)
+        | { person: string }                    // a member of the people model (group id; 400 if unknown, merged ids resolve)
         | { people_count: { ids?: string[]; category?: string; min?: number; max?: number } }
         | ({ field: string } & Record<string, unknown>);  // typed field condition leaf
 ```

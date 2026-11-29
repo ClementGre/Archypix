@@ -1,6 +1,5 @@
-//! The model routine's work (feature 40 §7): seed groups, learn (concept probes, person
-//! prototypes, discovery), re-solve the in-scope pictures, diff the derived cache, and invalidate
-//! only the pictures whose placements flipped.
+//! The model routine's work (feature 40 §7): seed, learn, re-solve the in-scope pictures, diff the
+//! derived cache, and invalidate only the pictures whose placements flipped.
 
 use super::people::{self as learn_people, Grown};
 use super::{LoadedModel, PictureInput, load_model, trees};
@@ -13,6 +12,7 @@ use crate::repository::grouping::{
 };
 use crate::repository::ml::MlRepository;
 use crate::repository::pipeline::PipelineRepository;
+use crate::repository::user_settings::UserSettingsRepository;
 use crate::services::ml::text::TextEncoder;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
@@ -54,8 +54,7 @@ pub(super) struct Decided {
 }
 
 /// Refresh `model_id` over every in-scope picture, or only `pictures` (a picture-level wake);
-/// `None` when the model no longer exists. A changed probe widens the run to every picture; changed
-/// prototypes re-solve the pictures they may move. Refuses while a prompt cannot be embedded.
+/// `None` when the model is gone. Refuses while a prompt cannot be embedded (§7, §19 phases 3–6).
 #[tracing::instrument(skip(db, text, pictures), fields(pictures = pictures.map(<[Uuid]>::len)))]
 pub async fn refresh_model(
     db: &PgPool,
@@ -67,6 +66,11 @@ pub async fn refresh_model(
         return Ok(None);
     };
     let user_id = model.user_id;
+    if model.kind == GroupingKind::People
+        && !UserSettingsRepository::faces_enabled(db, user_id).await?
+    {
+        return Ok(None);
+    }
     let trees = trees(db, user_id).await?;
     let mut loaded = load_model(db, text, model, &trees).await?;
     if loaded.unembedded > 0 {
@@ -120,7 +124,8 @@ pub async fn refresh_model(
     let mut grown = false;
     let mut flipped_all: HashSet<Uuid> = HashSet::new();
     let mut touched_all: HashSet<Uuid> = HashSet::new();
-    for _ in 0..MAX_ROUNDS {
+    let mut pending: Option<Vec<Uuid>> = None;
+    for round_no in 0..MAX_ROUNDS {
         let round = resolve(db, &loaded, &rejections, targets.as_deref(), probes.take()).await?;
         report.rewritten += round.rewritten;
         flipped_all.extend(round.flipped);
@@ -154,14 +159,28 @@ pub async fn refresh_model(
         if changed.is_empty() && extra.is_empty() {
             break;
         }
-        let mut next = learn_people::affected(db, &loaded, &changed, &decided).await?;
-        next.extend(extra);
-        next.sort();
-        next.dedup();
-        targets = Some(next);
+        targets = learn_people::affected(db, &loaded, &changed, &decided)
+            .await?
+            .map(|mut next| {
+                next.extend(extra);
+                next.sort();
+                next.dedup();
+                next
+            });
+        if round_no + 1 == MAX_ROUNDS {
+            // Out of rounds: the pipeline re-solves the rest and its handshake wakes us for them.
+            pending = Some(match &targets {
+                Some(t) => t.clone(),
+                None => GroupingRepository::member_pictures(db, model_id, &[]).await?,
+            });
+        }
     }
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    if let Some(rest) = pending.filter(|r| !r.is_empty()) {
+        PipelineRepository::invalidate(&mut *tx, &rest).await?;
+        flipped_all.extend(rest);
+    }
     GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
     if report.rewritten > 0 || learned.rescore || !touched_all.is_empty() {
         GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
@@ -205,8 +224,8 @@ async fn resolve(
     probes: Option<Vec<(Uuid, Option<Probe>)>>,
 ) -> Result<Round, AppError> {
     let model_id = loaded.model.id;
-    let solved = solve_all(db, loaded, rejections, targets).await?;
     let derived = GroupingRepository::derived(db, model_id, targets).await?;
+    let solved = solve_all(db, loaded, rejections, targets, &derived).await?;
     let pictures: BTreeSet<Uuid> = derived
         .keys()
         .chain(solved.members.keys())
@@ -482,6 +501,7 @@ async fn solve_all(
     loaded: &LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
     pictures: Option<&[Uuid]>,
+    derived: &HashMap<Uuid, Vec<Member>>,
 ) -> Result<Solved, AppError> {
     let mut out = Solved {
         members: HashMap::new(),
@@ -500,6 +520,7 @@ async fn solve_all(
             faces: p
                 .analysed
                 .then(|| by_picture.get(&p.id).map_or(&[][..], Vec::as_slice)),
+            prior: derived.get(&p.id).map_or(&[][..], Vec::as_slice),
         };
         let members = loaded.solve(input, &d).members;
         if !members.is_empty() {

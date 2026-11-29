@@ -574,9 +574,9 @@ people, the rejected people, prototypes, thresholds.
    flagged; automatic picks do not reserve it):
      joint assignment (kuhn_munkres), maximising total similarity, every asserted person mandatory
      a person WITH prototypes is placed when its face is ≥ SIM_PLAUSIBLE
-     a person WITHOUT prototypes is placed only when FORCED:
-       - as many free faces remain as unplaced asserted people, with at most one of them new
-       - or exactly one free face is ORPHANED (its nearest person is rejected on p)
+     a person without a plausible face (or WITHOUT prototypes) is placed only when FORCED:
+       - as many free eligible faces remain as unplaced asserted people, with at most one of them new
+       - or exactly one free face is ORPHANED (its nearest person is rejected on p) for one person
      anyone left is "face unknown" (asserted, no face)
 3. remaining free ELIGIBLE faces get automatic people: nearest prototype ≥ SIM_AUTO, excluding
    people already on p and people rejected on p, each person at most once. An orphaned face
@@ -610,8 +610,8 @@ For a picture *p* and a path P under a primary root R:
 | State   | Rows                                    | Meaning |
 |:--------|:----------------------------------------|:--------|
 | **S**   | `grouping`                              | the model placed it |
-| **M**   | `manual`                                | the user says so; the model has not placed it (people: face unknown) |
-| **M+S** | both                                    | agreed; reads fold them into one path, and provenance shows both |
+| **M**   | `manual`                                | the user says so; the model has not placed it (concepts) |
+| **M+S** | both                                    | agreed; reads fold them into one path, and provenance shows both (people: also a face-unknown person, emitted on no face, §9.2) |
 | **+L**  | plus a locked row (rule, segment, share) | P stays whatever happens to S / M |
 
 Stale paths are accepted: after a layout change or a re-dated event, a manual tag keeps its old path
@@ -698,12 +698,12 @@ record everywhere. It returns the re-solved faces.
 |:----|:------|:-------|:----|
 | P1  | f1 auto Alice, f2 pool | add `People.Bob` (known, plausible on f2) | Alice(S), Bob(M+S) |
 | P2  | one face, f1 auto Alice | add `People.Bob` (known or new) | Bob(M+S); Alice gone (forced) |
-| P3  | one face, f1 pinned Alice | add `People.Bob` | Alice(S), Bob(M) face unknown |
+| P3  | one face, f1 pinned Alice | add `People.Bob` | Alice(S), Bob(M+S) face unknown |
 | P4  | one face, Alice(M+S) | add `People.Bob` | both M; S on the better match |
 | P5  | f1 auto Alice 0.6, f2 auto Carol 0.9 | add `People.Bob` (known) | Carol(S), Bob(M+S); Alice gone |
-| P6  | same | add `People.Bob` (new) | Alice(S), Carol(S), Bob(M) |
+| P6  | same | add `People.Bob` (new) | Alice(S), Carol(S), Bob(M+S) face unknown |
 | P7  | Unknown(S), f1 pool | add `People.Bob` | Bob(M+S) |
-| P8  | Unknown(S), f1, f2 pool | add `People.Bob` (new) | Bob(M); Unknown gone |
+| P8  | Unknown(S), f1, f2 pool | add `People.Bob` (new) | Bob(M+S) face unknown; Unknown gone |
 | P9  | Alice(S) | add `People.Alice` | Alice(M+S); f1 anchored |
 | P10 | Alice(S) | add `People.Alice.Childhood` | Alice(S) + Alice.Childhood(M) |
 | P11 | f1 auto Alice | remove `People.Alice` | rejection; f1 orphaned → reassign (Person X) or hold → Unknown |
@@ -715,11 +715,11 @@ record everywhere. It returns the re-solved faces.
 | W2  | — | MOVE `People/Unknown/x` → `People/Bob/` | as P7 / P8 |
 | W3  | one-face picture | COPY `People/Alice/x` → `People/Bob/` | acts as a move (capacity) |
 | W4  | — | DELETE `People/Unknown/x` | 409 |
-| W5  | — | PUT into `People/Bob/` | Bob(M) until analysed, then solved |
+| W5  | — | PUT into `People/Bob/` | Bob(M+S) face unknown until analysed, then solved |
 | W6  | — | MOVE `Family/Alice/x` → `Family/Bob/` | the folders are `People.*` tags: as W1 |
-| F1  | f1 Alice(M+S), f2 auto Carol | f1 → Bob | Bob(M+S); Alice re-placed on f2 if she fits better than Carol, else Alice(M) |
+| F1  | f1 Alice(M+S), f2 auto Carol | f1 → Bob | Bob(M+S); Alice forced onto f2 when it is the only free eligible face (Carol gone), else plausible there, else Alice(M+S) face unknown |
 | F2  | one face, Alice(M+S) | f1 → Bob | Alice's tag removed + rejection; Bob(M+S) |
-| F3  | f1 manual Alice | f1 → *not a person* | Alice(M) face unknown; f1 out of capacity and `Unknown` |
+| F3  | f1 manual Alice | f1 → *not a person* | Alice(M+S) face unknown; f1 out of capacity and `Unknown` |
 | G1  | — | rename `People.Person_12` → `People.Alice` (free) | slug rename |
 | G2  | — | same, Alice exists | merge |
 | G3  | — | rename `Trips.2024` | 409 |
@@ -1335,42 +1335,53 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   5 / 1 / 0.5 / 0.1 %. Suggested mapping: `SIM_AUTO` at FAR 1 %, `SIM_PLAUSIBLE` at 10 %, `SIM_SAME`
   at 1 %, `SIM_MERGE` at 0.1 %. Values stay provisional (0.45 / 0.30 / 0.50 / 0.55); the tests derive
   their vectors from the constants.
-- **Solver reading of §9.2 / §10.6:** only a person **without** prototypes is forced (as many free
-  faces as unplaced asserted people with exactly one new, or one orphaned face and one unplaced
-  person); a known person needs `SIM_PLAUSIBLE` on a free face. The joint assignment weighs each
-  pair by `sim − the automatic pick it displaces`, so a known person takes the face of the weakest
-  automatic pick (P5). F1 therefore re-places Alice on f2 whenever she is plausible there (not only
-  when she beats Carol). An orphan is a held face or one whose nearest person is rejected at
-  ≥ `SIM_PLAUSIBLE`. Manual placements anchor when they beat the person's runner-up face by `MARGIN`.
-- **Face-unknown people are emitted as tags** (§9.2), so the catalogue's "Bob(M)" reads as M+S rows
-  with no face (the face API lists them under `face_unknown`).
+- **Solver reading of §9.2 / §10.6:** a known person is placed on a plausible face first; the joint
+  assignment weighs each pair by `sim − the automatic pick it displaces`, so it takes the weakest
+  automatic pick's face (P5). Then forcing (capacity) places the rest, known people included, when as
+  many free **eligible** faces remain as unplaced people with at most one new (P2, W3), or on the one
+  orphaned face (held, or nearest person rejected at ≥ `SIM_PLAUSIBLE`) for one person (W1). F1 is
+  reworded: Alice is forced onto f2 when it is the only free eligible face, even over Carol.
+  Manual placements anchor when they beat the person's runner-up face by `MARGIN`; an automatic
+  placement stays anchored while it stays put (hysteresis, from the cached member).
+- **Face-unknown people are emitted as tags** (§9.2); §10.1 / §10.6 now say M+S face unknown (the
+  face API lists them under `face_unknown`). A tree with `faces_per_picture` shows only people on a
+  face.
 - **`after_removal: hold`** is a `hold` pin written by `reject_under` on the faces the removed person
   sat on; a held face is never auto-assigned nor in the pool, but stays available to asserted people
   (so W1 also works under hold) and counts for `unmatched`.
 - **Schema additions:** `derived_members.anchored` (prototype material), `grouping_models.state`
-  (routine-owned: the `Person_N` counter, discovery's last run and pool digest), nullable
-  `user_settings.faces_enabled` (unset follows `ml_faces_default_for_new_users`, a new instance
-  setting), `bbox_iou()`. Prototypes are `data.prototypes = [{face, vector (base64 f32)}]`, main first;
+  (routine-owned: the `Person_N` counter, discovery's last run and pool digest), `user_settings.faces_enabled`
+  (NOT NULL; a trigger on `users` writes the instance's `ml_faces_default_for_new_users` when a user is
+  created, migration 0030 backfilled existing users with it), `bbox_iou()`. Faces off deletes the
+  people model and flags in one transaction; the pipeline and the routine skip the people model of
+  a user whose faces are off. Prototypes are `data.prototypes = [{face, vector (base64 f32)}]`, main first;
   `update_group` preserves them like `probe`.
 - **Re-analysis:** a pending row keeps its previous `ml_status_key`; `remap_face_refs` copies pins and
   flags (IoU ≥ 0.5) before the row turns `analyzed` (recording and reuse); old pins are not deleted
   (a copy may still show them) and go with the GC, which spares an analysis a pending row remaps from.
-- **Routine:** prototypes are rebuilt only for people whose rows changed; a person with no anchored
-  face keeps its last prototypes (bootstrapped and discovered ones survive until placed). Changed
-  prototypes re-solve their pictures (exact range scan, not HNSW), members and manual tags, ≤ 4 rounds
-  per run. Discovery runs on the SQL pool (≤ 2000 most recent faces) when the pool digest changed and
-  the backlog is drained or an hour passed; HDBSCAN never returns its root, so an empty result checks
-  the whole pool as one cluster; a cluster keeps faces ≥ `SIM_AUTO` to its medoid (≥ 3). Auto-merge
-  skips an unnamed person with manual tags (merging would re-seed it).
+- **Routine:** prototypes are rebuilt only for people whose rows changed, from a stable sample (the
+  256 smallest face ids), and count as changed only when they move materially (a vector of either set
+  < 0.98 to all of the other), so one more photo of Alice does not re-solve her members. A person
+  with no anchored face keeps bootstrapped / discovered prototypes until first anchored (`data.anchored`),
+  minus flagged or rejected faces; once anchored and left with none, they are dropped. Changed
+  prototypes re-solve their pictures (one batched exact range scan, not HNSW; > 64 changed people → a
+  full run), members and manual tags, ≤ 4 rounds per run; at the cap the rest is invalidated for the
+  pipeline (its handshake wakes the routine). Discovery checks its gates first (backlog drained or an
+  hour passed), digests the pool's ids (≤ 2000 most recent faces) and loads vectors only when the
+  digest changed; HDBSCAN never returns its root, so an empty result checks the whole pool as one
+  cluster; a cluster keeps faces ≥ `SIM_AUTO` to its medoid (≥ 3) and is dropped when its medoid is
+  within `SIM_MERGE` of an existing person. Auto-merge skips an unnamed person with manual tags; a
+  merge drops a person's duplicate pins on one picture.
 - **Seeds under a category level** (`People.Family.Dan`) create the person in that category; a first
   label that is a category and no group is skipped as a layout level by every tree (stale paths).
   Moving `People.Family.Alice` → `People.Others.Alice` by rename sets the category; renaming the level
   is a `409` (G3).
 - **API:** `POST /grouping-models` refuses `people` (use `GET /grouping-models/people`); board
   `POST …/groups` creates concepts only. Face endpoints and get-or-create are `409` when the user's
-  faces are off. People rule ids are not validated on save.
-- W1–W6 live in the `vfs.rs` suite (they need its WebDAV helpers). `face_unknown` / `pool` listing
-  states are not covered by a test.
+  faces are off; `PUT` refuses trashed pictures, and `{"new"}` naming a category or the
+  bucket is a `409`. Rule person ids are validated on save (live or merged people of the model) and
+  resolve through `merged_into` when evaluated.
+- W1–W6 live in the `vfs.rs` suite (they need its WebDAV helpers).
 
 ---
 

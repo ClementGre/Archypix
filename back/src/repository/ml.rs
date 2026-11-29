@@ -404,6 +404,25 @@ impl MlRepository {
         Ok(())
     }
 
+    /// The embeddings of `face_ids`.
+    #[tracing::instrument(skip(ex, face_ids), fields(count = face_ids.len()))]
+    pub async fn face_embeddings<'e, E>(
+        ex: E,
+        face_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Vec<f32>)>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows: Vec<(Uuid, Vector)> = sqlx::query_as(
+            "SELECT id, embedding::vector FROM ml_faces WHERE id = ANY($1) ORDER BY id",
+        )
+        .bind(face_ids)
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|(id, v)| (id, v.to_vec())).collect())
+    }
+
     /// The faces of each picture's analysis under `model_set`.
     #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
     pub async fn faces<'e, E>(

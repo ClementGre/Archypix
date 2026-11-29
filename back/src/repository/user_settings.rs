@@ -26,20 +26,21 @@ impl UserSettingsRepository {
         Ok(v.unwrap_or(30))
     }
 
-    /// The user's stored `faces_enabled` (`None`: unset or no row), without creating a row.
+    /// The user's `faces_enabled` (the instance default without a row), without creating a row.
     #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
-    pub async fn faces_enabled<'e, E>(ex: E, user_id: Uuid) -> Result<Option<bool>, AppError>
+    pub async fn faces_enabled<'e, E>(ex: E, user_id: Uuid) -> Result<bool, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         let v = sqlx::query_scalar!(
-            "SELECT faces_enabled FROM user_settings WHERE user_id = $1",
+            r#"SELECT coalesce((SELECT faces_enabled FROM user_settings WHERE user_id = $1),
+                               faces_default()) AS "on!""#,
             user_id,
         )
-        .fetch_optional(ex)
+        .fetch_one(ex)
         .await
         .map_err(map_sqlx_error)?;
-        Ok(v.flatten())
+        Ok(v)
     }
 
     /// Get settings for the given user, inserting a default row if not yet present.
@@ -70,12 +71,15 @@ impl UserSettingsRepository {
     }
 
     /// Upsert settings. `None` fields keep the existing value (or the column default on insert).
-    #[tracing::instrument(skip(db), fields(user_id = %user_id))]
-    pub async fn upsert(
-        db: &PgPool,
+    #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
+    pub async fn upsert<'e, E>(
+        ex: E,
         user_id: Uuid,
         patch: &UserSettingsPatch,
-    ) -> Result<UserSettings, AppError> {
+    ) -> Result<UserSettings, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
         sqlx::query_as!(
             UserSettings,
             r#"INSERT INTO user_settings
@@ -83,7 +87,7 @@ impl UserSettingsRepository {
                     faces_enabled)
                VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),
                        COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),
-                       $6)
+                       COALESCE($6, faces_default()))
                ON CONFLICT (user_id) DO UPDATE SET
                    versioning_mode = COALESCE($2, user_settings.versioning_mode),
                    trash_retention_days = COALESCE($3, user_settings.trash_retention_days),
@@ -101,7 +105,7 @@ impl UserSettingsRepository {
             patch.sensitive_display_mode as Option<SensitiveDisplayMode>,
             patch.faces_enabled,
         )
-        .fetch_one(db)
+        .fetch_one(ex)
         .await
         .map_err(map_sqlx_error)
     }

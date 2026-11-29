@@ -7,12 +7,12 @@ use super::{KindModel, LoadedModel};
 use crate::domain::grouping::people::{
     self, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
 };
-use crate::domain::grouping::{How, ModelGroup};
+use crate::domain::grouping::{How, ModelGroup, dot};
 use crate::repository::grouping::GroupingRepository;
 use crate::repository::ml::MlRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
-use archypix_ml::thresholds::SIM_PLAUSIBLE;
+use archypix_ml::thresholds::{SIM_MERGE, SIM_PLAUSIBLE};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -47,43 +47,73 @@ fn people_mut(loaded: &mut LoadedModel) -> Option<&mut people::PeopleModel> {
 }
 
 /// Rebuild the prototypes (k-medoids over anchored faces) of `persons`; returns those whose
-/// prototype faces changed. A person without an anchored face keeps its last prototypes.
+/// prototypes moved materially ([`people::moved`]). See §19 phase 6 for the unanchored case.
 pub(super) async fn refresh_prototypes(
     db: &PgPool,
     loaded: &mut LoadedModel,
     persons: &[Uuid],
 ) -> Result<Vec<Uuid>, AppError> {
-    if loaded.people().is_none() || persons.is_empty() {
+    let Some(model) = loaded.people() else {
+        return Ok(Vec::new());
+    };
+    if persons.is_empty() {
         return Ok(Vec::new());
     }
     let model_id = loaded.model.id;
     let rows = GroupingRepository::list_groups(db, model_id).await?;
-    let live: Vec<Uuid> = persons
-        .iter()
-        .copied()
-        .filter(|p| rows.iter().any(|g| g.id == *p))
+    let live: Vec<&ModelGroup> = rows.iter().filter(|g| persons.contains(&g.id)).collect();
+    let ids: Vec<Uuid> = live.iter().map(|g| g.id).collect();
+    let mut anchored = GroupingRepository::anchored_faces(db, model_id, &ids).await?;
+    let rejected = GroupingRepository::rejected_faces(db, model_id, MODEL_SET, &ids).await?;
+    let flags = model.flags.clone();
+    let jobs: Vec<(Uuid, PersonData, Vec<(Uuid, Vec<f32>)>, HashSet<Uuid>)> = live
+        .into_iter()
+        .map(|g| {
+            let bad = rejected.get(&g.id).cloned().unwrap_or_default();
+            (
+                g.id,
+                PersonData::from_group(g),
+                anchored.remove(&g.id).unwrap_or_default(),
+                bad,
+            )
+        })
         .collect();
-    let mut anchored = GroupingRepository::anchored_faces(db, model_id, &live).await?;
+    let rebuilt = tokio::task::spawn_blocking(move || {
+        jobs.into_iter()
+            .map(|(id, data, faces, bad)| {
+                let old: Vec<Prototype> = data.prototypes.clone();
+                let new: Vec<Prototype> = if !faces.is_empty() {
+                    people::medoids(&faces, MAX_PROTOTYPES)
+                        .into_iter()
+                        .map(|(face, vector)| Prototype { face, vector })
+                        .collect()
+                } else if data.anchored {
+                    Vec::new()
+                } else {
+                    // Bootstrapped or discovered, never placed yet: kept, minus refuted faces.
+                    old.iter()
+                        .filter(|p| !flags.contains(&p.face) && !bad.contains(&p.face))
+                        .cloned()
+                        .collect()
+                };
+                (id, data, old, new, !faces.is_empty())
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| AppError::InternalServerError(e.to_string()))?;
     let mut changed = Vec::new();
-    for p in live {
-        let Some(faces) = anchored.remove(&p) else {
-            continue;
-        };
-        let row = rows.iter().find(|g| g.id == p).expect("live");
-        let old: Vec<Uuid> = PersonData::from_group(row)
-            .prototypes
-            .iter()
-            .map(|x| x.face)
-            .collect();
-        let new: Vec<Prototype> = people::medoids(&faces, MAX_PROTOTYPES)
-            .into_iter()
-            .map(|(face, vector)| Prototype { face, vector })
-            .collect();
-        if new.iter().map(|x| x.face).eq(old.iter().copied()) {
+    for (id, data, old, new, anchored_now) in rebuilt {
+        let vectors = |p: &[Prototype]| p.iter().map(|x| x.vector.clone()).collect::<Vec<_>>();
+        if anchored_now && !data.anchored {
+            let t = serde_json::Value::Bool(true);
+            GroupingRepository::set_group_data_key(db, model_id, id, "anchored", Some(&t)).await?;
+        }
+        if !people::moved(&vectors(&old), &vectors(&new)) {
             continue;
         }
-        set_prototypes(db, loaded, p, new).await?;
-        changed.push(p);
+        set_prototypes(db, loaded, id, new).await?;
+        changed.push(id);
     }
     Ok(changed)
 }
@@ -104,25 +134,33 @@ async fn set_prototypes(
     Ok(())
 }
 
+/// Changed people beyond this re-solve the whole model instead.
+const AFFECTED_MAX_PEOPLE: usize = 64;
+
 /// The pictures changed people may move (§7.1 incremental): faces within `SIM_PLAUSIBLE` of their
-/// prototypes, their cached members, and their manual tags (face-unknown retries).
+/// prototypes, their cached members, and their manual tags; `None`: re-solve everything.
 pub(super) async fn affected(
     db: &PgPool,
     loaded: &LoadedModel,
     changed: &[Uuid],
     decided: &Decided,
-) -> Result<Vec<Uuid>, AppError> {
+) -> Result<Option<Vec<Uuid>>, AppError> {
     let Some(model) = loaded.people() else {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     };
-    let mut out: HashSet<Uuid> = HashSet::new();
+    if changed.len() > AFFECTED_MAX_PEOPLE {
+        return Ok(None);
+    }
+    let vectors: Vec<Vec<f32>> = changed
+        .iter()
+        .flat_map(|p| model.persons.get(p).into_iter().flatten().cloned())
+        .collect();
+    let mut out: HashSet<Uuid> =
+        GroupingRepository::pictures_near(db, &loaded.model, MODEL_SET, &vectors, SIM_PLAUSIBLE)
+            .await?
+            .into_iter()
+            .collect();
     for p in changed {
-        for v in model.persons.get(p).into_iter().flatten() {
-            out.extend(
-                GroupingRepository::pictures_near(db, &loaded.model, MODEL_SET, v, SIM_PLAUSIBLE)
-                    .await?,
-            );
-        }
         if let Some(ex) = decided.examples.get(p) {
             out.extend(ex.positives.iter().map(|(id, _)| *id));
         }
@@ -130,7 +168,7 @@ pub(super) async fn affected(
     out.extend(GroupingRepository::member_pictures(db, loaded.model.id, changed).await?);
     let mut out: Vec<Uuid> = out.into_iter().collect();
     out.sort();
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Bootstrap, discovery and auto-merge (§7.1), once prototypes have settled.
@@ -191,10 +229,7 @@ async fn bootstrap(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Re
             .flatten()
             .filter(|(id, _)| kept.contains(id))
             .collect();
-        let protos = people::medoids(&chosen, MAX_PROTOTYPES)
-            .into_iter()
-            .map(|(face, vector)| Prototype { face, vector })
-            .collect();
+        let protos = medoid_prototypes(chosen).await?;
         set_prototypes(db, loaded, person, protos).await?;
         out.changed.push(person);
         out.pictures.extend(pictures);
@@ -202,15 +237,37 @@ async fn bootstrap(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Re
     Ok(())
 }
 
+async fn medoid_prototypes(faces: Vec<(Uuid, Vec<f32>)>) -> Result<Vec<Prototype>, AppError> {
+    tokio::task::spawn_blocking(move || {
+        people::medoids(&faces, MAX_PROTOTYPES)
+            .into_iter()
+            .map(|(face, vector)| Prototype { face, vector })
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::InternalServerError(e.to_string()))
+}
+
 /// HDBSCAN over the pool proposes `Person_N` (§7.1): when the user's backlog is drained, else at
-/// most hourly, and only for a pool that changed since the last run.
+/// most hourly, and only for a pool that changed (vectors are loaded only then).
 async fn discover(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Result<(), AppError> {
     let model = &loaded.model;
     let mut state = ModelState::read(&model.state);
-    let pool = GroupingRepository::pool_faces(db, model, MODEL_SET, DISCOVERY_POOL_MAX).await?;
+    let now = Utc::now().naive_utc();
+    let hourly = state
+        .discovered_at
+        .is_none_or(|t| now - t >= DISCOVERY_EVERY);
+    if !hourly
+        && MlRepository::status_counts(db, Some(model.user_id))
+            .await?
+            .pending
+            > 0
+    {
+        return Ok(());
+    }
+    let mut ids = GroupingRepository::pool_faces(db, model, MODEL_SET, DISCOVERY_POOL_MAX).await?;
+    ids.sort();
     let digest = {
-        let mut ids: Vec<Uuid> = pool.iter().map(|(id, _)| *id).collect();
-        ids.sort();
         let mut h = Sha256::new();
         ids.iter().for_each(|id| h.update(id.as_bytes()));
         hex::encode(&h.finalize()[..16])
@@ -218,24 +275,33 @@ async fn discover(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Res
     if state.discovered_pool.as_deref() == Some(digest.as_str()) {
         return Ok(());
     }
-    let now = Utc::now().naive_utc();
-    let drained = MlRepository::status_counts(db, Some(model.user_id))
-        .await?
-        .pending
-        == 0;
-    let hourly = state
-        .discovered_at
-        .is_none_or(|t| now - t >= DISCOVERY_EVERY);
-    if !drained && !hourly {
-        return Ok(());
-    }
-    let clusters = tokio::task::spawn_blocking(move || people::discover(&pool))
-        .await
-        .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+    let pool = MlRepository::face_embeddings(db, &ids).await?;
+    let existing: Vec<Vec<f32>> = loaded
+        .people()
+        .map(|p| p.persons.values().flatten().cloned().collect())
+        .unwrap_or_default();
+    let clusters = tokio::task::spawn_blocking(move || {
+        people::discover(&pool)
+            .into_iter()
+            .map(|c| {
+                let protos = people::medoids(&c, MAX_PROTOTYPES);
+                (c, protos)
+            })
+            // Close to an existing person: its faces are that person's to take, not a new one.
+            .filter(|(_, protos)| {
+                protos
+                    .first()
+                    .is_some_and(|(_, m)| existing.iter().all(|e| dot(e, m) < SIM_MERGE))
+            })
+            .map(|(_, protos)| protos)
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| AppError::InternalServerError(e.to_string()))?;
     let rows = GroupingRepository::list_groups(db, model.id).await?;
     let taken = |slug: &str| rows.iter().any(|g| g.parent_id.is_none() && g.slug == slug);
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    for cluster in clusters {
+    for protos in clusters {
         let slug = loop {
             state.persons_named += 1;
             let s = format!("Person_{}", state.persons_named);
@@ -245,7 +311,7 @@ async fn discover(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Res
         };
         let data = PersonData {
             unnamed: true,
-            prototypes: people::medoids(&cluster, MAX_PROTOTYPES)
+            prototypes: protos
                 .into_iter()
                 .map(|(face, vector)| Prototype { face, vector })
                 .collect(),

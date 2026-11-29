@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.group_id, f.id FROM rejections r\n               JOIN pictures p ON p.id = r.picture_id\n               JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = $2\n               JOIN ml_faces f ON f.analysis_id = a.id\n              WHERE r.model_id = $1 AND r.group_id = ANY($3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "rejections",
+            "name": "group_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "ml_faces",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d7212a1809d7f0c45916950f93b7deca5c42cd29de7a1c252557e2170d8c79a8"
+}

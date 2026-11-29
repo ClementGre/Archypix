@@ -411,8 +411,9 @@ automatic people, and its face counts drive the `unmatched` bucket, `faces_per_p
 people rule leaves (`PipelineInput::people`, solved on the base tags). Removals also drop the removed
 people's pins (or hold the face, `after_removal: hold`). The people refresh loops (≤ 4 rounds): after
 re-solving, it rebuilds the prototypes (k-medoids over `derived_members.anchored` faces) of the
-people whose rows changed and re-solves the pictures near their new prototypes (exact pgvector range
-scan), their members and their manual tags; once settled it bootstraps, discovers (HDBSCAN over the
+people whose rows changed — kept unless they move materially — and re-solves the pictures near their
+new prototypes (one batched exact pgvector range scan), their members and their manual tags (the
+rest is invalidated at the round cap); once settled it bootstraps, discovers (HDBSCAN over the
 SQL pool, at most hourly unless the backlog is drained; counter in `grouping_models.state`) and
 auto-merges. See `doc/features/40_ml_workers.md` §7–§10.
 

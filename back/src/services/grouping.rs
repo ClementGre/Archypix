@@ -18,6 +18,7 @@ use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_de
 use crate::repository::grouping::GroupingRepository;
 use crate::repository::ml::MlRepository;
 use crate::repository::tagging::TaggingServiceRepository;
+use crate::repository::user_settings::UserSettingsRepository;
 use crate::services::ml::text::TextEncoder;
 use archypix_common::error::AppError;
 use archypix_ml::MODEL_SET;
@@ -102,6 +103,8 @@ pub struct LoadedModel {
 pub struct PictureInput<'a> {
     pub embedding: Option<&'a [f32]>,
     pub faces: Option<&'a [Face]>,
+    /// The picture's cached members.
+    pub prior: &'a [Member],
 }
 
 /// A picture's solve: members, plus the face counts for people.
@@ -141,7 +144,7 @@ impl LoadedModel {
                 faces: None,
             },
             KindModel::People(p) => {
-                let mut fs = p.solve(input.faces.unwrap_or_default(), d);
+                let mut fs = p.solve(input.faces.unwrap_or_default(), d, input.prior);
                 Solution {
                     members: std::mem::take(&mut fs.members),
                     faces: input.faces.map(|_| fs),
@@ -170,6 +173,7 @@ impl LoadedModel {
         PeopleFacts {
             faces: s.faces.as_ref().map(|f| f.eligible as i64),
             unknown_faces: s.faces.as_ref().map(|f| f.pool.len() as i64),
+            aliases: self.people().map(|p| p.aliases.clone()).unwrap_or_default(),
             persons: s
                 .members
                 .iter()
@@ -214,6 +218,7 @@ pub async fn load_model(
             let mut people = PeopleModel::new(&rows, &PeopleSettings::read(&model.settings));
             people.pins = GroupingRepository::pins(db, model.id).await?;
             people.flags = GroupingRepository::flags(db, model.user_id).await?;
+            people.aliases = GroupingRepository::merged_into(db, model.id).await?;
             KindModel::People(people)
         }
         GroupingKind::Timeline => KindModel::Timeline,
@@ -290,9 +295,8 @@ pub async fn face_focus(
 /// The `unmatched` bucket a new people primary gets by default (§8).
 pub const PEOPLE_UNMATCHED: &str = "Unknown";
 
-/// Validate a `grouping` config on save (§8): ownership, one primary per model (default: the first
-/// tree), no root or scope overlap, groups of the model, kind options. `service_id` is the tree
-/// itself (`None` on create).
+/// Validate a `grouping` config on save (§8): ownership, primary, overlaps, groups, kind options.
+/// `service_id` is the tree itself (`None` on create).
 pub async fn validate_tree(
     db: &PgPool,
     user_id: Uuid,
@@ -366,6 +370,27 @@ pub async fn validate_tree(
     Ok(cfg)
 }
 
+/// Rule person ids must name people of the user's people model (merged ones included); `400`.
+pub async fn validate_person_ids(db: &PgPool, user_id: Uuid, ids: &[Uuid]) -> Result<(), AppError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let model = board::find_people_model(db, user_id).await?;
+    let known: HashSet<Uuid> = match &model {
+        Some(m) => GroupingRepository::list_groups(db, m.id)
+            .await?
+            .iter()
+            .map(|g| g.id)
+            .chain(GroupingRepository::merged_into(db, m.id).await?.into_keys())
+            .collect(),
+        None => HashSet::new(),
+    };
+    match ids.iter().find(|id| !known.contains(id)) {
+        Some(id) => Err(AppError::BadRequest(format!("{id} is not a person"))),
+        None => Ok(()),
+    }
+}
+
 /// Whether a scope gate of `model` overlaps `root` (a cycle, §7).
 pub fn scope_overlaps(model: &GroupingModel, root: &TagPath) -> bool {
     model
@@ -427,8 +452,13 @@ impl RunModels {
             return Ok(run);
         }
         let trees = trees(db, user_id).await?;
+        let faces = UserSettingsRepository::faces_enabled(db, user_id).await?;
         for model in GroupingRepository::list_models(db, user_id).await? {
-            if used.contains(&model.id) || (people_rules && model.kind == GroupingKind::People) {
+            let people = model.kind == GroupingKind::People;
+            if people && !faces {
+                continue;
+            }
+            if used.contains(&model.id) || (people_rules && people) {
                 let loaded = load_model(db, text, model, &trees).await?;
                 run.models.insert(loaded.model.id, loaded);
             }
@@ -500,11 +530,20 @@ impl<'a> BatchModels<'a> {
         Ok(b)
     }
 
-    fn input(&self, picture_id: Uuid) -> PictureInput<'_> {
+    fn input(&self, model_id: Uuid, picture_id: Uuid) -> PictureInput<'_> {
         let embedding = self.embeddings.get(&picture_id).map(Vec::as_slice);
         // An analysed picture without faces has none.
         let faces = embedding.map(|_| self.faces.get(&picture_id).map_or(&[][..], Vec::as_slice));
-        PictureInput { embedding, faces }
+        let prior = self
+            .derived
+            .get(&model_id)
+            .and_then(|m| m.get(&picture_id))
+            .map_or(&[][..], Vec::as_slice);
+        PictureInput {
+            embedding,
+            faces,
+            prior,
+        }
     }
 
     /// The model's cached solve of a picture, solving it on first need (the handshake compares it
@@ -519,13 +558,9 @@ impl<'a> BatchModels<'a> {
                 .cloned()
                 .unwrap_or_default();
             let d = model.decisions(manual, rejected);
-            let solution = model.solve(self.input(picture_id), &d);
-            let cached = self
-                .derived
-                .get(&key.0)
-                .and_then(|m| m.get(&picture_id))
-                .map_or(&[][..], Vec::as_slice);
-            if differs(&solution.members, cached, &d.seeds) {
+            let input = self.input(key.0, picture_id);
+            let solution = model.solve(input, &d);
+            if differs(&solution.members, input.prior, &d.seeds) {
                 self.wake.entry(key.0).or_default().push(picture_id);
             }
             self.solved.insert(key, solution);
@@ -562,6 +597,16 @@ impl<'a> BatchModels<'a> {
             }
         }
         let due = model.unmatched_due(solution, analysed);
+        if cfg.faces_per_picture.is_some() {
+            // A face-count tree shows the people on its faces only (`Alone.Alice`).
+            let on_faces: Vec<Member> = solution
+                .members
+                .iter()
+                .filter(|m| m.face_id.is_some())
+                .cloned()
+                .collect();
+            return cfg.project(model.groups(), &on_faces, gating, due);
+        }
         cfg.project(model.groups(), &solution.members, gating, due)
     }
 

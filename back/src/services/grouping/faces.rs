@@ -94,10 +94,11 @@ struct Context {
     embedding: Option<Vec<f32>>,
     manual: Vec<TagPath>,
     all_tags: Vec<TagPath>,
+    trashed: bool,
 }
 
 async fn context(db: &PgPool, user_id: Uuid, picture_id: Uuid) -> Result<Context, AppError> {
-    PictureRepository::find_by_id(db, picture_id)
+    let picture = PictureRepository::find_by_id(db, picture_id)
         .await?
         .filter(|p| p.local_user_id == user_id)
         .ok_or(AppError::NotFound)?;
@@ -121,6 +122,7 @@ async fn context(db: &PgPool, user_id: Uuid, picture_id: Uuid) -> Result<Context
             .map(path)
             .collect(),
         all_tags: tags.iter().map(path).collect(),
+        trashed: picture.deleted_at.is_some(),
     })
 }
 
@@ -138,9 +140,15 @@ async fn solve(
         .remove(&cx.picture_id)
         .unwrap_or_default();
     let d = loaded.decisions(&cx.manual, rejected);
+    let ids = [cx.picture_id];
+    let prior = GroupingRepository::derived(db, loaded.model.id, Some(&ids))
+        .await?
+        .remove(&cx.picture_id)
+        .unwrap_or_default();
     let input = PictureInput {
         embedding: cx.embedding.as_deref(),
         faces: cx.embedding.as_ref().map(|_| cx.faces.as_slice()),
+        prior: &prior,
     };
     Ok((true, loaded.solve(input, &d)))
 }
@@ -260,6 +268,9 @@ pub async fn edit_face(
     if !cx.faces.iter().any(|f| f.id == face_id) {
         return Err(AppError::NotFound);
     }
+    if cx.trashed {
+        return Err(AppError::Conflict("the picture is in the trash".into()));
+    }
     let model = people_model(db, user_id).await?;
     let model_id = model.id;
     let trees = trees(db, user_id).await?;
@@ -296,6 +307,12 @@ pub async fn edit_face(
                     .ok_or(AppError::NotFound)?,
                 PersonChoice::New { new } => {
                     let slug = parse_slug(&new).map_err(AppError::BadRequest)?;
+                    let bucket = primary.as_ref().and_then(|c| c.unmatched.as_deref());
+                    if loaded.groups().is_level(&slug) || bucket == Some(slug.as_str()) {
+                        return Err(AppError::Conflict(format!(
+                            "{slug} is a category or the unmatched bucket, not a person"
+                        )));
+                    }
                     match loaded.groups().child(None, &slug) {
                         Some(n) => n.id,
                         None => {

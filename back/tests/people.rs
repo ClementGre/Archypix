@@ -612,37 +612,49 @@ async fn p14_locked_row_stays(db: PgPool) {
 
 // ── F: the face API ─────────────────────────────────────────────────────────────
 
-/// F1: relabelling a face; the previous manual person is re-placed if plausible, else face unknown.
+/// F1: relabelling a face; the previous manual person is re-placed on the face left when it is the
+/// only free one (capacity, even over Carol), else face unknown.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn f1_relabel_a_face(db: PgPool) {
     let k = setup(&db, json!({})).await;
     person(&db, &k, "Alice", Some(ALICE)).await;
     let bob = person(&db, &k, "Bob", Some(BOB)).await;
-    person(&db, &k, "Carol", Some(CAROL)).await;
-    let (p, f) = pic(
-        &db,
-        &k,
-        "a",
-        &[near(ALICE, STRONG, 100), near(CAROL, STRONG, 101)],
-    )
-    .await;
-    manual(&db, k.user, p, "People.Alice").await;
+    let carol = person(&db, &k, "Carol", Some(CAROL)).await;
+    let two = [near(ALICE, STRONG, 100), near(CAROL, STRONG, 101)];
+    let (p, f) = pic(&db, &k, "a", &two).await;
+    let three = [
+        near(ALICE, STRONG, 102),
+        near(CAROL, STRONG, 103),
+        near(90, 1.0, 104),
+    ];
+    let (q, g) = pic(&db, &k, "b", &three).await;
+    for x in [p, q] {
+        manual(&db, k.user, x, "People.Alice").await;
+    }
     common::run_pipeline(&db, k.user).await;
     edit(&db, &k, p, f[0], Some(PersonChoice::Id(bob))).await;
+    edit(&db, &k, q, g[0], Some(PersonChoice::Id(bob))).await;
     common::run_pipeline(&db, k.user).await;
-    assert_eq!(
-        rows(&db, p).await,
-        [
-            r("People.Alice", "grouping"),
-            r("People.Alice", "manual"),
-            r("People.Bob", "grouping"),
-            r("People.Bob", "manual"),
-            r("People.Carol", "grouping")
-        ]
-    );
+    let alice_bob = [
+        r("People.Alice", "grouping"),
+        r("People.Alice", "manual"),
+        r("People.Bob", "grouping"),
+        r("People.Bob", "manual"),
+    ];
+    assert_eq!(rows(&db, p).await, alice_bob, "Carol gone");
     let view = faces::picture_faces(&db, &text(), k.user, p).await.unwrap();
     assert_eq!(view.faces[0].person.as_ref().unwrap().person_id, bob);
-    assert_eq!(view.face_unknown.len(), 1, "Alice");
+    assert_eq!(
+        view.faces[1].person.as_ref().unwrap().slug,
+        "Alice",
+        "forced"
+    );
+    let mut with_carol = alice_bob.to_vec();
+    with_carol.push(r("People.Carol", "grouping"));
+    assert_eq!(rows(&db, q).await, with_carol);
+    let view = faces::picture_faces(&db, &text(), k.user, q).await.unwrap();
+    assert_eq!(view.faces[1].person.as_ref().unwrap().person_id, carol);
+    assert_eq!(view.face_unknown.len(), 1, "Alice, two free faces");
 }
 
 /// F2: on a one-face picture the previous manual person's tag goes, as a rejection.
@@ -1024,9 +1036,8 @@ async fn faces_off_deletes_the_people_model(db: PgPool) {
             .is_empty()
     );
     assert_eq!(rows(&db, p).await, [r("People.Bob", "manual")]);
-    let settings = archypix_back::infra::settings::test_settings_with(&[]);
     assert!(matches!(
-        user_settings::require_faces(&db, &settings, k.user).await,
+        user_settings::require_faces(&db, k.user).await,
         Err(AppError::Conflict(_))
     ));
 }
@@ -1093,5 +1104,152 @@ async fn view_trees_filter_faces_and_categories(db: PgPool) {
             r("People.Alice", "grouping"),
             r("People.Carol", "grouping")
         ]
+    );
+}
+
+/// `GET /grouping-models/{id}/pictures` `state=face_unknown` and `state=pool`.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn face_unknown_and_pool_listings(db: PgPool) {
+    use archypix_back::repository::picture::{GroupingFilter, GroupingState};
+    let k = setup(&db, json!({})).await;
+    person(&db, &k, "Alice", Some(ALICE)).await;
+    let (placed, _) = pic(&db, &k, "a", &[near(ALICE, STRONG, 100)]).await;
+    let (pool, _) = pic(&db, &k, "b", &[near(91, 1.0, 101)]).await;
+    let (unknown, _) = pic(&db, &k, "c", &[near(92, 1.0, 102), near(93, 1.0, 103)]).await;
+    manual(&db, k.user, unknown, "People.Alice").await;
+    settle(&db, &k).await;
+    let settings = archypix_back::infra::settings::test_settings_with(&[]);
+    let state = common::test_app_state(db.clone(), &settings);
+    let list = |s: GroupingState| {
+        let state = state.clone();
+        async move {
+            let filter = GroupingFilter {
+                model_id: k.model,
+                group_id: None,
+                state: s,
+                requires: vec![],
+                excludes: vec![],
+            };
+            let mut ids: Vec<Uuid> = archypix_back::services::pictures::list_pictures(
+                &state.db,
+                state.cache.as_ref(),
+                state.storage.as_ref(),
+                &state.settings,
+                &state.federation,
+                k.user,
+                serde_json::from_value(json!({})).unwrap(),
+                Some(filter),
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+            ids.sort();
+            ids
+        }
+    };
+    assert_eq!(list(GroupingState::FaceUnknown).await, [unknown]);
+    let mut want = vec![pool, unknown];
+    want.sort();
+    assert_eq!(list(GroupingState::Pool).await, want);
+    assert!(list(GroupingState::Members).await.contains(&placed));
+}
+
+/// One more anchored face does not move a settled person's prototypes (no re-solve fan-out).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn prototypes_do_not_churn(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    person(&db, &k, "Alice", Some(ALICE)).await;
+    for i in 0..6 {
+        pic(&db, &k, &format!("a{i}"), &[near(ALICE, 0.995, 100 + i)]).await;
+    }
+    settle(&db, &k).await;
+    refresh(&db, k.model).await;
+    let (p, _) = pic(&db, &k, "new", &[near(ALICE, 0.995, 120)]).await;
+    common::run_pipeline(&db, k.user).await;
+    let r = refresh_model(&db, &text(), k.model, Some(&[p]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.learned, 0, "prototypes unchanged");
+    assert!(r.rewritten <= 1);
+}
+
+/// Face-count trees show only people on faces; rule person ids resolve through merges and are
+/// validated on save.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn face_count_trees_and_person_ids(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let alice = person(&db, &k, "Alice", Some(ALICE)).await;
+    let p7 = person_data(&db, &k, "Person_7", Some(80), true).await;
+    tree(
+        &db,
+        k.user,
+        k.model,
+        "Group",
+        json!({"faces_per_picture": {"min": 2}}),
+    )
+    .await
+    .unwrap();
+    let (p, _) = pic(
+        &db,
+        &k,
+        "a",
+        &[
+            near(ALICE, STRONG, 100),
+            near(80, STRONG, 101),
+            near(95, 1.0, 102),
+        ],
+    )
+    .await;
+    manual(&db, k.user, p, "People.Dan").await;
+    settle(&db, &k).await;
+    let group_rows: Vec<String> = rows(&db, p)
+        .await
+        .into_iter()
+        .filter(|(t, _)| t.starts_with("Group"))
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(
+        group_rows,
+        ["Group.Alice", "Group.Person_7"],
+        "no face-unknown Dan"
+    );
+
+    assert!(
+        grouping::validate_person_ids(&db, k.user, &[Uuid::new_v4()])
+            .await
+            .is_err()
+    );
+    grouping::validate_person_ids(&db, k.user, &[alice, p7])
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    grouping::corrections::merge(&mut conn, GroupingKind::People, k.model, p7, alice)
+        .await
+        .unwrap();
+    drop(conn);
+    grouping::validate_person_ids(&db, k.user, &[p7])
+        .await
+        .unwrap();
+    let raw =
+        json!({"rules": [{"predicate": {"person": p7.to_string()}, "assign_tag": "Auto.Seven"}]});
+    let cfg = ServiceConfig::parse(ServiceType::Rule, &raw).unwrap();
+    TaggingServiceRepository::create(
+        &db,
+        k.user,
+        ServiceType::Rule,
+        &NewService::default(),
+        &cfg.to_value(),
+    )
+    .await
+    .unwrap();
+    PipelineRepository::invalidate(&db, &[p]).await.unwrap();
+    settle(&db, &k).await;
+    assert!(
+        rows(&db, p).await.contains(&r("Auto.Seven", "rule")),
+        "the merged id names Alice"
     );
 }

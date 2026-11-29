@@ -111,6 +111,11 @@ impl Member {
     }
 }
 
+/// Dot product (cosine of unit vectors).
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
 /// serde for vectors in `model_groups.data`: base64 of little-endian `f32`s.
 pub mod b64_f32 {
     use base64::{Engine, engine::general_purpose::STANDARD};

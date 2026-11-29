@@ -201,6 +201,9 @@ pub struct RuleConfig {
     /// A rule reads the people model (feature 40 §11).
     #[serde(skip)]
     pub people: bool,
+    /// The person ids its people leaves name.
+    #[serde(skip)]
+    pub persons: Vec<Uuid>,
 }
 
 /// One rule: a structured JSONB predicate tree (feature 13) → an assigned tag.
@@ -261,6 +264,7 @@ impl ServiceConfig {
                     .map_err(|e| format!("invalid rule config: {e}"))?;
                 let mut prompts = Vec::new();
                 let mut people = false;
+                let mut persons = Vec::new();
                 let rules = input
                     .rules
                     .into_iter()
@@ -270,6 +274,7 @@ impl ServiceConfig {
                             .map_err(|e| format!("rules[{i}].predicate: {e}"))?;
                         p.prompts(&mut prompts);
                         people |= p.reads_people();
+                        p.person_ids(&mut persons);
                         let assign_tag = parse_assign_tag(&r.assign_tag)
                             .map_err(|e| format!("rules[{i}].assign_tag: {e}"))?;
                         Ok(RuleItem {
@@ -285,6 +290,7 @@ impl ServiceConfig {
                     rules,
                     prompts,
                     people,
+                    persons,
                 }))
             }
             ServiceType::SharedTagMapping => {

@@ -3,7 +3,7 @@
 use crate::domain::grouping::people::Pin;
 use crate::domain::grouping::{GroupingKind, GroupingModel, How, Member, ModelGroup};
 use archypix_common::error::{AppError, map_sqlx_error};
-use pgvector::{HalfVector, Vector};
+use pgvector::Vector;
 use serde_json::Value;
 use sqlx::{Executor, PgConnection, Postgres, QueryBuilder, Row};
 use std::collections::{HashMap, HashSet};
@@ -564,7 +564,19 @@ impl GroupingRepository {
                     WHERE model_id = $1 AND group_id = $2
                    ON CONFLICT DO NOTHING),
                rd AS (DELETE FROM rejections WHERE model_id = $1 AND group_id = $2),
-               pins AS (UPDATE face_pins SET person_id = $3 WHERE model_id = $1 AND person_id = $2),
+               -- One pin per person and picture: a `from` pin next to an `into` pin goes.
+               dup AS (
+                   DELETE FROM face_pins fp USING ml_faces f
+                    WHERE fp.model_id = $1 AND fp.person_id = $2 AND f.id = fp.face_id
+                      AND EXISTS (SELECT 1 FROM face_pins q JOIN ml_faces g ON g.id = q.face_id
+                                   WHERE q.model_id = $1 AND q.person_id = $3
+                                     AND g.analysis_id = f.analysis_id)),
+               pins AS (
+                   UPDATE face_pins fp SET person_id = $3 FROM ml_faces f
+                    WHERE fp.model_id = $1 AND fp.person_id = $2 AND f.id = fp.face_id
+                      AND NOT EXISTS (SELECT 1 FROM face_pins q JOIN ml_faces g ON g.id = q.face_id
+                                       WHERE q.model_id = $1 AND q.person_id = $3
+                                         AND g.analysis_id = f.analysis_id)),
                d AS (
                    INSERT INTO derived_members (model_id, picture_id, group_id, face_id, how, score, anchored)
                    SELECT model_id, picture_id, $3, face_id, how, score, anchored FROM derived_members
@@ -906,19 +918,31 @@ impl GroupingRepository {
         Ok(out)
     }
 
-    /// The model's live in-scope pictures with a face within `min_sim` (cosine) of `vector`: an
-    /// exact scan over the user's faces.
-    #[tracing::instrument(skip(ex, model, vector))]
+    /// The model's live in-scope pictures with a face within `min_sim` (cosine) of any of
+    /// `vectors`: one exact scan over the user's faces.
+    #[tracing::instrument(skip(ex, model, vectors), fields(vectors = vectors.len()))]
     pub async fn pictures_near<'e, E>(
         ex: E,
         model: &GroupingModel,
         model_set: &str,
-        vector: &[f32],
+        vectors: &[Vec<f32>],
         min_sim: f32,
     ) -> Result<Vec<Uuid>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
+        if vectors.is_empty() {
+            return Ok(Vec::new());
+        }
+        let texts: Vec<String> = vectors
+            .iter()
+            .map(|v| {
+                format!(
+                    "[{}]",
+                    v.iter().map(f32::to_string).collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
         let mut q = QueryBuilder::<Postgres>::new(
             "SELECT DISTINCT p.id FROM pictures p \
              JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = ",
@@ -926,10 +950,11 @@ impl GroupingRepository {
         q.push_bind(model_set.to_string())
             .push(" JOIN ml_faces f ON f.analysis_id = a.id WHERE p.local_user_id = ")
             .push_bind(model.user_id)
-            .push(" AND p.deleted_at IS NULL AND f.embedding <=> ")
-            .push_bind(HalfVector::from_f32_slice(vector))
-            .push(" <= ")
-            .push_bind(1.0 - f64::from(min_sim));
+            .push(" AND p.deleted_at IS NULL AND EXISTS (SELECT 1 FROM unnest(")
+            .push_bind(texts)
+            .push("::text[]) t(v) WHERE f.embedding <=> t.v::halfvec <= ")
+            .push_bind(1.0 - f64::from(min_sim))
+            .push(")");
         push_scope(&mut q, &model.requires, &model.excludes);
         q.build_query_scalar()
             .fetch_all(ex)
@@ -937,20 +962,74 @@ impl GroupingRepository {
             .map_err(map_sqlx_error)
     }
 
-    /// Pool faces (§7.1) of the model's live in-scope pictures, the most recently ingested first:
-    /// eligible, unflagged, unpinned, and no member placed on them.
+    /// Merged-away groups → the live group their `merged_into` chain ends in.
+    #[tracing::instrument(skip(ex))]
+    pub async fn merged_into<'e, E>(ex: E, model_id: Uuid) -> Result<HashMap<Uuid, Uuid>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            r#"WITH RECURSIVE c(id, target) AS (
+                   SELECT id, merged_into FROM model_groups
+                    WHERE model_id = $1 AND merged_into IS NOT NULL
+                   UNION
+                   SELECT c.id, g.merged_into FROM c JOIN model_groups g ON g.id = c.target
+                    WHERE g.merged_into IS NOT NULL)
+               SELECT c.id AS "id!", c.target AS "target!" FROM c
+                 JOIN model_groups g ON g.id = c.target AND g.merged_into IS NULL"#,
+            model_id
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|r| (r.id, r.target)).collect())
+    }
+
+    /// The current faces of the pictures where `persons` are rejected, per person.
+    #[tracing::instrument(skip(ex, persons))]
+    pub async fn rejected_faces<'e, E>(
+        ex: E,
+        model_id: Uuid,
+        model_set: &str,
+        persons: &[Uuid],
+    ) -> Result<HashMap<Uuid, HashSet<Uuid>>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            "SELECT r.group_id, f.id FROM rejections r
+               JOIN pictures p ON p.id = r.picture_id
+               JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = $2
+               JOIN ml_faces f ON f.analysis_id = a.id
+              WHERE r.model_id = $1 AND r.group_id = ANY($3)",
+            model_id,
+            model_set,
+            persons,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut out: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        for r in rows {
+            out.entry(r.group_id).or_default().insert(r.id);
+        }
+        Ok(out)
+    }
+
+    /// Pool face ids (§7.1) of the model's live in-scope pictures, the most recently ingested
+    /// first: eligible, unflagged, unpinned, and no member placed on them.
     #[tracing::instrument(skip(ex, model))]
     pub async fn pool_faces<'e, E>(
         ex: E,
         model: &GroupingModel,
         model_set: &str,
         limit: i64,
-    ) -> Result<Vec<(Uuid, Vec<f32>)>, AppError>
+    ) -> Result<Vec<Uuid>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         let mut q = QueryBuilder::<Postgres>::new(
-            "SELECT f.id, f.embedding::vector FROM pictures p \
+            "SELECT f.id FROM pictures p \
              JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = ",
         );
         q.push_bind(model_set.to_string())
@@ -961,12 +1040,10 @@ impl GroupingRepository {
         push_scope(&mut q, &model.requires, &model.excludes);
         q.push(" ORDER BY p.ingested_at DESC, f.id LIMIT ")
             .push_bind(limit);
-        let rows: Vec<(Uuid, Vector)> = q
-            .build_query_as()
+        q.build_query_scalar()
             .fetch_all(ex)
             .await
-            .map_err(map_sqlx_error)?;
-        Ok(rows.into_iter().map(|(id, v)| (id, v.to_vec())).collect())
+            .map_err(map_sqlx_error)
     }
 
     /// Face-unknown members (asserted, no face): person → pictures.

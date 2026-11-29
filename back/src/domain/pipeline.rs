@@ -61,4 +61,13 @@ pub struct PeopleFacts {
     pub unknown_faces: Option<i64>,
     /// Members: person id and category.
     pub persons: Vec<(Uuid, Option<String>)>,
+    /// Merged-away person ids → the live person (rules may name either).
+    pub aliases: HashMap<Uuid, Uuid>,
+}
+
+impl PeopleFacts {
+    /// `id`, through merges.
+    pub fn resolve(&self, id: Uuid) -> Uuid {
+        self.aliases.get(&id).copied().unwrap_or(id)
+    }
 }

@@ -12,9 +12,9 @@ pub struct UserSettings {
     pub hemisphere: Hemisphere,
     /// How the web viewer renders sensitive pictures (feature 38 §3).
     pub sensitive_display_mode: SensitiveDisplayMode,
-    /// Faces and the people model (feature 40 §17); `None`: the instance's
-    /// `ml_faces_default_for_new_users` (resolved in responses).
-    pub faces_enabled: Option<bool>,
+    /// Faces and the people model (feature 40 §17); set from `ml_faces_default_for_new_users` when
+    /// the user is created.
+    pub faces_enabled: bool,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }

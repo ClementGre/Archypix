@@ -14,7 +14,7 @@ pub async fn get_settings(
 ) -> Result<Json<UserSettings>, AppError> {
     debug!(user = %auth.claims.sub, token_type = auth.token_type(), "get_settings");
     let settings = services::user_settings::get(&state.db, auth.user_id()?).await?;
-    Ok(Json(services::user_settings::resolved(settings, &state.settings)))
+    Ok(Json(settings))
 }
 
 #[tracing::instrument(skip(auth, state, body), fields(user = %auth.claims.sub, user_id = %auth.claims.uid.unwrap_or_default()))]
@@ -29,5 +29,5 @@ pub async fn update_settings(
         services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
         state.routines.pipeline.trigger(user_id);
     }
-    Ok(Json(services::user_settings::resolved(settings, &state.settings)))
+    Ok(Json(settings))
 }
