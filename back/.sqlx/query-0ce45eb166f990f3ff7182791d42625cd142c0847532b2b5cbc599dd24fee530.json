@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (tg.tag_path) tg.tag_path::text AS \"path!\", tg.picture_id\n               FROM tags tg\n               JOIN pictures p ON p.id = tg.picture_id\n               WHERE p.local_user_id = $1 AND p.deleted_at IS NULL\n               ORDER BY tg.tag_path, p.captured_at DESC NULLS LAST, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "picture_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "picture_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "0ce45eb166f990f3ff7182791d42625cd142c0847532b2b5cbc599dd24fee530"
+}

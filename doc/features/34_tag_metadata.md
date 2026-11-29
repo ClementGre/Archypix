@@ -45,9 +45,12 @@ gaps:
   `show_when_empty = false`) deletes the row instead. Browsing with default view settings must not
   litter the table.
 - **Derived dates are computed, not stored.** Only the *override* is persisted (§4).
-- **No auto-derived cover.** Resolving a cover when `cover_picture_id` is NULL would need an
-  `array_agg` over the ancestor-expanded lateral; the frontend falls back to the first photo it has
-  loaded, at zero cost. Revisit if it looks bad.
+- ~~**No auto-derived cover.**~~ *Revisited by feature 40 §12:* `GET /tags` resolves a `cover` per
+  item — the explicit `cover_picture_id` (+ `cover_focus`), else a grouping group's derived cover
+  for a group path, else the most recent capture carrying the tag **directly** (one
+  `DISTINCT ON (tag_path)` over the user's tags, cached with the payload). An ancestor with no direct
+  picture gets none: the client walks down to its first child's cover, so no ancestor-expanded
+  `array_agg` is needed.
 - **No icon field.** `display_name` already accepts emoji, so a separate glyph column would only ever
   render beside the name it decorates — while needing its own picker, validation and fallback. An
   emoji typed into the name travels everywhere the name travels. `color` stays, because a tint on a
@@ -86,6 +89,7 @@ CREATE TABLE public.tag_metadata (
     display_name     varchar(128),
     description      varchar(2000),
     cover_picture_id uuid          REFERENCES pictures(id) ON DELETE SET NULL,
+    cover_focus      real[],                              -- feature 40 §12: [x, y, w, h], raw frame
     color            varchar(16),                         -- '#RRGGBB' (§3.2)
     date_from        timestamp,                           -- NULL ⇒ derived (§4)
     date_to          timestamp,
@@ -504,7 +508,8 @@ outgoing grouped as a tag tree.
 A recipient currently sees `SharedToMe.alice_AT_instance_DOT_com.Vietnam_2024` while the sender has
 "Vietnam 🇻🇳" sitting right there. The sender's decoration travels.
 
-**What travels:** `display_name`, `description`, `color`, `cover_picture_id`. Not `webdav_dir_name`
+**What travels:** `display_name`, `description`, `color`, `cover_picture_id` with its `cover_focus`
+(feature 40 §12; additive, older peers omit it). Not `webdav_dir_name`
 (the recipient's mount is theirs), not ordering, not view preferences.
 
 **When:** on the **share announcement** (feature 02), not the per-picture announcement — the metadata
@@ -660,6 +665,8 @@ not imply the user wants their mounted folder renamed.
     metadata, `MKCOL` round-trip, custom-name resolution precedence, derived-vs-override dates,
     trashed counts and visibility, seed-once-on-accept. Write-queue coalescing is covered by the
     build only — the frontend has no test runner.
+13. [x] Feature 40 phase 4: `cover_focus` (migration `0028`, patch, share propagation, face-focus
+    fill on set-as-thumbnail) and the `GET /tags` `cover` resolution (§2, revisited).
 
 ## 16. Deviations taken while implementing
 

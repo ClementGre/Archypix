@@ -319,6 +319,19 @@ impl ServiceConfig {
         }
     }
 
+    /// The rules' `concept_score` prompts (feature 40 §11).
+    pub fn prompts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let ServiceConfig::Rule(c) = self {
+            for rule in &c.rules {
+                if let Ok(p) = Predicate::parse(&rule.predicate) {
+                    p.prompts(&mut out);
+                }
+            }
+        }
+        out
+    }
+
     /// The `tag_source` this service's produced tags are stored under.
     pub fn source(&self) -> TagSource {
         match self {
@@ -433,6 +446,7 @@ mod tests {
             is_owned: true,
             owner: "@alice:example.test".to_string(),
             creator: None,
+            concept_scores: Default::default(),
         }
     }
 

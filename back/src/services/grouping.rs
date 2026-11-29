@@ -5,19 +5,20 @@ pub mod board;
 pub mod corrections;
 pub mod refresh;
 
-use crate::domain::grouping::concepts::{ConceptData, ConceptModel};
+use crate::domain::grouping::concepts::{ConceptData, ConceptModel, prompt_score};
 use crate::domain::grouping::{
-    Decisions, GroupNode, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, differs,
+    Decisions, GroupNode, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup,
+    differs,
 };
 use crate::domain::tag::TagPath;
-use crate::domain::tagging::{ServiceType, TaggingService, gate_decision};
+use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_decision};
 use crate::repository::grouping::GroupingRepository;
 use crate::repository::ml::MlRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use crate::services::ml::text::TextEncoder;
 use archypix_common::error::AppError;
 use archypix_ml::MODEL_SET;
-use sqlx::{Executor, PgPool, Postgres};
+use sqlx::{Executor, PgConnection, PgPool, Postgres};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -119,6 +120,62 @@ pub async fn load_model(
     })
 }
 
+// ── Covers (§12) ─────────────────────────────────────────────────────────────────────
+
+/// The group each enabled tree shows at a path, with its model.
+async fn groups_by_path(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Vec<(TagPath, Uuid, ModelGroup)>, AppError> {
+    let mut out = Vec::new();
+    for tree in trees(&mut *conn, user_id).await? {
+        if !tree.service.enabled {
+            continue;
+        }
+        let rows = GroupingRepository::list_groups(&mut *conn, tree.config.model_id).await?;
+        let groups = Groups::new(rows.iter().map(GroupNode::from).collect());
+        for g in rows {
+            if let Some(path) = tree.config.group_path(&groups, g.id) {
+                out.push((path, tree.config.model_id, g));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Derived group covers by tag path (ltree), for the tag payload's fallback.
+pub async fn group_covers(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<HashMap<String, (Uuid, Option<Vec<f32>>)>, AppError> {
+    Ok(groups_by_path(conn, user_id)
+        .await?
+        .into_iter()
+        .filter_map(|(path, _, g)| {
+            Some((
+                path.as_ltree().to_string(),
+                (g.cover_picture_id?, g.cover_focus),
+            ))
+        })
+        .collect())
+}
+
+/// Set as thumbnail: the face box when `tag` is a group placed on a face of `picture_id`.
+pub async fn face_focus(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    tag: &TagPath,
+    picture_id: Uuid,
+) -> Result<Option<Vec<f32>>, AppError> {
+    for (path, model_id, g) in groups_by_path(&mut *conn, user_id).await? {
+        if path == *tag {
+            return GroupingRepository::member_face_box(&mut *conn, model_id, picture_id, g.id)
+                .await;
+        }
+    }
+    Ok(None)
+}
+
 // ── Tree validation (§8) ────────────────────────────────────────────────────────────
 
 /// Validate a `grouping` config on save (§8): ownership, one primary per model (default: the first
@@ -190,41 +247,68 @@ pub fn scope_overlaps(model: &GroupingModel, root: &TagPath) -> bool {
 
 // ── The pipeline's view (§9) ─────────────────────────────────────────────────────────
 
-/// The models a pipeline run projects: those referenced by an enabled grouping tree.
+/// What a pipeline run reads from ML: the models referenced by an enabled grouping tree, and the
+/// rules' `concept_score` prompt embeddings (§11).
 pub struct RunModels {
     models: HashMap<Uuid, LoadedModel>,
+    prompts: HashMap<String, Vec<f32>>,
 }
 
 impl RunModels {
+    /// Fails while a rule prompt cannot be embedded: no tag may derive from it (the run retries).
     pub async fn load(
         db: &PgPool,
         text: &Arc<TextEncoder>,
         user_id: Uuid,
         services: &[TaggingService],
     ) -> Result<Self, AppError> {
-        let mut models = HashMap::new();
-        let used: HashSet<Uuid> = services
-            .iter()
-            .filter(|s| s.enabled && s.service_type == ServiceType::Grouping)
+        let enabled = || services.iter().filter(|s| s.enabled);
+        let mut prompts: Vec<String> = enabled()
+            .filter(|s| s.service_type == ServiceType::Rule)
+            .filter_map(|s| ServiceConfig::parse(s.service_type, &s.config).ok())
+            .flat_map(|c| c.prompts())
+            .collect();
+        prompts.sort();
+        prompts.dedup();
+        let embedded = if prompts.is_empty() {
+            Default::default()
+        } else {
+            text.embed_cached(db, &prompts).await?
+        };
+        if !embedded.missing.is_empty() {
+            return Err(AppError::ServiceUnavailable(
+                "rule prompt embeddings unavailable".into(),
+            ));
+        }
+        let mut run = Self {
+            models: HashMap::new(),
+            prompts: embedded.vectors,
+        };
+        let used: HashSet<Uuid> = enabled()
+            .filter(|s| s.service_type == ServiceType::Grouping)
             .filter_map(|s| s.grouping_config().ok())
             .map(|c| c.model_id)
             .collect();
         if used.is_empty() {
-            return Ok(Self { models });
+            return Ok(run);
         }
         let trees = trees(db, user_id).await?;
         for model in GroupingRepository::list_models(db, user_id).await? {
             if used.contains(&model.id) {
                 let loaded = load_model(db, text, model, &trees).await?;
-                models.insert(loaded.model.id, loaded);
+                run.models.insert(loaded.model.id, loaded);
             }
         }
-        Ok(Self { models })
+        Ok(run)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.models.is_empty()
+        self.models.is_empty() && self.prompts.is_empty()
     }
+}
+
+fn has_key<V>(m: &HashMap<Uuid, HashMap<Uuid, V>>, model: Uuid, picture: Uuid) -> bool {
+    m.get(&model).is_some_and(|m| m.contains_key(&picture))
 }
 
 /// Per-batch inputs of the projection, and the lazily solved members (§9 steps 1–2, 5).
@@ -307,6 +391,39 @@ impl<'a> BatchModels<'a> {
         }
         let analysed = self.embeddings.contains_key(&picture_id);
         cfg.project(model.groups(), &self.solved[&key], gating, analysed)
+    }
+
+    /// The rules' prompt scores for a picture (`PipelineInput::concept_scores`).
+    pub fn concept_scores(&self, picture_id: Uuid) -> HashMap<String, f32> {
+        let Some(e) = self.embeddings.get(&picture_id) else {
+            return HashMap::new();
+        };
+        self.run
+            .prompts
+            .iter()
+            .map(|(p, v)| (p.clone(), prompt_score(v, e)))
+            .collect()
+    }
+
+    /// After a picture's services ran: a model that did not solve it (out of its trees' gates or
+    /// scope, trashed) but holds state or decisions for it re-solves it, since learning reads every
+    /// in-scope decision (§7.2).
+    pub fn settle(&mut self, picture_id: Uuid, manual: &[TagPath]) {
+        for (id, model) in &self.run.models {
+            if self.solved.contains_key(&(*id, picture_id)) {
+                continue;
+            }
+            let decided = model.primary.as_ref().is_some_and(|c| {
+                let root = c.root_path();
+                manual.iter().any(|t| root.is_ancestor_of(t))
+            });
+            if decided
+                || has_key(&self.derived, *id, picture_id)
+                || has_key(&self.rejections, *id, picture_id)
+            {
+                self.wake.entry(*id).or_default().push(picture_id);
+            }
+        }
     }
 
     /// Per model, the pictures whose cache disagreed with this batch's solution (the handshake).

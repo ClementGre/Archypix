@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.bbox FROM derived_members d JOIN ml_faces f ON f.id = d.face_id\n              WHERE d.model_id = $1 AND d.picture_id = $2 AND d.group_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bbox",
+        "type_info": "Float4Array",
+        "origin": {
+          "Table": {
+            "table": "ml_faces",
+            "name": "bbox"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "381517ad8488ce05d117e330a3ef06d71a764d2666a434e2abb5818db72f4384"
+}

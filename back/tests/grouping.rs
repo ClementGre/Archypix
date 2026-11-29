@@ -59,6 +59,7 @@ async fn concept(
                 prompts: vec![slug.to_lowercase()],
                 threshold: Some(0.5),
                 exclusive,
+                probe: None,
             },
         },
     )
@@ -924,4 +925,255 @@ async fn root_renames_keep_roots_apart_and_scopes_follow(db: PgPool) {
     )
     .await;
     assert!(matches!(bucket, Err(AppError::BadRequest(_))));
+}
+
+// ── Phase 4: probes, concept_score, covers ─────────────────────────────────────────
+
+/// `normalise((1 - t)·a + t·b)`.
+fn mix(a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
+    let v: Vec<f32> = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| (1.0 - t) * a + t * b)
+        .collect();
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.into_iter().map(|x| x / n).collect()
+}
+
+async fn dirty(db: &PgPool, picture: Uuid) -> bool {
+    sqlx::query_scalar("SELECT last_pipeline_run_at IS NULL FROM pictures WHERE id = $1")
+        .bind(picture)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+async fn set_captured(db: &PgPool, picture: Uuid, at: &str) {
+    sqlx::query("UPDATE pictures SET captured_at = $2::text::timestamp WHERE id = $1")
+        .bind(picture)
+        .bind(at)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// A probe takes over at 3 positives and flips a borderline picture zero-shot missed; a
+/// picture-level wake widens to every picture, yet only flipped pictures are invalidated.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_probe_flips_a_borderline_picture_after_three_positives(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let v = common::text_vector("a van, seen from the side");
+    let mut positives = Vec::new();
+    for i in 0..3 {
+        let e = mix(&v, &common::text_vector(&format!("pos{i}")), 0.2);
+        positives.push(common::seed_analysed_picture(&db, k.user, &format!("p{i}"), e).await);
+    }
+    let border = mix(&v, &common::text_vector("border"), 0.3);
+    let border = common::seed_analysed_picture(&db, k.user, "border", border).await;
+    let mut background = Vec::new();
+    for i in 0..20 {
+        let e = common::text_vector(&format!("bg{i}"));
+        background.push(common::seed_analysed_picture(&db, k.user, &format!("bg{i}"), e).await);
+    }
+    for &p in &positives[..2] {
+        manual(&db, k.user, p, "Kinds.Screenshot").await;
+    }
+    common::run_pipeline(&db, k.user).await;
+    refresh(&db, k.model).await;
+    common::run_pipeline(&db, k.user).await;
+    assert!(rows(&db, border).await.is_empty(), "zero-shot misses it");
+
+    manual(&db, k.user, positives[2], "Kinds.Screenshot").await;
+    common::run_pipeline(&db, k.user).await;
+    let learnt = refresh_model(&db, &text(), k.model, Some(&positives[2..]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(learnt.learned, 1);
+    assert_eq!(
+        learnt.flipped, 2,
+        "the new positive and the borderline picture"
+    );
+    assert!(dirty(&db, border).await && dirty(&db, positives[2]).await);
+    for &p in background.iter().chain(&positives[..2]) {
+        assert!(
+            !dirty(&db, p).await,
+            "only flipped pictures are invalidated"
+        );
+    }
+    let screenshot = GroupingRepository::list_groups(&db, k.model)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|g| g.id == k.screenshot)
+        .unwrap();
+    let data = ConceptData::from_group(&screenshot);
+    assert_eq!(data.probe.as_ref().map(|p| p.positives), Some(3));
+    assert!(screenshot.data.get("probe").is_some());
+
+    common::run_pipeline(&db, k.user).await;
+    assert_eq!(rows(&db, border).await, [r("Kinds.Screenshot", "grouping")]);
+    assert!(!handshake_wakes(&db, k.user, &[border]).await);
+    let again = refresh_model(&db, &text(), k.model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((again.learned, again.flipped), (0, 0), "stable");
+
+    // Board reads show the example counts, never the weights.
+    let views = board::list_groups(&db, k.user, k.model).await.unwrap();
+    let view = views.iter().find(|g| g.group.id == k.screenshot).unwrap();
+    assert!(view.group.data.get("probe").is_none());
+    assert_eq!(view.group.data["learned"]["positives"], 3);
+
+    // Back under 3 positives: back to zero-shot.
+    remove(&db, k.user, &[positives[0]], "Kinds.Screenshot", false).await;
+    let back = refresh_model(&db, &text(), k.model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.learned, 1);
+    common::run_pipeline(&db, k.user).await;
+    assert!(rows(&db, border).await.is_empty());
+}
+
+/// A decision the pipeline does not project (out of the tree's gates) still wakes the model,
+/// which learns from it (§19 phase 3 carry-over).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn decisions_out_of_tree_gates_wake_the_model(db: PgPool) {
+    let user = common::seed_user_bare(&db).await;
+    let model = new_model(&db, user, &[]).await;
+    concept(&db, user, model, "Screenshot", None, false).await;
+    let gates = NewService {
+        requires: vec!["Shown".into()],
+        ..Default::default()
+    };
+    tree(&db, user, model, "Kinds", json!({}), gates)
+        .await
+        .unwrap();
+    let p = common::seed_analysed_picture(&db, user, "a", common::text_vector("noise")).await;
+    let idle = common::seed_analysed_picture(&db, user, "b", common::text_vector("noise")).await;
+    manual(&db, user, p, "Kinds.Screenshot").await;
+
+    let services = TaggingServiceRepository::list_enabled_by_owner(&db, user)
+        .await
+        .unwrap();
+    let run = RunModels::load(&db, &text(), user, &services)
+        .await
+        .unwrap();
+    let mut batch = BatchModels::load(&db, &run, &[p, idle]).await.unwrap();
+    batch.settle(p, &[TagPath::from_ltree("Kinds.Screenshot")]);
+    batch.settle(idle, &[]);
+    assert_eq!(batch.into_wakes().get(&model), Some(&vec![p]));
+
+    refresh_model(&db, &text(), model, Some(&[p]))
+        .await
+        .unwrap();
+    assert!(
+        GroupingRepository::derived(&db, model, None)
+            .await
+            .unwrap()
+            .contains_key(&p),
+        "the routine learns from it"
+    );
+}
+
+/// `concept_score` in a rule: above / below its threshold; no analysis reads as missing.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn concept_score_rules_match_on_their_threshold(db: PgPool) {
+    let user = common::seed_user_bare(&db).await;
+    let raw = json!({"rules": [{
+        "predicate": {"concept_score": {"prompt": "beach", "min": 0.5}},
+        "assign_tag": "Auto.Beach"
+    }]});
+    let cfg = ServiceConfig::parse(ServiceType::Rule, &raw).unwrap();
+    TaggingServiceRepository::create(
+        &db,
+        user,
+        ServiceType::Rule,
+        &NewService::default(),
+        &cfg.to_value(),
+    )
+    .await
+    .unwrap();
+    let beach = common::seed_analysed_picture(&db, user, "a", common::text_vector("beach")).await;
+    let forest = common::seed_analysed_picture(&db, user, "b", common::text_vector("forest")).await;
+    let unanalysed = common::seed_picture(&db, user).await;
+    common::run_pipeline(&db, user).await;
+    assert_eq!(rows(&db, beach).await, [r("Auto.Beach", "rule")]);
+    assert!(rows(&db, forest).await.is_empty());
+    assert!(rows(&db, unanalysed).await.is_empty());
+}
+
+/// Tag payload covers: explicit → the group's derived cover → the most recent direct capture.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn cover_resolution_order(db: PgPool) {
+    use archypix_back::services::tag_metadata::{self, CoverSource};
+    let k = setup(&db, json!({})).await;
+    let s = common::text_vector("screenshot");
+    let best = common::seed_analysed_picture(&db, k.user, "a", s.clone()).await;
+    let weaker = mix(&s, &common::text_vector("noise"), 0.86);
+    let weaker = common::seed_analysed_picture(&db, k.user, "b", weaker).await;
+    set_captured(&db, best, "2024-01-01 00:00:00").await;
+    set_captured(&db, weaker, "2025-01-01 00:00:00").await;
+    let old = common::seed_picture_with_tag(&db, k.user, "Plain.A").await;
+    let new = common::seed_picture_with_tag(&db, k.user, "Plain.A").await;
+    set_captured(&db, old, "2020-01-01 00:00:00").await;
+    set_captured(&db, new, "2021-01-01 00:00:00").await;
+    common::run_pipeline(&db, k.user).await;
+    refresh(&db, k.model).await;
+    common::run_pipeline(&db, k.user).await;
+    assert!(
+        rows(&db, weaker)
+            .await
+            .contains(&r("Kinds.Screenshot", "grouping"))
+    );
+
+    let cache = common::InMemoryCache::new();
+    let cover = |items: &[tag_metadata::TagListItem], path: &str| {
+        items
+            .iter()
+            .find(|i| i.path == path)
+            .and_then(|i| i.cover.clone())
+            .map(|c| (c.picture_id, c.source, c.focus))
+    };
+    let tree = tag_metadata::list_tree(&db, &cache, k.user, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        cover(&tree, "Kinds.Screenshot"),
+        Some((best, CoverSource::Group, None)),
+        "the best-scored member, not the latest"
+    );
+    assert_eq!(
+        cover(&tree, "Plain.A"),
+        Some((new, CoverSource::Recent, None))
+    );
+    assert_eq!(
+        cover(&tree, "Plain"),
+        None,
+        "the client walks down to a child"
+    );
+
+    let focus = vec![0.1, 0.1, 0.5, 0.5];
+    tag_metadata::upsert(
+        &db,
+        &cache,
+        k.user,
+        vec![
+            serde_json::from_value(json!({
+                "tag_path": "Kinds.Screenshot", "cover_picture_id": weaker, "cover_focus": focus
+            }))
+            .unwrap(),
+        ],
+    )
+    .await
+    .unwrap();
+    let tree = tag_metadata::list_tree(&db, &cache, k.user, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        cover(&tree, "Kinds.Screenshot"),
+        Some((weaker, CoverSource::Explicit, Some(focus)))
+    );
 }

@@ -327,9 +327,24 @@ pub enum Predicate {
         field: Field,
         conds: Vec<Condition>,
     },
+    /// Zero-shot score of the picture's embedding on a text prompt (feature 40 §11).
+    ConceptScore {
+        prompt: String,
+        min: f32,
+    },
 }
 
 impl Predicate {
+    /// The `concept_score` prompts in the tree, for the pipeline to embed up front.
+    pub fn prompts(&self, out: &mut Vec<String>) {
+        match self {
+            Predicate::And(c) | Predicate::Or(c) => c.iter().for_each(|p| p.prompts(out)),
+            Predicate::Not(c) => c.prompts(out),
+            Predicate::ConceptScore { prompt, .. } => out.push(prompt.clone()),
+            Predicate::GpsBbox { .. } | Predicate::GpsRadius { .. } | Predicate::Field { .. } => {}
+        }
+    }
+
     /// Parse and validate a predicate tree from JSON. Errors carry a path to the offending node
     /// (e.g. `and[0]: field 'iso_speed' does not support condition 'contains'`).
     pub fn parse(value: &Value) -> Result<Self, String> {
@@ -360,6 +375,10 @@ impl Predicate {
             Predicate::Field { field, conds } => {
                 let value = field.value(input);
                 conds.iter().all(|c| c.matches(&value))
+            }
+            // No analysis reads as missing: never matches.
+            Predicate::ConceptScore { prompt, min } => {
+                input.concept_scores.get(prompt).is_some_and(|s| s >= min)
             }
         }
     }
@@ -410,14 +429,49 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Predicate, Stri
         reject_extra_keys(obj, &["gps_radius"], path)?;
         return parse_gps_radius(v, &child_path(path, "gps_radius"));
     }
+    if let Some(v) = obj.get("concept_score") {
+        reject_extra_keys(obj, &["concept_score"], path)?;
+        return parse_concept_score(v, &child_path(path, "concept_score"));
+    }
     if let Some(field_val) = obj.get("field") {
         return parse_field(obj, field_val, path);
     }
 
     Err(format!(
-        "{}: unrecognised predicate node (expected one of: and, or, not, gps_bbox, gps_radius, field)",
+        "{}: unrecognised predicate node (expected one of: and, or, not, gps_bbox, gps_radius, concept_score, field)",
         at(path)
     ))
+}
+
+/// `{"concept_score": {"prompt": "…", "min"?: 0.01}}`: the prompt is trimmed (1–200 chars), `min`
+/// in [0, 1] (default `CONCEPT_DEFAULT_THRESHOLD`).
+fn parse_concept_score(value: &Value, path: &str) -> Result<Predicate, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| format!("{}: expected an object with 'prompt'", at(path)))?;
+    let prompt = obj
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| format!("{}: 'prompt' must be a non-empty string", at(path)))?;
+    if prompt.chars().count() > 200 {
+        return Err(format!(
+            "{}: 'prompt' is limited to 200 characters",
+            at(path)
+        ));
+    }
+    let min = match obj.get("min") {
+        None => archypix_ml::thresholds::CONCEPT_DEFAULT_THRESHOLD,
+        Some(v) => num_value(v, "min", path)? as f32,
+    };
+    if !(0.0..=1.0).contains(&min) {
+        return Err(format!("{}: 'min' must be in [0, 1]", at(path)));
+    }
+    Ok(Predicate::ConceptScore {
+        prompt: prompt.to_string(),
+        min,
+    })
 }
 
 fn parse_children(
@@ -740,6 +794,7 @@ mod tests {
             is_owned: true,
             owner: "@alice:example.test".to_string(),
             creator: None,
+            concept_scores: Default::default(),
         }
     }
 
@@ -1229,5 +1284,34 @@ mod tests {
                 .unwrap();
         assert!(pred.matches(&input_with_gps(48.86, 2.35)));
         assert!(!pred.matches(&input_with_gps(43.6, 1.44)));
+    }
+
+    #[test]
+    fn concept_score_validates_and_matches_its_threshold() {
+        for bad in [
+            json!({"concept_score": {"prompt": "  "}}),
+            json!({"concept_score": {"prompt": "dog", "min": 1.5}}),
+            json!({"concept_score": "dog"}),
+            json!({"concept_score": {"prompt": "dog"}, "field": "width"}),
+        ] {
+            assert!(Predicate::parse(&bad).is_err(), "{bad}");
+        }
+        let pred =
+            Predicate::parse(&json!({"concept_score": {"prompt": " dog ", "min": 0.2}})).unwrap();
+        let mut prompts = Vec::new();
+        Predicate::parse(&json!({"not": {"and": [{"concept_score": {"prompt": "dog"}}]}}))
+            .unwrap()
+            .prompts(&mut prompts);
+        assert_eq!(prompts, ["dog"]);
+        let scored = |s: f32| PipelineInput {
+            concept_scores: [("dog".to_string(), s)].into(),
+            ..blank_input()
+        };
+        assert!(pred.matches(&scored(0.2)));
+        assert!(!pred.matches(&scored(0.19)));
+        assert!(
+            !pred.matches(&blank_input()),
+            "no analysis reads as missing"
+        );
     }
 }

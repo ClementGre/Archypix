@@ -20,6 +20,10 @@ pub const SIM_MERGE: f32 = 0.55;
 pub const MARGIN: f32 = 0.05;
 /// Zero-shot sigmoid threshold: calibrated in phase 3 (feature 40 §19), precision-leaning.
 pub const CONCEPT_DEFAULT_THRESHOLD: f32 = 0.01;
+/// Positives from which a concept's learned probe replaces zero-shot (§7.2).
+pub const PROBE_MIN_POSITIVES: usize = 3;
+/// A probe's probability threshold: its classes are balanced in training (feature 40 §19, phase 4).
+pub const PROBE_DEFAULT_THRESHOLD: f32 = 0.5;
 
 /// `bbox` is `[x, y, w, h]` in analysed-image pixels.
 pub fn is_eligible(score: f32, bbox: &[f32; 4]) -> bool {

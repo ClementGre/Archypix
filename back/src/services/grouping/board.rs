@@ -193,7 +193,8 @@ pub async fn list_groups(
     Ok(rows
         .into_iter()
         .zip(paths)
-        .map(|(group, path)| {
+        .map(|(mut group, path)| {
+            group.data = ConceptData::from_group(&group).public();
             let display_name = path.as_ref().and_then(|p| {
                 meta.iter()
                     .find(|m| &m.tag_path == p)
@@ -252,7 +253,12 @@ pub async fn create_group(
             "{slug} is a tree's unmatched bucket"
         )));
     }
-    let data = g.data.validate().map_err(AppError::BadRequest)?;
+    let data = ConceptData {
+        probe: None,
+        ..g.data
+    }
+    .validate()
+    .map_err(AppError::BadRequest)?;
     let data = serde_json::to_value(data).expect("concept data serializes");
     GroupingRepository::create_group(db, model_id, &slug, g.parent_id, &data).await
 }

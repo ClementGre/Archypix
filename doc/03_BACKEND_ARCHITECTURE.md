@@ -377,16 +377,23 @@ carries. See `doc/features/40_ml_workers.md` §5.
 **Grouping trees (40)** — a `grouping` service projects one **model** (`grouping_models`, groups in
 `model_groups`) into a tag tree under its `root` (`tag_source = grouping`). `RunModels` loads every
 model an enabled tree references (groups + prompt embeddings through the text encoder's
-`ml_text_embeddings` cache); per batch, `BatchModels` loads the analyses, rejections and cached
+`ml_text_embeddings` cache) and the rules' `concept_score` prompts (an unembeddable rule prompt fails
+the run, retried by the sweep; `PipelineInput::concept_scores` carries each prompt's zero-shot
+score); per batch, `BatchModels` loads the analyses, rejections and cached
 members, and at a tree's position solves the picture **lazily, once per model** (decisions = manual
 tags under the model's primary root + rejections; pure `domain::grouping::concepts::solve`), checks
 the model's scope gates on the accumulated gating tags (trashed rows are out), and emits
 `root + path` per shown member, then the `unmatched` bucket; outputs feed `GateHistory` like any
 service. Shadow pruning is refused for grouping trees. **Handshake:** a solution that differs from
 `derived_members` (or a label awaiting a seeded group) wakes that model's routine for those pictures
-after the batch (ids merged while it debounces); the routine (`services::grouping::refresh`) seeds
-groups, re-solves those pictures — or every in-scope one after a model, prompt or tree change (scope
-on stored tags; it refuses to run while a prompt cannot be embedded), rewrites the cache and counts, garbage-collects rejections a manual tag overrides, and
+after the batch (ids merged while it debounces); so does a picture the model did not solve in the
+batch (out of its trees' gates or scope, trashed) that carries a primary manual tag, a rejection or a
+cached member (`BatchModels::settle`), since probes learn from every in-scope decision. The routine
+(`services::grouping::refresh`) seeds groups, retrains the concept probes whose examples changed (a
+digest of the decided ids and prompts; training reads the decided pictures and a background sample),
+re-solves those pictures — or every in-scope one after a model, prompt, tree or probe change (scope
+on stored tags; it refuses to run while a prompt cannot be embedded), rewrites the cache, counts and
+derived covers (`refresh_covers`: the best-scored live member, focused on its face), garbage-collects rejections a manual tag overrides, and
 invalidates only the flipped pictures (plus a group's members when its count crosses a tree's
 `min_group_size`), so the loop converges. **Corrections:** both user removal paths
 (`batch_edit_tags`, WebDAV `apply_transition`) call `grouping::corrections::reject_under` before

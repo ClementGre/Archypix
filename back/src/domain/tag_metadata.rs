@@ -129,6 +129,9 @@ pub struct TagMetadata {
     pub display_name: Option<String>,
     pub description: Option<String>,
     pub cover_picture_id: Option<Uuid>,
+    /// The cover's focus box (feature 40 §12); only with a cover.
+    #[serde(default)]
+    pub cover_focus: Option<Vec<f32>>,
     pub color: Option<String>,
     pub date_from: Option<NaiveDateTime>,
     pub date_to: Option<NaiveDateTime>,
@@ -168,6 +171,7 @@ impl TagMetadata {
             description: self.description.clone(),
             color: self.color.clone(),
             cover_remote_picture_id: self.cover_picture_id,
+            cover_focus: self.cover_focus.clone(),
         }
     }
 }
@@ -182,6 +186,9 @@ pub struct SharedTagMeta {
     pub color: Option<String>,
     /// The **owner's** picture id; the recipient resolves it through `pictures.remote_picture_id`.
     pub cover_remote_picture_id: Option<Uuid>,
+    /// Travels with the cover (feature 40 §12); absent from older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_focus: Option<Vec<f32>>,
 }
 
 impl SharedTagMeta {
@@ -200,6 +207,9 @@ impl SharedTagMeta {
             description: self.description.and_then(|s| validate_description(&s).ok()),
             color: self.color.and_then(|s| validate_color(&s).ok()),
             cover_remote_picture_id: self.cover_remote_picture_id,
+            cover_focus: self
+                .cover_focus
+                .filter(|f| self.cover_remote_picture_id.is_some() && validate_focus(f).is_ok()),
         }
     }
 }
@@ -218,6 +228,9 @@ pub struct TagMetadataPatch {
     pub description: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_field")]
     pub cover_picture_id: Option<Option<Uuid>>,
+    /// Absent with a new cover: cleared (the service may fill it from a face, feature 40 §12).
+    #[serde(default, deserialize_with = "present_field")]
+    pub cover_focus: Option<Option<Vec<f32>>>,
     #[serde(default, deserialize_with = "present_field")]
     pub color: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_field")]
@@ -260,7 +273,16 @@ impl TagMetadataPatch {
             base.description = v.map(|s| validate_description(&s)).transpose()?;
         }
         if let Some(v) = self.cover_picture_id {
+            if v != base.cover_picture_id {
+                base.cover_focus = None;
+            }
             base.cover_picture_id = v;
+        }
+        if let Some(v) = self.cover_focus {
+            base.cover_focus = v.map(|f| validate_focus(&f).map(|_| f)).transpose()?;
+        }
+        if base.cover_picture_id.is_none() && base.cover_focus.is_some() {
+            return Err("cover_focus needs a cover_picture_id".to_string());
         }
         if let Some(v) = self.color {
             base.color = v.map(|s| validate_color(&s)).transpose()?;
@@ -354,6 +376,20 @@ pub fn validate_description(raw: &str) -> Result<String, String> {
         return Err("description must not contain control characters".to_string());
     }
     Ok(desc.to_string())
+}
+
+/// `[x, y, w, h]` normalised to the picture's raw-pixel frame.
+pub fn validate_focus(f: &[f32]) -> Result<(), String> {
+    const EPS: f32 = 1e-4;
+    let ok = matches!(f, [x, y, w, h]
+        if f.iter().all(|v| v.is_finite())
+            && *x >= 0.0 && *y >= 0.0 && *w > 0.0 && *h > 0.0
+            && x + w <= 1.0 + EPS && y + h <= 1.0 + EPS);
+    if ok {
+        Ok(())
+    } else {
+        Err("cover_focus must be [x, y, w, h] inside the unit square".to_string())
+    }
 }
 
 pub fn validate_color(raw: &str) -> Result<String, String> {

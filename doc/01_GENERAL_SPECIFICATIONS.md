@@ -195,7 +195,14 @@ one tag tree under its `root` (`Kinds.Document.Receipt`); it computes nothing. R
   a free subtag), and a new top-level label seeds a new group. Other trees are read-only views.
 - **Membership** (concepts): `manual ∨ (score ≥ threshold ∧ not rejected)`, top-down (a child only
   where its parent holds; an exclusive parent keeps its best child, a manual one wins). Below three
-  positives the score is SigLIP 2's zero-shot probability of the picture against the prompts.
+  positives the score is SigLIP 2's zero-shot probability of the picture against the prompts; from
+  three positives the model routine trains a per-concept **probe** (logistic regression over the
+  embedding: positives and prompts against rejections and a sample of unlabelled in-scope pictures),
+  retrained when the examples change and applied retroactively to every in-scope picture.
+- **Rules** can query concepts by text: `concept_score(prompt) ≥ t` (zero-shot, no group named).
+- **Covers:** a tag's cover is its explicit one (with an optional focus box, shared with it), else
+  for a group path the group's derived cover (concepts: the best-scored member), else its most
+  recent direct capture.
 - **Removable grouping tags:** removing a primary tree's tag (tag editor, batch, WebDAV) deletes it at
   once and records a **rejection** (a negative); a later manual tag wins over it. Read-only trees'
   tags and the `unmatched` bucket (`Kinds.Other`: in scope, nothing under the root) are locked like

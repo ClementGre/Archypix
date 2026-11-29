@@ -1,10 +1,13 @@
-//! The model routine's work (feature 40 §7): seed groups, re-solve every in-scope picture, diff the
-//! derived cache, and invalidate only the pictures whose placements flipped.
+//! The model routine's work (feature 40 §7): seed groups, learn probes, re-solve the in-scope
+//! pictures, diff the derived cache, and invalidate only the pictures whose placements flipped.
 
 use super::{LoadedModel, load_model, trees};
-use crate::domain::grouping::{Member, differs};
+use crate::domain::grouping::concepts::{Examples, PROBE_BACKGROUND, Probe};
+use crate::domain::grouping::{GroupingKind, Member, differs};
 use crate::domain::tag::TagPath;
-use crate::repository::grouping::{DerivedRow, GroupingRepository};
+use crate::repository::grouping::{
+    DerivedRow, GroupingRepository, PageFilter, ScopeQuery, ScopedPicture,
+};
 use crate::repository::pipeline::PipelineRepository;
 use crate::services::ml::text::TextEncoder;
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -21,6 +24,8 @@ const PAGE: i64 = 1000;
 pub struct Refresh {
     pub user_id: Uuid,
     pub seeded: u64,
+    /// Probes trained or dropped (each makes the run a full re-solve).
+    pub learned: usize,
     pub rewritten: usize,
     /// Pictures invalidated for the pipeline.
     pub flipped: usize,
@@ -28,13 +33,21 @@ pub struct Refresh {
 
 struct Solved {
     members: HashMap<Uuid, Vec<Member>>,
-    seeds: Vec<String>,
     /// Rejections a manual tag now overrides: garbage (§10.3).
     shadowed: Vec<(Uuid, Uuid)>,
 }
 
+/// The decided pictures (a manual tag under the primary root or a rejection), as examples per
+/// group, and the labels awaiting a seeded group.
+#[derive(Default)]
+struct Decided {
+    examples: HashMap<Uuid, Examples>,
+    seeds: Vec<String>,
+}
+
 /// Refresh `model_id` over every in-scope picture, or only `pictures` (a picture-level wake);
-/// `None` when the model no longer exists. Refuses while a prompt cannot be embedded.
+/// `None` when the model no longer exists. A changed probe widens the run to every picture.
+/// Refuses while a prompt cannot be embedded.
 #[tracing::instrument(skip(db, text, pictures), fields(pictures = pictures.map(<[Uuid]>::len)))]
 pub async fn refresh_model(
     db: &PgPool,
@@ -47,23 +60,31 @@ pub async fn refresh_model(
     };
     let user_id = model.user_id;
     let trees = trees(db, user_id).await?;
-    let rejections = GroupingRepository::rejections(db, model_id, pictures).await?;
     let mut loaded = load_model(db, text, model, &trees).await?;
     if loaded.unembedded > 0 {
         return Err(AppError::ServiceUnavailable(
             "prompt embeddings unavailable: not refreshing".into(),
         ));
     }
-    let mut solved = solve_all(db, &loaded, &rejections, pictures).await?;
+    let rejections = GroupingRepository::rejections(db, model_id, None).await?;
     let mut report = Refresh {
         user_id,
         ..Default::default()
     };
-    if !solved.seeds.is_empty() {
-        report.seeded = GroupingRepository::seed_top_groups(db, model_id, &solved.seeds).await?;
+    let mut decided = read_decided(db, &loaded, &rejections, false).await?;
+    if !decided.seeds.is_empty() {
+        report.seeded = GroupingRepository::seed_top_groups(db, model_id, &decided.seeds).await?;
         loaded = load_model(db, text, loaded.model, &trees).await?;
-        solved = solve_all(db, &loaded, &rejections, pictures).await?;
+        decided = read_decided(db, &loaded, &rejections, false).await?;
     }
+    let probes = match loaded.model.kind {
+        GroupingKind::Concepts => learn(db, &mut loaded, &rejections, decided).await?,
+        GroupingKind::People | GroupingKind::Timeline => Vec::new(),
+    };
+    report.learned = probes.len();
+    // A changed probe rescores every picture: learning is retroactive (§7.2).
+    let pictures = pictures.filter(|_| probes.is_empty());
+    let solved = solve_all(db, &loaded, &rejections, pictures).await?;
 
     let derived = GroupingRepository::derived(db, model_id, pictures).await?;
     let pictures: BTreeSet<Uuid> = derived
@@ -98,6 +119,19 @@ pub async fn refresh_model(
         .collect();
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    for (group_id, probe) in &probes {
+        let value = probe
+            .as_ref()
+            .map(|p| serde_json::to_value(p).expect("probe serializes"));
+        GroupingRepository::set_group_data_key(
+            &mut *tx,
+            model_id,
+            *group_id,
+            "probe",
+            value.as_ref(),
+        )
+        .await?;
+    }
     for chunk in rewrite.chunks(PAGE as usize) {
         let rows: Vec<DerivedRow> = chunk
             .iter()
@@ -117,6 +151,7 @@ pub async fn refresh_model(
     }
     GroupingRepository::delete_rejections(&mut *tx, model_id, &solved.shadowed).await?;
     GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
+    GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
     // A group crossing a tree's `min_group_size` flips every one of its members.
     let crossed: Vec<Uuid> = GroupingRepository::list_groups(&mut *tx, model_id)
         .await?
@@ -144,6 +179,140 @@ pub async fn refresh_model(
     Ok(Some(report))
 }
 
+/// Page through the in-scope pictures matching `filter`.
+async fn for_each_page(
+    db: &PgPool,
+    loaded: &LoadedModel,
+    filter: PageFilter<'_>,
+    embeddings: bool,
+    mut f: impl FnMut(ScopedPicture),
+) -> Result<(), AppError> {
+    let sq = ScopeQuery {
+        root: loaded.primary.as_ref().map(|c| c.root.as_str()),
+        model_set: MODEL_SET,
+        filter,
+        embeddings,
+    };
+    let mut after = Uuid::nil();
+    loop {
+        let page = GroupingRepository::scoped_page(db, &loaded.model, &sq, after, PAGE).await?;
+        let next = (page.len() as i64 == PAGE).then(|| page.last().map(|p| p.id));
+        page.into_iter().for_each(&mut f);
+        match next.flatten() {
+            Some(last) => after = last,
+            None => return Ok(()),
+        }
+    }
+}
+
+/// Examples come from analysed pictures only; `embeddings` loads their vectors (else ids only,
+/// enough for the digest).
+async fn read_decided(
+    db: &PgPool,
+    loaded: &LoadedModel,
+    rejections: &HashMap<Uuid, HashSet<Uuid>>,
+    embeddings: bool,
+) -> Result<Decided, AppError> {
+    let mut out = Decided::default();
+    for_each_page(db, loaded, PageFilter::Decided, embeddings, |p| {
+        let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
+        let d = loaded.decisions(&manual, rejections.get(&p.id).cloned().unwrap_or_default());
+        for s in d.seeds {
+            if !out.seeds.contains(&s) {
+                out.seeds.push(s);
+            }
+        }
+        if !p.analysed {
+            return;
+        }
+        let e = p.embedding.unwrap_or_default();
+        for g in &d.asserted {
+            let ex = out.examples.entry(*g).or_default();
+            ex.positives.push((p.id, e.clone()));
+        }
+        for g in &d.rejected {
+            let ex = out.examples.entry(*g).or_default();
+            ex.rejections.push((p.id, e.clone()));
+        }
+    })
+    .await?;
+    Ok(out)
+}
+
+/// Retrain the probes whose examples changed (§7.2) and apply them to `loaded`; returns them
+/// (`None`: back to zero-shot) for writing.
+async fn learn(
+    db: &PgPool,
+    loaded: &mut LoadedModel,
+    rejections: &HashMap<Uuid, HashSet<Uuid>>,
+    decided: Decided,
+) -> Result<Vec<(Uuid, Option<Probe>)>, AppError> {
+    let stale: Vec<(Uuid, Option<String>)> = loaded
+        .concepts
+        .concepts
+        .iter()
+        .filter_map(|(id, c)| {
+            let digest = decided
+                .examples
+                .get(id)
+                .filter(|e| e.learnable())
+                .map(|e| e.digest(&c.prompts));
+            let stored = c.probe.as_ref().map(|p| p.examples.as_str());
+            (digest.as_deref() != stored).then_some((*id, digest))
+        })
+        .collect();
+    if stale.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut examples = HashMap::new();
+    let mut background = Vec::new();
+    if stale.iter().any(|(_, d)| d.is_some()) {
+        examples = read_decided(db, loaded, rejections, true).await?.examples;
+        let sq = ScopeQuery {
+            root: None,
+            model_set: MODEL_SET,
+            filter: PageFilter::Analysed,
+            embeddings: true,
+        };
+        background =
+            GroupingRepository::scoped_page(db, &loaded.model, &sq, Uuid::nil(), PROBE_BACKGROUND)
+                .await?
+                .into_iter()
+                .filter_map(|p| Some((p.id, p.embedding?)))
+                .collect();
+    }
+    let jobs: Vec<_> = stale
+        .into_iter()
+        .map(|(id, digest)| {
+            let prompts = loaded.concepts.concepts[&id].prompts.clone();
+            (
+                id,
+                digest,
+                examples.remove(&id).unwrap_or_default(),
+                prompts,
+            )
+        })
+        .collect();
+    let trained = tokio::task::spawn_blocking(move || {
+        jobs.into_iter()
+            .map(|(id, digest, ex, prompts)| {
+                (id, digest.and_then(|d| ex.train(d, &prompts, &background)))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+    let mut changed = Vec::new();
+    for (id, probe) in trained {
+        let concept = loaded.concepts.concepts.get_mut(&id).expect("listed above");
+        if concept.probe != probe {
+            concept.probe = probe.clone();
+            changed.push((id, probe));
+        }
+    }
+    Ok(changed)
+}
+
 /// Solve the live in-scope pictures (all, or `pictures`), streaming by id (§7.2 "retroactive").
 async fn solve_all(
     db: &PgPool,
@@ -151,43 +320,22 @@ async fn solve_all(
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
     pictures: Option<&[Uuid]>,
 ) -> Result<Solved, AppError> {
-    let root = loaded.primary.as_ref().map(|c| c.root.as_str());
     let mut out = Solved {
         members: HashMap::new(),
-        seeds: Vec::new(),
         shadowed: Vec::new(),
     };
-    let mut after = Uuid::nil();
-    loop {
-        let page = GroupingRepository::scoped_page(
-            db,
-            &loaded.model,
-            root,
-            MODEL_SET,
-            pictures,
-            after,
-            PAGE,
-        )
-        .await?;
-        for p in &page {
-            let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
-            let rejected = rejections.get(&p.id).cloned().unwrap_or_default();
-            let d = loaded.decisions(&manual, rejected.clone());
-            out.shadowed
-                .extend(rejected.difference(&d.rejected).map(|g| (p.id, *g)));
-            for s in &d.seeds {
-                if !out.seeds.contains(s) {
-                    out.seeds.push(s.clone());
-                }
-            }
-            let members = loaded.solve(p.embedding.as_deref(), &d);
-            if !members.is_empty() {
-                out.members.insert(p.id, members);
-            }
+    let filter = pictures.map_or(PageFilter::All, PageFilter::Ids);
+    for_each_page(db, loaded, filter, true, |p| {
+        let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
+        let rejected = rejections.get(&p.id).cloned().unwrap_or_default();
+        let d = loaded.decisions(&manual, rejected.clone());
+        out.shadowed
+            .extend(rejected.difference(&d.rejected).map(|g| (p.id, *g)));
+        let members = loaded.solve(p.embedding.as_deref(), &d);
+        if !members.is_empty() {
+            out.members.insert(p.id, members);
         }
-        match page.last() {
-            Some(last) if page.len() as i64 == PAGE => after = last.id,
-            _ => return Ok(out),
-        }
-    }
+    })
+    .await?;
+    Ok(out)
 }

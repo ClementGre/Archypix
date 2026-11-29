@@ -19,9 +19,31 @@ pub struct DerivedRow {
 #[derive(Debug, Clone)]
 pub struct ScopedPicture {
     pub id: Uuid,
+    pub analysed: bool,
+    /// Only when [`ScopeQuery::embeddings`].
     pub embedding: Option<Vec<f32>>,
     /// Manual tags at or under the primary root.
     pub manual: Vec<String>,
+}
+
+/// What [`GroupingRepository::scoped_page`] reads.
+#[derive(Debug, Clone, Copy)]
+pub struct ScopeQuery<'a> {
+    /// The primary root (manual tags under it are the decisions).
+    pub root: Option<&'a str>,
+    pub model_set: &'a str,
+    pub filter: PageFilter<'a>,
+    pub embeddings: bool,
+}
+
+/// Which in-scope pictures [`GroupingRepository::scoped_page`] reads.
+#[derive(Debug, Clone, Copy)]
+pub enum PageFilter<'a> {
+    All,
+    Ids(&'a [Uuid]),
+    /// With a manual tag under the root or a rejection: the model's examples.
+    Decided,
+    Analysed,
 }
 
 /// Fields a model update changes; `None` leaves one unchanged.
@@ -522,6 +544,29 @@ impl GroupingRepository {
         Ok(())
     }
 
+    /// The face box of a cached member placed on a face (people), else `None`.
+    #[tracing::instrument(skip(ex))]
+    pub async fn member_face_box<'e, E>(
+        ex: E,
+        model_id: Uuid,
+        picture_id: Uuid,
+        group_id: Uuid,
+    ) -> Result<Option<Vec<f32>>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            "SELECT f.bbox FROM derived_members d JOIN ml_faces f ON f.id = d.face_id
+              WHERE d.model_id = $1 AND d.picture_id = $2 AND d.group_id = $3",
+            model_id,
+            picture_id,
+            group_id,
+        )
+        .fetch_optional(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     /// Pictures holding a cached member of `group_ids` (any, when empty).
     #[tracing::instrument(skip(ex, group_ids))]
     pub async fn member_pictures<'e, E>(
@@ -543,37 +588,117 @@ impl GroupingRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// One page of the user's live in-scope pictures (all, or among `ids`) after `after` (by id),
-    /// with their embedding and the manual tags under `root`.
-    #[tracing::instrument(skip(ex, model, root, ids))]
+    /// Set (`Some`) or remove (`None`) one key of a group's `data`, leaving the others alone.
+    #[tracing::instrument(skip(ex, value))]
+    pub async fn set_group_data_key<'e, E>(
+        ex: E,
+        model_id: Uuid,
+        group_id: Uuid,
+        key: &str,
+        value: Option<&Value>,
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE model_groups
+                SET data = CASE WHEN $4::jsonb IS NULL THEN data - $3
+                                ELSE jsonb_set(data, ARRAY[$3], $4::jsonb) END
+              WHERE id = $1 AND model_id = $2",
+            group_id,
+            model_id,
+            key,
+            value,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Set every group's derived cover (§12) to its best-scored live member, focused on its face
+    /// when it has one.
+    #[tracing::instrument(skip(ex))]
+    pub async fn refresh_covers<'e, E>(ex: E, model_id: Uuid) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            r#"UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = c.bbox
+                 FROM model_groups g2
+                 LEFT JOIN LATERAL (
+                     SELECT d.picture_id, f.bbox FROM derived_members d
+                       JOIN pictures p ON p.id = d.picture_id AND p.deleted_at IS NULL
+                       LEFT JOIN ml_faces f ON f.id = d.face_id
+                      WHERE d.group_id = g2.id
+                      ORDER BY d.score DESC NULLS LAST, d.picture_id
+                      LIMIT 1) c ON true
+                WHERE g.id = g2.id AND g2.model_id = $1
+                  AND (g.cover_picture_id IS DISTINCT FROM c.picture_id
+                       OR g.cover_focus IS DISTINCT FROM c.bbox)"#,
+            model_id,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// One page of the user's live in-scope pictures matching `q.filter`, after `after` (by id),
+    /// with the manual tags under `q.root`. Ids are random (v4): a page is a sample.
+    #[tracing::instrument(skip(ex, model, sq))]
     pub async fn scoped_page<'e, E>(
         ex: E,
         model: &GroupingModel,
-        root: Option<&str>,
-        model_set: &str,
-        ids: Option<&[Uuid]>,
+        sq: &ScopeQuery<'_>,
         after: Uuid,
         limit: i64,
     ) -> Result<Vec<ScopedPicture>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        let mut q = QueryBuilder::<Postgres>::new(
-            "SELECT p.id, (SELECT a.embedding::vector FROM ml_analyses a \
-             WHERE a.ml_key = p.ml_key AND a.model_set = ",
-        );
-        q.push_bind(model_set.to_string())
-            .push(
-                ") AS embedding, coalesce((SELECT array_agg(t.tag_path::text) FROM tags t \
-                 WHERE t.picture_id = p.id AND t.source = 'manual' AND t.tag_path <@ ",
-            )
-            .push_bind(root.map(str::to_string))
-            .push("::ltree), '{}') AS manual FROM pictures p WHERE p.local_user_id = ")
-            .push_bind(model.user_id)
-            .push(" AND p.deleted_at IS NULL AND p.id > ")
-            .push_bind(after);
-        if let Some(ids) = ids {
-            q.push(" AND p.id = ANY(").push_bind(ids.to_vec()).push(")");
+        let root = sq.root.map(str::to_string);
+        let mut q = QueryBuilder::<Postgres>::new("SELECT p.id, a.id IS NOT NULL AS analysed, ");
+        q.push(if sq.embeddings {
+            "a.embedding::vector"
+        } else {
+            "NULL::vector"
+        })
+        .push(
+            " AS embedding, coalesce((SELECT array_agg(t.tag_path::text) FROM tags t \
+             WHERE t.picture_id = p.id AND t.source = 'manual' AND t.tag_path <@ ",
+        )
+        .push_bind(root.clone())
+        .push(
+            "::ltree), '{}') AS manual FROM pictures p \
+             LEFT JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = ",
+        )
+        .push_bind(sq.model_set.to_string())
+        .push(" WHERE p.local_user_id = ")
+        .push_bind(model.user_id)
+        .push(" AND p.deleted_at IS NULL AND p.id > ")
+        .push_bind(after);
+        match sq.filter {
+            PageFilter::All => {}
+            PageFilter::Ids(ids) => {
+                q.push(" AND p.id = ANY(").push_bind(ids.to_vec()).push(")");
+            }
+            PageFilter::Decided => {
+                q.push(
+                    " AND (EXISTS (SELECT 1 FROM tags t WHERE t.picture_id = p.id \
+                     AND t.source = 'manual' AND t.tag_path <@ ",
+                )
+                .push_bind(root)
+                .push(
+                    "::ltree) OR EXISTS (SELECT 1 FROM rejections r WHERE r.picture_id = p.id \
+                     AND r.model_id = ",
+                )
+                .push_bind(model.id)
+                .push("))");
+            }
+            PageFilter::Analysed => {
+                q.push(" AND a.id IS NOT NULL");
+            }
         }
         push_scope(&mut q, &model.requires, &model.excludes);
         q.push(" ORDER BY p.id LIMIT ").push_bind(limit);
@@ -583,6 +708,7 @@ impl GroupingRepository {
                 let embedding: Option<Vector> = r.try_get("embedding")?;
                 Ok(ScopedPicture {
                     id: r.try_get("id")?,
+                    analysed: r.try_get("analysed")?,
                     embedding: embedding.map(|v| v.to_vec()),
                     manual: r.try_get("manual")?,
                 })

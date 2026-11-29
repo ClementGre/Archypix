@@ -86,6 +86,30 @@ pub struct Member {
     pub score: Option<f32>,
 }
 
+/// serde for vectors in `model_groups.data`: base64 of little-endian `f32`s.
+pub mod b64_f32 {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(v: &[f32], s: S) -> Result<S::Ok, S::Error> {
+        let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f32>, D::Error> {
+        let bytes = STANDARD
+            .decode(String::deserialize(d)?)
+            .map_err(D::Error::custom)?;
+        if bytes.len() % 4 != 0 {
+            return Err(D::Error::custom("not a whole number of f32"));
+        }
+        Ok(bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect())
+    }
+}
+
 /// Validate a group slug: one tag label.
 pub fn parse_slug(raw: &str) -> Result<String, String> {
     let slug = raw.trim();

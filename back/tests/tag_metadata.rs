@@ -411,6 +411,7 @@ async fn seed_once_never_overwrites_the_recipients_own_row(db: PgPool) {
         description: Some("Two weeks".into()),
         color: Some("#a1b2c3".into()),
         cover_remote_picture_id: None,
+        cover_focus: None,
     };
 
     assert!(
@@ -469,6 +470,28 @@ async fn seed_resolves_the_cover_through_remote_picture_id(db: PgPool) {
     .unwrap();
     let rows = TagMetadataRepository::list_for_user(&db, user).await.unwrap();
     assert_eq!(rows[0].cover_picture_id, Some(local));
+
+    // The focus travels with the cover (feature 40 §12), and only with it.
+    let focus = vec![0.25, 0.5, 0.25, 0.125];
+    let travelling = SharedTagMeta {
+        cover_remote_picture_id: Some(owners_picture_id),
+        cover_focus: Some(focus.clone()),
+        ..Default::default()
+    };
+    let wire: SharedTagMeta =
+        serde_json::from_value(serde_json::to_value(&travelling).unwrap()).unwrap();
+    let path = "SharedToMe.alice_AT_ex_DOT_com.F";
+    tag_metadata::seed_once(&db, &cache, user, path, &wire.sanitized())
+        .await
+        .unwrap();
+    let seeded = TagMetadataRepository::find_many(&db, user, &[path.into()])
+        .await
+        .unwrap();
+    assert_eq!(seeded[0].cover_focus.as_deref(), Some(focus.as_slice()));
+    let older_peer: SharedTagMeta =
+        serde_json::from_value(serde_json::json!({"cover_remote_picture_id": owners_picture_id}))
+            .unwrap();
+    assert!(older_peer.cover_focus.is_none());
 
     // A cover that is not (or not yet) in the share is dropped — the row would be all-default, so
     // nothing is stored and the frontend's first-loaded-photo fallback applies.
@@ -533,4 +556,36 @@ async fn shared_meta_for_reads_only_the_travelling_fields(db: PgPool) {
             .unwrap()
             .is_none()
     );
+}
+
+/// `cover_focus` (feature 40 §12): stored with its cover, announced with it, cleared with it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn cover_focus_round_trips_with_its_cover(db: PgPool) {
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let cache = common::InMemoryCache::new();
+    let pic = tag_picture(&db, user, "Era", "2026-01-01 00:00:00").await;
+    let other = tag_picture(&db, user, "Era", "2026-01-02 00:00:00").await;
+    let write = |json: serde_json::Value| tag_metadata::upsert(&db, &cache, user, vec![patch(json)]);
+    let focus = vec![0.1, 0.2, 0.3, 0.4];
+    write(serde_json::json!({"tag_path": "Era", "cover_picture_id": pic, "cover_focus": focus}))
+        .await
+        .unwrap();
+    let rows = TagMetadataRepository::list_for_user(&db, user).await.unwrap();
+    assert_eq!(rows[0].cover_focus.as_deref(), Some(focus.as_slice()));
+    let shared = tag_metadata::shared_meta_for(&db, user, "Era").await.unwrap().unwrap();
+    assert_eq!(shared.cover_focus.as_deref(), Some(focus.as_slice()));
+
+    for bad in [
+        serde_json::json!({"tag_path": "Era", "cover_focus": [0.5, 0.5, 0.6, 0.1]}),
+        serde_json::json!({"tag_path": "Era", "cover_focus": [0.1, 0.1]}),
+        serde_json::json!({"tag_path": "Era", "cover_picture_id": null, "cover_focus": focus}),
+    ] {
+        assert!(matches!(write(bad).await, Err(AppError::BadRequest(_))));
+    }
+    // A new cover without a focus drops the old one (none to take from a face here).
+    write(serde_json::json!({"tag_path": "Era", "cover_picture_id": other}))
+        .await
+        .unwrap();
+    let rows = TagMetadataRepository::list_for_user(&db, user).await.unwrap();
+    assert_eq!((rows[0].cover_picture_id, rows[0].cover_focus.as_ref()), (Some(other), None));
 }

@@ -175,6 +175,29 @@ impl TagRepository {
             .collect())
     }
 
+    /// Per direct tag path, the user's most recently captured live picture carrying it.
+    #[tracing::instrument(skip(ex), fields(user_id = %local_user_id))]
+    pub async fn latest_picture_by_path<'e, E>(
+        ex: E,
+        local_user_id: Uuid,
+    ) -> Result<Vec<(String, Uuid)>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            r#"SELECT DISTINCT ON (tg.tag_path) tg.tag_path::text AS "path!", tg.picture_id
+               FROM tags tg
+               JOIN pictures p ON p.id = tg.picture_id
+               WHERE p.local_user_id = $1 AND p.deleted_at IS NULL
+               ORDER BY tg.tag_path, p.captured_at DESC NULLS LAST, p.id"#,
+            local_user_id,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|r| (r.path, r.picture_id)).collect())
+    }
+
     #[tracing::instrument(skip(ex), fields(user_id = %local_user_id))]
     pub async fn list_paths_by_user<'e, E>(
         ex: E,

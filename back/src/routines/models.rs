@@ -159,8 +159,8 @@ impl Routine for ModelRoutine {
                     mark(&self.pending, id, pictures.as_deref());
                 }
                 if let Some(r) = refreshed? {
-                    tracing::debug!(model_id = %id, seeded = r.seeded, rewritten = r.rewritten,
-                        flipped = r.flipped, "model refreshed");
+                    tracing::debug!(model_id = %id, seeded = r.seeded, learned = r.learned,
+                        rewritten = r.rewritten, flipped = r.flipped, "model refreshed");
                     if r.flipped > 0 {
                         self.pipeline.trigger_debounced(r.user_id);
                     }

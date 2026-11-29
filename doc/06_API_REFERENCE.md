@@ -240,7 +240,7 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   requires_password, expires_at, view_only, tag_meta }`. Returned even when locked (no pictures). `tag_path`
   (wire/ltree) lets a logged-in visitor detect an existing incoming share from this owner for this tag.
   `tag_meta` is the owner's decoration for that tag (`display_name`/`description`/`color`/
-  `cover_remote_picture_id`, feature 34 §10.1) so the landing page shows a name instead of a slug —
+  `cover_remote_picture_id`, `cover_focus`, feature 34 §10.1) so the landing page shows a name instead of a slug —
   a purely local read, `null` when the owner set none.
 - `POST /api/public/shares/{token}/unlock` `{ password }` → `{ token }` — a short-lived `PublicShare` JWT
   presented as `Authorization: Bearer` on subsequent calls (password-gated shares only).
@@ -390,9 +390,14 @@ interface GroupingModel {
 }
 interface Group {
     id: string; model_id: string; slug: string; parent_id: string | null; hidden: boolean;
-    merged_into: null; member_count: number; cover_picture_id: string | null;
-    cover_focus: number[] | null; created_at: string; updated_at: string;
-    data: { prompts: string[]; threshold?: number; exclusive: boolean };  // concepts
+    merged_into: null; member_count: number;
+    cover_picture_id: string | null;  // derived by the routine (concepts: the best-scored member)
+    cover_focus: number[] | null;     // [x, y, w, h] of its face (people), raw frame
+    created_at: string; updated_at: string;
+    data: {                           // concepts
+        prompts: string[]; threshold?: number; exclusive: boolean;
+        learned?: { positives: number; negatives: number };  // a probe replaced zero-shot (≥ 3 positives)
+    };
     path: string | null;          // its path in the primary tree, when the model has one
     display_name: string | null;  // tag_metadata at `path`
 }
@@ -420,6 +425,8 @@ interface Group {
   it) and deletes its subtree.
 - `state=unmatched` lists in-scope live pictures with no cached member. `face_unknown` / `pool` come
   with the people model.
+- `threshold` applies to the concept's active scorer; unset, it defaults to `0.01` for zero-shot and
+  `0.5` once a probe is learned.
 
 ---
 
@@ -1200,12 +1207,22 @@ at app start and on a 5-minute interval.
         };
         sources?: Array<{ source: TagSource; count: number }>;  // only with with_sources=true
         meta: TagMeta | null;      // the decorative row (feature 34 §3), null when absent
+        cover?: {                  // resolved cover (feature 40 §12); omitted when none
+            picture_id: string;
+            focus: number[] | null;  // [x, y, w, h] normalised, raw-pixel frame
+            source: "explicit" | "group" | "recent";
+        };
     }>;
 }
 ```
 
+`cover` resolves in order: the explicit `meta.cover_picture_id` (+ `cover_focus`); for a grouping
+group's path, the group's derived cover; else the most recent capture carrying the tag **directly**.
+An ancestor with no direct picture has none — the client uses its first child's cover. Derived covers
+are local (never shared) and may be received pictures.
+
 `TagMeta` mirrors the `tag_metadata` columns: `tag_path`, `display_name`, `description`,
-`cover_picture_id`, `color`, `date_from`, `date_to`, `show_when_empty`, `sort_index`,
+`cover_picture_id`, `cover_focus`, `color`, `date_from`, `date_to`, `show_when_empty`, `sort_index`,
 `children_order`, `children_order_desc`, `view_mode`, `subtag_placement`, `grouping`,
 `webdav_dir_name`, `sensitive`.
 
@@ -1298,6 +1315,9 @@ carry dots, so they travel in the body rather than a URL segment.
         display_name?: string | null;   // trimmed 1–128, emoji allowed, control chars rejected
         description?: string | null;    // trimmed ≤2000, newlines kept, other control chars rejected
         cover_picture_id?: string | null;  // must belong to the caller
+        // [x, y, w, h] in [0, 1], needs a cover. A new cover without it drops the old focus and,
+        // when the tag is a group placed on a face of that picture, takes the face's box.
+        cover_focus?: number[] | null;
         color?: string | null;          // "#RRGGBB"
         date_from?: string | null;      // override; null restores the derived value
         date_to?: string | null;
@@ -1460,8 +1480,14 @@ type RulePredicate =
         | { not: RulePredicate }                // inverts the child
         | { gps_bbox: { lat_min; lat_max; lon_min; lon_max } }
         | { gps_radius: { lat; lng; km } }
+        | { concept_score: { prompt: string; min?: number } }  // feature 40 §11, see below
         | ({ field: string } & Record<string, unknown>);  // typed field condition leaf
 ```
+
+`concept_score` matches when the picture's SigLIP 2 zero-shot score on `prompt` (trimmed, 1–200
+chars, any language) is ≥ `min` (∈ [0, 1], default `0.01`); a picture without an analysis never
+matches. The pipeline embeds rule prompts up front and retries the run later while one cannot be
+embedded.
 
 Fields: `captured_at` / `ingested_at` / `updated_at` (date), `gps_lat`/`gps_lng`/`gps_alt`,
 `iso_speed`, `f_number`, `focal_length_mm`, `exposure_time` (s), `orientation`, `camera_brand`,

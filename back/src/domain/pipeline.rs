@@ -7,6 +7,7 @@
 pub mod prune;
 
 use chrono::NaiveDateTime;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Input fed to the pipeline evaluator for a single picture.
@@ -44,4 +45,7 @@ pub struct PipelineInput {
     /// owner_default)`. Effectively always `Some` (the owner default backstops it); `None` only when
     /// the owner is unresolvable. Queryable as the (non-nullable) `creator` rule field.
     pub creator: Option<String>,
+    /// Zero-shot score of the picture's analysis per rule prompt (feature 40 §11); empty without
+    /// an analysis.
+    pub concept_scores: HashMap<String, f32>,
 }

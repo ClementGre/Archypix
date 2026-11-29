@@ -4,7 +4,7 @@
 //! The metadata is decorative — nothing in the engine reads it (§2). WebDAV is the one deliberate
 //! exception ([`crate::services::vfs`], §8).
 
-use crate::domain::tag::TagSource;
+use crate::domain::tag::{TagPath, TagSource};
 use crate::domain::tag_metadata::{
     SharedTagMeta, TagMetadata, TagMetadataPatch, validate_metadata_path,
 };
@@ -37,6 +37,30 @@ pub struct TagListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<SourceCount>>,
     pub meta: Option<TagMetadata>,
+    /// The resolved cover (feature 40 §12); `None` for an ancestor with no direct picture, whose
+    /// cover the client takes from its first child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<TagCover>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TagCover {
+    pub picture_id: Uuid,
+    /// `[x, y, w, h]` normalised, raw-pixel frame.
+    pub focus: Option<Vec<f32>>,
+    pub source: CoverSource,
+}
+
+/// Where a cover comes from, in resolution order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverSource {
+    /// `tag_metadata.cover_picture_id`.
+    Explicit,
+    /// The group's derived cover (a grouping tree's path).
+    Group,
+    /// The most recent capture carrying the tag directly.
+    Recent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +127,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
             live: a.live,
             trashed: (!a.trashed.is_zero()).then_some(a.trashed),
             sources: None,
+            cover: None,
             meta: meta.remove(&a.path),
         })
         .collect();
@@ -128,6 +153,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
                     live: TagCounts::default(),
                     trashed: None,
                     sources: None,
+                    cover: None,
                     meta: meta_row,
                 });
             }
@@ -141,10 +167,49 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
         live: TagCounts::default(),
         trashed: None,
         sources: None,
+        cover: None,
         meta: meta.remove(""),
     });
     items.sort_by(|a, b| a.path.cmp(&b.path));
+    resolve_covers(db, user_id, &mut items).await?;
     Ok(items)
+}
+
+/// Cover resolution (feature 40 §12): explicit → the group's derived cover → most recent capture.
+async fn resolve_covers(
+    db: &PgPool,
+    user_id: Uuid,
+    items: &mut [TagListItem],
+) -> Result<(), AppError> {
+    let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
+    let mut groups = crate::services::grouping::group_covers(&mut conn, user_id).await?;
+    let mut recent: HashMap<String, Uuid> =
+        TagRepository::latest_picture_by_path(&mut *conn, user_id)
+            .await?
+            .into_iter()
+            .collect();
+    for item in items.iter_mut().filter(|i| !i.path.is_empty()) {
+        let explicit = item.meta.as_ref().and_then(|m| {
+            Some(TagCover {
+                picture_id: m.cover_picture_id?,
+                focus: m.cover_focus.clone(),
+                source: CoverSource::Explicit,
+            })
+        });
+        let path = &item.path;
+        let group = groups.remove(path).map(|(picture_id, focus)| TagCover {
+            picture_id,
+            focus,
+            source: CoverSource::Group,
+        });
+        let latest = recent.remove(path).map(|picture_id| TagCover {
+            picture_id,
+            focus: None,
+            source: CoverSource::Recent,
+        });
+        item.cover = explicit.or(group).or(latest);
+    }
+    Ok(())
 }
 
 /// Drop the cached tree. Called at the end of a pipeline run and by every synchronous writer that
@@ -202,13 +267,28 @@ pub async fn upsert(
     // A coalesced flush should not carry the same tag twice, but a client bug must not turn into a
     // duplicate-key upsert: fold repeats onto each other, last value wins per field.
     let mut merged: BTreeMap<String, TagMetadata> = BTreeMap::new();
+    // Set as thumbnail with no focus given: focus on the group's face there, if any (40 §12).
+    let mut focus_from_face: HashSet<String> = HashSet::new();
     for patch in normalized {
         let path = patch.tag_path.clone();
+        if matches!(patch.cover_picture_id, Some(Some(_))) && patch.cover_focus.is_none() {
+            focus_from_face.insert(path.clone());
+        }
         let base = merged
             .remove(&path)
             .or_else(|| stored.remove(&path))
             .unwrap_or_else(|| TagMetadata::new(path.clone()));
         merged.insert(path, patch.apply(base).map_err(AppError::BadRequest)?);
+    }
+    for path in focus_from_face {
+        let Some(row) = merged.get_mut(&path) else {
+            continue;
+        };
+        if let (Some(picture), None) = (row.cover_picture_id, &row.cover_focus) {
+            let tag = TagPath::from_ltree(path.as_str());
+            row.cover_focus =
+                crate::services::grouping::face_focus(&mut *tx, user_id, &tag, picture).await?;
+        }
     }
     let (writes, pruned): (Vec<_>, Vec<_>) = merged
         .into_values()
@@ -291,6 +371,7 @@ pub async fn seed_once(
         display_name: meta.display_name.clone(),
         description: meta.description.clone(),
         color: meta.color.clone(),
+        cover_focus: meta.cover_focus.clone().filter(|_| cover.is_some()),
         cover_picture_id: cover,
         ..TagMetadata::new(tag_path.to_string())
     };

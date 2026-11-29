@@ -622,7 +622,7 @@ pub async fn seed_concepts_tree(
         let data = ConceptData {
             prompts: vec![c.to_lowercase()],
             threshold: Some(0.5),
-            exclusive: false,
+            ..Default::default()
         };
         let group = board::NewGroup {
             slug: c.to_string(),

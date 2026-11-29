@@ -178,6 +178,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                 is_owned: picture.is_owned,
                 owner,
                 creator,
+                concept_scores: batch_models.concept_scores(picture.id),
             };
 
             for (idx, service) in services.iter().enumerate() {
@@ -210,6 +211,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                 }));
                 history.produce(idx, tags);
             }
+            batch_models.settle(picture.id, &manual);
             let prune = history.plan(&prune_opts);
 
             if let Err(e) = apply_picture_tags(db, picture.id, &produced, &prune).await {

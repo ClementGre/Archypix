@@ -128,6 +128,21 @@ Season mapping: spring = Mar–May, summer = Jun–Aug, autumn = Sep–Nov, wint
 {"field": "captured_at","is_present": false}   // no capture date
 ```
 
+### 2.4 `concept_score` (feature 40 §11)
+
+A third non-field leaf, keyed like the spatial ones: the SigLIP 2 zero-shot score of the picture's
+image embedding against a text prompt (any language).
+
+```jsonc
+{"concept_score": {"prompt": "receipt", "min": 0.01}}   // min ∈ [0, 1], default 0.01
+```
+
+The prompt is trimmed (1–200 chars). It names no concept group: concepts are queried by text, their
+group tags reach rules through gates. A picture without an analysis reads as missing (never matches).
+`PipelineInput.concept_scores` carries each rule prompt's score; the pipeline embeds the prompts up
+front (text encoder + `ml_text_embeddings` cache) and fails the run, retried later, while one cannot
+be embedded, so no tag derives from a missing prompt.
+
 ---
 
 ## 3. Rule structure (unchanged)

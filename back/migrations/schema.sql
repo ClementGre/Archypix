@@ -563,7 +563,9 @@ CREATE TABLE public.tag_metadata (
     created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     children_order_desc boolean DEFAULT false NOT NULL,
-    sensitive boolean DEFAULT false NOT NULL
+    sensitive boolean DEFAULT false NOT NULL,
+    cover_focus real[],
+    CONSTRAINT tag_metadata_cover_focus_check CHECK (((cover_focus IS NULL) OR (cardinality(cover_focus) = 4)))
 );
 
 CREATE TABLE public.tagging_services (

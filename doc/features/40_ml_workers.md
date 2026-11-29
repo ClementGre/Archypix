@@ -149,6 +149,8 @@ They live in `archypix_ml::thresholds`, versioned with the model set. Names and 
 | `SIM_MERGE`           | auto-merge an unnamed cluster into a named person          | calibrate |
 | `MARGIN`              | "clearly better than the runner-up"                        | 0.05  |
 | `CONCEPT_DEFAULT_THRESHOLD` | zero-shot sigmoid threshold                          | calibrate |
+| `PROBE_MIN_POSITIVES` | positives from which a learned probe replaces zero-shot    | 3     |
+| `PROBE_DEFAULT_THRESHOLD` | a probe's probability threshold (balanced classes)     | 0.5   |
 
 Phase 6 calibrates the `SIM_*` values with an `#[ignore]` test on a public labelled face-pair set
 (e.g. LFW pairs: false-accept rate ≤ 1 % at `SIM_AUTO`). Phase 3 calibrates the concept threshold
@@ -1123,7 +1125,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 ### Checklist
 
-- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [ ] Phase 4  - [ ] Phase 5  - [ ] Phase 6
+- [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [ ] Phase 5  - [ ] Phase 6
 - [ ] Phase 7  - [ ] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
@@ -1253,6 +1255,44 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   `"a photo of a {}"` here (that template lifts a document to 0.026 on *screenshot*). Real photos were
   not available offline: re-run it on a real labelled set before relying on recall; phase 4 probes take
   over after three positives anyway.
+
+**Phase 4.**
+- **Probe negatives:** rejections alone cannot place a boundary (most concepts have none), so the
+  probe trains positives (+ prompt embeddings) against the rejections **and a background sample**:
+  the first `PROBE_BACKGROUND` (500) analysed in-scope pictures by (random v4) id, minus the
+  concept's own examples. Classes are balanced, a rejection weighs 4 background samples, L2 `1e-3`,
+  200 full-batch gradient-descent steps (rate 2) in `spawn_blocking`. No negatives at all → no probe.
+- **Storage:** `data.probe` = `{weights (base64 f32 LE), bias, positives, negatives, examples}`,
+  written only by the routine (one key, `jsonb_set`, in the refresh transaction); the board shows
+  `data.learned {positives, negatives}` instead. A board edit rewriting `data` with a stale probe
+  self-heals on the next run (digest mismatch).
+- **Retraining** is gated by `examples`, a digest of the analysed decided ids (positives, rejections)
+  and the prompt vectors: the background drifting does not retrain. A changed probe (trained,
+  replaced or dropped below 3 positives) widens the run to a full re-solve; only flips invalidate.
+  Each run reads the decided pictures (manual tag under the primary root, or a rejection) by id only,
+  and their vectors plus the background only when a digest changed. Seeding moved to that pass.
+- **Threshold calibration note:** a probe's output is a balanced-class probability, not on the
+  zero-shot scale, so `threshold` unset defaults per scorer (`CONCEPT_DEFAULT_THRESHOLD` 0.01 zero-shot,
+  `PROBE_DEFAULT_THRESHOLD` 0.5 probe). A user threshold applies to whichever scorer is active: an
+  override tuned for zero-shot is far too low once a probe takes over — phase 5's editor should show
+  `learned` and offer a reset. Probe calibration on real photos is open (stub-vector tests only).
+- **Carry-over wake:** done in the pipeline, not in the tag writers: every decision write already
+  invalidates its picture, so after a picture's services ran, `BatchModels::settle` wakes each model
+  that did not solve it (tree gates or scope failed, trashed) but holds a primary manual tag, a
+  rejection or a cached member for it. No interval backstop. A decided picture out of the model's
+  scope wakes a no-op re-solve on each of its pipeline runs.
+- **`concept_score`:** `{"concept_score": {"prompt", "min"?}}` (default `CONCEPT_DEFAULT_THRESHOLD`),
+  zero-shot only (`concepts::prompt_score`), pre-scored per picture into
+  `PipelineInput::concept_scores`. `RunModels` embeds every enabled rule's prompts up front; one it
+  cannot embed **fails the user's run** (retried by the poll sweep) rather than reading as missing,
+  which `not` would turn into a tag. No warm-up on rule save.
+- **Covers:** `model_groups.cover_*` is the routine's derived cover, the best-scored live member for
+  every kind (`refresh_covers`, focus = the member's face box; phase 11 replaces it for timeline
+  kinds). `GET /tags` items gain `cover {picture_id, focus, source}`; group covers come from every
+  enabled tree's group paths. `tag_metadata.cover_focus real[4]` (migration 0028); a deleted cover
+  leaves its focus, dropped on read. `PUT /tags/meta` accepts `cover_focus` (faces-mode *use as
+  cover*); a new cover without it takes the face box of the group placed on that picture (empty
+  until phase 6 places faces). `SharedTagMeta.cover_focus` is additive (`ShareAnnounce` stays v1).
 
 ---
 

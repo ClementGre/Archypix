@@ -10,6 +10,7 @@ struct Row {
     display_name: Option<String>,
     description: Option<String>,
     cover_picture_id: Option<Uuid>,
+    cover_focus: Option<Vec<f32>>,
     color: Option<String>,
     date_from: Option<chrono::NaiveDateTime>,
     date_to: Option<chrono::NaiveDateTime>,
@@ -30,6 +31,8 @@ impl From<Row> for TagMetadata {
             tag_path: r.tag_path,
             display_name: r.display_name,
             description: r.description,
+            // A deleted cover (`ON DELETE SET NULL`) leaves its focus behind.
+            cover_focus: r.cover_focus.filter(|_| r.cover_picture_id.is_some()),
             cover_picture_id: r.cover_picture_id,
             color: r.color,
             date_from: r.date_from,
@@ -89,7 +92,7 @@ impl TagMetadataRepository {
         let rows = sqlx::query_as!(
             Row,
             r#"SELECT tag_path::text as "tag_path!", display_name, description, cover_picture_id,
-                      color, date_from, date_to, show_when_empty, sort_index,
+                      cover_focus, color, date_from, date_to, show_when_empty, sort_index,
                       children_order as "children_order!: TagOrder", children_order_desc,
                       view_mode as "view_mode!: TagViewMode",
                       subtag_placement as "subtag_placement?: TagSubtagPlacement",
@@ -126,6 +129,17 @@ impl TagMetadataRepository {
         let descriptions: Vec<Option<String>> =
             rows.iter().map(|r| r.description.clone()).collect();
         let covers: Vec<Option<Uuid>> = rows.iter().map(|r| r.cover_picture_id).collect();
+        // As array literals: `unnest` would flatten a real[][].
+        let focus: Vec<Option<String>> = rows
+            .iter()
+            .map(|r| {
+                let f = r.cover_focus.as_ref()?;
+                Some(format!(
+                    "{{{}}}",
+                    f.iter().map(f32::to_string).collect::<Vec<_>>().join(",")
+                ))
+            })
+            .collect();
         let colors: Vec<Option<String>> = rows.iter().map(|r| r.color.clone()).collect();
         let date_from: Vec<Option<chrono::NaiveDateTime>> =
             rows.iter().map(|r| r.date_from).collect();
@@ -149,25 +163,28 @@ impl TagMetadataRepository {
 
         let res = sqlx::query!(
             r#"INSERT INTO tag_metadata
-                   (user_id, tag_path, display_name, description, cover_picture_id, color,
-                    date_from, date_to, show_when_empty, sort_index, children_order,
+                   (user_id, tag_path, display_name, description, cover_picture_id, cover_focus,
+                    color, date_from, date_to, show_when_empty, sort_index, children_order,
                     children_order_desc, view_mode, subtag_placement, grouping, webdav_dir_name,
                     sensitive, updated_at)
-               SELECT $1, t.path::ltree, t.display_name, t.description, t.cover, t.color,
+               SELECT $1, t.path::ltree, t.display_name, t.description, t.cover, t.focus::real[],
+                      t.color,
                       t.date_from, t.date_to, t.show_when_empty, t.sort_index,
                       t.children_order, t.children_order_desc, t.view_mode, t.subtag_placement,
                       t.grouping, t.webdav_dir_name, t.sensitive, now() AT TIME ZONE 'utc'
                FROM unnest($2::text[], $3::text[], $4::text[], $5::uuid[], $6::text[],
                            $7::timestamp[], $8::timestamp[], $9::bool[], $10::int[],
                            $11::tag_order[], $12::bool[], $13::tag_view_mode[],
-                           $14::tag_subtag_placement[], $15::jsonb[], $16::text[], $17::bool[])
+                           $14::tag_subtag_placement[], $15::jsonb[], $16::text[], $17::bool[],
+                           $18::text[])
                     AS t(path, display_name, description, cover, color, date_from, date_to,
                          show_when_empty, sort_index, children_order, children_order_desc,
-                         view_mode, subtag_placement, grouping, webdav_dir_name, sensitive)
+                         view_mode, subtag_placement, grouping, webdav_dir_name, sensitive, focus)
                ON CONFLICT (user_id, tag_path) DO UPDATE SET
                    display_name        = EXCLUDED.display_name,
                    description         = EXCLUDED.description,
                    cover_picture_id    = EXCLUDED.cover_picture_id,
+                   cover_focus         = EXCLUDED.cover_focus,
                    color               = EXCLUDED.color,
                    date_from           = EXCLUDED.date_from,
                    date_to             = EXCLUDED.date_to,
@@ -198,6 +215,7 @@ impl TagMetadataRepository {
             &grouping,
             &webdav_dir_name as &[Option<String>],
             &sensitive,
+            &focus as &[Option<String>],
         )
         .execute(ex)
         .await

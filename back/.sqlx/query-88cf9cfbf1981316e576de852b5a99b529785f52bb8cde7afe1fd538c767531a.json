@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = c.bbox\n                 FROM model_groups g2\n                 LEFT JOIN LATERAL (\n                     SELECT d.picture_id, f.bbox FROM derived_members d\n                       JOIN pictures p ON p.id = d.picture_id AND p.deleted_at IS NULL\n                       LEFT JOIN ml_faces f ON f.id = d.face_id\n                      WHERE d.group_id = g2.id\n                      ORDER BY d.score DESC NULLS LAST, d.picture_id\n                      LIMIT 1) c ON true\n                WHERE g.id = g2.id AND g2.model_id = $1\n                  AND (g.cover_picture_id IS DISTINCT FROM c.picture_id\n                       OR g.cover_focus IS DISTINCT FROM c.bbox)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "88cf9cfbf1981316e576de852b5a99b529785f52bb8cde7afe1fd538c767531a"
+}
