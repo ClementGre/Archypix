@@ -72,6 +72,51 @@ pub const AURAFACE: ModelFile = ModelFile {
     size: 260_694_151,
 };
 
+// GeoNames has no versioned dumps: pinned Wayback Machine snapshots (CC-BY 4.0, feature 40 §4.2).
+macro_rules! geonames {
+    ($ts:literal, $file:literal) => {
+        concat!(
+            "https://web.archive.org/web/",
+            $ts,
+            "id_/https://download.geonames.org/export/dump/",
+            $file
+        )
+    };
+}
+
+pub const GEONAMES_CITIES: ModelFile = ModelFile {
+    name: "geonames_cities500.zip",
+    url: geonames!("20260128045545", "cities500.zip"),
+    sha256: "fd2dfe6734a3a4d120034af2dd301cb3bf2068c5c25605a44de418a0fcd241bc",
+    size: 12_733_504,
+};
+pub const GEONAMES_ADMIN1: ModelFile = ModelFile {
+    name: "geonames_admin1CodesASCII.txt",
+    url: geonames!("20251219130027", "admin1CodesASCII.txt"),
+    sha256: "4e098d3a60902ca053f9f031c0cc455dbd8fd29e5036372ee40ad089f64eb38d",
+    size: 145_927,
+};
+pub const GEONAMES_ADMIN2: ModelFile = ModelFile {
+    name: "geonames_admin2Codes.txt",
+    url: geonames!("20251113003130", "admin2Codes.txt"),
+    sha256: "6a8106b74720455957c67031e335c75a0ee22fbb0e2667cb06f2c1c50944a09c",
+    size: 2_370_431,
+};
+pub const GEONAMES_COUNTRIES: ModelFile = ModelFile {
+    name: "geonames_countryInfo.txt",
+    url: "https://web.archive.org/web/20260105172951id_/http://download.geonames.org/export/dump/countryInfo.txt",
+    sha256: "486ca2fb0f38f58d857013493e03b79f7db912167303587198d70132726c1eb4",
+    size: 31_668,
+};
+
+/// The offline reverse geocoder's gazetteer (the backend, timeline models and `place_*` fields).
+pub const GEONAMES_FILES: &[ModelFile] = &[
+    GEONAMES_CITIES,
+    GEONAMES_ADMIN1,
+    GEONAMES_ADMIN2,
+    GEONAMES_COUNTRIES,
+];
+
 /// What the worker needs (`analyse`).
 pub const VISION_FILES: &[ModelFile] = &[SIGLIP2_VISION, YUNET, AURAFACE];
 /// What the backend needs (the text encoder).
@@ -194,6 +239,10 @@ mod tests {
                 f.url.contains("/resolve/") && !f.url.contains("/resolve/main/"),
                 "{f:?}"
             );
+            assert_eq!(f.sha256.len(), 64);
+        }
+        for f in GEONAMES_FILES {
+            assert!(f.url.contains("id_/"), "a raw snapshot: {f:?}");
             assert_eq!(f.sha256.len(), 64);
         }
     }

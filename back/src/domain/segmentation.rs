@@ -171,17 +171,20 @@ struct Level {
 enum TemplatePart {
     Literal(String),
     Placeholder(Placeholder),
+    /// A caller-defined text placeholder (feature 40 timeline names: `{place}`…).
+    Named(&'static str),
 }
 
 /// Parse a template into dot-separated levels, returning an error string (with no band index — the
-/// caller adds that) on a malformed level / unknown placeholder.
-fn parse_template(template: &str) -> Result<Vec<Level>, String> {
+/// caller adds that) on a malformed level / unknown placeholder. `extras` are the text placeholders
+/// the caller renders itself.
+fn parse_template(template: &str, extras: &[&'static str]) -> Result<Vec<Level>, String> {
     let mut levels = Vec::new();
     for raw_level in template.split('.') {
-        let parts = parse_level(raw_level)?;
+        let parts = parse_level(raw_level, extras)?;
         // Each level must carry at least one placeholder or alphanumeric literal char.
         let has_content = parts.iter().any(|p| match p {
-            TemplatePart::Placeholder(_) => true,
+            TemplatePart::Placeholder(_) | TemplatePart::Named(_) => true,
             TemplatePart::Literal(s) => s.chars().any(|c| c.is_ascii_alphanumeric()),
         });
         if !has_content {
@@ -195,7 +198,7 @@ fn parse_template(template: &str) -> Result<Vec<Level>, String> {
     Ok(levels)
 }
 
-fn parse_level(level: &str) -> Result<Vec<TemplatePart>, String> {
+fn parse_level(level: &str, extras: &[&'static str]) -> Result<Vec<TemplatePart>, String> {
     let mut parts = Vec::new();
     let mut chars = level.chars().peekable();
     let mut literal = String::new();
@@ -216,9 +219,15 @@ fn parse_level(level: &str) -> Result<Vec<TemplatePart>, String> {
             if !closed {
                 return Err("unclosed '{' in template".to_string());
             }
-            let ph = Placeholder::parse(&name)
-                .ok_or_else(|| format!("unknown placeholder {{{name}}}"))?;
-            parts.push(TemplatePart::Placeholder(ph));
+            let part = match (
+                Placeholder::parse(&name),
+                extras.iter().find(|e| **e == name),
+            ) {
+                (Some(ph), _) => TemplatePart::Placeholder(ph),
+                (None, Some(e)) => TemplatePart::Named(e),
+                _ => return Err(format!("unknown placeholder {{{name}}}")),
+            };
+            parts.push(part);
         } else if c == '}' {
             return Err("unexpected '}' in template".to_string());
         } else {
@@ -261,7 +270,7 @@ impl Band {
                 return Err("from must be < to".to_string());
             }
         }
-        let levels = parse_template(&self.template)?;
+        let levels = parse_template(&self.template, &[])?;
         // Collect the placeholders present.
         let mut present: Vec<(&str, Placeholder)> = Vec::new();
         for level in &levels {
@@ -384,24 +393,77 @@ impl Band {
     /// joined with `.`, each sanitized). `None` on a malformed template (defensive).
     fn render(&self, t: NaiveDateTime, hemisphere: Hemisphere) -> Option<String> {
         let shifted = self.offset.map(|o| o.apply(t)).unwrap_or(t);
-        let levels = parse_template(&self.template).ok()?;
-        let mut out_levels = Vec::with_capacity(levels.len());
-        for level in &levels {
-            let mut rendered = String::new();
-            for part in &level.parts {
-                match part {
-                    TemplatePart::Literal(s) => rendered.push_str(s),
-                    TemplatePart::Placeholder(ph) => {
-                        let name = placeholder_name(*ph);
-                        let pc = self.parts.get(name);
-                        rendered.push_str(&render_placeholder(*ph, shifted, hemisphere, pc));
-                    }
+        let levels = parse_template(&self.template, &[]).ok()?;
+        Some(render_levels(
+            &levels,
+            shifted,
+            hemisphere,
+            &self.parts,
+            |_| String::new(),
+        ))
+    }
+}
+
+/// Render parsed levels for `t`, each sanitized to a tag label, joined with `.`.
+fn render_levels(
+    levels: &[Level],
+    t: NaiveDateTime,
+    hemisphere: Hemisphere,
+    parts: &std::collections::HashMap<String, PartConfig>,
+    named: impl Fn(&str) -> String,
+) -> String {
+    let mut out_levels = Vec::with_capacity(levels.len());
+    for level in levels {
+        let mut rendered = String::new();
+        for part in &level.parts {
+            match part {
+                TemplatePart::Literal(s) => rendered.push_str(s),
+                TemplatePart::Placeholder(ph) => {
+                    let pc = parts.get(placeholder_name(*ph));
+                    rendered.push_str(&render_placeholder(*ph, t, hemisphere, pc));
                 }
+                TemplatePart::Named(n) => rendered.push_str(&named(n)),
             }
-            let label = TagPath::slugify_label(&rendered);
-            out_levels.push(label);
         }
-        Some(out_levels.join("."))
+        out_levels.push(TagPath::slugify_label(&rendered));
+    }
+    out_levels.join(".")
+}
+
+/// A single-label name template over the §4.1 placeholders plus caller-defined text ones (feature
+/// 40 §7.3 reuses it for timeline names), with default formatting.
+#[derive(Debug, Clone)]
+pub struct NameTemplate {
+    levels: Vec<Level>,
+    parts: std::collections::HashMap<String, PartConfig>,
+}
+
+impl NameTemplate {
+    pub fn parse(template: &str, extras: &[&'static str]) -> Result<Self, String> {
+        let levels = parse_template(template, extras)?;
+        if levels.len() != 1 {
+            return Err(format!(
+                "template {template:?} must name a single label (no '.')"
+            ));
+        }
+        // Sortable labels: `2024_05`, not `2024_5`.
+        let pad2 = PartConfig {
+            stride: None,
+            format: Some(PartFormat {
+                pad: Some(2),
+                ..Default::default()
+            }),
+        };
+        let parts = ["month", "week", "day"]
+            .into_iter()
+            .map(|p| (p.to_string(), pad2.clone()))
+            .collect();
+        Ok(Self { levels, parts })
+    }
+
+    /// The label for `t`; `named` renders the extra placeholders.
+    pub fn render(&self, t: NaiveDateTime, named: impl Fn(&str) -> String) -> String {
+        render_levels(&self.levels, t, Hemisphere::North, &self.parts, named)
     }
 }
 

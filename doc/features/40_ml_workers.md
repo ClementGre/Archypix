@@ -1136,7 +1136,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 ### Checklist
 
 - [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
-- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [x] Phase 10 - [ ] Phase 11 - [ ] Phase 12
+- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [x] Phase 10 - [x] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
 
@@ -1560,6 +1560,65 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   on close), offered when the leaf is added and by **Use selected picture**; `min` defaults to **0.8**
   client-side (`SIMILAR_DEFAULT_MIN`, uncalibrated, strict on purpose). The search grid's `score`
   badge is the value the leaf compares, the way to pick a cut until a calibration exists.
+
+**Phase 11.**
+- **GeoNames source:** the dumps are regenerated daily with no versioned URL, so the four files
+  (`cities500.zip`, `admin1CodesASCII.txt`, `admin2Codes.txt`, `countryInfo.txt`, ≈ 15 MB) are pinned
+  as raw Wayback Machine snapshots (`…/web/<ts>id_/https://download.geonames.org/…`) with sha256 and
+  size in `archypix_ml::registry::GEONAMES_FILES`, fetched by `ensure_files` into
+  `ML_MODELS_DIR/<MODEL_SET>/`. *Open:* rehost them at a pinned Hugging Face revision if archive.org
+  is not wanted as a runtime source. `kiddo =6.3.0` (`ImmutableKdTree` over unit-sphere xyz), `zip
+  =9.7.0` (deflate only).
+- **The gazetteer is process-wide** (`services::ml::geo`, like `thresholds::get()`): configured at
+  startup, loaded on first use (≈ 230k cities, ASCII names), a failed load retried after 5 min; tests
+  `install` a synthetic one (`domain::geo::fixtures`). Without it a timeline refresh is a `503`
+  (retried on the next wake) and rules reading `place_*` fail closed per service. The nearest city
+  wins, with no distance cut-off; city sections and gone places (`PPLX`, `PPLH`, `PPLQ`, `PPLW`,
+  `PPLCH`) are skipped (`Lyon 02` → `Lyon`). `services::ml::geo::tests::real_gazetteer`
+  (`#[ignore]`) checks the pinned files end to end.
+- **No migration:** group data lives in `model_groups.data` (`TimelineData`: kind, place, starts /
+  ends, days, `manual`, `detached`, `conflict`); `parent_id` is series → event; timeline slugs are
+  unique in the model (a new name takes `_2`, `_3`…).
+- **Zones:** weighted DBSCAN over ≈ 100 m cells (a core cell has ≥ 5 pictures within
+  `zone_radius_m`); defaults the spec left open: `zone_min_days` 10, `zone_min_months` 3.
+  **Events:** runs of out-of-zone pictures broken by an in-zone picture or a gap > `max_gap_hours`;
+  GPS-less pictures join by time, and a GPS-less stretch is the same time segmentation (no extra
+  parameter). `events_in_zones`: in-zone runs with gaps ≤ 3 h and ≥ `min_pictures`. **Series:**
+  single linkage of event medoids within `series_radius_m`, skipping detached events and refused
+  places.
+- **Stability is sticky:** a cluster continues the previous group its pictures were in, so groups
+  never split or merge on their own; a cluster overlapping several previous groups keeps each
+  (pictures without one go to the nearest in time, or place for zones) and flags both `conflict`.
+  `min_pictures` and the zone spread only gate *new* groups; a group goes once it has no member (its
+  members are invalidated: their cached rows go with it). Renames and board merges therefore survive.
+- **Places and names:** the medoid of ≤ 64 sampled points (stored rounded to 1e-6 so the JSON reads
+  back equal); `{place}` is the city, admin2 or region holding > 50 % of the sampled members, else the
+  dominant country, which also places a multi-country group. Templates are `NameTemplate` (feature 20
+  grammar, one label, `month` / `week` / `day` padded: `Rome_2024_05`); without a place the kind word
+  stands in (`Event_2024_05`).
+- **Decisions:** manual tags are read oldest first (`assigned_at`), the newest naming a timeline group
+  wins (`Decisions::last`). Labels resolve wherever they sit under the root (the first label naming a
+  group; a series label followed by one of its events names the event), so stale layouts still
+  assert. A seed is the first label that is no derived level (a 4-digit year, a group's country or
+  region): a `manual` event of exactly its tagged pictures, deleted with its last tag. A manual
+  series tag keeps the picture's automatic event when it is in that series.
+- **Projection and wakes:** the pipeline solve reads the derived cache (asserted, else the cached
+  zone / event unless rejected, plus its series). Any dirty in-scope picture wakes the model, which
+  always recomputes the whole partition and re-solves every picture; only flips are invalidated.
+  `unmatched` is due whenever in scope. Layouts: the series level only for an event in a series, no
+  year for a zone, an unknown place skips its levels; `leaf: series` still tags zones and events
+  outside a series. `abroad_only` compares with the country of the zone holding the most members
+  (no zone: nothing is abroad); `min_days` applies to events and series.
+- **Corrections:** `PATCH …/groups/{gid}` `{correction: zone | not_zone | split_series | detach}`;
+  the first three append the group's place to the model settings' `zones` / `not_zones` /
+  `no_series` (undo by editing those lists), `detach` sets the event's `detached`. T3
+  (`series_removal`): `event` detaches the pictures' events, `series` appends the series place to
+  `no_series`, `picture` records the rejections. A tag rename never moves a timeline event between
+  series (the routine owns `parent_id`).
+- **Covers** (`refresh_timeline_covers`, SQL): an event's member nearest its temporal middle, a zone's
+  nearest its medoid (no focus), then a series takes its latest event's cover.
+- Tests share `tag_rows` / `add_manual_tag` / `remove_tag` / `seed_dated_picture` through
+  `tests/common` (the grouping and people suites now use them).
 
 ---
 

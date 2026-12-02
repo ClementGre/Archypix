@@ -770,3 +770,74 @@ pub async fn seed_grouping_tree(
     .await?;
     Ok(svc.id)
 }
+
+/// `(path, source)` tag rows of a picture, sorted.
+pub async fn tag_rows(db: &PgPool, picture: Uuid) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT tag_path::text, source::text FROM tags WHERE picture_id = $1 ORDER BY 1, 2",
+    )
+    .bind(picture)
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+/// One `(path, source)` row, as [`tag_rows`] lists them.
+pub fn tag_row(path: &str, source: &str) -> (String, String) {
+    (path.into(), source.into())
+}
+
+/// Assign a manual tag.
+pub async fn add_manual_tag(db: &PgPool, user: Uuid, picture: Uuid, tag: &str) {
+    archypix_back::repository::tag::TagRepository::batch_assign(
+        db,
+        user,
+        &[picture],
+        &[tag.to_string()],
+    )
+    .await
+    .unwrap();
+}
+
+/// Remove `tag` from `pictures` through the user-intent batch path (rejections, §10.3).
+pub async fn remove_tag(
+    db: &PgPool,
+    user: Uuid,
+    pictures: &[Uuid],
+    tag: &str,
+    dry_run: bool,
+) -> archypix_back::services::tags::TagBatchOutcome {
+    use archypix_back::repository::picture::ResolvedSelection;
+    let cache = InMemoryCache::new();
+    archypix_back::services::tags::batch_edit_tags(
+        db,
+        &cache as &dyn Cache,
+        &RoutineHandle::disconnected(),
+        user,
+        &ResolvedSelection::explicit(pictures.to_vec()),
+        &[],
+        &[tag.to_string()],
+        dry_run,
+    )
+    .await
+    .unwrap()
+}
+
+/// A bare picture captured at `at` (`YYYY-MM-DD HH:MM:SS`), geotagged at `gps`.
+pub async fn seed_dated_picture(
+    db: &PgPool,
+    user_id: Uuid,
+    at: chrono::NaiveDateTime,
+    gps: Option<(f64, f64)>,
+) -> Uuid {
+    let id = seed_picture(db, user_id).await;
+    sqlx::query("UPDATE pictures SET captured_at = $2, gps_lat = $3, gps_lng = $4 WHERE id = $1")
+        .bind(id)
+        .bind(at)
+        .bind(gps.map(|g| g.0))
+        .bind(gps.map(|g| g.1))
+        .execute(db)
+        .await
+        .unwrap();
+    id
+}

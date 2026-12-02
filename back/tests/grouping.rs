@@ -10,7 +10,6 @@ use archypix_back::domain::tag::TagPath;
 use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType, TaggingService};
 use archypix_back::infra::redis::Cache;
 use archypix_back::repository::grouping::GroupingRepository;
-use archypix_back::repository::picture::ResolvedSelection;
 use archypix_back::repository::tag::TagRepository;
 use archypix_back::repository::tagging::TaggingServiceRepository;
 use archypix_back::routines::RoutineHandle;
@@ -20,7 +19,7 @@ use archypix_back::services::grouping::{self, BatchModels, RunModels};
 use archypix_back::services::ml::text::TextEncoder;
 use archypix_back::services::tags::{self, TagBatchOutcome};
 use archypix_common::error::AppError;
-use common::mix;
+use common::{add_manual_tag as manual, mix, tag_row as r, tag_rows as rows};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -138,47 +137,8 @@ async fn setup(db: &PgPool, extra: Value) -> Kinds {
     }
 }
 
-/// `(path, source)` rows of a picture, sorted.
-async fn rows(db: &PgPool, picture: Uuid) -> Vec<(String, String)> {
-    sqlx::query_as(
-        "SELECT tag_path::text, source::text FROM tags WHERE picture_id = $1 ORDER BY 1, 2",
-    )
-    .bind(picture)
-    .fetch_all(db)
-    .await
-    .unwrap()
-}
-
-fn r(path: &str, source: &str) -> (String, String) {
-    (path.into(), source.into())
-}
-
-async fn manual(db: &PgPool, user: Uuid, picture: Uuid, tag: &str) {
-    TagRepository::batch_assign(db, user, &[picture], &[tag.to_string()])
-        .await
-        .unwrap();
-}
-
-async fn remove(
-    db: &PgPool,
-    user: Uuid,
-    pictures: &[Uuid],
-    tag: &str,
-    dry_run: bool,
-) -> TagBatchOutcome {
-    let cache = common::InMemoryCache::new();
-    tags::batch_edit_tags(
-        db,
-        &cache as &dyn Cache,
-        &RoutineHandle::disconnected(),
-        user,
-        &ResolvedSelection::explicit(pictures.to_vec()),
-        &[],
-        &[tag.to_string()],
-        dry_run,
-    )
-    .await
-    .unwrap()
+async fn remove(db: &PgPool, user: Uuid, pictures: &[Uuid], tag: &str, dry_run: bool) -> TagBatchOutcome {
+    common::remove_tag(db, user, pictures, tag, dry_run).await
 }
 
 async fn refresh(db: &PgPool, model: Uuid) -> usize {

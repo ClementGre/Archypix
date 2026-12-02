@@ -50,6 +50,10 @@ pub enum Field {
     FaceCount,
     /// Pool faces: eligible, nobody placed.
     UnknownFaceCount,
+    /// Offline reverse geocoding of the GPS position (feature 40 §11), ASCII names.
+    PlaceCountry,
+    PlaceRegion,
+    PlaceCity,
 }
 
 impl Field {
@@ -78,6 +82,9 @@ impl Field {
             "creator" => Field::Creator,
             "face_count" => Field::FaceCount,
             "unknown_face_count" => Field::UnknownFaceCount,
+            "place_country" => Field::PlaceCountry,
+            "place_region" => Field::PlaceRegion,
+            "place_city" => Field::PlaceCity,
             _ => return None,
         })
     }
@@ -103,7 +110,10 @@ impl Field {
             | Field::Filename
             | Field::MimeType
             | Field::Owner
-            | Field::Creator => BaseType::Str,
+            | Field::Creator
+            | Field::PlaceCountry
+            | Field::PlaceRegion
+            | Field::PlaceCity => BaseType::Str,
             Field::IsOwned => BaseType::Bool,
         }
     }
@@ -142,6 +152,13 @@ impl Field {
             Field::UnknownFaceCount => {
                 FieldValue::Int(input.people.as_ref().and_then(|p| p.unknown_faces))
             }
+            Field::PlaceCountry => {
+                FieldValue::Str(input.place.as_ref().map(|p| p.country.as_str()))
+            }
+            Field::PlaceRegion => {
+                FieldValue::Str(input.place.as_ref().and_then(|p| p.region.as_deref()))
+            }
+            Field::PlaceCity => FieldValue::Str(input.place.as_ref().map(|p| p.city.as_str())),
         }
     }
 }
@@ -401,6 +418,19 @@ impl Predicate {
             Predicate::Field { field, .. } => {
                 matches!(field, Field::FaceCount | Field::UnknownFaceCount)
             }
+            _ => false,
+        }
+    }
+
+    /// Whether the tree reads a `place_*` field (the gazetteer).
+    pub fn reads_places(&self) -> bool {
+        match self {
+            Predicate::And(c) | Predicate::Or(c) => c.iter().any(Predicate::reads_places),
+            Predicate::Not(c) => c.reads_places(),
+            Predicate::Field { field, .. } => matches!(
+                field,
+                Field::PlaceCountry | Field::PlaceRegion | Field::PlaceCity
+            ),
             _ => false,
         }
     }
@@ -960,6 +990,7 @@ mod tests {
             concept_scores: Default::default(),
             similarities: Default::default(),
             people: None,
+            place: None,
         }
     }
 
@@ -1507,6 +1538,33 @@ mod tests {
             !pred.matches(&blank_input()),
             "no analysis reads as missing"
         );
+    }
+
+    #[test]
+    fn place_fields_read_the_geocoded_position() {
+        let place = crate::domain::geo::Place {
+            city: "Lyon".into(),
+            admin2: None,
+            region: Some("Auvergne-Rhone-Alpes".into()),
+            country: "France".into(),
+            country_code: "FR".into(),
+        };
+        let input = PipelineInput {
+            place: Some(place),
+            ..blank_input()
+        };
+        let p = Predicate::parse(&json!({"and": [
+            {"field": "place_country", "eq": "france", "ignore_case": true},
+            {"field": "place_region", "starts_with": "Auvergne"},
+            {"field": "place_city", "eq": "Lyon"},
+        ]}))
+        .unwrap();
+        assert!(p.reads_places() && !p.reads_people());
+        assert!(p.matches(&input));
+        assert!(!p.matches(&blank_input()), "no GPS reads as missing");
+        let absent =
+            Predicate::parse(&json!({"field": "place_city", "is_present": false})).unwrap();
+        assert!(absent.matches(&blank_input()));
     }
 
     #[test]

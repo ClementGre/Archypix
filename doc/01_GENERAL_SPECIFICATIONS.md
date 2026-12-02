@@ -189,7 +189,7 @@ never override a name the recipient chose. See
 
 ### 3.7 Grouping services and models
 
-A **model** is a user-level grouping of one kind — `concepts`, `people` (one per user; timeline follows) —
+A **model** is a user-level grouping of one kind — `concepts`, `people` (one per user), `timeline` —
 holding **groups** (a concept tree: `Document › Receipt`, with prompts, a threshold and an
 `exclusive` flag), **scope gates** (`requires` / `excludes` over tags: what it learns from and may tag)
 and settings. A **grouping service** (a tagging service of type `grouping`) projects one model into
@@ -213,10 +213,22 @@ one tag tree under its `root` (`Kinds.Document.Receipt`); it computes nothing. R
   category (`by_category` trees nest `People.Family.Alice`), an identity and `share_name`. The face
   API pins a face to a person (adding the manual tag), flags *not a person*, or unpins. Users may
   turn faces off (`faces_enabled`), which deletes the people model; manual tags stay.
+- **Membership** (timeline): the routine recomputes a partition of the dated in-scope pictures —
+  **zones** (places photographed over many days and months: home, work), **events** (trips: the
+  out-of-zone pictures between long gaps, GPS-less ones joining by time) and **series** (events whose
+  places recur). Groups stick to the previous run, so names, renames and merges survive; two events a
+  new picture would join are both kept and flagged. Names come from templates (feature 20
+  placeholders plus `{place}`, `{country}`, `{region}`, by offline reverse geocoding over GeoNames).
+  A manual tag fixes a picture in its event or zone (the newest wins), a new label is an event of
+  exactly its tagged pictures. Trees lay groups out by `country` / `region` / `year` / `series`
+  (`Trips.2024.Rome_2024_05`), or tag whole series; `select` filters kinds, days and `abroad_only`.
+  The board corrects places (*is / is not a zone*, *split series*, *detach*).
 - **Rules** can query concepts by text: `concept_score(prompt) ≥ t` (zero-shot, no group named).
   People rules: `person(id)`, `people_count`, and the `face_count` / `unknown_face_count` fields.
+  Place rules: `place_country`, `place_region`, `place_city` (the GPS position, reverse-geocoded).
 - **Covers:** a tag's cover is its explicit one (with an optional focus box, shared with it), else
-  for a group path the group's derived cover (concepts: the best-scored member), else its most
+  for a group path the group's derived cover (concepts: the best-scored member; an event: its
+  temporal middle; a zone: its spatial centre; a series: its latest event's), else its most
   recent direct capture.
 - **Removable grouping tags:** removing a primary tree's tag (tag editor, batch, WebDAV) deletes it at
   once and records a **rejection** (a negative); a later manual tag wins over it. Read-only trees'

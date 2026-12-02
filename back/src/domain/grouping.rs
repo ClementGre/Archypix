@@ -3,6 +3,7 @@
 
 pub mod concepts;
 pub mod people;
+pub mod timeline;
 
 use crate::domain::tag::{Tag, TagPath, TagSource};
 use chrono::NaiveDateTime;
@@ -162,6 +163,8 @@ pub struct GroupNode {
     pub category: Option<String>,
     /// People: auto-named (`Person_N`).
     pub unnamed: bool,
+    /// Timeline: what layouts and `select` read.
+    pub timeline: Option<timeline::TimelineNode>,
 }
 
 impl From<&ModelGroup> for GroupNode {
@@ -182,6 +185,7 @@ impl From<&ModelGroup> for GroupNode {
                 .get("unnamed")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            timeline: timeline::TimelineData::read(&g.data).map(|d| d.node()),
         }
     }
 }
@@ -193,6 +197,10 @@ pub struct Groups {
     index: HashMap<Uuid, usize>,
     /// People: the category labels, the default one last (the `by_category` layout level).
     categories: Vec<String>,
+    /// Timeline: labels resolve wherever they sit, and `abroad_only` compares with the country of
+    /// the largest zone.
+    timeline: bool,
+    main_country: Option<String>,
 }
 
 /// A label naming no group, seeded by the routine (§7), with the layout level it was under.
@@ -218,16 +226,77 @@ impl Groups {
             nodes,
             index,
             categories: Vec::new(),
+            timeline: false,
+            main_country: None,
         }
     }
 
     /// The live groups of `model` (rows from `list_groups`), with its layout levels.
     pub fn from_rows(model: &GroupingModel, rows: &[ModelGroup]) -> Self {
         let mut g = Self::new(rows.iter().map(GroupNode::from).collect());
-        if model.kind == GroupingKind::People {
-            g.categories = people::PeopleSettings::read(&model.settings).labels();
+        match model.kind {
+            GroupingKind::People => {
+                g.categories = people::PeopleSettings::read(&model.settings).labels();
+            }
+            GroupingKind::Timeline => {
+                g.timeline = true;
+                g.main_country = g
+                    .nodes
+                    .iter()
+                    .filter_map(|n| Some((n, n.timeline.as_ref()?)))
+                    .filter(|(_, t)| t.kind == timeline::Kind::Zone)
+                    .max_by_key(|(n, _)| n.member_count)
+                    .and_then(|(_, t)| t.country_code.clone());
+            }
+            GroupingKind::Concepts => {}
         }
         g
+    }
+
+    pub fn is_timeline(&self) -> bool {
+        self.timeline
+    }
+
+    /// Timeline: the group a label names (slugs are unique model-wide).
+    pub fn by_slug(&self, label: &str) -> Option<&GroupNode> {
+        self.nodes.iter().find(|n| n.slug == label)
+    }
+
+    /// Timeline: a derived layout level's label (a year, or a group's country or region).
+    fn is_timeline_level(&self, label: &str) -> bool {
+        label.len() == 4 && label.bytes().all(|b| b.is_ascii_digit())
+            || self.nodes.iter().filter_map(|n| n.timeline.as_ref()).any(|t| {
+                [&t.country, &t.region]
+                    .into_iter()
+                    .flatten()
+                    .any(|v| TagPath::slugify_label(v) == label)
+            })
+    }
+
+    /// Timeline: the first label naming a group (a series followed by one of its events names the
+    /// event), else the first label that is no derived level seeds an event (§9.1).
+    fn resolve_timeline(&self, labels: &[&str]) -> Resolution {
+        if let Some(i) = labels.iter().position(|l| self.by_slug(l).is_some()) {
+            let g = self.by_slug(labels[i]).expect("found");
+            let child = labels
+                .get(i + 1)
+                .and_then(|l| self.child(Some(g.id), l))
+                .map(|c| c.id);
+            return Resolution {
+                group: Some(child.unwrap_or(g.id)),
+                seed: None,
+            };
+        }
+        Resolution {
+            group: None,
+            seed: labels
+                .iter()
+                .find(|l| !self.is_timeline_level(l))
+                .map(|l| Seed {
+                    slug: l.to_string(),
+                    category: None,
+                }),
+        }
     }
 
     /// People: a category label (a layout level, not a group).
@@ -325,6 +394,8 @@ impl Groups {
 #[derive(Debug, Clone, Default)]
 pub struct Decisions {
     pub asserted: HashSet<Uuid>,
+    /// The group of the newest manual tag naming one (`manual` comes oldest first).
+    pub last: Option<Uuid>,
     pub rejected: HashSet<Uuid>,
     pub seeds: Vec<Seed>,
 }
@@ -348,6 +419,7 @@ impl Decisions {
             };
             if let Some(g) = r.group {
                 d.asserted.extend(groups.chain(g).iter().map(|n| n.id));
+                d.last = Some(g);
             }
             if let Some(seed) = r.seed {
                 if !d.seeds.iter().any(|s| s.slug == seed.slug) {
@@ -389,6 +461,47 @@ pub struct Select {
     /// People: only persons of these categories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+    /// Timeline: only these kinds (series go with events).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<SelectKind>,
+    /// Timeline: events (and series) spanning at least this many days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_days: Option<u32>,
+    /// Timeline: only groups in another country than the largest zone's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abroad_only: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectKind {
+    Events,
+    Zones,
+}
+
+/// A timeline tree's nesting level above the group (§8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutLevel {
+    Country,
+    Region,
+    Year,
+    Series,
+}
+
+/// What a timeline tree tags: each event, or a whole series as one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leaf {
+    #[default]
+    Event,
+    Series,
+}
+
+impl Leaf {
+    fn is_event(&self) -> bool {
+        *self == Leaf::Event
+    }
 }
 
 /// People: a picture's eligible, unflagged face count must lie in `[min, max]`.
@@ -437,6 +550,11 @@ pub struct GroupingConfig {
     pub by_category: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces_per_picture: Option<FaceRange>,
+    /// Timeline: nesting levels above the group, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<LayoutLevel>,
+    #[serde(default, skip_serializing_if = "Leaf::is_event")]
+    pub leaf: Leaf,
 }
 
 impl GroupingConfig {
@@ -462,7 +580,26 @@ impl GroupingConfig {
             .iter()
             .map(|c| parse_slug(c))
             .collect::<Result<_, _>>()?;
+        let levels: HashSet<LayoutLevel> = self.layout.iter().copied().collect();
+        if levels.len() != self.layout.len() {
+            return Err("layout levels must be distinct".into());
+        }
         Ok(self)
+    }
+
+    /// The options only a `timeline` tree takes (§8), by name.
+    pub fn timeline_options(&self) -> Vec<&'static str> {
+        let s = &self.select;
+        [
+            (!self.layout.is_empty(), "layout"),
+            (!self.leaf.is_event(), "leaf"),
+            (!s.kinds.is_empty(), "select.kinds"),
+            (s.min_days.is_some(), "select.min_days"),
+            (s.abroad_only, "select.abroad_only"),
+        ]
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+        .collect()
     }
 
     /// The options only a `people` tree takes (§8), by name.
@@ -482,6 +619,13 @@ impl GroupingConfig {
 
     /// A `root.<category>` path of a `by_category` tree: a derived level, not a group (§8).
     pub fn is_level_path(&self, groups: &Groups, path: &TagPath) -> bool {
+        if groups.is_timeline() {
+            return path.labels_under(&self.root_path()).is_some_and(|l| {
+                !l.is_empty()
+                    && l.len() <= self.layout.len()
+                    && l.iter().all(|x| groups.by_slug(x).is_none() && groups.is_timeline_level(x))
+            });
+        }
         self.by_category
             && path.labels_under(&self.root_path()).is_some_and(|l| {
                 l.len() == 1 && groups.child(None, l[0]).is_none() && groups.is_level(l[0])
@@ -508,6 +652,9 @@ impl GroupingConfig {
         let labels = tag.labels_under(&self.root_path())?;
         if self.unmatched.is_some() && labels.first().copied() == self.unmatched.as_deref() {
             return Some(Resolution::default());
+        }
+        if groups.is_timeline() {
+            return Some(groups.resolve_timeline(&labels));
         }
         Some(match self.select.subtree {
             Some(sub) => {
@@ -545,6 +692,23 @@ impl GroupingConfig {
         if !self.unnamed && node.unnamed && !s.include.contains(&node.id) {
             return false;
         }
+        if let Some(t) = &node.timeline {
+            let kind = match t.kind {
+                timeline::Kind::Zone => SelectKind::Zones,
+                _ => SelectKind::Events,
+            };
+            if !s.kinds.is_empty() && !s.kinds.contains(&kind) {
+                return false;
+            }
+            if s.min_days.is_some_and(|m| t.kind != timeline::Kind::Zone && t.days < m) {
+                return false;
+            }
+            if s.abroad_only
+                && (t.country_code.is_none() || t.country_code == groups.main_country)
+            {
+                return false;
+            }
+        }
         if !s.categories.is_empty()
             && !groups
                 .category(node)
@@ -558,6 +722,9 @@ impl GroupingConfig {
 
     /// The tree's path of a group, relative to `select.subtree` when set.
     pub fn group_path(&self, groups: &Groups, id: Uuid) -> Option<TagPath> {
+        if let Some(t) = groups.get(id)?.timeline.as_ref() {
+            return Some(self.timeline_path(groups, id, t));
+        }
         let chain = groups.chain(id);
         let skip = match self.select.subtree {
             Some(sub) => chain.iter().position(|n| n.id == sub)? + 1,
@@ -576,6 +743,40 @@ impl GroupingConfig {
         )
     }
 
+    /// Timeline: root, the layout levels that apply (a series level only for an event in one, no
+    /// year for a zone, an unknown place skips its levels), then the group.
+    fn timeline_path(&self, groups: &Groups, id: Uuid, t: &timeline::TimelineNode) -> TagPath {
+        let node = groups.get(id).expect("checked");
+        let levels: Vec<String> = self
+            .layout
+            .iter()
+            .filter_map(|l| match l {
+                LayoutLevel::Country => t.country.as_deref().map(TagPath::slugify_label),
+                LayoutLevel::Region => t.region.as_deref().map(TagPath::slugify_label),
+                LayoutLevel::Year => t
+                    .year
+                    .filter(|_| t.kind != timeline::Kind::Zone)
+                    .map(|y| y.to_string()),
+                LayoutLevel::Series => node
+                    .parent_id
+                    .filter(|_| t.kind == timeline::Kind::Event)
+                    .and_then(|p| groups.get(p))
+                    .map(|p| p.slug.clone()),
+            })
+            .collect();
+        self.root_path()
+            .join(levels.iter().map(String::as_str).chain([node.slug.as_str()]))
+    }
+
+    /// Timeline: `leaf: series` tags a series in place of its events; else series are levels.
+    fn emits(&self, node: &GroupNode) -> bool {
+        match node.timeline.as_ref().map(|t| t.kind) {
+            Some(timeline::Kind::Series) => self.leaf == Leaf::Series,
+            Some(timeline::Kind::Event) => self.leaf == Leaf::Event || node.parent_id.is_none(),
+            _ => true,
+        }
+    }
+
     /// Tags this tree emits for a picture's members (§9 step 3). The `unmatched` bucket needs
     /// `unmatched_due` (concepts: analysed; people: and an eligible free face) and no gating tag
     /// under the root.
@@ -589,7 +790,7 @@ impl GroupingConfig {
         let mut out: Vec<TagPath> = members
             .iter()
             .filter_map(|m| groups.get(m.group_id))
-            .filter(|n| self.shows(groups, n))
+            .filter(|n| self.emits(n) && self.shows(groups, n))
             .filter_map(|n| self.group_path(groups, n.id))
             .collect();
         if out.is_empty() && unmatched_due {
@@ -804,6 +1005,134 @@ mod tests {
             tags(&["People.Others.Carol"])
         );
         assert!(c.people_options().contains(&"by_category"));
+    }
+
+    /// Home (zone, FR), Rome_2024_05 (IT), and the series Brittany of Vannes_2023_08 and
+    /// Vannes_2024_08 (FR).
+    fn timeline_groups() -> (Groups, [Uuid; 5]) {
+        use timeline::{Kind, TimelineNode};
+        let ids = [(); 5].map(|_| Uuid::new_v4());
+        let t = |i: usize, p: Option<usize>, slug: &str, kind, cc: &str, year, days| GroupNode {
+            timeline: Some(TimelineNode {
+                kind,
+                year: Some(year),
+                country: Some(if cc == "IT" { "Italy" } else { "France" }.into()),
+                country_code: Some(cc.into()),
+                region: Some(if cc == "IT" { "Lazio" } else { "Brittany" }.into()),
+                days,
+            }),
+            member_count: 10,
+            ..node(ids[i], p.map(|p| ids[p]), slug)
+        };
+        let mut g = Groups::new(vec![
+            t(0, None, "Home", Kind::Zone, "FR", 2020, 300),
+            t(1, None, "Rome_2024_05", Kind::Event, "IT", 2024, 4),
+            t(2, None, "Brittany", Kind::Series, "FR", 2023, 10),
+            t(3, Some(2), "Vannes_2023_08", Kind::Event, "FR", 2023, 5),
+            t(4, Some(2), "Vannes_2024_08", Kind::Event, "FR", 2024, 5),
+        ]);
+        g.timeline = true;
+        g.main_country = Some("FR".into());
+        (g, ids)
+    }
+
+    fn timeline_cfg(extra: Value) -> GroupingConfig {
+        let mut v = serde_json::json!({"model_id": Uuid::nil(), "root": "Trips"});
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<GroupingConfig>(v).unwrap().validate().unwrap()
+    }
+
+    #[test]
+    fn timeline_layouts_and_leaves() {
+        let (g, [home, rome, brittany, vannes, _]) = timeline_groups();
+        let members = |ids: &[Uuid]| ids.iter().map(|i| auto(*i)).collect::<Vec<_>>();
+        let by_year = timeline_cfg(serde_json::json!({"layout": ["year"]}));
+        assert_eq!(
+            by_year.project(&g, &members(&[rome, home]), &[], true),
+            tags(&["Trips.2024.Rome_2024_05", "Trips.Home"])
+        );
+        let series = timeline_cfg(serde_json::json!({"layout": ["series"]}));
+        assert_eq!(
+            series.project(&g, &members(&[vannes, brittany]), &[], true),
+            tags(&["Trips.Brittany.Vannes_2023_08"])
+        );
+        assert_eq!(
+            series.project(&g, &members(&[rome]), &[], true),
+            tags(&["Trips.Rome_2024_05"]),
+            "no series level outside a series"
+        );
+        let whole = timeline_cfg(serde_json::json!({"leaf": "series", "layout": ["country"]}));
+        assert_eq!(
+            whole.project(&g, &members(&[vannes, brittany]), &[], true),
+            tags(&["Trips.France.Brittany"])
+        );
+        let both = timeline_cfg(serde_json::json!({"layout": ["country", "year"]}));
+        assert_eq!(
+            both.project(&g, &members(&[rome]), &[], true),
+            tags(&["Trips.Italy.2024.Rome_2024_05"])
+        );
+        let zones = timeline_cfg(serde_json::json!({"select": {"kinds": ["zones"]}}));
+        assert_eq!(zones.project(&g, &members(&[home]), &[], true), tags(&["Trips.Home"]));
+        assert!(zones.project(&g, &members(&[rome]), &[], true).is_empty());
+        let abroad = timeline_cfg(serde_json::json!({"select": {"abroad_only": true, "min_days": 3}}));
+        assert_eq!(abroad.project(&g, &members(&[rome]), &[], true).len(), 1);
+        assert!(abroad.project(&g, &members(&[vannes, brittany]), &[], true).is_empty());
+        assert!(abroad.project(&g, &members(&[home]), &[], true).is_empty());
+        assert!(by_year.timeline_options().contains(&"layout"));
+        let twice = serde_json::json!({"model_id": Uuid::nil(), "root": "T", "layout": ["year", "year"]});
+        assert!(serde_json::from_value::<GroupingConfig>(twice).unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn timeline_labels_resolve_anywhere_and_levels_are_derived() {
+        let (g, [_, rome, brittany, vannes, _]) = timeline_groups();
+        let cfg = timeline_cfg(serde_json::json!({"layout": ["country", "year"]}));
+        let r = |p: &str| cfg.resolve(&g, &TagPath::from_ltree(p)).unwrap();
+        assert_eq!(r("Trips.Italy.2024.Rome_2024_05.Day_1").group, Some(rome));
+        assert_eq!(r("Trips.2023.Rome_2024_05").group, Some(rome), "a stale path");
+        assert_eq!(r("Trips.Brittany.Vannes_2023_08").group, Some(vannes));
+        assert_eq!(r("Trips.Brittany").group, Some(brittany));
+        let level = r("Trips.France.2024");
+        assert_eq!((level.group, level.seed), (None, None));
+        assert_eq!(r("Trips.2024.Day_at_lake").seed.unwrap().slug, "Day_at_lake");
+        assert!(cfg.is_level_path(&g, &TagPath::from_ltree("Trips.2024")));
+        assert!(cfg.is_level_path(&g, &TagPath::from_ltree("Trips.France")));
+        assert!(!cfg.is_level_path(&g, &TagPath::from_ltree("Trips.Brittany")));
+        // The newest manual tag wins (T1).
+        let manual = tags(&["Trips.2024.Rome_2024_05", "Trips.2023.Vannes_2023_08"]);
+        let d = Decisions::read(&g, Some(&cfg), &manual, HashSet::new());
+        assert_eq!(d.last, Some(vannes));
+    }
+
+    #[test]
+    fn timeline_solve() {
+        let (g, [home, rome, brittany, vannes, _]) = timeline_groups();
+        let groups_of = |m: Vec<Member>| m.into_iter().map(|m| (m.group_id, m.how)).collect::<Vec<_>>();
+        let d = Decisions::default();
+        assert_eq!(groups_of(timeline::solve(&g, &d, &[auto(rome)])), [(rome, How::Auto)]);
+        assert_eq!(
+            groups_of(timeline::solve(&g, &d, &[auto(vannes), auto(brittany)])),
+            [(vannes, How::Auto), (brittany, How::Auto)]
+        );
+        let fixed = Decisions {
+            last: Some(home),
+            asserted: HashSet::from([home]),
+            ..Default::default()
+        };
+        assert_eq!(groups_of(timeline::solve(&g, &fixed, &[auto(rome)])), [(home, How::Manual)]);
+        let rejected = Decisions {
+            rejected: HashSet::from([rome]),
+            ..Default::default()
+        };
+        assert!(timeline::solve(&g, &rejected, &[auto(rome)]).is_empty());
+        let series_out = Decisions {
+            rejected: HashSet::from([brittany]),
+            ..Default::default()
+        };
+        assert_eq!(
+            groups_of(timeline::solve(&g, &series_out, &[auto(vannes), auto(brittany)])),
+            [(vannes, How::Auto)]
+        );
     }
 
     #[test]

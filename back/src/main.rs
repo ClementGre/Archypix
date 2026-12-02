@@ -64,6 +64,7 @@ async fn main() -> anyhow::Result<()> {
     );
     info!("Redis:         {}", settings::redis_url_masked(&settings));
 
+    archypix_back::services::ml::geo::configure(settings.get(keys::ML_MODELS_DIR).into());
     let db = infra::db::connect(&settings).await?;
     infra::db::run_migrations(&db).await?;
     settings::reload_from_db(&settings, &db).await?;

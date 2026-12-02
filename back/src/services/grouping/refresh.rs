@@ -89,10 +89,12 @@ pub async fn refresh_model(
             .seeds
             .iter()
             .map(|s| {
-                let data = s
-                    .category
-                    .as_ref()
-                    .map_or(json!({}), |c| json!({ "category": c }));
+                let data = match (&s.category, loaded.model.kind) {
+                    // A new label: an event of exactly its tagged pictures (§7.3).
+                    (_, GroupingKind::Timeline) => json!({ "kind": "event", "manual": true }),
+                    (Some(c), _) => json!({ "category": c }),
+                    (None, _) => json!({}),
+                };
                 (s.slug.clone(), data)
             })
             .collect();
@@ -105,6 +107,18 @@ pub async fn refresh_model(
         GroupingKind::People | GroupingKind::Timeline => Learned::default(),
     };
     report.learned = learned.probes.len();
+    // Timeline: the whole partition is recomputed, so every picture is re-solved against it.
+    let mut flipped_all: HashSet<Uuid> = HashSet::new();
+    let partition = match loaded.model.kind {
+        GroupingKind::Timeline => {
+            let p = super::timeline::refresh_partition(db, &loaded, &rejections).await?;
+            report.learned += p.changed;
+            flipped_all.extend(p.flipped);
+            loaded = load_model(db, text, loaded.model, &trees).await?;
+            Some(p.members)
+        }
+        _ => None,
+    };
 
     let old_counts: HashMap<Uuid, i32> = loaded
         .groups()
@@ -118,15 +132,23 @@ pub async fn refresh_model(
         .collect();
 
     // A changed probe rescores every picture: learning is retroactive (§7.2).
-    let mut targets: Option<Vec<Uuid>> =
-        pictures.filter(|_| !learned.rescore).map(<[Uuid]>::to_vec);
+    let mut targets: Option<Vec<Uuid>> = pictures
+        .filter(|_| !learned.rescore && partition.is_none())
+        .map(<[Uuid]>::to_vec);
     let mut probes = Some(learned.probes);
     let mut grown = false;
-    let mut flipped_all: HashSet<Uuid> = HashSet::new();
     let mut touched_all: HashSet<Uuid> = HashSet::new();
     let mut pending: Option<Vec<Uuid>> = None;
     for round_no in 0..MAX_ROUNDS {
-        let round = resolve(db, &loaded, &rejections, targets.as_deref(), probes.take()).await?;
+        let round = resolve(
+            db,
+            &loaded,
+            &rejections,
+            targets.as_deref(),
+            probes.take(),
+            partition.as_ref(),
+        )
+        .await?;
         report.rewritten += round.rewritten;
         flipped_all.extend(round.flipped);
         if loaded.people().is_none() {
@@ -182,7 +204,9 @@ pub async fn refresh_model(
         flipped_all.extend(rest);
     }
     GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
-    if report.rewritten > 0 || learned.rescore || !touched_all.is_empty() {
+    if partition.is_some() {
+        GroupingRepository::refresh_timeline_covers(&mut tx, model_id).await?;
+    } else if report.rewritten > 0 || learned.rescore || !touched_all.is_empty() {
         GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
     }
     // A group crossing a tree's `min_group_size` flips every one of its members.
@@ -215,17 +239,26 @@ struct Round {
 }
 
 /// Solve `targets` (all when `None`), rewrite the rows that changed and invalidate the flipped
-/// pictures, in one transaction (with the round's probes, when given).
+/// pictures, in one transaction (with the round's probes, when given). The solve's prior is the
+/// derived cache, or the timeline `partition`.
 async fn resolve(
     db: &PgPool,
     loaded: &LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
     targets: Option<&[Uuid]>,
     probes: Option<Vec<(Uuid, Option<Probe>)>>,
+    partition: Option<&HashMap<Uuid, Vec<Member>>>,
 ) -> Result<Round, AppError> {
     let model_id = loaded.model.id;
     let derived = GroupingRepository::derived(db, model_id, targets).await?;
-    let solved = solve_all(db, loaded, rejections, targets, &derived).await?;
+    let solved = solve_all(
+        db,
+        loaded,
+        rejections,
+        targets,
+        partition.unwrap_or(&derived),
+    )
+    .await?;
     let pictures: BTreeSet<Uuid> = derived
         .keys()
         .chain(solved.members.keys())
@@ -290,7 +323,7 @@ async fn resolve(
 
 /// Page through the in-scope pictures matching `filter`; with `faces`, each page's faces come along
 /// (by picture).
-async fn for_each_page(
+pub(super) async fn for_each_page(
     db: &PgPool,
     loaded: &LoadedModel,
     filter: PageFilter<'_>,
@@ -501,7 +534,7 @@ async fn solve_all(
     loaded: &LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
     pictures: Option<&[Uuid]>,
-    derived: &HashMap<Uuid, Vec<Member>>,
+    prior: &HashMap<Uuid, Vec<Member>>,
 ) -> Result<Solved, AppError> {
     let mut out = Solved {
         members: HashMap::new(),
@@ -520,7 +553,7 @@ async fn solve_all(
             faces: p
                 .analysed
                 .then(|| by_picture.get(&p.id).map_or(&[][..], Vec::as_slice)),
-            prior: derived.get(&p.id).map_or(&[][..], Vec::as_slice),
+            prior: prior.get(&p.id).map_or(&[][..], Vec::as_slice),
         };
         let members = loaded.solve(input, &d).members;
         if !members.is_empty() {

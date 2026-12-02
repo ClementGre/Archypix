@@ -490,6 +490,12 @@ Anything that needs to look at **other pictures** is deliberately excluded and r
 Keeping calendar segmentation a pure `captured_at` function is what makes that boundary crisp: the
 moment a boundary depends on the population, it belongs to the clustering service, not here.
 
+That service is now the feature 40 **timeline** model (§7.3): zones, gap-segmented events and
+recurring series, projected by `grouping` trees. Its group names **reuse this template grammar**
+(`domain::segmentation::NameTemplate`): one label (no `.`), the §4.1 placeholders over the group's
+start (`month`, `week`, `day` zero-padded to two digits) plus the text placeholders `{place}`,
+`{country}`, `{region}` (`{place}_{year}_{month}` → `Rome_2024_05`).
+
 ---
 
 ## 14. What this does NOT change

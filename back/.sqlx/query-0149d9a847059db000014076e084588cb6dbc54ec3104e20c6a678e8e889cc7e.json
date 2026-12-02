@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE model_groups s SET cover_picture_id = (\n                   SELECT e.cover_picture_id FROM model_groups e\n                    WHERE e.parent_id = s.id AND e.merged_into IS NULL\n                    ORDER BY e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1)\n                WHERE s.model_id = $1 AND s.data ->> 'kind' = 'series'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0149d9a847059db000014076e084588cb6dbc54ec3104e20c6a678e8e889cc7e"
+}

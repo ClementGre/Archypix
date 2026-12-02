@@ -4,9 +4,10 @@
 use super::{Tree, model_groups, scope_overlaps, trees};
 use crate::domain::grouping::concepts::ConceptData;
 use crate::domain::grouping::people::{AfterRemoval, PeopleSettings};
+use crate::domain::grouping::timeline::{Kind, SeriesRemoval, TimelineData, TimelineSettings};
 use crate::domain::grouping::{GroupingConfig, GroupingKind, Groups, Removability};
 use crate::domain::tag::{TagPath, TagSource};
-use crate::repository::grouping::{GroupPatch, GroupingRepository};
+use crate::repository::grouping::{GroupPatch, GroupingRepository, ModelPatch};
 use crate::repository::tag::TagRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
@@ -63,7 +64,7 @@ pub async fn reject_under(
     let tags = TagRepository::list_for_pictures(&mut *conn, picture_ids).await?;
     for tree in primaries {
         let cfg = &tree.config;
-        let (model, _, groups) = model_groups(&mut *conn, cfg.model_id).await?;
+        let (model, rows, groups) = model_groups(&mut *conn, cfg.model_id).await?;
         let bucket = cfg.unmatched_path();
         let applying: Vec<&TagPath> = targets
             .iter()
@@ -88,6 +89,21 @@ pub async fn reject_under(
         }
         pairs.sort();
         pairs.dedup();
+        if model.kind == GroupingKind::Timeline {
+            let series: Vec<Uuid> = applying
+                .iter()
+                .filter_map(|t| exact(cfg, &groups, t))
+                .filter(|g| {
+                    groups
+                        .get(*g)
+                        .and_then(|n| n.timeline.as_ref())
+                        .is_some_and(|t| t.kind == Kind::Series)
+                })
+                .collect();
+            if !series.is_empty() {
+                remove_series_level(&mut *conn, &model, &rows, &series, &mut pairs).await?;
+            }
+        }
         GroupingRepository::insert_rejections(&mut *conn, cfg.model_id, &pairs).await?;
         if model.kind == GroupingKind::People && !pairs.is_empty() {
             let hold = PeopleSettings::read(&model.settings).after_removal == AfterRemoval::Hold;
@@ -105,6 +121,60 @@ pub async fn reject_under(
         )
         .await?;
     }
+    Ok(())
+}
+
+/// T3 (§7.3): a series-level removal under `series_removal: event | series` detaches the
+/// pictures' events or splits the series instead of rejecting them (`picture`: rejections).
+async fn remove_series_level(
+    conn: &mut PgConnection,
+    model: &crate::domain::grouping::GroupingModel,
+    rows: &[crate::domain::grouping::ModelGroup],
+    series: &[Uuid],
+    pairs: &mut Vec<(Uuid, Uuid)>,
+) -> Result<(), AppError> {
+    let mut settings = TimelineSettings::read(&model.settings);
+    let in_series = |g: &Uuid| {
+        series.contains(g)
+            || rows
+                .iter()
+                .any(|r| r.id == *g && r.parent_id.is_some_and(|p| series.contains(&p)))
+    };
+    match settings.series_removal {
+        SeriesRemoval::Picture => return Ok(()),
+        SeriesRemoval::Event => {
+            for r in rows
+                .iter()
+                .filter(|r| !series.contains(&r.id) && in_series(&r.id))
+            {
+                if pairs.iter().any(|(_, g)| *g == r.id) {
+                    let yes = json!(true);
+                    GroupingRepository::set_group_data_key(
+                        &mut *conn,
+                        model.id,
+                        r.id,
+                        "detached",
+                        Some(&yes),
+                    )
+                    .await?;
+                }
+            }
+        }
+        SeriesRemoval::Series => {
+            let places = rows
+                .iter()
+                .filter(|r| series.contains(&r.id))
+                .filter_map(|r| TimelineData::read(&r.data)?.place.map(|p| p.point()));
+            settings.no_series.extend(places);
+            let v = serde_json::to_value(settings).expect("settings serialize");
+            let patch = ModelPatch {
+                settings: Some(&v),
+                ..Default::default()
+            };
+            GroupingRepository::update_model(&mut *conn, model.user_id, model.id, &patch).await?;
+        }
+    }
+    pairs.retain(|(_, g)| !in_series(g));
     Ok(())
 }
 
@@ -238,7 +308,15 @@ pub async fn rename(
             continue;
         };
         let label = new.as_ltree().rsplit('.').next().unwrap_or_default();
-        match groups.child(parent, label).filter(|t| t.id != g) {
+        // Timeline slugs are unique model-wide and series membership is the routine's.
+        let (parent, target) = match model.kind {
+            GroupingKind::Timeline => (
+                groups.get(g).and_then(|n| n.parent_id),
+                groups.by_slug(label),
+            ),
+            _ => (parent, groups.child(parent, label)),
+        };
+        match target.filter(|t| t.id != g) {
             Some(target) => merge(&mut *conn, model.kind, cfg.model_id, g, target.id).await?,
             None => {
                 let renamed = groups.get(g).is_some_and(|n| n.slug != label);

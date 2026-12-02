@@ -207,6 +207,9 @@ pub struct RuleConfig {
     /// The reference pictures of its `similar_to` leaves.
     #[serde(skip)]
     pub references: Vec<Uuid>,
+    /// A rule reads a `place_*` field (feature 40 §11).
+    #[serde(skip)]
+    pub places: bool,
 }
 
 /// One rule: a structured JSONB predicate tree (feature 13) → an assigned tag.
@@ -269,6 +272,7 @@ impl ServiceConfig {
                 let mut people = false;
                 let mut persons = Vec::new();
                 let mut references = Vec::new();
+                let mut places = false;
                 let rules = input
                     .rules
                     .into_iter()
@@ -280,6 +284,7 @@ impl ServiceConfig {
                         people |= p.reads_people();
                         p.person_ids(&mut persons);
                         p.references(&mut references);
+                        places |= p.reads_places();
                         let assign_tag = parse_assign_tag(&r.assign_tag)
                             .map_err(|e| format!("rules[{i}].assign_tag: {e}"))?;
                         Ok(RuleItem {
@@ -299,6 +304,7 @@ impl ServiceConfig {
                     people,
                     persons,
                     references,
+                    places,
                 }))
             }
             ServiceType::SharedTagMapping => {
@@ -368,6 +374,11 @@ impl ServiceConfig {
     /// Whether the rules read prompt or reference embeddings (they may be blocked, feature 40 §11).
     pub fn reads_embeddings(&self) -> bool {
         !self.prompts().is_empty() || !self.references().is_empty()
+    }
+
+    /// Whether the rules read the gazetteer (feature 40 §11; they may be blocked).
+    pub fn reads_places(&self) -> bool {
+        matches!(self, ServiceConfig::Rule(c) if c.places)
     }
 
     /// Whether the rules read the people model (feature 40 §11).
@@ -492,6 +503,7 @@ mod tests {
             concept_scores: Default::default(),
             similarities: Default::default(),
             people: None,
+            place: None,
         }
     }
 

@@ -5,6 +5,8 @@
 
 mod common;
 
+use common::{add_manual_tag as manual, tag_row as r, tag_rows as rows};
+
 use archypix_back::domain::grouping::GroupingKind;
 use archypix_back::domain::grouping::people::{PersonData, Pin, Prototype};
 use archypix_back::domain::tagging::{NewService, ServiceConfig, ServiceType};
@@ -12,11 +14,8 @@ use archypix_back::domain::user_settings::UserSettingsPatch;
 use archypix_back::infra::redis::Cache;
 use archypix_back::repository::grouping::GroupingRepository;
 use archypix_back::repository::ml::MlRepository;
-use archypix_back::repository::picture::ResolvedSelection;
 use archypix_back::repository::pipeline::PipelineRepository;
-use archypix_back::repository::tag::TagRepository;
 use archypix_back::repository::tagging::TaggingServiceRepository;
-use archypix_back::routines::RoutineHandle;
 use archypix_back::services::grouping::faces::{self, FaceEdit, PersonChoice};
 use archypix_back::services::grouping::refresh::refresh_model;
 use archypix_back::services::grouping::{self, board};
@@ -118,40 +117,8 @@ async fn pic(db: &PgPool, k: &People, hash: &str, faces: &[Vec<f32>]) -> (Uuid, 
     (p, ids)
 }
 
-async fn rows(db: &PgPool, picture: Uuid) -> Vec<(String, String)> {
-    sqlx::query_as(
-        "SELECT tag_path::text, source::text FROM tags WHERE picture_id = $1 ORDER BY 1, 2",
-    )
-    .bind(picture)
-    .fetch_all(db)
-    .await
-    .unwrap()
-}
-
-fn r(path: &str, source: &str) -> (String, String) {
-    (path.into(), source.into())
-}
-
-async fn manual(db: &PgPool, user: Uuid, picture: Uuid, tag: &str) {
-    TagRepository::batch_assign(db, user, &[picture], &[tag.to_string()])
-        .await
-        .unwrap();
-}
-
 async fn remove(db: &PgPool, user: Uuid, picture: Uuid, tag: &str) {
-    let cache = common::InMemoryCache::new();
-    tags::batch_edit_tags(
-        db,
-        &cache as &dyn Cache,
-        &RoutineHandle::disconnected(),
-        user,
-        &ResolvedSelection::explicit(vec![picture]),
-        &[],
-        &[tag.to_string()],
-        false,
-    )
-    .await
-    .unwrap();
+    common::remove_tag(db, user, &[picture], tag, false).await;
 }
 
 async fn refresh(db: &PgPool, model: Uuid) {

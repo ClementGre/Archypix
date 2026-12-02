@@ -291,7 +291,8 @@ impl TagRepository {
             r#"SELECT id, picture_id, tag_path::text as "tag_path!",
                       source as "source!: TagSource", source_id, assigned_at
                FROM tags
-               WHERE picture_id = ANY($1::uuid[])"#,
+               WHERE picture_id = ANY($1::uuid[])
+               ORDER BY assigned_at"#,
             picture_ids as &[Uuid],
         )
         .fetch_all(ex)

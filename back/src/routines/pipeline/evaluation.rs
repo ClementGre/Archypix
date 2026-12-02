@@ -61,11 +61,16 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
     let models = RunModels::load(db, run.text, user_id, &services, &configs).await?;
     for svc in services
         .iter()
-        .filter(|s| configs.get(&s.id).is_some_and(|c| c.reads_embeddings()))
+        .filter(|s| {
+            configs
+                .get(&s.id)
+                .is_some_and(|c| c.reads_embeddings() || c.reads_places())
+        })
     {
-        let error = models
-            .blocked(svc.id)
-            .then_some("ML inputs unavailable (a concept_score prompt or a similar_to reference): tags kept as they were");
+        let error = models.blocked(svc.id).then_some(
+            "ML inputs unavailable (a concept_score prompt, a similar_to reference or the place \
+             gazetteer): tags kept as they were",
+        );
         if error.is_some() || svc.last_error_at.is_some() {
             TaggingServiceRepository::set_error(db, svc.id, error).await?;
         }
@@ -206,6 +211,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                     &manual,
                     history.tags(),
                 ),
+                place: models.place(picture.gps_lat.zip(picture.gps_lng)),
             };
 
             for (idx, service) in services.iter().enumerate() {

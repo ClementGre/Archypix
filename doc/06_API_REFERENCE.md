@@ -381,9 +381,9 @@ awaiting analysis" indicator.
 #### Grouping models (feature 40 §7, §15)
 
 A **model** (`people` | `concepts` | `timeline`) holds **groups**, its **scope gates** and settings.
-`POST` creates `concepts` models; the one people model comes from `GET /grouping-models/people`;
-`timeline` is a `400` until phase 11. A `grouping` tagging service (§6.8) projects
-one model into one tag tree.
+`POST` creates `concepts` and `timeline` models; the one people model comes from
+`GET /grouping-models/people`. A `grouping` tagging service (§6.8) projects one model into one tag
+tree.
 
 ```ts
 interface GroupingModel {
@@ -395,7 +395,9 @@ interface Group {
     id: string; model_id: string; slug: string; parent_id: string | null; hidden: boolean;
     merged_into: null; member_count: number;
     cover_picture_id: string | null;  // derived by the routine (concepts: the best-scored member;
-                                      //   people: the main prototype's face, else the best eligible one)
+                                      //   people: the main prototype's face, else the best eligible one;
+                                      //   timeline: an event's temporal middle, a zone's spatial
+                                      //   centre, a series' latest event's cover)
     cover_focus: number[] | null;     // [x, y, w, h] of its face (people), raw frame
     created_at: string; updated_at: string;
     data: {                           // concepts
@@ -406,6 +408,14 @@ interface Group {
         share_name: boolean; category?: string;  // absent: the default category
         unnamed?: true;               // auto-named Person_N (a slug change clears it)
         prototypes: number;           // how many (≤ 4)
+    } | {                             // timeline (routine-written); a series is its events' parent
+        kind: "zone" | "event" | "series";
+        place?: { lat; lng; label: string;   // label: the widened {place}
+                  city; admin2?; region?; country; country_code };  // GeoNames ASCII names
+        starts_at?: string; ends_at?: string; days: number;
+        manual?: true;                // from a new label: exactly its tagged pictures
+        detached?: true;              // kept out of series
+        conflict?: true;              // a new picture would have merged it with another group
     };
     path: string | null;          // its path in the primary tree, when the model has one
     display_name: string | null;  // tag_metadata at `path`
@@ -422,7 +432,7 @@ interface Group {
 | `DELETE /grouping-models/{id}?promote_tags=` | — | `{ deleted: true }`; its trees are deleted (tags promoted or removed), then its state |
 | `GET /grouping-models/{id}/groups` | — | `Group[]` (live groups, parents first) |
 | `POST /grouping-models/{id}/groups` | `{ slug, parent_id?, prompts?, threshold?, exclusive? }` | the group; `409` on a taken sibling slug |
-| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug?, hidden?, category? (null: default), identity? (null unlinks), share_name? }` | `{ ok: true }`; `400` on another kind's fields |
+| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug?, hidden?, category? (null: default), identity? (null unlinks), share_name? }`; timeline: `{ slug?, hidden?, correction? }` | `{ ok: true }`; `400` on another kind's fields |
 | `POST /grouping-models/{id}/groups/{gid}/merge` | `{ into }` | `{ ok: true }` |
 | `DELETE /grouping-models/{id}/groups/{gid}` | — | `{ deleted: true }` |
 | `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched` \| `face_unknown` \| `pool`), + every `GET /pictures` list param | `PictureListResult` |
@@ -443,6 +453,20 @@ interface Group {
 - `POST /grouping-models/{id}/groups` creates concepts only (people come from tags and faces).
 - People settings: `{ after_removal?: "reassign" | "hold", categories?: string[], default_category?:
   string (default "Others") }`, unknown keys a `400`.
+- Timeline settings (unknown keys a `400`): `{ zone_radius_m? (1000), zone_min_days? (10),
+  zone_min_months? (3), max_gap_hours? (36), min_pictures? (10), events_in_zones? (false),
+  series_radius_m? (20000), names?: { event? ("{place}_{year}_{month}"), series? ("{place}"), zone?
+  ("{place}") }, series_removal?: "picture" | "event" | "series", zones?, not_zones?, no_series?:
+  [lat, lng][] }`. Name templates take feature 20's placeholders (month / week / day zero-padded) plus
+  `{place}`, `{country}`, `{region}`, and render one label. The three lists are the place
+  corrections; edit them here to undo one.
+- Timeline `correction`: `"zone"` (an event or series place is a zone: appended to `zones`),
+  `"not_zone"` (a zone: `not_zones`), `"split_series"` (a series: `no_series`), `"detach"` (an
+  event leaves its series); `400` on another kind or a group without a place. Timeline slugs are
+  unique in the model; the routine owns series membership, so a rename never moves an event.
+- Removing a series-level tag of a primary timeline tree follows `series_removal`: `picture` rejects
+  the picture from the series and its event, `event` detaches the picture's event, `series` appends
+  the series place to `no_series`.
 - Suggestions (people, feature 40 §7.1 / §14) are computed by the model routine and only shown:
   `{ key; kind: "merge"; a; b; similarity }` (two named people whose prototypes come within
   `SIM_MERGE`; accept with the merge endpoint) or `{ key; kind: "hint_conflict"; group; hints:
@@ -1526,14 +1550,21 @@ interface GroupingConfig {
         include?: string[]; exclude?: string[];  // group ids of the model
         subtree?: string;                        // concepts
         categories?: string[];                   // people: of the model's categories
+        kinds?: ("events" | "zones")[];          // timeline (series go with events)
+        min_days?: number;                       // timeline: events / series spanning ≥ n days
+        abroad_only?: boolean;                   // timeline: country ≠ the largest zone's
     };
     by_category?: boolean;    // people: People.<category>.<person>; the level is renamed only via display_name (409)
     faces_per_picture?: { min?: number; max?: number };  // people: eligible unflagged faces
+    layout?: ("country" | "region" | "year" | "series")[];  // timeline: distinct levels, any order
+    leaf?: "event" | "series";  // timeline: "series" tags a whole series in place of its events
 }
 ```
 
-A people primary tree created without `unmatched` gets `"Unknown"`. People options on a concepts tree
-(and `select.subtree` on a people tree) are a `400`.
+A people primary tree created without `unmatched` gets `"Unknown"`. Kind options on a tree of
+another kind (people, `select.subtree`, timeline) are a `400`. Timeline levels: the series level only
+for an event in a series, no year for a zone, an unknown place skips its levels; derived levels
+(years, countries, regions) are renamed only via `display_name` (`409`).
 
 **`RuleTaggingRule.predicate` — structured predicate tree (feature 13):**
 

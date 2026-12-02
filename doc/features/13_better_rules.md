@@ -171,6 +171,18 @@ incoming-share tags, order-independent), not tags. Outside the people scope, wit
 (for the counts) before the picture is analysed, they read as missing. Person ids are not checked on
 save (an unknown id never matches).
 
+### 2.6 Place fields (feature 40 §11)
+
+```jsonc
+{"field": "place_country", "eq": "France"}           // Str, ASCII names (GeoNames)
+{"field": "place_region", "starts_with": "Auvergne"}  // admin1
+{"field": "place_city", "eq": "Lyon"}                 // the nearest cities500 entry
+```
+
+The GPS position reverse-geocoded offline (`PipelineInput.place`, the backend's GeoNames
+gazetteer). Without GPS they read as missing. A rule reading them while the gazetteer cannot be
+loaded fails closed for that service, as a missing `concept_score` prompt does.
+
 ---
 
 ## 3. Rule structure (unchanged)

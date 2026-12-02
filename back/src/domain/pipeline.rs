@@ -53,6 +53,8 @@ pub struct PipelineInput {
     pub similarities: HashMap<Uuid, f32>,
     /// The people model's solution (feature 40 §11); `None` outside its scope or without one.
     pub people: Option<PeopleFacts>,
+    /// The reverse-geocoded GPS position (feature 40 §11), when a rule reads it.
+    pub place: Option<crate::domain::geo::Place>,
 }
 
 /// What the people rule leaves read of a picture (feature 40 §11).

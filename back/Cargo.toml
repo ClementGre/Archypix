@@ -47,6 +47,8 @@ pgvector = { version = "=0.4.2", features = ["sqlx", "halfvec"] }
 pathfinding = "=4.16.0"
 petal-clustering = "=0.14.0"
 ndarray = "=0.17.2"
+kiddo = { version = "=6.3.0", default-features = false }
+zip = { version = "=9.7.0", default-features = false, features = ["deflate-flate2"] }
 
 [features]
 default = ["onnx"]

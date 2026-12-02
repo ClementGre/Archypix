@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod hierarchy;
+pub mod geo;
 pub mod grouping;
 pub mod job;
 pub mod ml;

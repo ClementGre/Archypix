@@ -6,6 +6,7 @@ use crate::domain::grouping::concepts::ConceptData;
 use crate::domain::grouping::people::{
     ModelState, PeopleSettings, PersonData, Suggestion, parse_identity,
 };
+use crate::domain::grouping::timeline::{Kind, TimelineData, TimelineSettings};
 use crate::domain::grouping::{GroupingKind, GroupingModel, Groups, ModelGroup, parse_slug};
 use crate::domain::routine::TagRenameInput;
 use crate::domain::tag::TagPath;
@@ -36,6 +37,10 @@ fn settings_object(kind: GroupingKind, v: Option<Value>) -> Result<Value, AppErr
     match (kind, v.unwrap_or_else(|| serde_json::json!({}))) {
         (GroupingKind::People, v) => {
             let s = PeopleSettings::parse(&v).map_err(AppError::BadRequest)?;
+            Ok(serde_json::to_value(s).expect("settings serialize"))
+        }
+        (GroupingKind::Timeline, v) => {
+            let s = TimelineSettings::parse(&v).map_err(AppError::BadRequest)?;
             Ok(serde_json::to_value(s).expect("settings serialize"))
         }
         (_, o @ Value::Object(_)) => Ok(o),
@@ -79,18 +84,10 @@ pub async fn create_model(
     user_id: Uuid,
     m: NewModel,
 ) -> Result<GroupingModel, AppError> {
-    match m.kind {
-        GroupingKind::Concepts => {}
-        GroupingKind::People => {
-            return Err(AppError::BadRequest(
-                "the people model is GET /grouping-models/people".into(),
-            ));
-        }
-        GroupingKind::Timeline => {
-            return Err(AppError::BadRequest(
-                "timeline models cannot be created yet".into(),
-            ));
-        }
+    if m.kind == GroupingKind::People {
+        return Err(AppError::BadRequest(
+            "the people model is GET /grouping-models/people".into(),
+        ));
     }
     GroupingRepository::create_model(
         db,
@@ -349,7 +346,8 @@ pub async fn group_names(
 pub fn public_data(kind: GroupingKind, g: &ModelGroup) -> Value {
     match kind {
         GroupingKind::People => PersonData::from_group(g).public(),
-        _ => ConceptData::from_group(g).public(),
+        GroupingKind::Concepts => ConceptData::from_group(g).public(),
+        GroupingKind::Timeline => g.data.clone(),
     }
 }
 
@@ -436,6 +434,22 @@ pub struct GroupEdit {
     )]
     pub identity: Option<Option<String>>,
     pub share_name: Option<bool>,
+    /// Timeline: a place-level correction (§7.3).
+    pub correction: Option<PlaceCorrection>,
+}
+
+/// The board's timeline corrections: they key on the group's place, so they outlive the group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceCorrection {
+    /// An event or series place is a zone.
+    Zone,
+    /// A zone's place is not one.
+    NotZone,
+    /// A series' place forms no series.
+    SplitSeries,
+    /// An event leaves its series.
+    Detach,
 }
 
 /// What an edit leaves to the caller: a rename for the tag-rename cascade (a primary tree exists).
@@ -463,6 +477,11 @@ pub async fn update_group(
         .map_err(AppError::BadRequest)?
         .filter(|s| *s != row.slug);
     let data = edited_data(&model, &groups, row, &e, slug.is_some())?;
+    let settings = e
+        .correction
+        .map(|c| corrected_settings(&model, row, c))
+        .transpose()?
+        .flatten();
 
     let mut out = GroupEdited::default();
     let trees = trees(db, user_id).await?;
@@ -475,7 +494,11 @@ pub async fn update_group(
                 .pop()
                 .unwrap_or_else(|| tree.config.root_path())
                 .join([slug]);
-            if groups.child(row.parent_id, slug).is_some() {
+            let taken = match model.kind {
+                GroupingKind::Timeline => groups.by_slug(slug),
+                _ => groups.child(row.parent_id, slug),
+            };
+            if taken.is_some() {
                 return Err(AppError::Conflict(
                     "a sibling already has this slug — merge instead".into(),
                 ));
@@ -497,6 +520,13 @@ pub async fn update_group(
         ..Default::default()
     };
     GroupingRepository::update_group(&mut *tx, model_id, group_id, &patch).await?;
+    if let Some(settings) = &settings {
+        let patch = ModelPatch {
+            settings: Some(settings),
+            ..Default::default()
+        };
+        GroupingRepository::update_model(&mut *tx, user_id, model_id, &patch).await?;
+    }
     if e.hidden.is_some_and(|h| h != row.hidden) || direct_slug.is_some() || e.category.is_some() {
         let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[group_id]).await?;
         PipelineRepository::invalidate(&mut *tx, &members).await?;
@@ -515,10 +545,25 @@ fn edited_data(
 ) -> Result<Value, AppError> {
     let bad = |m: &str| Err(AppError::BadRequest(m.to_string()));
     let people = model.kind == GroupingKind::People;
+    let timeline = model.kind == GroupingKind::Timeline;
     let concept_edit = e.prompts.is_some() || e.threshold.is_some() || e.exclusive.is_some();
     let person_edit = e.category.is_some() || e.identity.is_some() || e.share_name.is_some();
-    if (people && concept_edit) || (!people && person_edit) {
+    if (people && concept_edit)
+        || (!people && person_edit)
+        || (timeline && concept_edit)
+        || (!timeline && e.correction.is_some())
+    {
         return bad("these fields do not apply to this model's kind");
+    }
+    if timeline {
+        let mut data = TimelineData::read(&row.data).ok_or(AppError::NotFound)?;
+        if e.correction == Some(PlaceCorrection::Detach) {
+            if data.kind != Kind::Event {
+                return bad("only an event leaves its series");
+            }
+            data.detached = true;
+        }
+        return Ok(serde_json::to_value(data).expect("timeline data serializes"));
     }
     if !people {
         let mut data = ConceptData::from_group(row);
@@ -557,6 +602,34 @@ fn edited_data(
         data.unnamed = false;
     }
     Ok(serde_json::to_value(data).expect("person data serializes"))
+}
+
+/// The model settings after a place correction on `row` (`None`: the correction is on the group).
+fn corrected_settings(
+    model: &GroupingModel,
+    row: &ModelGroup,
+    c: PlaceCorrection,
+) -> Result<Option<Value>, AppError> {
+    let data = TimelineData::read(&row.data).ok_or(AppError::NotFound)?;
+    let mut s = TimelineSettings::read(&model.settings);
+    let list = match (c, data.kind) {
+        (PlaceCorrection::Detach, _) => return Ok(None),
+        (PlaceCorrection::Zone, Kind::Event | Kind::Series) => &mut s.zones,
+        (PlaceCorrection::NotZone, Kind::Zone) => &mut s.not_zones,
+        (PlaceCorrection::SplitSeries, Kind::Series) => &mut s.no_series,
+        _ => {
+            return Err(AppError::BadRequest(
+                "this correction does not apply to this group's kind".into(),
+            ));
+        }
+    };
+    let place = data.place.ok_or(AppError::BadRequest(
+        "the group has no place to correct".into(),
+    ))?;
+    list.push(place.point());
+    let v = serde_json::to_value(s).expect("settings serialize");
+    TimelineSettings::parse(&v).map_err(AppError::BadRequest)?;
+    Ok(Some(v))
 }
 
 /// Merge `group_id` into `into` (§10.4). Under a primary tree this is the tag rename of its path

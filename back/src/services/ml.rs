@@ -2,6 +2,7 @@
 //! status reads.
 
 pub mod federation;
+pub mod geo;
 pub mod text;
 
 use crate::clients::federation::FederationClient;

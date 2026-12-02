@@ -23,8 +23,10 @@ pub struct ScopedPicture {
     pub analysed: bool,
     /// Only when [`ScopeQuery::embeddings`].
     pub embedding: Option<Vec<f32>>,
-    /// Manual tags at or under the primary root.
+    /// Manual tags at or under the primary root, oldest first.
     pub manual: Vec<String>,
+    pub captured_at: Option<chrono::NaiveDateTime>,
+    pub gps: Option<(f64, f64)>,
 }
 
 /// What [`GroupingRepository::scoped_page`] reads.
@@ -723,6 +725,51 @@ impl GroupingRepository {
         Ok(())
     }
 
+    /// Timeline covers (§12): an event's temporal middle, a zone's spatial centre, then a series
+    /// takes its latest event's cover.
+    #[tracing::instrument(skip(conn))]
+    pub async fn refresh_timeline_covers(
+        conn: &mut PgConnection,
+        model_id: Uuid,
+    ) -> Result<(), AppError> {
+        sqlx::query!(
+            r#"UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = NULL
+                 FROM model_groups g2
+                 LEFT JOIN LATERAL (
+                     SELECT d.picture_id FROM derived_members d
+                       JOIN pictures p ON p.id = d.picture_id AND p.deleted_at IS NULL
+                      WHERE d.group_id = g2.id
+                      ORDER BY CASE WHEN g2.data ->> 'kind' = 'zone' THEN
+                                   (p.gps_lat - (g2.data -> 'place' ->> 'lat')::float8) ^ 2
+                                   + ((p.gps_lng - (g2.data -> 'place' ->> 'lng')::float8)
+                                      * cos(radians(p.gps_lat))) ^ 2
+                               ELSE abs(extract(epoch FROM p.captured_at - (
+                                   (g2.data ->> 'starts_at')::timestamp
+                                   + ((g2.data ->> 'ends_at')::timestamp
+                                      - (g2.data ->> 'starts_at')::timestamp) / 2)))
+                               END NULLS LAST, d.picture_id
+                      LIMIT 1) c ON true
+                WHERE g.id = g2.id AND g2.model_id = $1 AND g2.data ->> 'kind' <> 'series'
+                  AND (g.cover_picture_id IS DISTINCT FROM c.picture_id OR g.cover_focus IS NOT NULL)"#,
+            model_id,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            r#"UPDATE model_groups s SET cover_picture_id = (
+                   SELECT e.cover_picture_id FROM model_groups e
+                    WHERE e.parent_id = s.id AND e.merged_into IS NULL
+                    ORDER BY e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1)
+                WHERE s.model_id = $1 AND s.data ->> 'kind' = 'series'"#,
+            model_id,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     /// Merge `state`'s top-level keys into a model's `state` (keys it lacks are kept).
     #[tracing::instrument(skip(ex, state))]
     pub async fn set_model_state<'e, E>(
@@ -1168,14 +1215,16 @@ impl GroupingRepository {
         E: Executor<'e, Database = Postgres>,
     {
         let root = sq.root.map(str::to_string);
-        let mut q = QueryBuilder::<Postgres>::new("SELECT p.id, a.id IS NOT NULL AS analysed, ");
+        let mut q = QueryBuilder::<Postgres>::new(
+            "SELECT p.id, p.captured_at, p.gps_lat, p.gps_lng, a.id IS NOT NULL AS analysed, ",
+        );
         q.push(if sq.embeddings {
             "a.embedding::vector"
         } else {
             "NULL::vector"
         })
         .push(
-            " AS embedding, coalesce((SELECT array_agg(t.tag_path::text) FROM tags t \
+            " AS embedding, coalesce((SELECT array_agg(t.tag_path::text ORDER BY t.assigned_at) FROM tags t \
              WHERE t.picture_id = p.id AND t.source = 'manual' AND t.tag_path <@ ",
         )
         .push_bind(root.clone())
@@ -1224,7 +1273,11 @@ impl GroupingRepository {
         rows.into_iter()
             .map(|r| {
                 let embedding: Option<Vector> = r.try_get("embedding")?;
+                let lat: Option<f64> = r.try_get("gps_lat")?;
+                let lng: Option<f64> = r.try_get("gps_lng")?;
                 Ok(ScopedPicture {
+                    captured_at: r.try_get("captured_at")?,
+                    gps: lat.zip(lng),
                     id: r.try_get("id")?,
                     analysed: r.try_get("analysed")?,
                     embedding: embedding.map(|v| v.to_vec()),

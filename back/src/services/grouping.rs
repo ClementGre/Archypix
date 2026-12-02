@@ -6,9 +6,13 @@ pub mod corrections;
 pub mod faces;
 pub mod people;
 pub mod refresh;
+pub mod timeline;
 
 use crate::domain::grouping::concepts::{ConceptData, ConceptModel, prompt_score};
 use crate::domain::grouping::people::{Face, FaceSolution, PeopleModel, PeopleSettings};
+use crate::domain::geo::{Gazetteer, Place};
+use crate::domain::grouping::timeline as timeline_model;
+use crate::services::ml::geo;
 use crate::domain::grouping::{
     Decisions, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup, differs,
     dot,
@@ -83,7 +87,7 @@ pub async fn model_groups(
 pub enum KindModel {
     Concepts(ConceptModel),
     People(PeopleModel),
-    /// Phase 11.
+    /// Stateless: the partition is the derived cache (§9.3).
     Timeline,
 }
 
@@ -151,7 +155,10 @@ impl LoadedModel {
                     faces: input.faces.map(|_| fs),
                 }
             }
-            KindModel::Timeline => Solution::default(),
+            KindModel::Timeline => Solution {
+                members: timeline_model::solve(&self.groups, d, input.prior),
+                faces: None,
+            },
         }
     }
 
@@ -160,8 +167,14 @@ impl LoadedModel {
     pub fn unmatched_due(&self, s: &Solution, analysed: bool) -> bool {
         match &self.kind {
             KindModel::People(_) => s.faces.as_ref().is_some_and(|f| f.free_eligible > 0),
-            _ => analysed,
+            KindModel::Timeline => true,
+            KindModel::Concepts(_) => analysed,
         }
+    }
+
+    /// Timeline: any dirty in-scope picture may move the whole partition, so it wakes the routine.
+    fn wakes_on_change(&self) -> bool {
+        matches!(self.kind, KindModel::Timeline)
     }
 
     /// Whether the model's scope gates pass on `tags`.
@@ -324,7 +337,19 @@ pub async fn validate_tree(
                 return bad(format!("{c} is not a category of the model"));
             }
         }
-        GroupingKind::Timeline => return bad("timeline models have no trees yet".into()),
+        GroupingKind::Timeline => {
+            if let Some(opt) = cfg.people_options().first() {
+                return bad(format!("{opt} is a people tree option"));
+            }
+            if cfg.select.subtree.is_some() {
+                return bad("select.subtree is a concepts tree option".into());
+            }
+        }
+    }
+    if model.kind != GroupingKind::Timeline {
+        if let Some(opt) = cfg.timeline_options().first() {
+            return bad(format!("{opt} is a timeline tree option"));
+        }
     }
     let root = cfg.root_path();
     let others: Vec<Tree> = trees(db, user_id)
@@ -410,9 +435,11 @@ pub struct RunModels {
     prompts: HashMap<String, Vec<f32>>,
     /// The rules' `similar_to` reference embeddings.
     references: HashMap<Uuid, Vec<f32>>,
-    /// Rule services with a prompt the encoder could not embed, or a reference without an
-    /// analysis: they keep their tags this run.
+    /// Rule services with a prompt the encoder could not embed, a reference without an analysis,
+    /// or `place_*` fields without the gazetteer: they keep their tags this run.
     blocked: HashSet<Uuid>,
+    /// The gazetteer, when a rule reads `place_*` fields.
+    gazetteer: Option<Arc<Gazetteer>>,
 }
 
 impl RunModels {
@@ -441,10 +468,15 @@ impl RunModels {
         } else {
             MlRepository::embeddings(db, &refs, MODEL_SET, Some(user_id)).await?
         };
+        let gazetteer = match rules().any(|(_, c)| c.reads_places()) {
+            true => geo::gazetteer().await,
+            false => None,
+        };
         let blocked = rules()
             .filter(|(_, c)| {
                 c.prompts().iter().any(|p| embedded.missing.contains(p))
                     || c.references().iter().any(|r| !references.contains_key(r))
+                    || (c.reads_places() && gazetteer.is_none())
             })
             .map(|(id, _)| id)
             .collect();
@@ -453,6 +485,7 @@ impl RunModels {
             prompts: embedded.vectors,
             references,
             blocked,
+            gazetteer,
         };
         let used: HashSet<Uuid> = enabled()
             .filter(|s| s.service_type == ServiceType::Grouping)
@@ -480,6 +513,11 @@ impl RunModels {
 
     pub fn is_empty(&self) -> bool {
         self.models.is_empty() && self.prompts.is_empty() && self.references.is_empty()
+    }
+
+    /// The reverse-geocoded `gps` for the `place_*` fields (§11).
+    pub fn place(&self, gps: Option<(f64, f64)>) -> Option<Place> {
+        self.gazetteer.as_ref()?.place(gps?)
     }
 
     /// A rule service missing a prompt or reference embedding (feature 40 §11): it fails closed.
@@ -572,7 +610,7 @@ impl<'a> BatchModels<'a> {
             let d = model.decisions(manual, rejected);
             let input = self.input(key.0, picture_id);
             let solution = model.solve(input, &d);
-            if differs(&solution.members, input.prior, &d.seeds) {
+            if model.wakes_on_change() || differs(&solution.members, input.prior, &d.seeds) {
                 self.wake.entry(key.0).or_default().push(picture_id);
             }
             self.solved.insert(key, solution);
@@ -684,7 +722,7 @@ impl<'a> BatchModels<'a> {
                     || has_key(&self.rejections, *id, picture_id)
             };
             if has_key(&self.derived, *id, picture_id)
-                || (!trashed && model.in_scope(gating) && decided())
+                || (!trashed && model.in_scope(gating) && (model.wakes_on_change() || decided()))
             {
                 self.wake.entry(*id).or_default().push(picture_id);
             }

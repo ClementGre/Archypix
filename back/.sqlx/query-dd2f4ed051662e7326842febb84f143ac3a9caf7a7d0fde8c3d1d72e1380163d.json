@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, picture_id, tag_path::text as \"tag_path!\",\n                      source as \"source!: TagSource\", source_id, assigned_at\n               FROM tags\n               WHERE picture_id = ANY($1::uuid[])",
+  "query": "SELECT id, picture_id, tag_path::text as \"tag_path!\",\n                      source as \"source!: TagSource\", source_id, assigned_at\n               FROM tags\n               WHERE picture_id = ANY($1::uuid[])\n               ORDER BY assigned_at",
   "describe": {
     "columns": [
       {
@@ -93,5 +93,5 @@
       false
     ]
   },
-  "hash": "4be5cadcb717499c411a3ba296e80172426d6112c8e4cb1063f536d0d669a3a5"
+  "hash": "dd2f4ed051662e7326842febb84f143ac3a9caf7a7d0fde8c3d1d72e1380163d"
 }
