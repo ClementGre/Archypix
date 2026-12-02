@@ -10,11 +10,13 @@ import {useIsMobile} from '@/hooks/useMediaQuery'
  * selected. Carries the resolved count, Select-all / Invert over `scope`, Clear, and a
  * Batch-actions button that surfaces the right (multi-select) panel.
  */
-export function SelectionActionBar({scope, collapsedGroups = 0}: {
+export function SelectionActionBar({scope, collapsedGroups = 0, partial = false}: {
     /** The view's query, or the loaded ids where there is no set to adopt (public share, search). */
     scope: SelectionScope
     /** Subtag blocks the query covers but the grid is not showing (feature 35 §7). */
     collapsedGroups?: number
+    /** `scope` is the loaded ids and more pages exist: Select all stops at what is loaded. */
+    partial?: boolean
 }) {
     const query = useSelectionStore((s) => s.query)
     const includeIds = useSelectionStore((s) => s.includeIds)
@@ -65,6 +67,9 @@ export function SelectionActionBar({scope, collapsedGroups = 0}: {
                 </span>
                 <Button variant="ghost" size="sm" className="gap-1.5 rounded-full" onClick={doSelectAll}>
                     <CheckCheck className="h-4 w-4"/> Select all
+                    {partial && Array.isArray(scope) && (
+                        <span className="font-normal text-muted-foreground">({scope.length} loaded)</span>
+                    )}
                 </Button>
                 {
                     <Button variant="ghost" size="sm" className="gap-1.5 rounded-full" onClick={doInvert}

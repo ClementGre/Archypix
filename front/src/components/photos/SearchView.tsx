@@ -2,9 +2,11 @@
 // `sort=semantic_near` over a text or a "more like this" picture. Filters come from the gallery.
 
 import {type FormEvent, useMemo, useState} from 'react'
+import axios from 'axios'
 import {Search, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
+import {apiErrorMessage} from '@/api/client'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {usePictures} from '@/hooks/usePictures'
 import {OrientedCoverImage} from './CoverThumb'
@@ -27,7 +29,8 @@ export function SearchBar() {
             )}
             {/* Keyed on the URL text so back/forward resets the box. */}
             <QueryInput key={params.semantic ?? ''} initial={params.semantic ?? ''}
-                        onSubmit={(text) => update({semantic: text || null, similarTo: text ? null : params.similarTo})}/>
+                        onSubmit={(text) => text !== (params.semantic ?? '')
+                            && update({semantic: text || null, similarTo: text ? null : params.similarTo})}/>
         </div>
     )
 }
@@ -74,5 +77,14 @@ export function SearchStream() {
             </div>
         )
     }
-    return <FlatStream sectionKey="search" query={{...q, data}} empty="No analysed picture matches these filters."/>
+    return <FlatStream sectionKey="search" query={{...q, data}} empty="No analysed picture matches these filters."
+                       errorTitle="Search failed" describeError={searchError} dimmed={q.isPlaceholderData}/>
+}
+
+function searchError(e: unknown): string {
+    const status = axios.isAxiosError(e) ? e.response?.status : undefined
+    if (status === 503) return 'The text encoder is unavailable right now; try again in a moment.'
+    if (status === 409) return 'This picture is not analysed yet; try again once its analysis is done.'
+    if (status === 404) return 'This picture is in the trash or no longer yours.'
+    return apiErrorMessage(e)
 }

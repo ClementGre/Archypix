@@ -299,7 +299,7 @@ source's `removable` / an aggregate's `removable_count` (manual or primary group
 **`photos/batch/`** (feature 14 multi-select) — `SelectionActionBar` (floating bar on **desktop and mobile** whenever
 more than one picture is selected; the full-width container is `pointer-events-none` so only the pill catches clicks:
 resolved count via `useSelectionCount`, **Select-all** over its `scope` (adopts the view's `PictureFilter`; on a search or a public album, the
-loaded ids, explicitly: a ranking is no set; `⌘/Ctrl+A` does the same),
+loaded ids, explicitly: a ranking is no set, and the button says "(N loaded)" while more pages exist; `⌘/Ctrl+A` does the same),
 **Invert** (`swap(include, exclude)` — adopts the view query when none was set), **Clear**, and **Batch actions** which
 surfaces the right panel — hidden on desktop when the panel is already docked open), `MultiSelectionPanel` (the right
 panel for a multi-selection: header count + Clear, then a **Trash / Restore** button row (same line, wrapping; each

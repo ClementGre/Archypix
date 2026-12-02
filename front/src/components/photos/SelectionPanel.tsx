@@ -557,7 +557,9 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                                     </DropdownMenuItem>
                                 </>
                             )}
-                            <DropdownMenuSeparator/>
+                            {(!isTrashed || picture.captured_at || (picture.gps_lat != null && picture.gps_lng != null)) && (
+                                <DropdownMenuSeparator/>
+                            )}
                             {!isTrashed && (
                                 <DropdownMenuItem className="gap-2" onSelect={() => moreLikeThis(id)}>
                                     <ScanSearch className="h-4 w-4"/>

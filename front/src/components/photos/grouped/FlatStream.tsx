@@ -6,6 +6,7 @@ import {useSearchParams} from 'react-router-dom'
 import {AlertCircle, ImageOff, Loader2} from 'lucide-react'
 import {apiErrorMessage} from '@/api/client'
 import type {PictureListItem} from '@/lib/types'
+import {cn} from '@/lib/utils'
 import {useGroupedGrid, useRegisterSection} from './GroupedGridContext'
 import {PhotoCards, useGridVariant} from './PhotoCards'
 import {Lightbox} from '../Lightbox'
@@ -21,10 +22,14 @@ export interface PagedPictures {
     error: unknown
 }
 
-export function FlatStream({sectionKey, query: q, empty}: {
+export function FlatStream({sectionKey, query: q, empty, errorTitle = 'Could not load photos.', describeError = apiErrorMessage, dimmed = false}: {
     sectionKey: string
     query: PagedPictures
     empty: ReactNode
+    errorTitle?: ReactNode
+    describeError?: (error: unknown) => string
+    /** Placeholder data from the previous query is on screen. */
+    dimmed?: boolean
 }) {
     const items = useMemo(() => {
         const flat = q.data?.pages.flatMap((p) => p.items) ?? []
@@ -55,8 +60,8 @@ export function FlatStream({sectionKey, query: q, empty}: {
         return (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
                 <AlertCircle className="h-8 w-8"/>
-                <p>Could not load photos.</p>
-                <p className="text-xs">{apiErrorMessage(q.error)}</p>
+                <p>{errorTitle}</p>
+                <p className="text-xs">{describeError(q.error)}</p>
             </div>
         )
     }
@@ -71,7 +76,7 @@ export function FlatStream({sectionKey, query: q, empty}: {
 
     return (
         <>
-            <ul className="m-0 flex list-none flex-wrap content-start gap-1.5 p-0 select-none">
+            <ul className={cn('m-0 flex list-none flex-wrap content-start gap-1.5 p-0 select-none transition-opacity', dimmed && 'opacity-50')}>
                 <PhotoCards items={items} sourceTag={null}/>
                 <li aria-hidden className="h-0" style={{flexGrow: 1e7, flexBasis: 0}}/>
             </ul>

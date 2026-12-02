@@ -74,30 +74,18 @@ function HierarchyStream({filters}: { filters: PictureFilters }) {
     return <FlatStream sectionKey="hierarchy" query={q} empty="This directory has no photos."/>
 }
 
-/** Select-all's scope: the view's query, but the loaded ids on a search, whose ranking is no set
- *  (feature 40 §19, phase 9). */
-function useSelectionScope(): SelectionScope {
-    const {searching} = useGalleryParams()
-    const {selectionFilter} = useTimelineView()
-    const {items} = useGroupedGrid()
-    const ids = useMemo(() => items.map((i) => i.id), [items])
-    return searching ? ids : selectionFilter
-}
-
-function GridSelectionBar({collapsedGroups}: { collapsedGroups: number }) {
-    return <SelectionActionBar scope={useSelectionScope()} collapsedGroups={collapsedGroups}/>
-}
-
 /**
  * Selection plumbing shared by every stream: it reads the **flattened** visible order from the
  * context rather than any one section's slice (§8), so shift-click spans groups and the lightbox
  * continues from the end of one group into the next.
  */
-function GridPlumbing() {
+function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
     const {params, searching} = useGalleryParams()
     const {selectionFilter} = useTimelineView()
-    const {items} = useGroupedGrid()
-    const scope = useSelectionScope()
+    const {items, hasMore} = useGroupedGrid()
+    // A search ranking is no set: select-all takes the loaded ids (feature 40 §19, phase 9).
+    const searchIds = useMemo(() => (searching ? items.map((i) => i.id) : null), [searching, items])
+    const scope: SelectionScope = searchIds ?? selectionFilter
     const referenceActive = useFixReference((s) => s.active)
 
     const setSelection = useSelectionStore((s) => s.setSelection)
@@ -162,7 +150,14 @@ function GridPlumbing() {
         queueLand(null)
     }, [pendingLand, referenceActive, filterSig, items, params.fix, setSelection, queueLand])
 
-    return <GridLightbox/>
+    return (
+        <>
+            <GridLightbox/>
+            {referenceActive
+                ? <ReferenceBar/>
+                : <SelectionActionBar scope={scope} collapsedGroups={collapsedGroups} partial={!!searchIds && hasMore}/>}
+        </>
+    )
 }
 
 export function PhotoGrid() {
@@ -170,7 +165,6 @@ export function PhotoGrid() {
     const view = useTimelineView()
     const {tree, metaByPath} = useTagTree(params.trash as TrashView)
     const isBrowsing = !!params.hierarchy
-    const referenceActive = useFixReference((s) => s.active)
     const clear = useSelectionStore((s) => s.clear)
     const drag = useTagDragStore()
     const edit = useBatchEditTags()
@@ -252,14 +246,14 @@ export function PhotoGrid() {
                     />
                 )}
             </div>
-            <GridPlumbing/>
+            <GridPlumbing collapsedGroups={collapsedGroups}/>
         </div>
     )
 
     // A single header row tops the grid: on the left the active hierarchy breadcrumb, or (flat view)
     // the tag-filter breadcrumb of active include/exclude chips; on the right the view controls.
     return (
-        <GroupedGridProvider>
+        <>
             <div className="flex h-full min-h-0 flex-col">
                 {searching && <SearchBar/>}
                 {/* `mr-auto` on the breadcrumb (content-sized, not flex-1) pushes the control cluster
@@ -277,12 +271,13 @@ export function PhotoGrid() {
                         {!searching && <SortMenu/>}
                     </div>
                 </div>
-                <div className="min-h-0 flex-1">{body}</div>
+                <div className="min-h-0 flex-1">
+                    <GroupedGridProvider>{body}</GroupedGridProvider>
+                </div>
             </div>
             <TagDropDialog drop={drop} onClose={() => setDrop(null)}/>
             <TrashShortcut/>
-            {referenceActive ? <ReferenceBar/> : <GridSelectionBar collapsedGroups={collapsedGroups}/>}
-        </GroupedGridProvider>
+        </>
     )
 }
 
