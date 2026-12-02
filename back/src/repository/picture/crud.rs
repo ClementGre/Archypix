@@ -7,6 +7,28 @@ use uuid::Uuid;
 use super::*;
 
 impl PictureRepository {
+    /// Capture time and GPS position per picture.
+    #[tracing::instrument(skip(ex, ids), fields(pictures = ids.len()))]
+    pub async fn captures<'e, E>(
+        ex: E,
+        ids: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, (Option<NaiveDateTime>, Option<(f64, f64)>)>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            "SELECT id, captured_at, gps_lat, gps_lng FROM pictures WHERE id = ANY($1)",
+            ids
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.id, (r.captured_at, r.gps_lat.zip(r.gps_lng))))
+            .collect())
+    }
+
     #[tracing::instrument(skip(ex), fields(picture_id = %id, user_id = %local_user_id))]
     pub async fn create<'e, E>(
         ex: E,

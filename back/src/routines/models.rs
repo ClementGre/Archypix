@@ -16,6 +16,9 @@ use uuid::Uuid;
 
 /// Coalesces a burst of wakes (an upload batch, a pipeline run over many batches).
 const DEBOUNCE: Duration = Duration::from_secs(2);
+/// A failed refresh (encoder or gazetteer unavailable) retries after a doubling delay.
+const RETRY_MIN: Duration = Duration::from_secs(30);
+const RETRY_MAX: Duration = Duration::from_secs(1800);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum ModelWake {
@@ -93,6 +96,7 @@ pub struct ModelRoutine {
     pipeline: RoutineHandle<Uuid>,
     handle: Arc<OnceLock<RoutineHandle<ModelWake>>>,
     pending: Pending,
+    retries: Mutex<HashMap<Uuid, Duration>>,
 }
 
 impl ModelRoutine {
@@ -109,7 +113,25 @@ impl ModelRoutine {
             pipeline,
             handle: Arc::new(OnceLock::new()),
             pending: Pending::default(),
+            retries: Mutex::default(),
         }
+    }
+
+    /// Re-wake `id` after its next backoff delay.
+    fn retry_later(&self, id: Uuid) {
+        let delay = {
+            let mut retries = self.retries.lock().expect("model retry lock");
+            let d = retries
+                .get(&id)
+                .map_or(RETRY_MIN, |d| (*d * 2).min(RETRY_MAX));
+            retries.insert(id, d);
+            d
+        };
+        let handle = self.me().clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            handle.trigger(ModelWake::Model(id));
+        });
     }
 
     pub fn pending(&self) -> Pending {
@@ -172,6 +194,9 @@ impl Routine for ModelRoutine {
                 let refreshed = refresh_model(&self.db, &self.text, id, pictures.as_deref()).await;
                 if refreshed.is_err() {
                     mark(&self.pending, id, pictures.as_deref());
+                    self.retry_later(id);
+                } else {
+                    self.retries.lock().expect("model retry lock").remove(&id);
                 }
                 if let Some(r) = refreshed? {
                     tracing::debug!(model_id = %id, seeded = r.seeded, learned = r.learned,

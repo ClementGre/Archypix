@@ -5,7 +5,7 @@ use super::people::{self as learn_people, Grown};
 use super::{LoadedModel, PictureInput, load_model, trees};
 use crate::domain::grouping::concepts::{Examples, PROBE_BACKGROUND, Probe};
 use crate::domain::grouping::people::Face;
-use crate::domain::grouping::{GroupingKind, Member, Seed, differs};
+use crate::domain::grouping::{GroupingKind, Groups, Member, Seed, differs};
 use crate::domain::tag::TagPath;
 use crate::repository::grouping::{
     DerivedRow, GroupingRepository, PageFilter, ScopeQuery, ScopedPicture,
@@ -206,6 +206,14 @@ pub async fn refresh_model(
     GroupingRepository::refresh_member_counts(&mut *tx, model_id).await?;
     if partition.is_some() {
         GroupingRepository::refresh_timeline_covers(&mut tx, model_id).await?;
+        // `abroad_only` compares with the largest zone's country: a new one re-projects everything.
+        let rows = GroupingRepository::list_groups(&mut *tx, model_id).await?;
+        let main = Groups::from_rows(&loaded.model, &rows);
+        if main.main_country() != loaded.groups().main_country() {
+            let all = GroupingRepository::member_pictures(&mut *tx, model_id, &[]).await?;
+            PipelineRepository::invalidate(&mut *tx, &all).await?;
+            flipped_all.extend(all);
+        }
     } else if report.rewritten > 0 || learned.rescore || !touched_all.is_empty() {
         GroupingRepository::refresh_covers(&mut *tx, model_id).await?;
     }

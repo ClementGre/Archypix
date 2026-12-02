@@ -41,7 +41,7 @@ pub enum SeriesRemoval {
 /// The text placeholders of the name templates, beside feature 20's calendar ones.
 pub const NAME_PLACEHOLDERS: &[&str] = &["place", "country", "region"];
 
-/// A DBSCAN core cell holds at least this many pictures within the zone radius.
+/// A DBSCAN core cell has pictures of at least this many days within the zone radius.
 const ZONE_CORE: usize = 5;
 /// Zone cells are this fine (degrees, ≈ 100 m).
 const CELL_DEG: f64 = 1e-3;
@@ -252,6 +252,9 @@ impl TimelineData {
             country_code: place.map(|p| p.country_code.clone()),
             region: place.and_then(|p| p.region.clone()),
             days: self.days,
+            starts_at: self.starts_at,
+            ends_at: self.ends_at,
+            point: self.place.as_ref().map(GroupPlace::point),
         }
     }
 }
@@ -265,6 +268,62 @@ pub struct TimelineNode {
     pub country_code: Option<String>,
     pub region: Option<String>,
     pub days: u32,
+    pub starts_at: Option<NaiveDateTime>,
+    pub ends_at: Option<NaiveDateTime>,
+    pub point: Option<LatLng>,
+}
+
+impl TimelineNode {
+    /// Whether the layout levels and `select` facts differ (the members re-project).
+    pub fn projects_unlike(&self, o: &Self) -> bool {
+        (
+            self.kind,
+            self.year,
+            &self.country,
+            &self.country_code,
+            &self.region,
+            self.days,
+        ) != (
+            o.kind,
+            o.year,
+            &o.country,
+            &o.country_code,
+            &o.region,
+            o.days,
+        )
+    }
+}
+
+/// Whether a dated picture may move the partition (the pipeline's wake gate): placed nowhere,
+/// captured outside its group's span, or its GPS now off its zone or inside one.
+pub fn moved(
+    groups: &Groups,
+    prior: &[Member],
+    at: NaiveDateTime,
+    gps: Option<LatLng>,
+    zone_radius_m: f64,
+) -> bool {
+    let node = prior.iter().find_map(|m| {
+        groups
+            .get(m.group_id)?
+            .timeline
+            .as_ref()
+            .filter(|t| t.kind != Kind::Series)
+    });
+    let Some(t) = node else { return true };
+    if t.starts_at.is_some_and(|a| at < a) || t.ends_at.is_some_and(|b| at > b) {
+        return true;
+    }
+    let near = |p: Option<LatLng>| {
+        p.is_some_and(|p| gps.is_some_and(|g| distance_m(g, p) <= zone_radius_m))
+    };
+    match t.kind {
+        Kind::Zone => gps.is_some() && !near(t.point),
+        _ => groups
+            .iter()
+            .filter_map(|n| n.timeline.as_ref())
+            .any(|z| z.kind == Kind::Zone && near(z.point)),
+    }
 }
 
 // ── Places ──────────────────────────────────────────────────────────────────────
@@ -386,11 +445,12 @@ pub struct Partition {
 }
 
 /// Split `members` among the previous groups they overlap: none → a new cluster, one → it
-/// continues, several → each keeps its own, the others go to the `nearest` (all flagged).
+/// continues, several → each keeps its own, the others go to the nearest by `distance` (all
+/// flagged).
 fn stick(
     members: Vec<usize>,
     prior: impl Fn(usize) -> Option<Uuid>,
-    nearest: impl Fn(usize, &[Uuid]) -> Uuid,
+    distance: impl Fn(usize, &Uuid) -> f64,
 ) -> Vec<Cluster> {
     let olds: Vec<Uuid> = members
         .iter()
@@ -407,7 +467,12 @@ fn stick(
     }
     let mut by: HashMap<Uuid, Vec<usize>> = HashMap::new();
     for m in members {
-        let g = prior(m).unwrap_or_else(|| nearest(m, &olds));
+        let g = prior(m).unwrap_or_else(|| {
+            *olds
+                .iter()
+                .min_by(|a, b| distance(m, a).total_cmp(&distance(m, b)))
+                .expect("several olds")
+        });
         by.entry(g).or_default().push(m);
     }
     olds.into_iter()
@@ -419,6 +484,29 @@ fn stick(
             })
         })
         .collect()
+}
+
+/// One cluster per previous group: separate runs that continue the same group (a lowered gap or
+/// radius, a deletion mid-trip) are united.
+fn merge_ids(clusters: Vec<Cluster>) -> Vec<Cluster> {
+    let mut out: Vec<Cluster> = Vec::with_capacity(clusters.len());
+    let mut at: HashMap<Uuid, usize> = HashMap::new();
+    for c in clusters {
+        match c.id.and_then(|g| at.get(&g).copied()) {
+            Some(i) => {
+                out[i].members.extend(c.members);
+                out[i].members.sort_unstable();
+                out[i].conflict |= c.conflict;
+            }
+            None => {
+                if let Some(g) = c.id {
+                    at.insert(g, out.len());
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 fn hours(a: NaiveDateTime, b: NaiveDateTime) -> f64 {
@@ -434,11 +522,30 @@ pub fn partition(shots: &[Shot], priors: &[PriorGroup], s: &TimelineSettings) ->
             .filter(|g| prior.get(g).is_some_and(|p| p.kind == kind))
     };
     let mut zones = zones(shots, s, |i| prior_of(i, Kind::Zone), &prior);
-    let mut in_zone = vec![false; shots.len()];
-    zones
-        .iter()
-        .flat_map(|z| &z.members)
-        .for_each(|&m| in_zone[m] = true);
+    let mut zone_of: Vec<Option<usize>> = vec![None; shots.len()];
+    for (z, c) in zones.iter().enumerate() {
+        c.members.iter().for_each(|&m| zone_of[m] = Some(z));
+    }
+    // A GPS-less picture joins the zone its time-adjacent geotagged neighbours agree on.
+    let geotagged: Vec<usize> = (0..shots.len())
+        .filter(|&i| shots[i].gps.is_some())
+        .collect();
+    for w in geotagged.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let Some(z) = zone_of[a].filter(|z| zone_of[b] == Some(*z)) else {
+            continue;
+        };
+        for i in a + 1..b {
+            if hours(shots[a].at, shots[i].at) <= s.max_gap_hours
+                && hours(shots[i].at, shots[b].at) <= s.max_gap_hours
+            {
+                zone_of[i] = Some(z);
+                zones[z].members.push(i);
+            }
+        }
+    }
+    zones.iter_mut().for_each(|z| z.members.sort_unstable());
+    let mut in_zone: Vec<bool> = zone_of.iter().map(Option::is_some).collect();
 
     // Runs of out-of-zone pictures, broken by a zone picture or a long gap.
     let mut runs: Vec<Vec<usize>> = Vec::new();
@@ -506,17 +613,9 @@ pub fn partition(shots: &[Shot], priors: &[PriorGroup], s: &TimelineSettings) ->
         if !continues && run.len() < s.min_pictures as usize {
             continue;
         }
-        events.extend(stick(
-            run,
-            |i| prior_of(i, Kind::Event),
-            |i, olds| {
-                *olds
-                    .iter()
-                    .min_by(|a, b| distance_in_time(i, a).total_cmp(&distance_in_time(i, b)))
-                    .expect("several olds")
-            },
-        ));
+        events.extend(stick(run, |i| prior_of(i, Kind::Event), distance_in_time));
     }
+    let events = merge_ids(events);
     let series = series(shots, &events, s, &prior);
     Partition {
         zones,
@@ -583,7 +682,14 @@ fn zones(
         .collect();
     let core: Vec<bool> = neighbours
         .iter()
-        .map(|n| n.iter().map(|&c| cells[c].len()).sum::<usize>() >= ZONE_CORE)
+        .zip(&centres)
+        .map(|(n, c)| {
+            let days: HashSet<NaiveDate> = n
+                .iter()
+                .flat_map(|&c| cells[c].iter().map(|&i| shots[i].at.date()))
+                .collect();
+            days.len() >= ZONE_CORE || near_any(*c, &s.zones, s.zone_radius_m)
+        })
         .collect();
     let mut label: Vec<Option<usize>> = vec![None; cells.len()];
     let mut clusters: Vec<Vec<usize>> = Vec::new();
@@ -633,14 +739,9 @@ fn zones(
             (Some(a), Some(b)) => distance_m(a, b),
             _ => f64::INFINITY,
         };
-        out.extend(stick(members, &prior_of, |i, olds| {
-            *olds
-                .iter()
-                .min_by(|a, b| distance(i, a).total_cmp(&distance(i, b)))
-                .expect("several olds")
-        }));
+        out.extend(stick(members, &prior_of, distance));
     }
-    out
+    merge_ids(out)
 }
 
 /// Series: events whose main places lie within `series_radius_m` of one another (≥ 2 events),
@@ -692,20 +793,18 @@ fn series(
     };
     let mut comps: Vec<Vec<usize>> = components.into_values().filter(|c| c.len() >= 2).collect();
     comps.sort();
-    comps
+    let comps = comps
         .into_iter()
         .flat_map(|events_of| {
             let distance = |e: usize, g: &Uuid| match (places[e], prior[g].place) {
                 (Some(a), Some(b)) => distance_m(a, b),
                 _ => f64::INFINITY,
             };
-            stick(events_of, parent_of, |e, olds| {
-                *olds
-                    .iter()
-                    .min_by(|a, b| distance(e, a).total_cmp(&distance(e, b)))
-                    .expect("several olds")
-            })
+            stick(events_of, parent_of, distance)
         })
+        .collect::<Vec<_>>();
+    merge_ids(comps)
+        .into_iter()
         .filter(|c| c.members.len() >= 2)
         .map(|c| SeriesCluster {
             id: c.id,
@@ -901,6 +1000,49 @@ mod tests {
         assert_eq!(ids, HashSet::from([Some(rome), Some(naples)]));
         let gap = kept.iter().map(|e| e.members.len()).sum::<usize>();
         assert_eq!(gap, 16 + 12 + 56, "the gap is shared out, no new event");
+    }
+
+    /// A lowered gap splits a trip into day runs: they still continue one group, as one cluster.
+    #[test]
+    fn runs_of_one_group_stay_one_cluster() {
+        let mut shots = library();
+        let first = partition(&shots, &[], &TimelineSettings::default());
+        let rome = Uuid::new_v4();
+        let e = &first.events[0];
+        e.members.iter().for_each(|&i| shots[i].prior = Some(rome));
+        let prior = PriorGroup {
+            id: rome,
+            kind: Kind::Event,
+            place: None,
+            starts_at: Some(shots[e.members[0]].at),
+            ends_at: Some(shots[*e.members.last().unwrap()].at),
+            detached: false,
+            parent: None,
+        };
+        let s = TimelineSettings {
+            max_gap_hours: 2.0,
+            ..Default::default()
+        };
+        let p = partition(&shots, &[prior], &s);
+        let romes: Vec<_> = p.events.iter().filter(|c| c.id == Some(rome)).collect();
+        assert_eq!(romes.len(), 1);
+        assert_eq!((romes[0].members.len(), romes[0].conflict), (16, false));
+    }
+
+    #[test]
+    fn gps_less_pictures_join_the_zone_around_them() {
+        let mut shots = library();
+        let blind = Uuid::new_v4();
+        shots.push(Shot {
+            id: blind,
+            at: at(5, 9),
+            gps: None,
+            prior: None,
+        });
+        shots.sort_by_key(|s| s.at);
+        let p = partition(&shots, &[], &TimelineSettings::default());
+        let i = shots.iter().position(|s| s.id == blind).unwrap();
+        assert!(p.zones[0].members.contains(&i));
     }
 
     #[test]

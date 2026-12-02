@@ -10,6 +10,7 @@ pub struct ModelFile {
     /// File name under `<dir>/<MODEL_SET>/`.
     pub name: &'static str,
     pub url: &'static str,
+    /// Empty: unpinned — downloaded once and kept, `size` is then a lower bound.
     pub sha256: &'static str,
     pub size: u64,
 }
@@ -23,6 +24,7 @@ impl ModelFile {
     pub fn is_valid(&self, dir: &Path) -> std::io::Result<bool> {
         let path = self.path(dir);
         match std::fs::metadata(&path) {
+            Ok(m) if self.sha256.is_empty() => Ok(m.len() >= self.size),
             Ok(m) if m.len() == self.size => Ok(sha256_file(&path)? == self.sha256),
             Ok(_) => Ok(false),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -72,42 +74,23 @@ pub const AURAFACE: ModelFile = ModelFile {
     size: 260_694_151,
 };
 
-// GeoNames has no versioned dumps: pinned Wayback Machine snapshots (CC-BY 4.0, feature 40 §4.2).
+// GeoNames' current dumps (CC-BY 4.0, feature 40 §4.2), unpinned: timeline groups are not
+// federated, so each instance keeps the copy it first downloaded.
 macro_rules! geonames {
-    ($ts:literal, $file:literal) => {
-        concat!(
-            "https://web.archive.org/web/",
-            $ts,
-            "id_/https://download.geonames.org/export/dump/",
-            $file
-        )
+    ($file:literal, $min:expr) => {
+        ModelFile {
+            name: concat!("geonames_", $file),
+            url: concat!("https://download.geonames.org/export/dump/", $file),
+            sha256: "",
+            size: $min,
+        }
     };
 }
 
-pub const GEONAMES_CITIES: ModelFile = ModelFile {
-    name: "geonames_cities500.zip",
-    url: geonames!("20260128045545", "cities500.zip"),
-    sha256: "fd2dfe6734a3a4d120034af2dd301cb3bf2068c5c25605a44de418a0fcd241bc",
-    size: 12_733_504,
-};
-pub const GEONAMES_ADMIN1: ModelFile = ModelFile {
-    name: "geonames_admin1CodesASCII.txt",
-    url: geonames!("20251219130027", "admin1CodesASCII.txt"),
-    sha256: "4e098d3a60902ca053f9f031c0cc455dbd8fd29e5036372ee40ad089f64eb38d",
-    size: 145_927,
-};
-pub const GEONAMES_ADMIN2: ModelFile = ModelFile {
-    name: "geonames_admin2Codes.txt",
-    url: geonames!("20251113003130", "admin2Codes.txt"),
-    sha256: "6a8106b74720455957c67031e335c75a0ee22fbb0e2667cb06f2c1c50944a09c",
-    size: 2_370_431,
-};
-pub const GEONAMES_COUNTRIES: ModelFile = ModelFile {
-    name: "geonames_countryInfo.txt",
-    url: "https://web.archive.org/web/20260105172951id_/http://download.geonames.org/export/dump/countryInfo.txt",
-    sha256: "486ca2fb0f38f58d857013493e03b79f7db912167303587198d70132726c1eb4",
-    size: 31_668,
-};
+pub const GEONAMES_CITIES: ModelFile = geonames!("cities500.zip", 5_000_000);
+pub const GEONAMES_ADMIN1: ModelFile = geonames!("admin1CodesASCII.txt", 50_000);
+pub const GEONAMES_ADMIN2: ModelFile = geonames!("admin2Codes.txt", 500_000);
+pub const GEONAMES_COUNTRIES: ModelFile = geonames!("countryInfo.txt", 10_000);
 
 /// The offline reverse geocoder's gazetteer (the backend, timeline models and `place_*` fields).
 pub const GEONAMES_FILES: &[ModelFile] = &[
@@ -191,7 +174,11 @@ pub async fn ensure_files(dir: &Path, files: &[ModelFile]) -> crate::Result<()> 
         out.flush().await?;
         drop(out);
         let sha = hex(&hasher.finalize());
-        if len != file.size || sha != file.sha256 {
+        let bad = match file.sha256.is_empty() {
+            true => len < file.size,
+            false => len != file.size || sha != file.sha256,
+        };
+        if bad {
             return Err(MlError::Download(format!(
                 "{}: got {len} bytes / sha256 {sha}, expected {} / {}",
                 file.name, file.size, file.sha256
@@ -242,8 +229,10 @@ mod tests {
             assert_eq!(f.sha256.len(), 64);
         }
         for f in GEONAMES_FILES {
-            assert!(f.url.contains("id_/"), "a raw snapshot: {f:?}");
-            assert_eq!(f.sha256.len(), 64);
+            assert!(
+                f.sha256.is_empty() && f.size > 0,
+                "unpinned, with a size floor: {f:?}"
+            );
         }
     }
 }

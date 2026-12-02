@@ -2,6 +2,7 @@
 
 use super::corrections::{merge, validate_rename};
 use super::{Tree, primary_tree, scope_overlaps, trees};
+use crate::domain::geo::distance_m;
 use crate::domain::grouping::concepts::ConceptData;
 use crate::domain::grouping::people::{
     ModelState, PeopleSettings, PersonData, Suggestion, parse_identity,
@@ -626,7 +627,13 @@ fn corrected_settings(
     let place = data.place.ok_or(AppError::BadRequest(
         "the group has no place to correct".into(),
     ))?;
-    list.push(place.point());
+    // A place already corrected within the zone radius is not added twice.
+    if !list
+        .iter()
+        .any(|p| distance_m(*p, place.point()) <= s.zone_radius_m)
+    {
+        list.push(place.point());
+    }
     let v = serde_json::to_value(s).expect("settings serialize");
     TimelineSettings::parse(&v).map_err(AppError::BadRequest)?;
     Ok(Some(v))

@@ -11,7 +11,7 @@ pub mod timeline;
 use crate::domain::grouping::concepts::{ConceptData, ConceptModel, prompt_score};
 use crate::domain::grouping::people::{Face, FaceSolution, PeopleModel, PeopleSettings};
 use crate::domain::geo::{Gazetteer, Place};
-use crate::domain::grouping::timeline as timeline_model;
+use crate::domain::grouping::timeline::{self as timeline_model, TimelineSettings};
 use crate::services::ml::geo;
 use crate::domain::grouping::{
     Decisions, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup, differs,
@@ -22,6 +22,7 @@ use crate::domain::tag::TagPath;
 use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_decision};
 use crate::repository::grouping::GroupingRepository;
 use crate::repository::ml::MlRepository;
+use crate::repository::picture::PictureRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use crate::repository::user_settings::UserSettingsRepository;
 use crate::services::ml::text::TextEncoder;
@@ -87,8 +88,8 @@ pub async fn model_groups(
 pub enum KindModel {
     Concepts(ConceptModel),
     People(PeopleModel),
-    /// Stateless: the partition is the derived cache (§9.3).
-    Timeline,
+    /// The partition is the derived cache (§9.3); the settings gate the wakes.
+    Timeline(TimelineSettings),
 }
 
 /// A model with its state, ready to solve (§9).
@@ -155,7 +156,7 @@ impl LoadedModel {
                     faces: input.faces.map(|_| fs),
                 }
             }
-            KindModel::Timeline => Solution {
+            KindModel::Timeline(_) => Solution {
                 members: timeline_model::solve(&self.groups, d, input.prior),
                 faces: None,
             },
@@ -167,14 +168,25 @@ impl LoadedModel {
     pub fn unmatched_due(&self, s: &Solution, analysed: bool) -> bool {
         match &self.kind {
             KindModel::People(_) => s.faces.as_ref().is_some_and(|f| f.free_eligible > 0),
-            KindModel::Timeline => true,
+            KindModel::Timeline(_) => true,
             KindModel::Concepts(_) => analysed,
         }
     }
 
-    /// Timeline: any dirty in-scope picture may move the whole partition, so it wakes the routine.
-    fn wakes_on_change(&self) -> bool {
-        matches!(self.kind, KindModel::Timeline)
+    /// Timeline: a dirty in-scope picture wakes the routine when it may move the partition.
+    fn timeline_due(&self, capture: Option<&Capture>, prior: &[Member]) -> bool {
+        let KindModel::Timeline(s) = &self.kind else {
+            return false;
+        };
+        capture.is_some_and(|&(at, gps)| {
+            at.is_some_and(|at| timeline_model::moved(&self.groups, prior, at, gps, s.zone_radius_m))
+        })
+    }
+
+    /// A manual tag under the primary root or a rejection.
+    fn decided(&self, manual: &[TagPath], rejected: bool) -> bool {
+        let root = self.primary.as_ref().map(GroupingConfig::root_path);
+        rejected || root.is_some_and(|r| manual.iter().any(|t| r.is_ancestor_of(t)))
     }
 
     /// Whether the model's scope gates pass on `tags`.
@@ -235,7 +247,7 @@ pub async fn load_model(
             people.aliases = GroupingRepository::merged_into(db, model.id).await?;
             KindModel::People(people)
         }
-        GroupingKind::Timeline => KindModel::Timeline,
+        GroupingKind::Timeline => KindModel::Timeline(TimelineSettings::read(&model.settings)),
     };
     let primary = primary_tree(trees, model.id).map(|t| t.config.clone());
     Ok(LoadedModel {
@@ -469,7 +481,7 @@ impl RunModels {
             MlRepository::embeddings(db, &refs, MODEL_SET, Some(user_id)).await?
         };
         let gazetteer = match rules().any(|(_, c)| c.reads_places()) {
-            true => geo::gazetteer().await,
+            true => geo::gazetteer(),
             false => None,
         };
         let blocked = rules()
@@ -530,6 +542,9 @@ impl RunModels {
     }
 }
 
+/// A picture's capture time and GPS position.
+type Capture = (Option<chrono::NaiveDateTime>, Option<(f64, f64)>);
+
 fn has_key<V>(m: &HashMap<Uuid, HashMap<Uuid, V>>, model: Uuid, picture: Uuid) -> bool {
     m.get(&model).is_some_and(|m| m.contains_key(&picture))
 }
@@ -543,6 +558,8 @@ pub struct BatchModels<'a> {
     derived: HashMap<Uuid, HashMap<Uuid, Vec<Member>>>,
     solved: HashMap<(Uuid, Uuid), Solution>,
     wake: HashMap<Uuid, Vec<Uuid>>,
+    /// Timeline models only.
+    captures: HashMap<Uuid, Capture>,
 }
 
 impl<'a> BatchModels<'a> {
@@ -559,11 +576,15 @@ impl<'a> BatchModels<'a> {
             derived: HashMap::new(),
             solved: HashMap::new(),
             wake: HashMap::new(),
+            captures: HashMap::new(),
         };
         if run.is_empty() {
             return Ok(b);
         }
         b.embeddings = MlRepository::embeddings(db, picture_ids, MODEL_SET, None).await?;
+        if run.models.values().any(|m| matches!(m.kind, KindModel::Timeline(_))) {
+            b.captures = PictureRepository::captures(db, picture_ids).await?;
+        }
         if run.reads_faces() {
             b.faces = MlRepository::faces(db, picture_ids, MODEL_SET).await?;
         }
@@ -607,10 +628,15 @@ impl<'a> BatchModels<'a> {
                 .and_then(|r| r.get(&picture_id))
                 .cloned()
                 .unwrap_or_default();
+            let decided = model.decided(manual, !rejected.is_empty());
             let d = model.decisions(manual, rejected);
             let input = self.input(key.0, picture_id);
             let solution = model.solve(input, &d);
-            if model.wakes_on_change() || differs(&solution.members, input.prior, &d.seeds) {
+            let timeline =
+                || decided || model.timeline_due(self.captures.get(&picture_id), input.prior);
+            if differs(&solution.members, input.prior, &d.seeds)
+                || (matches!(model.kind, KindModel::Timeline(_)) && timeline())
+            {
                 self.wake.entry(key.0).or_default().push(picture_id);
             }
             self.solved.insert(key, solution);
@@ -717,12 +743,11 @@ impl<'a> BatchModels<'a> {
                 continue;
             }
             let decided = || {
-                let root = model.primary.as_ref().map(GroupingConfig::root_path);
-                root.is_some_and(|r| manual.iter().any(|t| r.is_ancestor_of(t)))
-                    || has_key(&self.rejections, *id, picture_id)
+                model.decided(manual, has_key(&self.rejections, *id, picture_id))
+                    || model.timeline_due(self.captures.get(&picture_id), &[])
             };
             if has_key(&self.derived, *id, picture_id)
-                || (!trashed && model.in_scope(gating) && (model.wakes_on_change() || decided()))
+                || (!trashed && model.in_scope(gating) && decided())
             {
                 self.wake.entry(*id).or_default().push(picture_id);
             }

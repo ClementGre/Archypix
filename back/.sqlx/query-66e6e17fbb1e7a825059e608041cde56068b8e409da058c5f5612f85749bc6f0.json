@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, captured_at, gps_lat, gps_lng FROM pictures WHERE id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "captured_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "captured_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "gps_lat",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "gps_lat"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "gps_lng",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "gps_lng"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "66e6e17fbb1e7a825059e608041cde56068b8e409da058c5f5612f85749bc6f0"
+}

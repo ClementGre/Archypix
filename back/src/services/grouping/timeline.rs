@@ -14,7 +14,6 @@ use crate::repository::pipeline::PipelineRepository;
 use crate::services::ml::geo;
 use archypix_common::error::{AppError, map_sqlx_error};
 use chrono::NaiveDateTime;
-use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -43,7 +42,7 @@ pub(super) async fn refresh_partition(
     loaded: &LoadedModel,
     rejections: &HashMap<Uuid, HashSet<Uuid>>,
 ) -> Result<Partitioned, AppError> {
-    let gazetteer = geo::gazetteer().await.ok_or(AppError::ServiceUnavailable(
+    let gazetteer = geo::gazetteer().ok_or(AppError::ServiceUnavailable(
         "the gazetteer is unavailable: not refreshing".into(),
     ))?;
     let geocode = |p: LatLng| gazetteer.place(p);
@@ -60,29 +59,31 @@ pub(super) async fn refresh_partition(
     };
     let derived = GroupingRepository::derived(db, model_id, None).await?;
 
+    // Pictures fixed in a zone or event by a manual tag stay out of the clustering: they only
+    // describe their group.
     let mut shots = Vec::new();
     let mut fixed: HashMap<Uuid, Vec<(NaiveDateTime, Option<LatLng>)>> = HashMap::new();
     for_each_page(db, loaded, PageFilter::All, false, false, |p, _| {
         let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
         let d = loaded.decisions(&manual, rejections.get(&p.id).cloned().unwrap_or_default());
-        let asserted = d.last.filter(|g| data.contains_key(g));
+        let asserted = d
+            .last
+            .filter(|g| data.get(g).is_some_and(|d| d.kind != Kind::Series));
         if let Some(g) = asserted {
             let points = fixed.entry(g).or_default();
             points.extend(p.captured_at.map(|at| (at, p.gps)));
+            return;
         }
-        let prior = asserted.filter(auto).or_else(|| {
-            derived
-                .get(&p.id)
-                .and_then(|ms| ms.iter().map(|m| m.group_id).find(auto))
+        let Some(at) = p.captured_at else { return };
+        let prior = derived
+            .get(&p.id)
+            .and_then(|ms| ms.iter().map(|m| m.group_id).find(auto));
+        shots.push(Shot {
+            id: p.id,
+            at,
+            gps: p.gps,
+            prior,
         });
-        if let Some(at) = p.captured_at {
-            shots.push(Shot {
-                id: p.id,
-                at,
-                gps: p.gps,
-                prior,
-            });
-        }
     })
     .await?;
     shots.sort_by_key(|s| (s.at, s.id));
@@ -104,15 +105,21 @@ pub(super) async fn refresh_partition(
         .collect();
     let part = partition(&shots, &priors, &settings);
 
-    let member_points = |members: &[usize]| -> Vec<(NaiveDateTime, Option<LatLng>)> {
-        members
+    // A group's description: its clustered members and the pictures fixed in `fold`, with `own`'s
+    // user flags.
+    let describe = |kind: Kind, members: &[usize], fold: &[Option<Uuid>], own: Option<Uuid>| {
+        let mut points: Vec<(NaiveDateTime, Option<LatLng>)> = members
             .iter()
             .map(|&i| (shots[i].at, shots[i].gps))
-            .collect()
-    };
-    let carry = |id: Option<Uuid>, mut d: TimelineData| {
-        if let Some(old) = id.and_then(|g| data.get(&g)) {
+            .collect();
+        fold.iter()
+            .flatten()
+            .filter_map(|g| fixed.get(g))
+            .for_each(|f| points.extend(f));
+        let mut d = TimelineData::describe(kind, &points, &geocode);
+        if let Some(old) = own.and_then(|g| data.get(&g)) {
             d.detached = old.detached;
+            d.manual = old.manual;
         }
         d
     };
@@ -125,7 +132,8 @@ pub(super) async fn refresh_partition(
                 .iter()
                 .flat_map(|&e| part.events[e].members.iter().copied())
                 .collect();
-            let mut d = TimelineData::describe(Kind::Series, &member_points(&members), &geocode);
+            let events: Vec<Option<Uuid>> = s.events.iter().map(|&e| part.events[e].id).collect();
+            let mut d = describe(Kind::Series, &members, &events, s.id);
             d.conflict = s.conflict;
             Target {
                 id: s.id,
@@ -144,74 +152,48 @@ pub(super) async fn refresh_partition(
     let mut priors_out: HashMap<Uuid, usize> = HashMap::new();
     for (kind, clusters) in [(Kind::Zone, &part.zones), (Kind::Event, &part.events)] {
         for (i, c) in clusters.iter().enumerate() {
-            let mut d = TimelineData::describe(kind, &member_points(&c.members), &geocode);
+            let mut d = describe(kind, &c.members, &[c.id], c.id);
             d.conflict = c.conflict;
             for &m in &c.members {
                 priors_out.insert(shots[m].id, targets.len());
             }
             targets.push(Target {
                 id: c.id,
-                data: carry(c.id, d),
+                data: d,
                 series: (kind == Kind::Event)
                     .then(|| series_of.get(&i).copied())
                     .flatten(),
             });
         }
     }
-    // Groups pictures are fixed in, outside the partition: manual events, and auto groups only
-    // their tagged pictures still hold.
+    // Groups only their fixed pictures still hold: manual events, and auto groups left with none
+    // clustered.
     let kept: HashSet<Uuid> = targets.iter().filter_map(|t| t.id).collect();
-    for (g, members) in &fixed {
-        let Some(old) = data
-            .get(g)
-            .filter(|d| d.kind != Kind::Series && !kept.contains(g))
-        else {
-            continue;
-        };
-        let mut d = TimelineData::describe(old.kind, members, &geocode);
-        d.manual = old.manual;
+    for g in fixed.keys().filter(|g| !kept.contains(g)) {
         targets.push(Target {
             id: Some(*g),
-            data: carry(Some(*g), d),
+            data: describe(data[g].kind, &[], &[Some(*g)], Some(*g)),
             series: None,
         });
     }
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    let mut taken: HashSet<String> = rows.iter().map(|g| g.slug.clone()).collect();
-    let mut changed = 0;
+    let mut w = Writer {
+        model_id,
+        rows: &rows,
+        settings: &settings,
+        taken: rows.iter().map(|g| g.slug.clone()).collect(),
+        changed: 0,
+        renoded: Vec::new(),
+    };
     let mut series_ids = Vec::with_capacity(series.len());
     for t in &series {
-        series_ids.push(
-            write(
-                &mut tx,
-                model_id,
-                &rows,
-                t,
-                None,
-                &settings,
-                &mut taken,
-                &mut changed,
-            )
-            .await?,
-        );
+        series_ids.push(w.write(&mut tx, t, None).await?);
     }
     let mut ids = Vec::with_capacity(targets.len());
     for t in &targets {
         let parent = t.series.map(|s| series_ids[s]);
-        ids.push(
-            write(
-                &mut tx,
-                model_id,
-                &rows,
-                t,
-                parent,
-                &settings,
-                &mut taken,
-                &mut changed,
-            )
-            .await?,
-        );
+        ids.push(w.write(&mut tx, t, parent).await?);
     }
     let live: HashSet<Uuid> = series_ids.iter().chain(&ids).copied().collect();
     let gone: Vec<Uuid> = rows
@@ -219,9 +201,12 @@ pub(super) async fn refresh_partition(
         .filter(|g| data.contains_key(&g.id) && !live.contains(&g.id))
         .map(|g| g.id)
         .collect();
-    let flipped = match gone.is_empty() {
+    // Deleted groups take their cached rows along, and a group whose layout levels or `select`
+    // facts moved re-projects every member: neither shows up as a flip.
+    let stale: Vec<Uuid> = gone.iter().chain(&w.renoded).copied().collect();
+    let flipped = match stale.is_empty() {
         true => Vec::new(),
-        false => GroupingRepository::member_pictures(&mut *tx, model_id, &gone).await?,
+        false => GroupingRepository::member_pictures(&mut *tx, model_id, &stale).await?,
     };
     PipelineRepository::invalidate(&mut *tx, &flipped).await?;
     for g in &gone {
@@ -235,55 +220,61 @@ pub(super) async fn refresh_partition(
         .collect();
     Ok(Partitioned {
         members,
-        changed: changed + gone.len(),
+        changed: w.changed + gone.len(),
         flipped,
     })
 }
 
-/// Create the target's group (a fresh, unique name) or update its data and parent when they
-/// changed; returns its id.
-#[allow(clippy::too_many_arguments)]
-async fn write(
-    conn: &mut PgConnection,
+/// Writes the targets' groups.
+struct Writer<'a> {
     model_id: Uuid,
-    rows: &[ModelGroup],
-    t: &Target,
-    parent: Option<Uuid>,
-    settings: &TimelineSettings,
-    taken: &mut HashSet<String>,
-    changed: &mut usize,
-) -> Result<Uuid, AppError> {
-    let value = serde_json::to_value(&t.data).expect("timeline data serializes");
-    let Some(id) = t.id else {
-        let base = settings.name(&t.data);
-        let slug = (1..)
-            .map(|n| match n {
-                1 => base.clone(),
-                n => format!("{base}_{n}"),
-            })
-            .find(|s| !taken.contains(s))
-            .expect("a free suffix");
-        taken.insert(slug.clone());
-        *changed += 1;
-        return Ok(
-            GroupingRepository::create_group(&mut *conn, model_id, &slug, parent, &value)
-                .await?
-                .id,
-        );
-    };
-    let old = rows.iter().find(|g| g.id == id);
-    if old.is_none_or(|g| g.parent_id != parent || !same(&g.data, &value)) {
-        let patch = GroupPatch {
-            parent_id: Some(parent),
-            data: Some(&value),
-            ..Default::default()
-        };
-        GroupingRepository::update_group(&mut *conn, model_id, id, &patch).await?;
-        *changed += 1;
-    }
-    Ok(id)
+    rows: &'a [ModelGroup],
+    settings: &'a TimelineSettings,
+    taken: HashSet<String>,
+    changed: usize,
+    /// Kept groups whose projected node changed.
+    renoded: Vec<Uuid>,
 }
 
-fn same(a: &Value, b: &Value) -> bool {
-    TimelineData::read(a) == TimelineData::read(b)
+impl Writer<'_> {
+    /// Create the target's group (a fresh, unique name) or update its data and parent when they
+    /// changed; returns its id.
+    async fn write(
+        &mut self,
+        conn: &mut PgConnection,
+        t: &Target,
+        parent: Option<Uuid>,
+    ) -> Result<Uuid, AppError> {
+        let value = serde_json::to_value(&t.data).expect("timeline data serializes");
+        let Some(id) = t.id else {
+            let base = self.settings.name(&t.data);
+            let slug = (1..)
+                .map(|n| match n {
+                    1 => base.clone(),
+                    n => format!("{base}_{n}"),
+                })
+                .find(|s| !self.taken.contains(s))
+                .expect("a free suffix");
+            self.taken.insert(slug.clone());
+            self.changed += 1;
+            let g =
+                GroupingRepository::create_group(&mut *conn, self.model_id, &slug, parent, &value);
+            return Ok(g.await?.id);
+        };
+        let old = self.rows.iter().find(|g| g.id == id);
+        let old_data = old.and_then(|g| TimelineData::read(&g.data));
+        if old.is_none_or(|g| g.parent_id != parent) || old_data.as_ref() != Some(&t.data) {
+            if old_data.is_some_and(|d| d.node().projects_unlike(&t.data.node())) {
+                self.renoded.push(id);
+            }
+            let patch = GroupPatch {
+                parent_id: Some(parent),
+                data: Some(&value),
+                ..Default::default()
+            };
+            GroupingRepository::update_group(&mut *conn, self.model_id, id, &patch).await?;
+            self.changed += 1;
+        }
+        Ok(id)
+    }
 }

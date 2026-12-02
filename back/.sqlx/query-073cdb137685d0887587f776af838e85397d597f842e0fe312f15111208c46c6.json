@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE model_groups s SET cover_picture_id = c.cover\n                 FROM model_groups s2\n                 LEFT JOIN LATERAL (\n                     SELECT e.cover_picture_id AS cover FROM model_groups e\n                      WHERE e.parent_id = s2.id AND e.merged_into IS NULL\n                      ORDER BY e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1) c ON true\n                WHERE s.id = s2.id AND s2.model_id = $1 AND s2.data ->> 'kind' = 'series'\n                  AND s.cover_picture_id IS DISTINCT FROM c.cover",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "073cdb137685d0887587f776af838e85397d597f842e0fe312f15111208c46c6"
+}

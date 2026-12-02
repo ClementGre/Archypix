@@ -274,6 +274,14 @@ async fn t1_t2_new_labels_and_fixed_pictures(db: PgPool) {
             .contains(&p)
     );
 
+    // A fixed picture stays out of the clustering: no conflict, and a refresh changes nothing.
+    assert!(g.values().all(|(_, d, _)| !d.conflict));
+    let r = refresh_model(&db, &text(), lib.model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((r.flipped, r.learned), (0, 0));
+
     // T2: a new label is an event of exactly its tagged pictures.
     let (a, b) = (lib.pics["home"][20], lib.pics["home"][21]);
     for x in [a, b] {
@@ -289,6 +297,16 @@ async fn t1_t2_new_labels_and_fixed_pictures(db: PgPool) {
         ["Recurring.Day_at_lake", "Trips.2024.Day_at_lake"],
         "out of the zone"
     );
+    // No ghost auto event beside it, across refreshes.
+    for _ in 0..2 {
+        settle(&db, &lib).await;
+        let g2 = groups(&db, lib.model).await;
+        assert_eq!(
+            g2.keys().collect::<BTreeSet<_>>(),
+            g.keys().collect::<BTreeSet<_>>()
+        );
+        assert!(g2.values().all(|(_, d, _)| !d.conflict));
+    }
     // Once its last tag goes, the manual event goes too.
     for x in [a, b] {
         remove_tag(&db, lib.user, &[x], "Trips.Day_at_lake", false).await;

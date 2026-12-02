@@ -257,6 +257,11 @@ impl Groups {
         self.timeline
     }
 
+    /// Timeline: the country `abroad_only` compares with (the zone with the most members).
+    pub fn main_country(&self) -> Option<&str> {
+        self.main_country.as_deref()
+    }
+
     /// Timeline: the group a label names (slugs are unique model-wide).
     pub fn by_slug(&self, label: &str) -> Option<&GroupNode> {
         self.nodes.iter().find(|n| n.slug == label)
@@ -273,17 +278,12 @@ impl Groups {
             })
     }
 
-    /// Timeline: the first label naming a group (a series followed by one of its events names the
-    /// event), else the first label that is no derived level seeds an event (§9.1).
+    /// Timeline: the last label naming a group, else the first label that is no derived level
+    /// seeds an event (§9.1).
     fn resolve_timeline(&self, labels: &[&str]) -> Resolution {
-        if let Some(i) = labels.iter().position(|l| self.by_slug(l).is_some()) {
-            let g = self.by_slug(labels[i]).expect("found");
-            let child = labels
-                .get(i + 1)
-                .and_then(|l| self.child(Some(g.id), l))
-                .map(|c| c.id);
+        if let Some(g) = labels.iter().rev().find_map(|l| self.by_slug(l)) {
             return Resolution {
-                group: Some(child.unwrap_or(g.id)),
+                group: Some(g.id),
                 seed: None,
             };
         }
@@ -1015,6 +1015,9 @@ mod tests {
         let t = |i: usize, p: Option<usize>, slug: &str, kind, cc: &str, year, days| GroupNode {
             timeline: Some(TimelineNode {
                 kind,
+                starts_at: None,
+                ends_at: None,
+                point: None,
                 year: Some(year),
                 country: Some(if cc == "IT" { "Italy" } else { "France" }.into()),
                 country_code: Some(cc.into()),

@@ -741,7 +741,8 @@ impl GroupingRepository {
                       WHERE d.group_id = g2.id
                       ORDER BY CASE WHEN g2.data ->> 'kind' = 'zone' THEN
                                    (p.gps_lat - (g2.data -> 'place' ->> 'lat')::float8) ^ 2
-                                   + ((p.gps_lng - (g2.data -> 'place' ->> 'lng')::float8)
+                                   + ((mod((p.gps_lng - (g2.data -> 'place' ->> 'lng')::float8
+                                            + 540)::numeric, 360)::float8 - 180)
                                       * cos(radians(p.gps_lat))) ^ 2
                                ELSE abs(extract(epoch FROM p.captured_at - (
                                    (g2.data ->> 'starts_at')::timestamp
@@ -757,11 +758,14 @@ impl GroupingRepository {
         .await
         .map_err(map_sqlx_error)?;
         sqlx::query!(
-            r#"UPDATE model_groups s SET cover_picture_id = (
-                   SELECT e.cover_picture_id FROM model_groups e
-                    WHERE e.parent_id = s.id AND e.merged_into IS NULL
-                    ORDER BY e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1)
-                WHERE s.model_id = $1 AND s.data ->> 'kind' = 'series'"#,
+            r#"UPDATE model_groups s SET cover_picture_id = c.cover
+                 FROM model_groups s2
+                 LEFT JOIN LATERAL (
+                     SELECT e.cover_picture_id AS cover FROM model_groups e
+                      WHERE e.parent_id = s2.id AND e.merged_into IS NULL
+                      ORDER BY e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1) c ON true
+                WHERE s.id = s2.id AND s2.model_id = $1 AND s2.data ->> 'kind' = 'series'
+                  AND s.cover_picture_id IS DISTINCT FROM c.cover"#,
             model_id,
         )
         .execute(&mut *conn)
