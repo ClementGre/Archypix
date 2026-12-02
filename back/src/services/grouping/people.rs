@@ -199,18 +199,23 @@ pub(super) async fn grow(
     Ok(out)
 }
 
-/// People as merges read them: an unnamed person the user tagged counts as named (its tag names it).
+/// Whether the user tagged `person` (a manual tag under the primary root).
+fn tagged(decided: &Decided, person: Uuid) -> bool {
+    decided
+        .examples
+        .get(&person)
+        .is_some_and(|e| !e.positives.is_empty())
+}
+
+/// People as auto-merge and merge suggestions read them.
 fn merge_candidates(rows: &[ModelGroup], decided: &Decided) -> Vec<MergeCandidate> {
     rows.iter()
         .map(|g| {
             let data = PersonData::from_group(g);
-            let tagged = decided
-                .examples
-                .get(&g.id)
-                .is_some_and(|e| !e.positives.is_empty());
             MergeCandidate {
                 id: g.id,
-                unnamed: data.unnamed && !tagged,
+                unnamed: data.unnamed,
+                tagged: tagged(decided, g.id),
                 prototypes: data.prototypes.into_iter().map(|p| p.vector).collect(),
             }
         })
@@ -226,7 +231,23 @@ async fn suggest(
     decided: &Decided,
     conflicts: Vec<Suggestion>,
 ) -> Result<(), AppError> {
-    let rows = GroupingRepository::list_groups(db, loaded.model.id).await?;
+    let model_id = loaded.model.id;
+    let rows = GroupingRepository::list_groups(db, model_id).await?;
+    // Dismissals naming a person gone (merged, deleted) can never match again.
+    let stored = GroupingRepository::get_model(db, model_id).await?;
+    let stale: Vec<String> = stored
+        .map(|m| ModelState::read(&m.state).dismissed)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| {
+            Suggestion::key_groups(k)
+                .iter()
+                .any(|id| rows.iter().all(|g| g.id != *id))
+        })
+        .collect();
+    if !stale.is_empty() {
+        GroupingRepository::remove_model_state_items(db, model_id, "dismissed", &stale).await?;
+    }
     let candidates = merge_candidates(&rows, decided);
     let digest = {
         let mut h = Sha256::new();
@@ -234,9 +255,7 @@ async fn suggest(
         for g in &rows {
             let data = PersonData::from_group(g);
             h.update(g.id.as_bytes());
-            h.update([u8::from(
-                candidates.iter().any(|c| c.id == g.id && c.unnamed),
-            )]);
+            h.update([u8::from(data.unnamed), u8::from(tagged(decided, g.id))]);
             data.prototypes
                 .iter()
                 .for_each(|p| h.update(p.face.as_bytes()));
@@ -460,6 +479,9 @@ async fn discover(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Res
     ids.sort();
     let digest = {
         let mut h = Sha256::new();
+        let t = thresholds::get();
+        h.update(t.sim_auto.to_le_bytes());
+        h.update(t.sim_merge.to_le_bytes());
         ids.iter().for_each(|id| h.update(id.as_bytes()));
         hex::encode(&h.finalize()[..16])
     };

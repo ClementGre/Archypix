@@ -460,7 +460,7 @@ tags and faces. A row click, or a trailing list row (*Pictures in no concept*; p
 conflicting owner hints (a hint opens the rename dialog with it); each can be dismissed for good. `PersonEditor` edits a
 person's category, linked account (`ContactInput`) and *share the name*; the people model's settings (categories via `ChipListInput`,
 default category, *hold a face once its person is removed*) sit with the scope gates. `ConceptEditor` edits
-the picked concept as one draft: prompts, threshold (placeholder = the active scorer's default, `0.01` zero-shot / `0.5` learned, with
+the picked concept as one draft: prompts, threshold (placeholder = the active scorer's default in force, `useConceptDefaults` from `GET /grouping-models`, with
 **Reset** and a warning when a zero-shot-tuned override outlived the switch to a probe), *exclusive* (when it has children) and the
 `learned` positives / negatives. `NewModelDialog` creates a concepts model with the instance's starter concepts (each its own prompt)
 and, optionally, its primary tree. `ModelPicker`, `MlProgress` / `MlStatusChip`. The page puts the board column (settings + scope gates,

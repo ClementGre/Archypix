@@ -422,7 +422,9 @@ rest is invalidated at the round cap); once settled it bootstraps, discovers (HD
 SQL pool, at most hourly unless the backlog is drained; counter in `grouping_models.state`),
 auto-merges, names from hints and stores the board suggestions in `state` (named pairs, hint
 conflicts). Its thresholds come from `archypix_ml::thresholds::get()`, which the settings
-(`ml_sim_*`, …) set at startup and on each admin write. See `doc/features/40_ml_workers.md` §7–§10.
+(`ml_sim_*`, …) set at startup, on each admin write and, re-read from the DB every ≤ 5 s, at the start
+of each pipeline and model run (`settings::sync_from_db`) — the only way an admin write reaches other
+replicas; settings read outside those routines still refresh only there. See `doc/features/40_ml_workers.md` §7–§10.
 
 **Physical copy & content dedup (11)** — `POST /pictures/{id}/copy` copies a received (or owned)
 picture's bytes into the caller's library as a new owned identity with root-resolved `copy_source_*`

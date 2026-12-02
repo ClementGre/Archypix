@@ -744,6 +744,34 @@ impl GroupingRepository {
         Ok(())
     }
 
+    /// Remove `items` from the array `state->field` of a model (one statement: concurrent appends
+    /// are kept).
+    #[tracing::instrument(skip(ex, items), fields(items = items.len()))]
+    pub async fn remove_model_state_items<'e, E>(
+        ex: E,
+        model_id: Uuid,
+        field: &str,
+        items: &[String],
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE grouping_models
+             SET state = jsonb_set(state, ARRAY[$2::text], COALESCE(
+                 (SELECT jsonb_agg(k) FROM jsonb_array_elements_text(state -> $2) k
+                  WHERE k <> ALL($3)), '[]'::jsonb))
+             WHERE id = $1 AND state ? $2",
+            model_id,
+            field,
+            items
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     /// Append `item` to the array `state->field` of a model, once.
     #[tracing::instrument(skip(ex))]
     pub async fn add_model_state_item<'e, E>(

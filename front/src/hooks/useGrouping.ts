@@ -25,10 +25,16 @@ import {
 import {queryKeys} from '@/lib/constants'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
 import {useSettings} from '@/hooks/useSettings'
-import type {FaceChoice, PictureVariant} from '@/lib/types'
+import {BUILT_IN_DEFAULTS} from '@/lib/models'
+import type {ConceptDefaults, FaceChoice, PictureVariant} from '@/lib/types'
 
 export function useGroupingModels() {
     return useQuery({queryKey: queryKeys.groupingModels(), queryFn: listModels})
+}
+
+/** The concept / probe default thresholds in force on the instance (feature 40 §17). */
+export function useConceptDefaults(): ConceptDefaults {
+    return useGroupingModels().data?.thresholds ?? BUILT_IN_DEFAULTS
 }
 
 /** The user's *faces* setting (feature 40 §17): off hides every people surface. */

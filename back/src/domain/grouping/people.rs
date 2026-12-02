@@ -148,12 +148,12 @@ impl Suggestion {
         }
     }
 
-    /// The people it names.
-    pub fn groups(&self) -> Vec<Uuid> {
-        match self {
-            Self::Merge { a, b, .. } => vec![*a, *b],
-            Self::HintConflict { group, .. } => vec![*group],
-        }
+    /// The people a [`Suggestion::key`] names.
+    pub fn key_groups(key: &str) -> Vec<Uuid> {
+        key.split(':')
+            .skip(1)
+            .filter_map(|s| s.parse().ok())
+            .collect()
     }
 }
 
@@ -822,6 +822,8 @@ pub fn discover(pool: &[(Uuid, Vec<f32>)]) -> Vec<Vec<(Uuid, Vec<f32>)>> {
 pub struct MergeCandidate {
     pub id: Uuid,
     pub unnamed: bool,
+    /// Has manual tags: an unnamed one is then neither merged nor merged into, only suggested.
+    pub tagged: bool,
     pub prototypes: Vec<Vec<f32>>,
 }
 
@@ -839,7 +841,7 @@ pub fn merges(people: &[MergeCandidate]) -> Vec<(Uuid, Uuid)> {
     let t = thresholds::get();
     people
         .iter()
-        .filter(|u| u.unnamed)
+        .filter(|u| u.unnamed && !u.tagged)
         .filter_map(|u| {
             people
                 .iter()
@@ -852,10 +854,11 @@ pub fn merges(people: &[MergeCandidate]) -> Vec<(Uuid, Uuid)> {
         .collect()
 }
 
-/// Named people within `SIM_MERGE` of each other: suggested only (§7.1), closest first.
+/// Named (or tagged) people within `SIM_MERGE` of each other: suggested only (§7.1), closest first.
 pub fn merge_suggestions(people: &[MergeCandidate]) -> Vec<Suggestion> {
     let t = thresholds::get();
-    let mut named: Vec<&MergeCandidate> = people.iter().filter(|p| !p.unnamed).collect();
+    let mut named: Vec<&MergeCandidate> =
+        people.iter().filter(|p| !p.unnamed || p.tagged).collect();
     named.sort_by_key(|p| p.id);
     let mut out: Vec<Suggestion> = named
         .iter()
@@ -1233,6 +1236,7 @@ mod tests {
         let c = |unnamed, axis, t| MergeCandidate {
             id: Uuid::new_v4(),
             unnamed,
+            tagged: false,
             prototypes: vec![v(axis, t)],
         };
         let (alice, bob, person7, stranger) = (
@@ -1243,6 +1247,14 @@ mod tests {
         );
         let m = merges(&[alice.clone(), bob, person7.clone(), stranger]);
         assert_eq!(m, [(person7.id, alice.id)]);
+        // A tagged unnamed person is neither merged nor merged into: the unnamed one goes to Alice.
+        let tagged = MergeCandidate {
+            tagged: true,
+            ..c(true, 0, 0.05)
+        };
+        let m = merges(&[alice.clone(), tagged.clone(), person7.clone()]);
+        assert_eq!(m, [(person7.id, alice.id)]);
+        assert!(merges(&[tagged, person7]).is_empty(), "no named target");
     }
 
     /// Two close named people are only suggested; unnamed ones are auto-merge's (§7.1).
@@ -1251,6 +1263,7 @@ mod tests {
         let c = |unnamed, axis, t| MergeCandidate {
             id: Uuid::new_v4(),
             unnamed,
+            tagged: false,
             prototypes: vec![v(axis, t)],
         };
         let (alice, alice2, bob, person7) = (
@@ -1268,6 +1281,7 @@ mod tests {
         assert_eq!([*a, *b], pair);
         assert!(*similarity >= thresholds::get().sim_merge);
         assert_eq!(s[0].key(), format!("merge:{}:{}", pair[0], pair[1]));
+        assert_eq!(Suggestion::key_groups(&s[0].key()), pair);
     }
 
     #[test]

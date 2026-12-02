@@ -369,9 +369,10 @@ The kept faces become P's first prototypes. This is a pure function, unit-tested
 not conclusive, nothing happens.
 
 **Auto-merge.** An unnamed person whose prototypes come within `SIM_MERGE` of a **named** person is
-merged into it (an unnamed person the user tagged counts as named). Two named people are only ever
-*suggested*: the routine keeps the board's suggestions in `grouping_models.state` (§15), recomputing
-the pairs only when the people, their prototypes or `SIM_MERGE` changed; a dismissal is kept.
+merged into it. An unnamed person the user tagged is neither merged nor merged into. Two named
+(or tagged) people are only ever *suggested*: the routine keeps the board's suggestions in
+`grouping_models.state` (§15), recomputing the pairs only when the people, their prototypes or
+`SIM_MERGE` changed; a dismissal is kept.
 
 **Incremental routine.** The model re-solves only pictures that may have changed:
 - new analyses;
@@ -1475,8 +1476,9 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   merged-away people and conflicts on people named since; a dismiss must name an open suggestion
   (`404`), which bounds the list. Accepting reuses the board: the merge dialog prefilled (smaller
   into larger), or the rename dialog with the hint's text (an identity is linked in the person
-  editor). An unnamed person the user tagged now counts as **named** for auto-merge too (it may
-  receive an unnamed cluster; it is still never merged away).
+  editor). An unnamed person the user tagged is neither merged nor merged into (§7.1), but counts as
+  named for suggestions. The routine prunes dismissals naming a person no longer live (one
+  statement, so a concurrent dismissal is kept).
 - **`SIM_*` calibrated on LFW** (`pairs.txt` from the scikit-learn figshare mirror, 6000 pairs, all
   faces found): genuine vs the 3000 impostor pairs, FAR 1 % at cosine 0.213 (TAR 99.4 %), 0.1 % at
   0.274; and every cross-identity pair of the ~7.7k embedded images (29.6 M, now printed by the test)
@@ -1491,10 +1493,14 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Overrides:** `ml_sim_auto`, `ml_sim_plausible`, `ml_sim_same`, `ml_sim_merge`,
   `ml_concept_threshold`, `ml_probe_threshold` (group *ML*, routine `grouping_models`, env
   `ML_SIM_AUTO`…; defaults computed from the constants). The backend publishes them to a process-wide
-  `archypix_ml::thresholds::{get, set}` at startup and on every admin settings write (one value for the
-  pipeline and the routine, inv. 8); a write to one wakes every model for a full re-solve. Unset, `get()`
-  is the constants, so the tests are unchanged. The frontend still shows the constant concept defaults
-  as placeholders.
+  `archypix_ml::thresholds::{get, set}` at startup, on every admin settings write and, for other
+  replicas, at the start of each pipeline and model-routine run (`settings::sync_from_db`: the DB
+  overrides re-read at most every 5 s), so replicas converge within seconds (inv. 8). A write wakes
+  every model of the receiving replica for a full re-solve. Writes are validated (`0 < sim_plausible
+  ≤ sim_auto ≤ sim_merge ≤ 1`, `sim_same` in (0, 1], concept / probe in [0, 1]); startup refuses an
+  invalid env. Unset, `get()` is the constants; tests never call `set()`. `GET /grouping-models`
+  serves the concept / probe defaults in force for the concept editor. The pool digest of discovery
+  also hashes `sim_auto` / `sim_merge`.
 
 ---
 

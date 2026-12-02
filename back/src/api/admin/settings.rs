@@ -37,6 +37,8 @@ pub async fn patch_setting(
     let coerced = state
         .settings
         .validate_override_str(&payload.key, &payload.value)?;
+    settings::check_ml_threshold(&state.settings, &payload.key, Some(&coerced))
+        .map_err(AppError::BadRequest)?;
     AppSettingsRepository::upsert(&state.db, &payload.key, &coerced).await?;
     reload(&state, &payload.key).await?;
     Ok(Json(state.settings.field_meta()))
@@ -54,6 +56,7 @@ pub async fn reset_setting(
             "setting '{key}' is defined by an environment variable and cannot be changed"
         )));
     }
+    settings::check_ml_threshold(&state.settings, &key, None).map_err(AppError::BadRequest)?;
     AppSettingsRepository::delete(&state.db, &key).await?;
     reload(&state, &key).await?;
     Ok(Json(state.settings.field_meta()))
@@ -65,7 +68,7 @@ async fn reload(state: &AppState, key: &str) -> Result<(), AppError> {
     state.settings.reload(&overrides).map_err(|e| {
         AppError::InternalServerError(format!("failed to reload runtime settings: {e}"))
     })?;
-    settings::apply_ml_thresholds(&state.settings);
+    settings::publish_ml_thresholds(&state.settings);
     let meta = state.settings.field_meta();
     if meta
         .iter()

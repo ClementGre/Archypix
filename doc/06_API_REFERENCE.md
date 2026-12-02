@@ -415,7 +415,7 @@ interface Group {
 | Endpoint | Body / query | Response |
 |:--|:--|:--|
 | `GET /grouping-models/people` | — | `GroupingModel`, created on first use; `409` when the user's faces are off |
-| `GET /grouping-models` | — | `{ models: GroupingModel[]; starter_concepts: string[] }` (`ml_concepts_default_list`) |
+| `GET /grouping-models` | — | `{ models: GroupingModel[]; starter_concepts: string[]; thresholds: { concept; probe } }` (`ml_concepts_default_list`; the default thresholds in force) |
 | `POST /grouping-models` | `{ kind, name?, requires?, excludes?, settings? }` | `GroupingModel` |
 | `GET /grouping-models/{id}` | — | `GroupingModel` |
 | `PATCH /grouping-models/{id}` | `{ name?, requires?, excludes?, settings? }` | `GroupingModel`; a scope or settings change re-derives its trees. `400` if a scope gate overlaps one of its roots |

@@ -1,6 +1,6 @@
 // Grouping models (feature 40): scorer defaults, the concept tree as the board shows it, and root input.
 
-import type {GroupingModel, ModelGroup, ModelKind, PeopleSettings} from '@/lib/types'
+import type {ConceptDefaults, GroupingModel, ModelGroup, ModelKind, PeopleSettings} from '@/lib/types'
 import {TagPath} from '@/lib/utils'
 
 /** A model-wide picture list (no group): `GET …/pictures?state=`. */
@@ -58,15 +58,20 @@ export function categoryOf(model: GroupingModel | null | undefined, group: Model
 export const CONCEPT_DEFAULT_THRESHOLD = 0.01
 /** A learned probe's cut (`PROBE_DEFAULT_THRESHOLD`) — a balanced-class probability (§19 phase 4). */
 export const PROBE_DEFAULT_THRESHOLD = 0.5
+/** The model-set defaults, until `GET /grouping-models` serves the instance's. */
+export const BUILT_IN_DEFAULTS: ConceptDefaults = {concept: CONCEPT_DEFAULT_THRESHOLD, probe: PROBE_DEFAULT_THRESHOLD}
+
+/** The default cut of a concept's active scorer. */
+export const defaultThreshold = (g: ModelGroup, d: ConceptDefaults) => (g.data.learned ? d.probe : d.concept)
 
 /** The threshold a concept's active scorer applies. */
-export function effectiveThreshold(g: ModelGroup): number {
-    return g.data.threshold ?? (g.data.learned ? PROBE_DEFAULT_THRESHOLD : CONCEPT_DEFAULT_THRESHOLD)
+export function effectiveThreshold(g: ModelGroup, d: ConceptDefaults): number {
+    return g.data.threshold ?? defaultThreshold(g, d)
 }
 
 /** An override set while zero-shot scored is far too low once a probe takes over. */
-export function staleThreshold(g: ModelGroup): boolean {
-    return !!g.data.learned && g.data.threshold != null && g.data.threshold < PROBE_DEFAULT_THRESHOLD / 5
+export function staleThreshold(g: ModelGroup, d: ConceptDefaults): boolean {
+    return !!g.data.learned && g.data.threshold != null && g.data.threshold < d.probe / 5
 }
 
 /** Display-form root text → wire path (the root field shows and edits display form). */

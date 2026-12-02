@@ -315,7 +315,12 @@ fn start_routines(
     });
 
     // Grouping models (feature 40 §7): woken by the pipeline handshake, analyses and decisions.
-    let model_routine = ModelRoutine::new(db.clone(), text.clone(), pipeline_handle.clone());
+    let model_routine = ModelRoutine::new(
+        db.clone(),
+        settings.clone(),
+        text.clone(),
+        pipeline_handle.clone(),
+    );
     let model_cell = model_routine.handle_cell();
     let model_pending = model_routine.pending();
     let (model_handle, model_status, model_join) =

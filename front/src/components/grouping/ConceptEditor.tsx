@@ -10,14 +10,9 @@ import {Checkbox} from '@/components/ui/checkbox'
 import {Label} from '@/components/ui/label'
 import {ChipListInput} from '@/components/common/ChipListInput'
 import {NumberInput} from '@/components/ui/number-input'
-import {useGroupingMutations} from '@/hooks/useGrouping'
+import {useConceptDefaults, useGroupingMutations} from '@/hooks/useGrouping'
 import {apiErrorMessage} from '@/api/client'
-import {
-    CONCEPT_DEFAULT_THRESHOLD,
-    effectiveThreshold,
-    PROBE_DEFAULT_THRESHOLD,
-    staleThreshold,
-} from '@/lib/models'
+import {defaultThreshold, effectiveThreshold, staleThreshold} from '@/lib/models'
 import {withPendingChip} from '@/lib/utils'
 import type {ModelGroup} from '@/lib/types'
 
@@ -46,7 +41,8 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
     const [prompt, setPrompt] = useState('')
     const dirty = JSON.stringify(draft) !== serverKey || !!prompt.trim()
     const learned = group.data.learned
-    const defaultCut = learned ? PROBE_DEFAULT_THRESHOLD : CONCEPT_DEFAULT_THRESHOLD
+    const defaults = useConceptDefaults()
+    const defaultCut = defaultThreshold(group, defaults)
 
     const withPending = (d: Draft): Draft => ({...d, prompts: withPendingChip(d.prompts, prompt)})
     // The prompt still being typed is saved too.
@@ -113,11 +109,11 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
                         </Button>
                     )}
                 </div>
-                {staleThreshold(group) && draft.threshold != null && (
+                {staleThreshold(group, defaults) && draft.threshold != null && (
                     <p className="flex items-start gap-1 text-[11px] text-amber-500">
                         <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0"/>
-                        This threshold ({effectiveThreshold(group)}) suits prompt scoring. Now that the concept has
-                        learned, it lets almost everything in — reset it to use {PROBE_DEFAULT_THRESHOLD}.
+                        This threshold ({effectiveThreshold(group, defaults)}) suits prompt scoring. Now that the concept has
+                        learned, it lets almost everything in — reset it to use {defaults.probe}.
                     </p>
                 )}
             </div>

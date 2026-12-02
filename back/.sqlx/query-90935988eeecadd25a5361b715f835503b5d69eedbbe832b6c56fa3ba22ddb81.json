@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE grouping_models\n             SET state = jsonb_set(state, ARRAY[$2::text], COALESCE(\n                 (SELECT jsonb_agg(k) FROM jsonb_array_elements_text(state -> $2) k\n                  WHERE k <> ALL($3)), '[]'::jsonb))\n             WHERE id = $1 AND state ? $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "90935988eeecadd25a5361b715f835503b5d69eedbbe832b6c56fa3ba22ddb81"
+}

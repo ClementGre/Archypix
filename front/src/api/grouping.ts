@@ -1,5 +1,6 @@
 import {apiClient} from './client'
 import type {
+    ConceptDefaults,
     FaceChoice,
     GroupingModel,
     MlStatusCounts,
@@ -20,7 +21,12 @@ export async function getPeopleModel(): Promise<GroupingModel> {
     return data
 }
 
-export async function listModels(): Promise<{ models: GroupingModel[]; starter_concepts: string[] }> {
+/** `thresholds`: the instance's concept / probe defaults in force. */
+export async function listModels(): Promise<{
+    models: GroupingModel[]
+    starter_concepts: string[]
+    thresholds: ConceptDefaults
+}> {
     const {data} = await apiClient.get(BASE)
     return data
 }

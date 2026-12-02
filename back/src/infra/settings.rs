@@ -515,7 +515,7 @@ pub async fn reload_from_db(settings: &Settings, db: &sqlx::PgPool) -> anyhow::R
     let overrides = AppSettingsRepository::load_all(db).await?;
     settings.reload(&overrides)?;
     validate(settings)?;
-    apply_ml_thresholds(settings);
+    th::set(ml_thresholds(settings));
     Ok(())
 }
 
@@ -529,18 +529,81 @@ fn threshold(x: f32) -> Value {
         .map_or(Value::Null, Value::from)
 }
 
-/// Publish the tunable ML thresholds to `archypix_ml` (feature 40 §17).
-pub fn apply_ml_thresholds(s: &Settings) {
+/// The tunable ML thresholds in `s` (feature 40 §17).
+fn ml_thresholds(s: &Settings) -> th::Tuned {
     use keys::*;
     let f = |k| s.get(k) as f32;
-    th::set(th::Tuned {
+    th::Tuned {
         sim_auto: f(ML_SIM_AUTO),
         sim_plausible: f(ML_SIM_PLAUSIBLE),
         sim_same: f(ML_SIM_SAME),
         sim_merge: f(ML_SIM_MERGE),
         concept: f(ML_CONCEPT_THRESHOLD),
         probe: f(ML_PROBE_THRESHOLD),
-    });
+    }
+}
+
+/// Whether writing `value` to `key` (`None`: reset to the default) keeps the thresholds valid.
+pub fn check_ml_threshold(s: &Settings, key: &str, value: Option<&Value>) -> Result<(), String> {
+    use keys::*;
+    let mut t = ml_thresholds(s);
+    let slots = [
+        (ML_SIM_AUTO, &mut t.sim_auto, th::SIM_AUTO),
+        (ML_SIM_PLAUSIBLE, &mut t.sim_plausible, th::SIM_PLAUSIBLE),
+        (ML_SIM_SAME, &mut t.sim_same, th::SIM_SAME),
+        (ML_SIM_MERGE, &mut t.sim_merge, th::SIM_MERGE),
+        (
+            ML_CONCEPT_THRESHOLD,
+            &mut t.concept,
+            th::CONCEPT_DEFAULT_THRESHOLD,
+        ),
+        (
+            ML_PROBE_THRESHOLD,
+            &mut t.probe,
+            th::PROBE_DEFAULT_THRESHOLD,
+        ),
+    ];
+    let Some((_, field, default)) = slots.into_iter().find(|(k, _, _)| k.as_str() == key) else {
+        return Ok(());
+    };
+    *field = value.and_then(Value::as_f64).map_or(default, |x| x as f32);
+    t.validate()
+}
+
+/// Settings re-read at most this often by [`sync_from_db`].
+const SYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Re-read the DB overrides and republish the ML thresholds, at most every [`SYNC_EVERY`]: the
+/// pipeline and the model routine call it per run, so every replica solves with the same values.
+pub async fn sync_from_db(settings: &Settings, db: &sqlx::PgPool) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.is_some_and(|t| t.elapsed() < SYNC_EVERY) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let synced = async {
+        let overrides = AppSettingsRepository::load_all(db).await?;
+        settings.reload(&overrides)?;
+        anyhow::Ok(())
+    };
+    if let Err(e) = synced.await {
+        tracing::warn!(error = %e, "settings sync failed; keeping the current snapshot");
+    }
+    publish_ml_thresholds(settings);
+}
+
+/// Publish the thresholds to `archypix_ml`; an invalid set (refused on write) keeps the previous.
+pub fn publish_ml_thresholds(s: &Settings) {
+    let t = ml_thresholds(s);
+    match t.validate() {
+        Ok(()) => th::set(t),
+        Err(e) => tracing::warn!(error = %e, "invalid ML thresholds ignored"),
+    }
 }
 
 /// Cross-field invariants not expressible per-field.
@@ -563,6 +626,7 @@ fn validate(s: &Settings) -> anyhow::Result<()> {
     if s.get(USE_RESOLVER) && s.get(RESOLVER_JWT_SECRET).is_none() {
         anyhow::bail!("RESOLVER_JWT_SECRET must be set when USE_RESOLVER=true.");
     }
+    ml_thresholds(s).validate().map_err(anyhow::Error::msg)?;
     Ok(())
 }
 

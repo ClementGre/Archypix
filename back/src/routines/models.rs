@@ -2,10 +2,12 @@
 //! recorded analyses, the pipeline handshake, decision writes and settings changes. A user wake
 //! fans out to each of the user's models.
 
+use crate::infra::settings::sync_from_db;
 use crate::repository::grouping::GroupingRepository;
 use crate::routines::{Routine, RoutineHandle};
 use crate::services::grouping::refresh::refresh_model;
 use crate::services::ml::text::TextEncoder;
+use archypix_common::settings::Settings;
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -86,6 +88,7 @@ impl ModelRoutines {
 
 pub struct ModelRoutine {
     db: PgPool,
+    settings: Arc<Settings>,
     text: Arc<TextEncoder>,
     pipeline: RoutineHandle<Uuid>,
     handle: Arc<OnceLock<RoutineHandle<ModelWake>>>,
@@ -93,9 +96,15 @@ pub struct ModelRoutine {
 }
 
 impl ModelRoutine {
-    pub fn new(db: PgPool, text: Arc<TextEncoder>, pipeline: RoutineHandle<Uuid>) -> Self {
+    pub fn new(
+        db: PgPool,
+        settings: Arc<Settings>,
+        text: Arc<TextEncoder>,
+        pipeline: RoutineHandle<Uuid>,
+    ) -> Self {
         Self {
             db,
+            settings,
             text,
             pipeline,
             handle: Arc::new(OnceLock::new()),
@@ -154,6 +163,7 @@ impl Routine for ModelRoutine {
                 }
             }
             ModelWake::Model(id) => {
+                sync_from_db(&self.settings, &self.db).await;
                 let scope = self.pending.lock().expect("model wake lock").remove(&id);
                 let pictures: Option<Vec<Uuid>> = scope.flatten().map(|s| s.into_iter().collect());
                 if pictures.as_ref().is_some_and(Vec::is_empty) {

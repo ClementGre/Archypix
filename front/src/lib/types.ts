@@ -695,6 +695,12 @@ export type ModelSuggestion = { key: string } & (
     | { kind: 'hint_conflict'; group: string; hints: (HintWho & { count: number })[] }
 )
 
+/** The concept / probe default thresholds in force (feature 40 §17). */
+export interface ConceptDefaults {
+    concept: number
+    probe: number
+}
+
 /** People model settings (feature 40 §7.1). */
 export interface PeopleSettings {
     after_removal?: 'reassign' | 'hold'

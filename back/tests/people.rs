@@ -869,6 +869,29 @@ async fn d2_auto_merge(db: PgPool) {
     assert_eq!(merged, Some(alice));
 }
 
+/// D2 direction: an unnamed person the user tagged is never merged away, only suggested.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn d2_tagged_unnamed_is_only_suggested(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let alice = person(&db, &k, "Alice", Some(ALICE)).await;
+    let p8 = person_data(&db, &k, "Person_8", Some(ALICE), true).await;
+    let (p, _) = pic(&db, &k, "t8", &[]).await;
+    manual(&db, k.user, p, "People.Person_8").await;
+    settle(&db, &k).await;
+    let merged: Option<Uuid> =
+        sqlx::query_scalar("SELECT merged_into FROM model_groups WHERE id = $1")
+            .bind(p8)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(merged, None);
+    let s = board::suggestions(&db, k.user, k.model).await.unwrap();
+    let mut pair = [alice, p8];
+    pair.sort();
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].key, format!("merge:{}:{}", pair[0], pair[1]));
+}
+
 /// Close named people and conflicting hints are suggestions (§7.1, §14); a dismissal survives
 /// the routine, and a suggestion on a merged-away person is gone.
 #[sqlx::test(migrator = "MIGRATOR")]

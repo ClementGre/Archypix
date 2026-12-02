@@ -146,6 +146,7 @@ impl Routine for PipelineRoutine {
     }
 
     async fn run(&self, user_id: Uuid) -> anyhow::Result<()> {
+        crate::infra::settings::sync_from_db(&self.settings, &self.db).await;
         let handle = self
             .handle
             .get()

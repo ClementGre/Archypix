@@ -32,13 +32,18 @@ fn after_write(state: &AppState, user_id: Uuid, model_id: Uuid, edited: GroupEdi
     }
 }
 
-/// `GET /grouping-models` — the caller's models, plus the starter concepts (§7.2).
+/// `GET /grouping-models` — the caller's models, the starter concepts (§7.2) and the concept / probe
+/// default thresholds in force (§17).
 #[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
 pub async fn list(auth: AuthUser, State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let models = GroupingRepository::list_models(&state.db, auth.user_id()?).await?;
     Ok(Json(json!({
         "models": models,
         "starter_concepts": state.settings.get(keys::ML_CONCEPTS_DEFAULT_LIST),
+        "thresholds": {
+            "concept": state.settings.get(keys::ML_CONCEPT_THRESHOLD),
+            "probe": state.settings.get(keys::ML_PROBE_THRESHOLD),
+        },
     })))
 }
 
