@@ -1091,7 +1091,7 @@ async fn pins_follow_a_reanalysis(db: PgPool) {
             .await
             .unwrap()
     };
-    archypix_back::services::ml::collect_garbage(&db, 100)
+    archypix_back::services::ml::collect_garbage(&db, 100, 30)
         .await
         .unwrap();
     assert_eq!(old(db.clone()).await, 1, "spared for the remap");
@@ -1121,7 +1121,7 @@ async fn pins_follow_a_reanalysis(db: PgPool) {
             .unwrap()
             .contains(&new)
     );
-    archypix_back::services::ml::collect_garbage(&db, 100)
+    archypix_back::services::ml::collect_garbage(&db, 100, 30)
         .await
         .unwrap();
     assert_eq!(old(db.clone()).await, 0);
@@ -1295,12 +1295,7 @@ async fn face_unknown_and_pool_listings(db: PgPool) {
                 excludes: vec![],
             };
             let mut ids: Vec<Uuid> = archypix_back::services::pictures::list_pictures(
-                &state.db,
-                state.cache.as_ref(),
-                state.storage.as_ref(),
-                &state.settings,
-                &state.federation,
-                &state.text,
+                &state,
                 k.user,
                 serde_json::from_value(json!({})).unwrap(),
                 Some(filter),

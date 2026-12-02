@@ -902,6 +902,7 @@ Reuse first (05 §11, AGENTS.md):
 | `ml_faces_default_for_new_users` | true |
 | `ml_drain_interval_secs`, `ml_drain_batch` | 60, 500 |
 | `ml_gc_interval_secs` | 86400 |
+| `ml_text_cache_ttl_days` | 30 (unused search texts; prompts in use are kept) |
 | `ml_text_idle_unload_secs` | 300 |
 | `ml_models_dir` (env-only, core) | `/models` |
 | `ml_concepts_default_list` (JSON) | the starter list |
@@ -1509,7 +1510,8 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   `TextEncoder::embed_all` (now returning the vectors; `503` when the encoder cannot). `similar_to`
   is `404` for another user's picture and `409` until it is analysed (`services::ml::picture_embedding`,
   shared with the rule save). The reference itself ranks first (score ≈ 1), like a feature-29
-  "nearby" from a picture; phase 10 may drop it client-side. Not on hierarchy `browse` or public
+  "nearby" from a picture; phase 10 may drop it client-side. A trashed reference is a `404` (a `400`
+  on a rule save). Not on hierarchy `browse` or public
   shares (`semantic_near` without a reference is the generic `400`).
 - **Order and `score`:** by dot product (`<#>`, largest first; unit vectors, so cosine), `id`
   tiebreak. `score` is computed over the page in Rust and is exactly what the matching leaf compares:
@@ -1523,19 +1525,25 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   So the arm is an `EXISTS` in `push_filters` (counts and selections agree) and the page query
   **joins** `ml_analyses` (a parallel hash join; a correlated ORDER BY subquery measured 2–3× slower,
   one index probe per row) with a top-N heapsort. Measured on pgvector 0.8.2, one user holding
-  100k analysed rows among 300k: ~160 ms for the count and ~175–250 ms for a page (warm, JIT off;
-  JIT adds ~150 ms on a cold plan). Revisit with per-user partitioning or a `(local_user_id)`-led
+  100k analysed rows among 300k: ~60–160 ms for the count and ~70–250 ms for a page (warm); turning
+  JIT off made no measurable difference on the join plan, so it is left on. Revisit with per-user partitioning or a `(local_user_id)`-led
   index only past ~500k rows per user.
 - **`similar_to` leaf:** `{"similar_to": {"picture_id", "min"}}`, `min` **required** in [0, 1] (no
   calibrated picture-to-picture default). References are collected by `ServiceConfig::parse`
   (`RuleConfig::references`), checked on save (the user's, `400`; analysed, `409`), and loaded once
-  per run (`RunModels::references`) into `PipelineInput::similarities`. A reference without an analysis
-  at evaluation (purged, re-pending after an orientation edit) **fails the service closed** like a
-  missing prompt (`blocked`, `last_error_msg`); the reference's later re-analysis does not
-  re-run the user's other pictures.
+  per run (`RunModels::references`, scoped to the rule's owner) into `PipelineInput::similarities`.
+  A reference without an analysis at evaluation (purged, re-pending after an orientation edit)
+  **fails the service closed** like a missing prompt (`blocked`, `last_error_msg`). Recording an
+  analysis bumps `last_invalidated_at` on the enabled rules referencing a picture of that key
+  (`TaggingServiceRepository::invalidate_referencing`), so every picture of the owner re-runs.
+- **`reads_analyses` fix:** it only counted grouping trees, so a rule-only user's newly analysed
+  picture never re-ran its `concept_score` / people rules. It now also counts rules with an ML leaf
+  (migration 0032, a `jsonb_path_exists` over the config).
 - **Selections:** a sort does not reach a set (feature 29 §7), so *select all* over a search is the
   whole filter, analysed or not. Phase 10 should select explicit ids from a search grid.
-- **Not done:** search texts accumulate in `ml_text_embeddings` (shared, never collected).
+- **Text cache GC:** `ml_text_embeddings.last_used_at` (migration 0032), touched by a hit at most
+  daily; `ml_gc` deletes rows unused for `ml_text_cache_ttl_days` (30) except the (trimmed) prompts of
+  enabled rules and non-merged concepts.
 
 ---
 

@@ -103,7 +103,7 @@ async fn context(db: &PgPool, user_id: Uuid, picture_id: Uuid) -> Result<Context
         .filter(|p| p.local_user_id == user_id)
         .ok_or(AppError::NotFound)?;
     let ids = [picture_id];
-    let embedding = MlRepository::embeddings(db, &ids, MODEL_SET)
+    let embedding = MlRepository::embeddings(db, &ids, MODEL_SET, None)
         .await?
         .remove(&picture_id);
     let faces = MlRepository::faces(db, &ids, MODEL_SET)

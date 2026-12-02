@@ -274,7 +274,7 @@ async fn gc_deletes_analyses_no_row_carries(db: PgPool) {
     .await;
     exec(&db, "DELETE FROM pictures WHERE id = $1", gone).await;
 
-    assert_eq!(ml::collect_garbage(&db, 1).await.unwrap(), 1);
+    assert_eq!(ml::collect_garbage(&db, 1, 30).await.unwrap(), (1, 0));
     let keys: Vec<String> = sqlx::query_scalar("SELECT ml_key FROM ml_analyses")
         .fetch_all(&db)
         .await

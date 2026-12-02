@@ -248,12 +248,7 @@ pub async fn pictures(
         excludes: model.excludes,
     };
     let result = services::pictures::list_pictures(
-        &state.db,
-        state.cache.as_ref(),
-        state.storage.as_ref(),
-        &state.settings,
-        &state.federation,
-        &state.text,
+        &state,
         user_id,
         params,
         Some(filter),

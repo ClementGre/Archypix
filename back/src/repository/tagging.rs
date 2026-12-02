@@ -230,6 +230,29 @@ impl TaggingServiceRepository {
         Ok(())
     }
 
+    /// Bump `last_invalidated_at` on the enabled rules whose `similar_to` leaves reference a picture
+    /// of their owner carrying `ml_key` (feature 40 §11). Returns those owners.
+    #[tracing::instrument(skip(ex))]
+    pub async fn invalidate_referencing<'e, E>(ex: E, ml_key: &str) -> Result<Vec<Uuid>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar(
+            r#"UPDATE tagging_services s SET last_invalidated_at = now() AT TIME ZONE 'utc'
+                WHERE s.enabled AND s.service_type = 'rule'
+                  AND EXISTS (SELECT 1 FROM pictures p
+                               WHERE p.ml_key = $1 AND p.local_user_id = s.owner_id
+                                 AND jsonb_path_exists(s.config,
+                                     'lax $.**.similar_to.picture_id ? (@ == $id)',
+                                     jsonb_build_object('id', p.id::text)))
+            RETURNING s.owner_id"#,
+        )
+        .bind(ml_key)
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     /// Bump `last_invalidated_at` on a specific service to NOW(), marking all pictures dirty.
     /// Called after any configuration change (config replace, enable/disable).
     #[tracing::instrument(skip(ex))]

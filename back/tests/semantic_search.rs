@@ -294,3 +294,159 @@ async fn similar_to_rule_leaf(db: PgPool) {
             .unwrap();
     assert!(error.is_some_and(|e| e.contains("similar_to")));
 }
+
+async fn dirty(db: &PgPool, picture: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT p.last_pipeline_run_at IS NULL OR EXISTS (SELECT 1 FROM tagging_services s
+           WHERE s.owner_id = p.local_user_id AND s.last_invalidated_at > p.last_pipeline_run_at)
+           FROM pictures p WHERE p.id = $1",
+    )
+    .bind(picture)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// A trashed reference is a `404` for a search and a `400` for a rule save.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn trashed_references_are_refused(db: PgPool) {
+    let l = library(&db).await;
+    sqlx::query("UPDATE pictures SET deleted_at = now(), deleted_reason = 'manual' WHERE id = $1")
+        .bind(l.near)
+        .execute(&db)
+        .await
+        .unwrap();
+    let api = common::Api::new(&db, "alice", l.user);
+    let (s, _) = api
+        .call(
+            "GET",
+            format!("/pictures?similar_to={}&sort=semantic_near", l.near),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let rule = json!({"service_type": "rule", "config": {"rules": [{
+        "predicate": {"similar_to": {"picture_id": l.near, "min": 0.9}}, "assign_tag": "Like"
+    }]}});
+    let (s, _) = api
+        .call("POST", "/tagging-services".into(), Some(rule))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// Re-analysing a reference invalidates the rules naming it, so every picture re-runs; and a rule
+/// with an ML leaf re-runs a picture once it is analysed.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn new_analyses_rerun_ml_rules(db: PgPool) {
+    let l = library(&db).await;
+    let api = common::Api::new(&db, "alice", l.user);
+    for predicate in [
+        json!({"similar_to": {"picture_id": l.near, "min": 0.9}}),
+        json!({"concept_score": {"prompt": "dog on a beach", "min": 0.5}}),
+    ] {
+        let svc = json!({"service_type": "rule", "config": {"rules": [
+            {"predicate": predicate, "assign_tag": "Ml"}]}});
+        let (s, body) = api
+            .call("POST", "/tagging-services".into(), Some(svc))
+            .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+    }
+    common::run_pipeline(&db, l.user).await;
+    assert!(!dirty(&db, l.far).await);
+    assert!(tags_of(&db, l.unanalysed).await.is_empty());
+
+    common::record_embedding(&db, l.unanalysed, "none", text_vector("dog on a beach")).await;
+    assert!(
+        dirty(&db, l.unanalysed).await,
+        "a concept_score rule reads analyses"
+    );
+    assert!(!dirty(&db, l.far).await);
+    common::run_pipeline(&db, l.user).await;
+    assert!(tags_of(&db, l.unanalysed).await.contains(&"Ml".to_string()));
+
+    // The reference's bytes change: its new key's analysis invalidates the similar_to rule.
+    sqlx::query("UPDATE pictures SET content_hash = 'near2' WHERE id = $1")
+        .bind(l.near)
+        .execute(&db)
+        .await
+        .unwrap();
+    common::record_embedding(&db, l.near, "near2", text_vector("other")).await;
+    assert!(dirty(&db, l.far).await, "every picture re-runs");
+}
+
+/// `ml_gc` drops stale search texts, keeps rule and concept prompts and recently used texts; a hit
+/// refreshes `last_used_at`.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn text_embedding_cache_gc(db: PgPool) {
+    use archypix_back::repository::ml::MlRepository;
+    use archypix_back::services::grouping::board;
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let texts = [
+        "old search",
+        "fresh search",
+        "rule prompt",
+        "concept prompt",
+        "touched",
+    ];
+    let items: Vec<(String, Vec<f32>)> = texts
+        .iter()
+        .map(|t| (t.to_string(), text_vector(t)))
+        .collect();
+    MlRepository::insert_text_embeddings(&db, archypix_ml::MODEL_SET, &items)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE ml_text_embeddings SET last_used_at = last_used_at - interval '40 days'
+          WHERE text <> 'fresh search'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let rule = json!({"rules": [{"predicate": {"not": {"concept_score": {"prompt": " rule prompt "}}},
+                                 "assign_tag": "R"}]});
+    sqlx::query(
+        "INSERT INTO tagging_services (owner_id, service_type, config) VALUES ($1, 'rule', $2)",
+    )
+    .bind(user)
+    .bind(rule)
+    .execute(&db)
+    .await
+    .unwrap();
+    let model = board::create_model(
+        &db,
+        user,
+        board::NewModel {
+            kind: archypix_back::domain::grouping::GroupingKind::Concepts,
+            name: "Kinds".into(),
+            requires: vec![],
+            excludes: vec![],
+            settings: None,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO model_groups (model_id, slug, data) VALUES ($1, 'C', '{\"prompts\": [\"concept prompt\"]}')",
+    )
+    .bind(model.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    MlRepository::text_embeddings(&db, archypix_ml::MODEL_SET, &["touched".to_string()])
+        .await
+        .unwrap();
+
+    let (_, deleted) = archypix_back::services::ml::collect_garbage(&db, 100, 30)
+        .await
+        .unwrap();
+    assert_eq!(deleted, 1);
+    let mut left: Vec<String> = sqlx::query_scalar("SELECT text FROM ml_text_embeddings")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    left.sort();
+    assert_eq!(
+        left,
+        ["concept prompt", "fresh search", "rule prompt", "touched"]
+    );
+}

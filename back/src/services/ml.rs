@@ -12,6 +12,7 @@ use crate::infra::settings::keys;
 use crate::repository::job::JobRepository;
 use crate::repository::ml::{Flip, Flipped, MlCandidate, MlInstanceStats, MlOrigin, MlRepository};
 use crate::repository::picture::PictureRepository;
+use crate::repository::tagging::TaggingServiceRepository;
 use crate::routines::RoutineHandle;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::settings::Settings;
@@ -62,7 +63,12 @@ async fn record(
 ) -> Result<Vec<Uuid>, AppError> {
     MlRepository::insert_analysis(conn, ml_key, origin, analysis).await?;
     MlRepository::remap_face_refs(conn, MODEL_SET, Some(ml_key)).await?;
-    Ok(users(&MlRepository::mark_analyzed(&mut *conn, ml_key).await?))
+    let mut woken = users(&MlRepository::mark_analyzed(&mut *conn, ml_key).await?);
+    // A `similar_to` reference re-analysed changes every picture's similarity (§11).
+    woken.extend(TaggingServiceRepository::invalidate_referencing(&mut *conn, ml_key).await?);
+    woken.sort();
+    woken.dedup();
+    Ok(woken)
 }
 
 /// Wake what reads analyses for `users` (post-commit): the pipeline, debounced. Its handshake wakes
@@ -167,20 +173,28 @@ async fn enqueue(
     Ok(created)
 }
 
-/// The `ml_gc` sweep (§5.4): delete analyses no picture row carries, in bounded batches.
-pub async fn collect_garbage(db: &PgPool, batch: i64) -> Result<u64, AppError> {
+/// The `ml_gc` sweep (§5.4): delete analyses no picture row carries, in bounded batches, then the
+/// text embeddings unused for `text_ttl_days` (§13.1). Returns both counts.
+pub async fn collect_garbage(
+    db: &PgPool,
+    batch: i64,
+    text_ttl_days: i64,
+) -> Result<(u64, u64), AppError> {
     let mut deleted = 0;
     loop {
         let n = MlRepository::delete_orphans(db, batch).await?;
         deleted += n;
         if (n as i64) < batch {
-            return Ok(deleted);
+            break;
         }
     }
+    let cutoff = chrono::Utc::now().naive_utc() - chrono::Duration::days(text_ttl_days);
+    let texts = MlRepository::delete_unused_text_embeddings(db, cutoff).await?;
+    Ok((deleted, texts))
 }
 
-/// The image embedding of the user's picture (a `similar_to` reference, §13.2): `404` when it is
-/// not theirs, `409` until it is analysed.
+/// The image embedding of the user's live picture (a `similar_to` reference, §13.2): `404` when it
+/// is not theirs or trashed, `409` until it is analysed.
 pub async fn picture_embedding(
     db: &PgPool,
     user_id: Uuid,
@@ -188,9 +202,9 @@ pub async fn picture_embedding(
 ) -> Result<Vec<f32>, AppError> {
     PictureRepository::find_by_id(db, picture_id)
         .await?
-        .filter(|p| p.local_user_id == user_id)
+        .filter(|p| p.local_user_id == user_id && p.deleted_at.is_none())
         .ok_or(AppError::NotFound)?;
-    MlRepository::embeddings(db, &[picture_id], MODEL_SET)
+    MlRepository::embeddings(db, &[picture_id], MODEL_SET, Some(user_id))
         .await?
         .remove(&picture_id)
         .ok_or_else(|| AppError::Conflict(format!("picture {picture_id} is not analysed yet")))

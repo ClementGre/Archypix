@@ -158,7 +158,7 @@ routines/            # the concrete routines — application work, above service
   pipeline.rs        # Pipeline routine: per-user tag/announce reconcile; sweep = recovery/poll fallback
   exif_drain.rs      # feature 14: ExifDrain routine (deferred-EXIF-job drain)
   ml_drain.rs        # feature 40: MlDrain routine (stale / reuse / unsupported / owner pull / enqueue)
-  ml_gc.rs           # feature 40: MlGc routine (sweep-only): delete analyses no row carries
+  ml_gc.rs           # feature 40: MlGc routine (sweep-only): orphan analyses, unused text embeddings
   models.rs          # feature 40: grouping-model routine (per model; user / all fan-out)
   tag_rename.rs      # TagRename routine (trigger-only; run is todo!)
   unannounce.rs      # Unannounce routine (trigger-only; revocation-cascade tail)
@@ -363,8 +363,9 @@ woken for each affected user (its handshake wakes the models); a dead job (also 
 the key's rows that were analysable (received, or owned with thumbnails). Every status flip records
 the key it was decided for in `pictures.ml_status_key`; ML-only updates do not bump `updated_at` (the
 trigger skips them, so analyses never re-announce shared pictures); a flip that gains or loses an
-analysis re-NULLs `last_pipeline_run_at` when the user has an enabled grouping tree (SQL
-`reads_analyses(user)`). The `ml_drain` routine (`()`-keyed, triggered after
+analysis re-NULLs `last_pipeline_run_at` when the user has an enabled grouping tree or a rule with
+an ML leaf (SQL `reads_analyses(user)`); recording also invalidates the rules whose `similar_to`
+references a picture of that key. The `ml_drain` routine (`()`-keyed, triggered after
 thumbnail / edit / ML responses, dead ML jobs and inbound announcements, `ml_drain_interval_secs`
 backstop) runs, in `ml_drain_batch` steps: **stale** (a status decided for another key, through the
 partial index `idx_pictures_ml_stale`, or an `unsupported` row that gained a thumbnail → `pending`),
@@ -381,7 +382,8 @@ keeps its order); owned rows need `thumbnails_generated_at`, received ones the p
 analysis; `ml_enabled = false` stops the drain. A `pending` row keeps its previous `ml_status_key`:
 before a row turns `analyzed` (recording, reuse) `MlRepository::remap_face_refs` copies the pins and
 face flags of its previous analysis's faces onto the new faces by box IoU ≥ 0.5. The daily `ml_gc`
-sweep deletes analyses no row carries and no pending row still remaps from. See
+sweep deletes analyses no row carries and no pending row still remaps from, and text embeddings
+unused for `ml_text_cache_ttl_days` (30) unless an enabled rule or a concept uses the prompt. See
 `doc/features/40_ml_workers.md` §5.
 
 **Grouping trees (40)** — a `grouping` service projects one **model** (`grouping_models`, groups in

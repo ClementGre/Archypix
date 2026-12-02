@@ -517,6 +517,34 @@ impl MlRepository {
         Ok(r.rows_affected())
     }
 
+    /// Delete text embeddings unused since `cutoff`, except the prompts of enabled rules and of
+    /// live concepts (their cache keys are the trimmed prompts, §13.1).
+    #[tracing::instrument(skip(ex))]
+    pub async fn delete_unused_text_embeddings<'e, E>(
+        ex: E,
+        cutoff: chrono::NaiveDateTime,
+    ) -> Result<u64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let r = sqlx::query(
+            "WITH used AS (
+                 SELECT btrim(p #>> '{}') AS text FROM tagging_services s,
+                        jsonb_path_query(s.config, 'lax $.**.concept_score.prompt') p
+                  WHERE s.enabled AND s.service_type = 'rule'
+                 UNION
+                 SELECT btrim(t) FROM model_groups g, jsonb_array_elements_text(g.data -> 'prompts') t
+                  WHERE g.merged_into IS NULL AND jsonb_typeof(g.data -> 'prompts') = 'array')
+             DELETE FROM ml_text_embeddings e
+              WHERE e.last_used_at < $1 AND NOT EXISTS (SELECT 1 FROM used u WHERE u.text = e.text)",
+        )
+        .bind(cutoff)
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(r.rows_affected())
+    }
+
     /// The status of each of `picture_ids`.
     #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
     pub async fn statuses<'e, E>(
@@ -690,12 +718,13 @@ impl MlRepository {
         Ok(out)
     }
 
-    /// The image embedding of each picture analysed under `model_set`.
+    /// The image embedding of each picture analysed under `model_set` (held by `owner`, if given).
     #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
     pub async fn embeddings<'e, E>(
         ex: E,
         picture_ids: &[Uuid],
         model_set: &str,
+        owner: Option<Uuid>,
     ) -> Result<HashMap<Uuid, Vec<f32>>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
@@ -703,17 +732,18 @@ impl MlRepository {
         let rows: Vec<(Uuid, Vector)> = sqlx::query_as(
             "SELECT p.id, a.embedding::vector FROM pictures p
                JOIN ml_analyses a ON a.ml_key = p.ml_key AND a.model_set = $2
-              WHERE p.id = ANY($1)",
+              WHERE p.id = ANY($1) AND ($3::uuid IS NULL OR p.local_user_id = $3)",
         )
         .bind(picture_ids)
         .bind(model_set)
+        .bind(owner)
         .fetch_all(ex)
         .await
         .map_err(map_sqlx_error)?;
         Ok(rows.into_iter().map(|(id, v)| (id, v.to_vec())).collect())
     }
 
-    /// Cached text embeddings of `texts` (§13.1).
+    /// Cached text embeddings of `texts` (§13.1), touching `last_used_at` at most daily.
     #[tracing::instrument(skip(ex, texts), fields(count = texts.len()))]
     pub async fn text_embeddings<'e, E>(
         ex: E,
@@ -724,7 +754,11 @@ impl MlRepository {
         E: Executor<'e, Database = Postgres>,
     {
         let rows: Vec<(String, Vector)> = sqlx::query_as(
-            "SELECT text, embedding::vector FROM ml_text_embeddings
+            "WITH touched AS (
+                 UPDATE ml_text_embeddings SET last_used_at = now() AT TIME ZONE 'utc'
+                  WHERE model_set = $1 AND text = ANY($2)
+                    AND last_used_at < now() AT TIME ZONE 'utc' - interval '1 day')
+             SELECT text, embedding::vector FROM ml_text_embeddings
               WHERE model_set = $1 AND text = ANY($2)",
         )
         .bind(model_set)

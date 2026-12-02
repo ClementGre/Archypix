@@ -195,6 +195,7 @@ pub mod keys {
     pub const ML_DRAIN_BATCH: SettingKey<i64> = SettingKey::new("ml_drain_batch");
     pub const ML_QUEUE_CAP: SettingKey<i64> = SettingKey::new("ml_queue_cap");
     pub const ML_GC_INTERVAL_SECS: SettingKey<u64> = SettingKey::new("ml_gc_interval_secs");
+    pub const ML_TEXT_CACHE_TTL_DAYS: SettingKey<i64> = SettingKey::new("ml_text_cache_ttl_days");
     pub const ML_MODELS_DIR: SettingKey<String> = SettingKey::new("ml_models_dir");
     pub const ML_TEXT_IDLE_UNLOAD_SECS: SettingKey<u64> =
         SettingKey::new("ml_text_idle_unload_secs");
@@ -385,6 +386,8 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Live ml_analyze jobs the drain tops up to, once fewer than half remain.", "500"),
         SettingSpec::new(ML_GC_INTERVAL_SECS, group::ML).default("86400").routine("ml_gc")
             .doc("Period of the sweep deleting analyses no picture carries.", "86400"),
+        SettingSpec::new(ML_TEXT_CACHE_TTL_DAYS, group::ML).default("30").routine("ml_gc")
+            .doc("Days an unused search text embedding stays cached (prompts in use are kept).", "30"),
         SettingSpec::new(ML_MODELS_DIR, group::ML).core().default("/models")
             .doc("Where the backend keeps the text tower (downloaded on first use).", "/models"),
         SettingSpec::new(ML_TEXT_IDLE_UNLOAD_SECS, group::ML).default("300")

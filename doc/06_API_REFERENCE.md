@@ -659,7 +659,7 @@ with **any** sort to get per-row `distance_m` without reordering (feature 30 dat
 | `semantic` | `string` | — | Text query (1–200 chars, any language) for `sort=semantic_near` (feature 40 §13.2): embedded by the backend text encoder
 (cached), **503** when the encoder is unavailable |
 | `similar_to` | `uuid` | — | Reference picture for `sort=semantic_near` ("more like this"; the reference itself ranks first): **404** when not the
-caller's, **409** until it is analysed. `semantic` and `similar_to` are exclusive, and each requires `sort=semantic_near` (and vice versa): **400** |
+caller's or trashed, **409** until it is analysed. `semantic` and `similar_to` are exclusive, and each requires `sort=semantic_near` (and vice versa): **400** |
 | `undated_first` | `boolean` | `false` | Date-fix mode (feature 30 §4): float undated pictures (`captured_at IS NULL`) to the top of the current
 sort, with a `filename, id` tiebreak |
 | `thumbnail` | `"original" \| "small" \| "medium" \| "large"` | — | If set, each item includes a `thumbnail_url` presigned for this variant |
@@ -1563,7 +1563,7 @@ Should one still be missing at evaluation, that service keeps its current tags a
 
 `similar_to` matches when the cosine similarity of the picture's image embedding to the reference
 picture's is ≥ `min` (∈ [0, 1], required); a picture without an analysis never matches. The
-reference must be one of the caller's pictures (`400`) and analysed when the rule is saved (`409`);
+reference must be one of the caller's live pictures (`400`) and analysed when the rule is saved (`409`);
 should its analysis be gone at evaluation (purged, or re-pending after an orientation edit), the
 service keeps its tags and reports it in `last_error_msg`, as for a missing prompt.
 

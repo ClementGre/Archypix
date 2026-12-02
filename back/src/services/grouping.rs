@@ -439,7 +439,7 @@ impl RunModels {
         let references = if refs.is_empty() {
             HashMap::new()
         } else {
-            MlRepository::embeddings(db, &refs, MODEL_SET).await?
+            MlRepository::embeddings(db, &refs, MODEL_SET, Some(user_id)).await?
         };
         let blocked = rules()
             .filter(|(_, c)| {
@@ -525,7 +525,7 @@ impl<'a> BatchModels<'a> {
         if run.is_empty() {
             return Ok(b);
         }
-        b.embeddings = MlRepository::embeddings(db, picture_ids, MODEL_SET).await?;
+        b.embeddings = MlRepository::embeddings(db, picture_ids, MODEL_SET, None).await?;
         if run.reads_faces() {
             b.faces = MlRepository::faces(db, picture_ids, MODEL_SET).await?;
         }

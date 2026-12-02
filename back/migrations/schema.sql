@@ -173,10 +173,15 @@ $$;
 
 CREATE FUNCTION public.reads_analyses(uid uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
+    AS $_$
     SELECT EXISTS (SELECT 1 FROM tagging_services
-                    WHERE owner_id = uid AND enabled AND service_type::text = 'grouping')
-$$;
+                    WHERE owner_id = uid AND enabled
+                      AND (service_type = 'grouping'
+                           OR (service_type = 'rule' AND jsonb_path_exists(config, 'lax $.** ? (
+                                   exists(@.concept_score) || exists(@.similar_to) || exists(@.person)
+                                   || exists(@.people_count) || @.field == "face_count"
+                                   || @.field == "unknown_face_count")'))))
+$_$;
 
 CREATE FUNCTION public.update_file_modified_at_column() RETURNS trigger
     LANGUAGE plpgsql
@@ -459,7 +464,8 @@ CREATE TABLE public.ml_faces (
 CREATE TABLE public.ml_text_embeddings (
     model_set text NOT NULL,
     text text NOT NULL,
-    embedding public.halfvec(768) NOT NULL
+    embedding public.halfvec(768) NOT NULL,
+    last_used_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
 );
 
 CREATE TABLE public.model_groups (

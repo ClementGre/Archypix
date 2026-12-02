@@ -172,12 +172,7 @@ pub async fn list(
     Query(params): Query<PictureListParams>,
 ) -> Result<Json<PictureListResult>, AppError> {
     let result = services::pictures::list_pictures(
-        &state.db,
-        state.cache.as_ref(),
-        state.storage.as_ref(),
-        &state.settings,
-        &state.federation,
-        &state.text,
+        &state,
         auth.user_id()?,
         params,
         None,

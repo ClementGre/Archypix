@@ -1,4 +1,5 @@
-//! The daily `ml_gc` sweep (feature 40 §5.4): deletes analyses no picture row carries.
+//! The daily `ml_gc` sweep (feature 40 §5.4): deletes analyses no picture row carries and unused
+//! text embeddings (§13.1).
 
 use crate::infra::settings::keys;
 use crate::routines::Routine;
@@ -40,9 +41,13 @@ impl Routine for MlGcRoutine {
     }
 
     async fn run(&self, _input: ()) -> anyhow::Result<()> {
-        let deleted = ml::collect_garbage(&self.db, BATCH).await?;
-        if deleted > 0 {
-            info!(deleted, "ml gc: deleted orphan analyses");
+        let ttl = self.settings.get(keys::ML_TEXT_CACHE_TTL_DAYS);
+        let (deleted, texts) = ml::collect_garbage(&self.db, BATCH, ttl).await?;
+        if deleted > 0 || texts > 0 {
+            info!(
+                deleted,
+                texts, "ml gc: deleted orphan analyses and unused text embeddings"
+            );
         }
         Ok(())
     }

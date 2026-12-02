@@ -15,6 +15,7 @@ use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::tag::TagRepository;
 use crate::services::ml::text::TextEncoder;
 use crate::services::users::find_local_user_id;
+use crate::state::AppState;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
@@ -122,15 +123,9 @@ async fn semantic_near(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[tracing::instrument(skip(db, cache, storage, settings, federation, text, params), fields(user_id = %user_id))]
+#[tracing::instrument(skip(state, params), fields(user_id = %user_id))]
 pub async fn list_pictures(
-    db: &PgPool,
-    cache: &dyn Cache,
-    storage: &dyn Storage,
-    settings: &Settings,
-    federation: &FederationClient,
-    text: &Arc<TextEncoder>,
+    state: &AppState,
     user_id: Uuid,
     params: PictureListParams,
     grouping: Option<GroupingFilter>,
@@ -142,7 +137,7 @@ pub async fn list_pictures(
     }
 
     let predicate = build_flat_predicate(&params)?;
-    let semantic = semantic_near(db, text, user_id, &params).await?;
+    let semantic = semantic_near(&state.db, &state.text, user_id, &params).await?;
 
     let filter = PictureListFilter {
         page: params.page as i64,
@@ -169,11 +164,11 @@ pub async fn list_pictures(
     filter.validate()?;
 
     list_with_filter(
-        db,
-        cache,
-        storage,
-        settings,
-        federation,
+        &state.db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &state.settings,
+        &state.federation,
         user_id,
         filter,
         params.thumbnail,
@@ -230,19 +225,17 @@ pub async fn list_with_filter(
     let ids: Vec<Uuid> = pictures.iter().map(|p| p.id).collect();
     let sensitive = PictureRepository::sensitive_ids(db, &ids).await?;
     let scores: HashMap<Uuid, f32> = match &filter.semantic {
-        Some(near) => {
-            MlRepository::embeddings(db, &ids, archypix_ml::MODEL_SET)
-                .await?
-                .into_iter()
-                .map(|(id, e)| {
-                    let score = match near {
-                        SemanticNear::Text(t) => prompt_score(t, &e),
-                        SemanticNear::Picture(r) => dot(r, &e),
-                    };
-                    (id, score)
-                })
-                .collect()
-        }
+        Some(near) => MlRepository::embeddings(db, &ids, archypix_ml::MODEL_SET, None)
+            .await?
+            .into_iter()
+            .map(|(id, e)| {
+                let score = match near {
+                    SemanticNear::Text(t) => prompt_score(t, &e),
+                    SemanticNear::Picture(r) => dot(r, &e),
+                };
+                (id, score)
+            })
+            .collect(),
         None => HashMap::new(),
     };
 
