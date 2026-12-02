@@ -42,6 +42,9 @@ export interface GalleryParams {
     hedit: string | null
     /** Photos-fix mode (feature 30 §3): `gps` | `date` | null (off). Highlights problem pictures. */
     fix: FixMode | null
+    /** `/search` only (feature 40 §13): the text query (`q`) or the "more like this" picture (`sim`). */
+    semantic: string | null
+    similarTo: string | null
 }
 
 /** Patch applied to the URL state; omitted keys are left unchanged. */
@@ -67,6 +70,8 @@ export interface GalleryParamsPatch {
     hpath?: string
     hedit?: string | null
     fix?: FixMode | null
+    semantic?: string | null
+    similarTo?: string | null
 }
 
 /** Patch keys that ask for a picture view, so they close the hierarchy editor. */
@@ -74,6 +79,13 @@ const VIEW_KEYS: (keyof GalleryParamsPatch)[] = ['tag', 'include', 'exclude', 'h
 
 const closesEditor = (patch: GalleryParamsPatch) =>
     'hedit' in patch ? true : VIEW_KEYS.some((k) => k in patch)
+
+/** The gallery workspace's routes: the browse view and the search view share its URL state. */
+export const isGalleryPath = (pathname: string) => pathname === '/' || pathname === '/search'
+
+/** Search has one sort and no hierarchy or fix mode, so asking for one returns to the gallery. */
+const leavesSearch = (patch: GalleryParamsPatch) =>
+    'sort' in patch || !!patch.fix || !!patch.hedit || !!patch.hierarchy
 
 const DEFAULT_SORT: SortField = 'captured_at'
 const DEFAULT_ORDER: SortOrder = 'desc'
@@ -117,14 +129,24 @@ export function useGalleryParams() {
             hpath: sp.get('hpath') ?? '',
             hedit: sp.get('hedit'),
             fix: (sp.get('fix') as FixMode) || null,
+            semantic: sp.get('q'),
+            similarTo: sp.get('sim'),
         }),
         [sp],
     )
+    const searching = pathname === '/search'
 
     const update = useCallback(
-        (patch: GalleryParamsPatch, opts?: { replace?: boolean }) => {
+        (patch: GalleryParamsPatch, opts?: { replace?: boolean; path?: '/' | '/search' }) => {
+            const target = opts?.path ?? (pathname === '/search' && !leavesSearch(patch) ? '/search' : '/')
             const write = (prev: URLSearchParams) => {
                 const next = new URLSearchParams(prev)
+                if (target === '/') {
+                    next.delete('q')
+                    next.delete('sim')
+                }
+                // A new search closes the viewer: its picture may not be in the results.
+                if ('semantic' in patch || 'similarTo' in patch) next.delete('view')
                 if (!('hedit' in patch) && closesEditor(patch)) next.delete('hedit')
                 const setOrDelete = (key: string, value: string | null | undefined, isDefault: boolean) => {
                     if (value == null || value === '' || isDefault) next.delete(key)
@@ -151,12 +173,20 @@ export function useGalleryParams() {
                 if ('hpath' in patch) setOrDelete('hpath', patch.hpath, false)
                 if ('hedit' in patch) setOrDelete('hedit', patch.hedit, false)
                 if ('fix' in patch) setOrDelete('fix', patch.fix, false)
+                if ('semantic' in patch) setOrDelete('q', patch.semantic?.trim(), false)
+                if ('similarTo' in patch) setOrDelete('sim', patch.similarTo, false)
                 return next
             }
-            // Off the gallery (a picture panel on a model page), a view change opens the gallery.
-            const apply = () => pathname === '/'
+            // Switching between browse and search keeps the filters; off the gallery (a picture panel
+            // on a model page), a view change opens it fresh.
+            const cross = () => {
+                const base = new URLSearchParams(isGalleryPath(pathname) ? window.location.search : undefined)
+                base.delete('view')
+                return `${target}?${write(base)}`
+            }
+            const apply = () => target === pathname
                 ? setSp(write, {replace: opts?.replace})
-                : navigate(`/?${write(new URLSearchParams())}`)
+                : navigate(cross(), {replace: opts?.replace})
             const {owner, guard} = useUnsavedChanges.getState()
             const leaving = owner?.startsWith('hierarchy:') && closesEditor(patch) && owner !== `hierarchy:${patch.hedit}`
             if (leaving) guard(apply)
@@ -198,21 +228,25 @@ export function useGalleryParams() {
             exclude: params.exclude,
             scope: params.scope,
             trash: params.trash,
-            sort: params.sort,
-            order: params.order,
             capturedAfter: params.capturedAfter,
             capturedBefore: params.capturedBefore,
             gps: params.gps,
             captureDate: params.captureDate,
             missingAny: params.missingAny,
-            nearTime: params.nearTime,
-            nearLat: params.nearLat,
-            nearLng: params.nearLng,
             sensitive,
-            // Date-fix mode floats undated pictures to the top so they surface for fixing (feature 30 §4).
-            undatedFirst: params.fix === 'date',
+            ...(searching
+                ? {sort: 'semantic_near' as const, semantic: params.semantic, similarTo: params.similarTo}
+                : {
+                    sort: params.sort,
+                    order: params.order,
+                    nearTime: params.nearTime,
+                    nearLat: params.nearLat,
+                    nearLng: params.nearLng,
+                    // Date-fix mode floats undated pictures to the top so they surface for fixing (feature 30 §4).
+                    undatedFirst: params.fix === 'date',
+                }),
         }),
-        [params, sensitive],
+        [params, sensitive, searching],
     )
 
     const hasActiveFilters =
@@ -231,5 +265,27 @@ export function useGalleryParams() {
      *  selection (§7); only presence filters carry over. */
     const scopeFilter = useMemo(() => scopeParams(filters), [filters])
 
-    return {params, filters, scopeFilter, update, clearFilters, hasActiveFilters}
+    return {params, filters, scopeFilter, update, clearFilters, hasActiveFilters, searching}
+}
+
+/** "More like this" (feature 40 §13): rank by similarity to a picture, keeping the scope, trash and
+ *  date filters but not the tag, presence or hierarchy ones, like feature 29's "Nearby". */
+export function useMoreLikeThis() {
+    const {update} = useGalleryParams()
+    return useCallback(
+        (pictureId: string) => update({
+            similarTo: pictureId,
+            semantic: null,
+            tag: null,
+            include: [],
+            exclude: [],
+            gps: 'any',
+            captureDate: 'any',
+            missingAny: false,
+            hierarchy: null,
+            hpath: '',
+            fix: null,
+        }, {path: '/search'}),
+        [update],
+    )
 }

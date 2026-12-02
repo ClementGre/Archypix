@@ -1136,7 +1136,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 ### Checklist
 
 - [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
-- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
+- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [x] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
 
@@ -1544,6 +1544,22 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Text cache GC:** `ml_text_embeddings.last_used_at` (migration 0032), touched by a hit at most
   daily; `ml_gc` deletes rows unused for `ml_text_cache_ttl_days` (30) except the (trimmed) prompts of
   enabled rules and non-merged concepts.
+
+**Phase 10.**
+- **`/search` is the gallery workspace**, not a separate page: the same route component, URL state
+  (`q` / `sim` beside the gallery params), left panel, selection panel and `FlatStream` grid, so tags,
+  scope, trash, dates and presence filter a search. Search has one sort: a patch asking for another
+  sort, fix mode or a hierarchy returns to `/` (05 §5). The query is submitted, not typed live (each
+  new text is an encoder call).
+- **Select-all on a search** selects the **loaded** ids explicitly (`SelectionScope` = a filter or an
+  id list, shared with the public album), so it never widens to unanalysed pictures.
+- **The reference is dropped** from a "more like this" grid client-side and shown as a chip in the
+  search bar instead. "More like this" is hidden on trashed pictures (`404`); an unanalysed one shows
+  the `409` in the grid.
+- **`similar_to` leaf:** the reference is the gallery's single selected picture (the lightbox selects
+  on close), offered when the leaf is added and by **Use selected picture**; `min` defaults to **0.8**
+  client-side (`SIMILAR_DEFAULT_MIN`, uncalibrated, strict on purpose). The search grid's `score`
+  badge is the value the leaf compares, the way to pick a cut until a calibration exists.
 
 ---
 

@@ -45,6 +45,7 @@ export default function App() {
                     <Route element={<ProtectedRoute/>}>
                         <Route element={<AppShell/>}>
                             <Route path="/" element={<GalleryPage/>}/>
+                            <Route path="/search" element={<GalleryPage/>}/>
                             <Route path="/tags" element={<TagsPage/>}/>
                             <Route path="/tagging" element={<TaggingPage/>}/>
                             <Route path="/tagging/:id" element={<TaggingPage/>}/>

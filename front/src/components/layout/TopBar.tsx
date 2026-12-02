@@ -1,6 +1,6 @@
 import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
-import {Boxes, Images, LogOut, Moon, Network, PanelLeft, PanelRight, RefreshCw, Shield, Sun, Upload, User as UserIcon, Users, Wand2,} from 'lucide-react'
+import {Boxes, Images, LogOut, Moon, Network, PanelLeft, PanelRight, RefreshCw, Search, Shield, Sun, Upload, User as UserIcon, Users, Wand2,} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Avatar, AvatarFallback} from '@/components/ui/avatar'
 import {
@@ -19,6 +19,7 @@ import {useUploadStore} from '@/stores/upload'
 import {useUnsavedChanges} from '@/stores/unsavedChanges'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {useFacesEnabled} from '@/hooks/useGrouping'
+import {isGalleryPath} from '@/hooks/useGalleryParams'
 import {logout} from '@/api/auth'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {cn} from '@/lib/utils'
@@ -35,6 +36,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
     {to: '/', label: 'Gallery', icon: Images, end: true},
+    {to: '/search', label: 'Search', icon: Search},
     {to: '/tagging', label: 'Tagging services', icon: Wand2},
     {to: '/models', label: 'Models', icon: Boxes},
     {to: '/people', label: 'People', icon: Users, faces: true},
@@ -61,7 +63,7 @@ export function TopBar() {
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const isMobile = useIsMobile()
-    const isGallery = useLocation().pathname === '/'
+    const isGallery = isGalleryPath(useLocation().pathname)
     // Leaving the page goes through the unsaved-changes guard of an open editor.
     const go = (to: string) => useUnsavedChanges.getState().guard(() => navigate(to))
     const guardLink = (to: string) => (e: React.MouseEvent) => {

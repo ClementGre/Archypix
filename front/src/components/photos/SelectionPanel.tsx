@@ -17,6 +17,7 @@ import {
     Plus,
     RotateCcw,
     RotateCw,
+    ScanSearch,
     Table2,
     Trash2,
     X
@@ -33,7 +34,7 @@ import {display as tagDisplay, displayPath} from '@/lib/tagTree'
 import {useCopyPicture, useTrashMutations} from '@/hooks/usePictureEdit'
 import {useIncomingShares, useOutgoingShares} from '@/hooks/useShares'
 import {useSettings} from '@/hooks/useSettings'
-import {useGalleryParams} from '@/hooks/useGalleryParams'
+import {useGalleryParams, useMoreLikeThis} from '@/hooks/useGalleryParams'
 import {useTimelineView} from '@/hooks/useTimelineView'
 import {streamTagFor} from '@/lib/timeline'
 import {useSelectionStore} from '@/stores/selection'
@@ -198,6 +199,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
     const navigate = useNavigate()
     const [, setSp] = useSearchParams()
     const {update} = useGalleryParams()
+    const moreLikeThis = useMoreLikeThis()
     const {metaByPath: allTagMeta} = useTagTree()
     const writeTagMeta = useWriteTagMeta()
     const view = useTimelineView()
@@ -518,7 +520,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                 <div className="flex shrink-0 items-center">
                     <RevealToggle id={id} sensitive={picture.sensitive}
                                   className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"/>
-                    {/* Overflow menu: download + the feature-29 "Nearby in time/place" explore actions
+                    {/* Overflow menu: download + the explore actions, "More like this" (feature 40) and "Nearby in time/place"
                         (which reorder the flat gallery by proximity to this picture, clearing tag,
                         hierarchy and presence filters). Keeps the header row compact. */}
                     <DropdownMenu>
@@ -555,8 +557,12 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                                     </DropdownMenuItem>
                                 </>
                             )}
-                            {(picture.captured_at || (picture.gps_lat != null && picture.gps_lng != null)) && (
-                                <DropdownMenuSeparator/>
+                            <DropdownMenuSeparator/>
+                            {!isTrashed && (
+                                <DropdownMenuItem className="gap-2" onSelect={() => moreLikeThis(id)}>
+                                    <ScanSearch className="h-4 w-4"/>
+                                    More like this
+                                </DropdownMenuItem>
                             )}
                             {picture.captured_at && (
                                 <DropdownMenuItem

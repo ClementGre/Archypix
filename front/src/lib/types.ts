@@ -23,6 +23,8 @@ export type SortField =
     /** Proximity sorts (feature 29 §6): nearest-first, need a `near_*` reference, `order` ignored. */
     | 'time_near'
     | 'geo_near'
+    /** `/search` only (feature 40 §13): with a `semantic` text or a `similar_to` picture. */
+    | 'semantic_near'
 
 export type SortOrder = 'asc' | 'desc'
 
@@ -61,6 +63,8 @@ export interface PictureListItem {
     sensitive: boolean
     /** Great-circle metres from `near_lat`/`near_lng`; present ONLY under `sort=geo_near` (§6). */
     distance_m?: number
+    /** Under `sort=semantic_near` only: the text's `concept_score`, or the cosine to `similar_to`. */
+    score?: number
     blurhash: string | null
     orientation: number | null
     thumbnail_url: string | null
@@ -332,6 +336,9 @@ export interface PictureFilters {
     nearLng?: number | null
     /** Date-fix mode (feature 30 §4): float undated pictures to the top of the current sort. */
     undatedFirst?: boolean
+    /** `sort=semantic_near` references (feature 40 §13), exclusive. */
+    semantic?: string | null
+    similarTo?: string | null
 }
 
 /** Photos-fix mode (feature 30 §3): repair GPS location or capture date from the gallery. */
@@ -517,6 +524,7 @@ export type RulePredicate =
     | { gps_bbox: GpsBbox }
     | { gps_radius: GpsRadius }
     | { concept_score: ConceptScore }
+    | { similar_to: SimilarTo }
     | { person: string }
     | { people_count: PeopleCount }
     | FieldPredicate
@@ -533,6 +541,12 @@ export interface PeopleCount {
 export interface ConceptScore {
     prompt: string
     min?: number
+}
+
+/** Cosine of the picture's embedding to a reference picture's (feature 40 §11); `min` required. */
+export interface SimilarTo {
+    picture_id: string
+    min: number
 }
 
 // ---------- Calendar segmentation config (feature 20 §3) ----------

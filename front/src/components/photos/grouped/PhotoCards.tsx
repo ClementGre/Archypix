@@ -49,7 +49,7 @@ export function useFixTargetDetail() {
 }
 
 export function PhotoCards({items, sourceTag}: { items: PictureListItem[]; sourceTag: string | null }) {
-    const {params} = useGalleryParams()
+    const {params, filters} = useGalleryParams()
     const getOrderedIds = useOrderedIds()
     const {data: settings} = useSettings()
     const rowHeight = useUIStore((s) => s.rowHeight)
@@ -128,7 +128,7 @@ export function PhotoCards({items, sourceTag}: { items: PictureListItem[]; sourc
                         multiSelect={multiSelect}
                         showPurgeCountdown={params.trash === 'only'}
                         retentionDays={settings?.trash_retention_days ?? 30}
-                        proximityRefTime={params.sort === 'time_near' ? params.nearTime : refTime}
+                        proximityRefTime={filters.sort === 'time_near' ? filters.nearTime : refTime}
                         fixMode={referenceActive ? null : params.fix}
                         dimmed={refDisabled}
                         anchorRole={

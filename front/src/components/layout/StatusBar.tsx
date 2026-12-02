@@ -1,6 +1,6 @@
 import {useLocation, useNavigate} from 'react-router-dom'
 import {HardDrive, Images, Wand2} from 'lucide-react'
-import {useGalleryParams} from '@/hooks/useGalleryParams'
+import {isGalleryPath, useGalleryParams} from '@/hooks/useGalleryParams'
 import {useSelectionCount} from '@/hooks/useAggregate'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
 import {useStorage} from '@/hooks/useSettings'
@@ -13,7 +13,7 @@ import {formatBytes, TagPath} from '@/lib/utils'
 export function StatusBar() {
     const {pathname} = useLocation()
     const navigate = useNavigate()
-    const isGallery = pathname === '/'
+    const isGallery = isGalleryPath(pathname)
 
     const {params} = useGalleryParams()
     const {count: selectedCount} = useSelectionCount()

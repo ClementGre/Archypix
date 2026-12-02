@@ -46,6 +46,8 @@ export function usePictures(
                 ...(filters.sort === 'time_near' && filters.nearTime ? {near_time: filters.nearTime} : {}),
                 ...(nearLat != null && nearLng != null ? {near_lat: nearLat, near_lng: nearLng} : {}),
                 ...(filters.undatedFirst ? {undated_first: true} : {}),
+                ...(filters.semantic ? {semantic: filters.semantic} : {}),
+                ...(filters.similarTo ? {similar_to: filters.similarTo} : {}),
             }
             return listPictures(params)
         },

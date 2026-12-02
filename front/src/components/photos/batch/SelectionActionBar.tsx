@@ -1,27 +1,21 @@
 import {CheckCheck, FlipHorizontal2, Loader2, SlidersHorizontal, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
-import {useSelectionStore} from '@/stores/selection'
+import {type SelectionScope, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {useSelectionCount} from '@/hooks/useAggregate'
 import {useIsMobile} from '@/hooks/useMediaQuery'
-import type {PictureFilter} from '@/lib/types'
 
 /**
  * Floating selection bar (§7): shown on desktop **and** mobile whenever more than one picture is
- * selected. Carries the resolved count, Select-all (adopts the view's query), Invert, Clear, and a
+ * selected. Carries the resolved count, Select-all / Invert over `scope`, Clear, and a
  * Batch-actions button that surfaces the right (multi-select) panel.
- *
- * `onSelectAll`/`onInvert` override the default query-mode behaviour — the token-gated public share
- * page has no `PictureFilter`, so it passes explicit select-all/invert over the loaded ids instead.
  */
-export function SelectionActionBar({selectionFilter, collapsedGroups = 0, onSelectAll, onInvert}: {
-    /** The view's query, for Select-all / Invert; absent on the public page, which overrides both. */
-    selectionFilter?: PictureFilter
+export function SelectionActionBar({scope, collapsedGroups = 0}: {
+    /** The view's query, or the loaded ids where there is no set to adopt (public share, search). */
+    scope: SelectionScope
     /** Subtag blocks the query covers but the grid is not showing (feature 35 §7). */
     collapsedGroups?: number
-    onSelectAll?: () => void
-    onInvert?: () => void
-} = {}) {
+}) {
     const query = useSelectionStore((s) => s.query)
     const includeIds = useSelectionStore((s) => s.includeIds)
     const excludeIds = useSelectionStore((s) => s.excludeIds)
@@ -37,8 +31,8 @@ export function SelectionActionBar({selectionFilter, collapsedGroups = 0, onSele
 
     const {count, loading} = useSelectionCount()
 
-    const doSelectAll = onSelectAll ?? (() => selectionFilter && selectAll(selectionFilter))
-    const doInvert = onInvert ?? (() => selectionFilter && invert(selectionFilter))
+    const doSelectAll = () => selectAll(scope)
+    const doInvert = () => invert(scope)
 
     // Show only for a genuine multi-selection. A single explicit picture uses the detail panel.
     const isSingle = query === null && includeIds.length === 1 && excludeIds.length === 0

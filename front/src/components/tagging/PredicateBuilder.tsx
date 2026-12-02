@@ -1,5 +1,5 @@
 // A nested block composer for the structured rule predicate tree (feature 13): AND / OR / NOT
-// groups containing field-condition leaves, GPS-area leaves and the ML leaves (`concept_score`,
+// groups containing field-condition leaves, GPS-area leaves and the ML leaves (`concept_score`, `similar_to`,
 // `person`, `people_count`; feature 40 §11).
 //
 // One root @dnd-kit DndContext spans the whole tree, so a node can be dragged BETWEEN levels —
@@ -13,7 +13,7 @@ import type {DragEndEvent, DragStartEvent} from '@dnd-kit/core'
 import {closestCenter, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors} from '@dnd-kit/core'
 import {SortableContext, useSortable, verticalListSortingStrategy} from '@dnd-kit/sortable'
 import {CSS} from '@dnd-kit/utilities'
-import {ChevronsUpDown, GripVertical, MapPin, Plus, Sparkles, Trash2, User, Users} from 'lucide-react'
+import {ChevronsUpDown, GripVertical, ImageIcon, MapPin, Plus, ScanSearch, Sparkles, Trash2, User, Users} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {NumberInput} from '@/components/ui/number-input'
@@ -23,7 +23,9 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList} from '@/components/ui/command'
 import {DateRangePicker} from '@/components/common/DateRangePicker'
 import {MapZonePopover, type Zone} from './MapZonePopover'
-import {CONCEPT_DEFAULT_THRESHOLD, groupName, peopleCategories} from '@/lib/models'
+import {CONCEPT_DEFAULT_THRESHOLD, groupName, peopleCategories, SIMILAR_DEFAULT_MIN} from '@/lib/models'
+import {OrientedCoverImage} from '@/components/photos/CoverThumb'
+import {isSingleSelection, useSelectionStore} from '@/stores/selection'
 import {useFacesEnabled, usePeopleGroups} from '@/hooks/useGrouping'
 import {
     type BNode,
@@ -44,8 +46,9 @@ import {
     newGroupNode,
     newPeopleCountNode,
     newPersonNode,
+    newSimilarToNode,
     operatorsFor,
-    peopleLeafError,
+    leafError,
     SEASONS,
 } from '@/lib/predicate'
 
@@ -132,6 +135,8 @@ function NodeView(props: NodeViewProps) {
             return <GpsView {...props}/>
         case 'concept_score':
             return <ConceptScoreView {...props}/>
+        case 'similar_to':
+            return <SimilarToView {...props}/>
         case 'person':
         case 'people_count':
             return <PeopleView {...props}/>
@@ -155,6 +160,7 @@ function currentOp(node: BNode): 'and' | 'or' | 'not' {
 function LogicalView({node, onChange, onRemove, isRoot}: NodeViewProps) {
     const op = currentOp(node)
     const faces = useFacesEnabled()
+    const selected = useSelectedPicture()
 
     const setOp = (next: 'and' | 'or' | 'not') => {
         if (next === op) return
@@ -244,6 +250,7 @@ function LogicalView({node, onChange, onRemove, isRoot}: NodeViewProps) {
                     <AddButton label="GPS box" icon onClick={() => addChild(newGpsBboxNode())}/>
                     <AddButton label="GPS radius" icon onClick={() => addChild(newGpsRadiusNode())}/>
                     <AddButton label="Looks like…" onClick={() => addChild(newConceptScoreNode())}/>
+                    <AddButton label="Similar to…" onClick={() => addChild(newSimilarToNode(selected))}/>
                     {faces && <AddButton label="Person" onClick={() => addChild(newPersonNode())}/>}
                     {faces && <AddButton label="People count" onClick={() => addChild(newPeopleCountNode())}/>}
                 </div>
@@ -599,12 +606,27 @@ function GpsView({node, onChange, onRemove}: NodeViewProps) {
         )
 
     return (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5">
+        <LeafRow onRemove={onRemove} removeLabel="Remove GPS area">
             <span className="flex items-center gap-1 text-xs font-medium">
                 <MapPin className="h-3.5 w-3.5 text-muted-foreground"/>
                 GPS area
             </span>
             <MapZonePopover zone={zone} onChange={onZone}/>
+        </LeafRow>
+    )
+}
+
+/** The frame of a non-field leaf: its controls, the save-blocking error, and the remove button. */
+function LeafRow({error, onRemove, removeLabel, children}: {
+    error?: string | null
+    onRemove?: () => void
+    removeLabel: string
+    children: React.ReactNode
+}) {
+    return (
+        <div className={`flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5 ${error ? 'border-destructive/60' : ''}`}>
+            {children}
+            {error && <span className="text-[11px] text-destructive">{error}</span>}
             <div className="flex-1"/>
             {onRemove && (
                 <Button
@@ -612,7 +634,7 @@ function GpsView({node, onChange, onRemove}: NodeViewProps) {
                     size="icon"
                     className="h-6 w-6 text-muted-foreground hover:text-destructive"
                     onClick={onRemove}
-                    aria-label="Remove GPS area"
+                    aria-label={removeLabel}
                 >
                     <Trash2 className="h-3.5 w-3.5"/>
                 </Button>
@@ -627,7 +649,7 @@ function ConceptScoreView({node, onChange, onRemove}: NodeViewProps) {
     if (node.kind !== 'concept_score') return null
     const set = (patch: Partial<typeof node.score>) => onChange({...node, score: {...node.score, ...patch}})
     return (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5">
+        <LeafRow onRemove={onRemove} removeLabel="Remove concept score">
             <span className="flex items-center gap-1 text-xs font-medium">
                 <Sparkles className="h-3.5 w-3.5 text-muted-foreground"/>
                 Looks like
@@ -647,18 +669,48 @@ function ConceptScoreView({node, onChange, onRemove}: NodeViewProps) {
                 placeholder={String(CONCEPT_DEFAULT_THRESHOLD)}
                 width="w-24"
             />
-            {onRemove && (
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                    onClick={onRemove}
-                    aria-label="Remove concept score"
-                >
-                    <Trash2 className="h-3.5 w-3.5"/>
-                </Button>
+        </LeafRow>
+    )
+}
+
+// ── Similar-to leaf (feature 40 §11) ─────────────────────────────────────────────
+
+/** The gallery's single selected picture (the lightbox selects on close), the reference to offer. */
+const useSelectedPicture = () =>
+    useSelectionStore((s) => (isSingleSelection(s) ? s.includeIds[0] : null))
+
+function SimilarToView({node, onChange, onRemove}: NodeViewProps) {
+    const selected = useSelectedPicture()
+    if (node.kind !== 'similar_to') return null
+    const set = (patch: Partial<typeof node.similar>) => onChange({...node, similar: {...node.similar, ...patch}})
+    const ref = node.similar.picture_id
+    return (
+        <LeafRow error={leafError(node)} onRemove={onRemove} removeLabel="Remove similar picture">
+            <span className="flex items-center gap-1 text-xs font-medium">
+                <ScanSearch className="h-3.5 w-3.5 text-muted-foreground"/>
+                Similar to
+            </span>
+            {ref ? (
+                <OrientedCoverImage pictureId={ref} className="h-8 w-10 shrink-0 rounded border"/>
+            ) : (
+                <span className="flex h-8 w-10 shrink-0 items-center justify-center rounded border border-dashed text-muted-foreground">
+                    <ImageIcon className="h-3.5 w-3.5"/>
+                </span>
             )}
-        </div>
+            <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!selected || selected === ref}
+                    onClick={() => selected && set({picture_id: selected})}
+                    title={selected ? undefined : 'Select one picture in the gallery first'}>
+                Use selected picture
+            </Button>
+            <span className="text-xs text-muted-foreground">similarity ≥</span>
+            <NumVal
+                value={Number.isNaN(node.similar.min) ? '' : node.similar.min.toString()}
+                onChange={(v) => set({min: v === '' ? NaN : Number(v)})}
+                step="0.01"
+                placeholder={String(SIMILAR_DEFAULT_MIN)}
+                width="w-24"
+            />
+        </LeafRow>
     )
 }
 
@@ -738,23 +790,5 @@ function PeopleView({node, onChange, onRemove}: NodeViewProps) {
         )
     }
 
-    const error = peopleLeafError(node)
-    return (
-        <div className={`flex flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5 ${error ? 'border-destructive/60' : ''}`}>
-            {body}
-            {error && <span className="text-[11px] text-destructive">{error}</span>}
-            <div className="flex-1"/>
-            {onRemove && (
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                    onClick={onRemove}
-                    aria-label="Remove people condition"
-                >
-                    <Trash2 className="h-3.5 w-3.5"/>
-                </Button>
-            )}
-        </div>
-    )
+    return <LeafRow error={leafError(node)} onRemove={onRemove} removeLabel="Remove people condition">{body}</LeafRow>
 }

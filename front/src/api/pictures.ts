@@ -72,6 +72,9 @@ export interface ListPicturesParams extends ScopeParams {
     near_time?: string
     near_lat?: number
     near_lng?: number
+    /** `sort=semantic_near` references (feature 40 §13), exclusive. */
+    semantic?: string
+    similar_to?: string
     /** Date-fix mode (feature 30 §4): float undated pictures to the top of the current sort. */
     undated_first?: boolean
     thumbnail?: PictureVariant

@@ -4,7 +4,7 @@ import {useHierarchies, useHierarchyBrowse} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {useTimelineView} from '@/hooks/useTimelineView'
 import {useBatchEditTags, useTagTree} from '@/hooks/useTags'
-import {useSelectionStore} from '@/stores/selection'
+import {type SelectionScope, useSelectionStore} from '@/stores/selection'
 import {areSiblings, useTagDragStore} from '@/stores/tagDrag'
 import {useFixReference} from '@/stores/fixReference'
 import {useGridItems} from '@/stores/gridItems'
@@ -25,6 +25,7 @@ import {ScopeToggle} from './ScopeToggle'
 import {SortMenu} from './SortMenu'
 import {ViewMenu} from './ViewMenu'
 import {DateFilter} from './DateFilter'
+import {SearchBar, SearchStream} from './SearchView'
 import {SelectionActionBar} from './batch/SelectionActionBar'
 import {TrashShortcut} from './batch/TrashShortcut'
 import {ReferenceBar} from './fix/ReferenceBar'
@@ -73,15 +74,30 @@ function HierarchyStream({filters}: { filters: PictureFilters }) {
     return <FlatStream sectionKey="hierarchy" query={q} empty="This directory has no photos."/>
 }
 
+/** Select-all's scope: the view's query, but the loaded ids on a search, whose ranking is no set
+ *  (feature 40 §19, phase 9). */
+function useSelectionScope(): SelectionScope {
+    const {searching} = useGalleryParams()
+    const {selectionFilter} = useTimelineView()
+    const {items} = useGroupedGrid()
+    const ids = useMemo(() => items.map((i) => i.id), [items])
+    return searching ? ids : selectionFilter
+}
+
+function GridSelectionBar({collapsedGroups}: { collapsedGroups: number }) {
+    return <SelectionActionBar scope={useSelectionScope()} collapsedGroups={collapsedGroups}/>
+}
+
 /**
  * Selection plumbing shared by every stream: it reads the **flattened** visible order from the
  * context rather than any one section's slice (§8), so shift-click spans groups and the lightbox
  * continues from the end of one group into the next.
  */
 function GridPlumbing() {
-    const {params} = useGalleryParams()
+    const {params, searching} = useGalleryParams()
     const {selectionFilter} = useTimelineView()
     const {items} = useGroupedGrid()
+    const scope = useSelectionScope()
     const referenceActive = useFixReference((s) => s.active)
 
     const setSelection = useSelectionStore((s) => s.setSelection)
@@ -103,18 +119,18 @@ function GridPlumbing() {
             // In the reference-picking phase, ⌘A would hijack the reference set — ignore it.
             if (useFixReference.getState().active) return
             e.preventDefault()
-            selectAll(selectionFilter)
+            selectAll(scope)
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectionFilter])
+    }, [scope])
 
     // Any view change clears the selection: a select-all's membership would no longer match. Toggling
     // `subtag` ↔ `all` shares a filter, so it correctly preserves the selection (§7).
     // Exception: the fix tools queued a "land here" intent — keep it through the clear; the consume
     // effect below resolves it once the restored grid has loaded.
-    const filterSig = JSON.stringify(selectionFilter)
+    const filterSig = JSON.stringify(searching ? [selectionFilter, params.semantic, params.similarTo] : selectionFilter)
     useEffect(() => {
         if (useSelectionStore.getState().pendingLand !== null) return
         clear()
@@ -150,7 +166,7 @@ function GridPlumbing() {
 }
 
 export function PhotoGrid() {
-    const {filters, params} = useGalleryParams()
+    const {filters, params, searching} = useGalleryParams()
     const view = useTimelineView()
     const {tree, metaByPath} = useTagTree(params.trash as TrashView)
     const isBrowsing = !!params.hierarchy
@@ -215,7 +231,9 @@ export function PhotoGrid() {
         <div className="md:h-full md:overflow-y-auto">
             <div className="isolate min-h-full p-3 max-md:[--sticky-base:var(--spacing-topbar)]"
                  onMouseDown={(e) => e.target === e.currentTarget && clear()}>
-                {isBrowsing ? (
+                {searching ? (
+                    <SearchStream/>
+                ) : isBrowsing ? (
                     <HierarchyStream filters={filters}/>
                 ) : (
                     <TagStream
@@ -241,8 +259,9 @@ export function PhotoGrid() {
     // A single header row tops the grid: on the left the active hierarchy breadcrumb, or (flat view)
     // the tag-filter breadcrumb of active include/exclude chips; on the right the view controls.
     return (
-        <>
+        <GroupedGridProvider>
             <div className="flex h-full min-h-0 flex-col">
+                {searching && <SearchBar/>}
                 {/* `mr-auto` on the breadcrumb (content-sized, not flex-1) pushes the control cluster
                     right and lets it wrap to the next line when a long breadcrumb leaves no room. */}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-1.5">
@@ -254,18 +273,16 @@ export function PhotoGrid() {
                         <IssuesFilter/>
                         <ScopeToggle/>
                         <TrashToggle/>
-                        <ViewMenu/>
-                        <SortMenu/>
+                        {!searching && <ViewMenu/>}
+                        {!searching && <SortMenu/>}
                     </div>
                 </div>
-                <div className="min-h-0 flex-1">
-                    <GroupedGridProvider>{body}</GroupedGridProvider>
-                </div>
+                <div className="min-h-0 flex-1">{body}</div>
             </div>
             <TagDropDialog drop={drop} onClose={() => setDrop(null)}/>
             <TrashShortcut/>
-            {referenceActive ? <ReferenceBar/> : <SelectionActionBar selectionFilter={view.selectionFilter} collapsedGroups={collapsedGroups}/>}
-        </>
+            {referenceActive ? <ReferenceBar/> : <GridSelectionBar collapsedGroups={collapsedGroups}/>}
+        </GroupedGridProvider>
     )
 }
 

@@ -17,6 +17,7 @@ import {
     RotateCcw,
     RotateCw,
     ScanFace,
+    ScanSearch,
     Sparkles,
     Trash2,
     X,
@@ -43,6 +44,7 @@ import {LightboxCarousel} from './LightboxCarousel'
 import {RevealToggle, SensitiveBadge, VeilFill} from './SensitiveVeil'
 import {useVeil} from '@/hooks/useSensitive'
 import {useFacesEnabled} from '@/hooks/useGrouping'
+import {useMoreLikeThis} from '@/hooks/useGalleryParams'
 import {FaceOverlay, FaceStatus} from '@/components/faces/FaceOverlay'
 
 // Keyboard shortcuts for the full-screen player (Vidstack `keyTarget="document"`, so they work
@@ -299,6 +301,16 @@ function LightboxImage({item, url, variant, loading, showRotate, faces, onError}
 
 /** Shared style for a square icon button in the lightbox top bar. */
 const ICON_BTN = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50'
+
+/** Its own component: the gallery hooks must not run on the public viewer. */
+function MoreLikeThisButton({id}: { id: string }) {
+    const moreLikeThis = useMoreLikeThis()
+    return (
+        <button onClick={() => moreLikeThis(id)} aria-label="More like this" title="More like this" className={ICON_BTN}>
+            <ScanSearch className="h-4 w-4"/>
+        </button>
+    )
+}
 
 /** Compact icon toggle used by the top-bar controls; highlighted when `active`. */
 function ToggleButton({active, onClick, title, children}: {
@@ -614,6 +626,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                         {downloading ? <Loader2 className="h-4 w-4 animate-spin"/> : <Download className="h-4 w-4"/>}
                     </button>
                 )}
+                {!source.readOnly && !trashed && <MoreLikeThisButton id={current.id}/>}
                 {/* Copy ("rescue") a received picture into your own library (feature 11). */}
                 {!source.readOnly && !current.owned && (
                     <button

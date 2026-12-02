@@ -138,10 +138,7 @@ export function PublicGallery() {
                 <Lightbox items={items} gridVariant={variant} loadMore={loadMore}/>
             </div>
             {/* The shared floating multi-select bar, in explicit mode over the loaded ids. */}
-            <SelectionActionBar
-                onSelectAll={() => setSelection(orderedIds)}
-                onInvert={() => setSelection(orderedIds.filter((id) => !isMemberSelected(selQuery, includeIds, excludeIds, id)))}
-            />
+            <SelectionActionBar scope={orderedIds}/>
         </>
     )
 }

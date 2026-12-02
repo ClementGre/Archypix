@@ -90,6 +90,7 @@ The **register page** keeps the account/instance editor (and the health warning)
 | `/login`                             | `LoginPage`         | public               | resolver login + instance switcher                                                                                                                        |
 | `/register`                          | `RegisterPage`      | public               | instance switcher (stays editable when registration is closed) + live health/CORS ping, then auto-logs in                                                 |
 | `/`                                  | `GalleryPage`       | required             | the main three-pane workspace                                                                                                                             |
+| `/search`                            | `GalleryPage`       | required             | the same workspace as a semantic search (feature 40 §13): query box, ranked grid with scores, the gallery filters; `PhotoGrid` swaps in `SearchView` |
 | `/tags`                              | `TagsPage`          | required             | placeholder (tag tree lives in the gallery panel)                                                                                                         |
 | `/tagging`                           | `TaggingPage`       | required             | tagging-services editor                                                                                                                                   |
 | `/tagging/:id`                       | `TaggingPage`       | required             | same page, with that service open in the editor pane                                                                                                      |
@@ -158,11 +159,17 @@ The gallery view lives entirely in the URL so it is shareable and back/forward-f
 | `hedit`                | hierarchy id whose config editor occupies the center view (overrides the grid). A patch asking for a picture view (`tag`, `inc`, `exc`, `hierarchy`, `hpath`) without `hedit` drops it, through the unsaved-changes guard |
 | `view`                 | open the Lightbox on this picture id (set by `PhotoGrid`)                                                                                                                       |
 | `fix`                  | photos-fix mode (feature 30): `gps` \| `date` \| absent — highlights problem pictures, swaps the right panel for the fix surface, and (date) floats undated pictures to the top |
+| `q` / `sim`            | `/search` only (feature 40 §13): the text query or the "more like this" picture (exclusive), ranked by `sort=semantic_near` — every other sort param is ignored there |
 
 `filters` also carries one **derived** field that is never URL state: `sensitive: 'missing'` while the effective sensitive
 display mode is Hidden (setting, minus the tab's show-all override, minus a view rooted in a sensitive tag — feature 38 §3.2).
 `lib/scopeParams.ts` maps `filters` to the shared wire scope arm (`ScopeParams`) used by `GET /pictures`, hierarchy `browse` and
 selection queries alike.
+
+`/` and `/search` share this state (`isGalleryPath`): `update` stays on the current one, except that a patch setting
+`sort`, `fix`, `hierarchy` or `hedit` leaves search for `/` (search has one sort and no hierarchy or fix mode), dropping
+`q`/`sim`; crossing keeps the filters. On `/search`, `filters` carries `sort: 'semantic_near'` + `semantic`/`similarTo`.
+`useMoreLikeThis()` opens `/search?sim=<id>`, clearing the tag, presence and hierarchy filters like "Nearby".
 
 ---
 
@@ -241,6 +248,10 @@ look (`Button` outline `sm`, `text-xs font-normal`): **muted/grayed at their def
 than a value, then **coloured** (primary, or destructive for Trashed) and showing the active value once a non-default is picked. Proximity sorts are
 set from `SelectionPanel`'s overflow (`⋯`) menu **Find nearby in time / place** (`time_near`/`geo_near` + `near_*`, clearing tag/hierarchy **and**
 presence filters); under `geo_near` each `PhotoCard` shows a `distance_m` badge, under `time_near` a client-computed time-delta badge.
+**Search** (`SearchView`, feature 40 §13) tops the grid on `/search` with `SearchBar` (the query box, and the reference chip for
+"more like this") and replaces the stream with `SearchStream` (a `FlatStream` over `usePictures`, the reference itself dropped);
+`ViewMenu` and `SortMenu` hide, the other filters apply, and each card shows its `score` badge. **More like this** is in the
+`SelectionPanel` overflow menu and the `Lightbox` top bar (not on trashed pictures or the public viewer).
 `TagFilterBar` (`components/tags/`, the breadcrumb-style bar of the view root + the cross-cutting include / `⦸`-exclude tag
 chips, each tinted with the tag's own colour and removable, plus Clear; occupies the toolbar's left, the hierarchy
 breadcrumb replacing it when browsing), `Lightbox` (full-screen viewer driven by the `view` param;
@@ -287,7 +298,8 @@ Provenance labels and colours per `TagSource` live in `lib/tagSources.ts`; `Sele
 source's `removable` / an aggregate's `removable_count` (manual or primary grouping rows), not on `manual` alone.
 **`photos/batch/`** (feature 14 multi-select) — `SelectionActionBar` (floating bar on **desktop and mobile** whenever
 more than one picture is selected; the full-width container is `pointer-events-none` so only the pill catches clicks:
-resolved count via `useSelectionCount`, **Select-all** (adopts the view's `PictureFilter`; `⌘/Ctrl+A` does the same),
+resolved count via `useSelectionCount`, **Select-all** over its `scope` (adopts the view's `PictureFilter`; on a search or a public album, the
+loaded ids, explicitly: a ranking is no set; `⌘/Ctrl+A` does the same),
 **Invert** (`swap(include, exclude)` — adopts the view query when none was set), **Clear**, and **Batch actions** which
 surfaces the right panel — hidden on desktop when the panel is already docked open), `MultiSelectionPanel` (the right
 panel for a multi-selection: header count + Clear, then a **Trash / Restore** button row (same line, wrapping; each
@@ -442,7 +454,8 @@ group, into a sibling group) as well as reorder within one; field-condition leav
 searchable `FieldPicker`** (Dates / Camera / Location / File / Ownership) + a type-aware operator/value (numbers use the
 `NumberInput` stepper component; **is set** / **is not set** are two distinct operators with no value field — both serialize to the `is_present`
 leaf; string comparisons carry an **ignore case** checkbox → the `ignore_case` sibling flag, replacing the old `eq_ic` operator), date conditions use the shared `DateRangePicker` (datetime), and GPS leaves open
-`MapZonePopover` (rectangle/circle on a real map); a **Looks like…** leaf is `concept_score` (prompt + minimum score). Existing rules are **editable inline** (hydrated via
+`MapZonePopover` (rectangle/circle on a real map); a **Looks like…** leaf is `concept_score` (prompt + minimum score), a **Similar to…** leaf `similar_to` (the gallery's single selected picture as the reference, **Use selected picture**, and a
+minimum similarity defaulting to `SIMILAR_DEFAULT_MIN` 0.8; ML and people leaves share `LeafRow` and `leafError`). Existing rules are **editable inline** (hydrated via
 `lib/predicate.ts:deserialize`) and **drag-reorderable** (persisted via `POST …/rules/reorder`). Predicate model +
 serialize/deserialize/describe + tree-move helpers live in `lib/predicate.ts`. **Every service (rule / segmentation /
 shared-mapping) is inline-renameable** via `ServiceNameEditor` (the card, the editor-page header, and the shared-mapping

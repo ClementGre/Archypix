@@ -51,12 +51,16 @@ interface SelectionState {
     setSelection: (ids: string[]) => void
     /** Queue a deferred land intent (resolved once the destination view is back on screen). */
     queueLand: (land: { anchorId: string; advance: boolean; destSig: string | null } | null) => void
-    /** Adopt a query as a select-all (Ctrl+A) — clears the explicit deltas. */
-    selectAll: (query: PictureFilter) => void
-    /** Swap include/exclude relative to the query (only meaningful in select-all). */
-    invert: (query: PictureFilter) => void
+    /** Adopt a query as a select-all (Ctrl+A) — clears the explicit deltas. An id list (a public
+     *  share, a search ranking: no set to adopt) selects those ids explicitly. */
+    selectAll: (scope: SelectionScope) => void
+    /** Swap include/exclude relative to the query (only meaningful in select-all); explicit over ids. */
+    invert: (scope: SelectionScope) => void
     clear: () => void
 }
+
+/** What select-all / invert range over: the view's query, or explicit ids. */
+export type SelectionScope = PictureFilter | string[]
 
 export const useSelectionStore = create<SelectionState>((set, get) => ({
     query: null,
@@ -112,11 +116,17 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
     setSelection: (ids) =>
         set({query: null, includeIds: ids, excludeIds: [], anchor: ids[ids.length - 1] ?? null}),
 
-    selectAll: (query) => set({query, includeIds: [], excludeIds: [], anchor: null}),
+    selectAll: (scope) => Array.isArray(scope)
+        ? get().setSelection(scope)
+        : set({query: scope, includeIds: [], excludeIds: [], anchor: null}),
 
-    invert: (view_query) => {
+    invert: (scope) => {
         const {query, includeIds, excludeIds} = get()
-        let new_query = query ? null : view_query;
+        if (Array.isArray(scope)) {
+            get().setSelection(scope.filter((id) => !isMemberSelected(query, includeIds, excludeIds, id)))
+            return
+        }
+        const new_query = query ? null : scope
         set({includeIds: excludeIds, excludeIds: includeIds, query: new_query})
     },
 

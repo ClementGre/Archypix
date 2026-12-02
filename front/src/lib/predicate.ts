@@ -4,8 +4,8 @@
 //
 // See doc/features/13_better_rules.md for the model the backend validates against.
 
-import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, PeopleCount, RulePredicate} from './types'
-import {CONCEPT_DEFAULT_THRESHOLD} from './models'
+import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, PeopleCount, RulePredicate, SimilarTo} from './types'
+import {CONCEPT_DEFAULT_THRESHOLD, SIMILAR_DEFAULT_MIN} from './models'
 
 export type FieldType = 'int' | 'float' | 'str' | 'date' | 'bool'
 
@@ -163,6 +163,7 @@ export type BNode =
     | { id: string; kind: 'gps_bbox'; box: GpsBbox }
     | { id: string; kind: 'gps_radius'; radius: GpsRadius }
     | { id: string; kind: 'concept_score'; score: ConceptScore }
+    | { id: string; kind: 'similar_to'; similar: SimilarTo }
     | { id: string; kind: 'person'; person: string }
     | { id: string; kind: 'people_count'; count: PeopleCount }
 
@@ -196,6 +197,10 @@ export function newGpsRadiusNode(): BNode {
 
 export function newConceptScoreNode(): BNode {
     return {id: newId(), kind: 'concept_score', score: {prompt: '', min: CONCEPT_DEFAULT_THRESHOLD}}
+}
+
+export function newSimilarToNode(pictureId: string | null): BNode {
+    return {id: newId(), kind: 'similar_to', similar: {picture_id: pictureId ?? '', min: SIMILAR_DEFAULT_MIN}}
 }
 
 export function newPersonNode(): BNode {
@@ -295,6 +300,8 @@ export function serialize(node: BNode): RulePredicate {
             return {gps_radius: node.radius}
         case 'concept_score':
             return {concept_score: {...node.score, prompt: node.score.prompt.trim()}}
+        case 'similar_to':
+            return {similar_to: node.similar}
         case 'person':
             return {person: node.person}
         case 'people_count': {
@@ -304,8 +311,12 @@ export function serialize(node: BNode): RulePredicate {
     }
 }
 
-/** Why a people leaf cannot be saved (the backend would 400), else null. */
-export function peopleLeafError(node: BNode): string | null {
+/** Why an ML leaf cannot be saved (the backend would 400), else null. */
+export function leafError(node: BNode): string | null {
+    if (node.kind === 'similar_to') {
+        if (!node.similar.picture_id) return 'Choose a picture'
+        if (!(node.similar.min >= 0 && node.similar.min <= 1)) return 'Set a minimum between 0 and 1'
+    }
     if (node.kind === 'person' && !node.person) return 'Choose a person'
     if (node.kind === 'people_count') {
         const c = node.count
@@ -315,7 +326,7 @@ export function peopleLeafError(node: BNode): string | null {
     return null
 }
 
-/** The first people-leaf error in the tree. */
+/** The first leaf error in the tree. */
 export function treeError(node: BNode): string | null {
     if (node.kind === 'group') {
         for (const c of node.children) {
@@ -325,7 +336,7 @@ export function treeError(node: BNode): string | null {
         return null
     }
     if (node.kind === 'not') return treeError(node.child)
-    return peopleLeafError(node)
+    return leafError(node)
 }
 
 // ── Deserialization (RulePredicate JSON → editor tree) ──────────────────────────
@@ -352,6 +363,7 @@ export function deserialize(p: RulePredicate): BNode {
         if ('concept_score' in p) {
             return {id: newId(), kind: 'concept_score', score: p.concept_score as ConceptScore}
         }
+        if ('similar_to' in p) return {id: newId(), kind: 'similar_to', similar: p.similar_to as SimilarTo}
         if ('person' in p) return {id: newId(), kind: 'person', person: p.person as string}
         if ('people_count' in p) return {id: newId(), kind: 'people_count', count: p.people_count as PeopleCount}
         if ('field' in p) {
@@ -526,6 +538,7 @@ export function describePredicate(p: RulePredicate, people?: Map<string, string>
             const c = p.concept_score as ConceptScore
             return `looks like "${c.prompt}" ≥ ${c.min ?? CONCEPT_DEFAULT_THRESHOLD}`
         }
+        if ('similar_to' in p) return `similar to a picture ≥ ${(p.similar_to as SimilarTo).min}`
         if ('field' in p) {
             return describeField(p as FieldPredicate)
         }

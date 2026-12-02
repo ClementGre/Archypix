@@ -1,5 +1,5 @@
 import {memo, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState} from 'react'
-import {AlertTriangle, CalendarClock, CalendarOff, Check, Clock, CloudOff, Lock, MapPin, MapPinOff, RefreshCw, Trash2} from 'lucide-react'
+import {AlertTriangle, CalendarClock, CalendarOff, Check, Clock, CloudOff, Lock, MapPin, MapPinOff, RefreshCw, Sparkles, Trash2} from 'lucide-react'
 import {useQueryClient} from '@tanstack/react-query'
 import type {FixMode, PictureListItem} from '@/lib/types'
 import {getPictureUrl} from '@/api/pictures'
@@ -385,6 +385,13 @@ export const PhotoCard = memo(function PhotoCard({
                 <CornerLabel top={false} left={false} title="Distance from the reference point">
                     <MapPin className="h-2.5 w-2.5 shrink-0"/>
                     {distanceLabel}
+                </CornerLabel>
+            )}
+
+            {item.score != null && (
+                <CornerLabel top={false} left={false} title="Search score — the value a rule's “Looks like” or “Similar to” compares">
+                    <Sparkles className="h-2.5 w-2.5 shrink-0"/>
+                    {item.score.toPrecision(2)}
                 </CornerLabel>
             )}
 

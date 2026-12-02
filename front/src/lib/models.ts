@@ -58,6 +58,8 @@ export function categoryOf(model: GroupingModel | null | undefined, group: Model
 export const CONCEPT_DEFAULT_THRESHOLD = 0.01
 /** A learned probe's cut (`PROBE_DEFAULT_THRESHOLD`) — a balanced-class probability (§19 phase 4). */
 export const PROBE_DEFAULT_THRESHOLD = 0.5
+/** A new `similar_to` leaf's cut: the backend has no default (§19 phase 9); uncalibrated, kept strict. */
+export const SIMILAR_DEFAULT_MIN = 0.8
 /** The model-set defaults, until `GET /grouping-models` serves the instance's. */
 export const BUILT_IN_DEFAULTS: ConceptDefaults = {concept: CONCEPT_DEFAULT_THRESHOLD, probe: PROBE_DEFAULT_THRESHOLD}
 
