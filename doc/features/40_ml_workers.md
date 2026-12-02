@@ -143,18 +143,19 @@ They live in `archypix_ml::thresholds`, versioned with the model set. Names and 
 | `FACE_MIN_SCORE`      | YuNet score to keep a detection                            | 0.60  |
 | `FACE_ELIGIBLE_SCORE` | score for an **eligible** face (may be auto-assigned)      | 0.80  |
 | `FACE_ELIGIBLE_PX`    | min box short side, in analysed-image pixels               | 40    |
-| `SIM_AUTO`            | cosine to a prototype for automatic placement              | calibrate |
-| `SIM_PLAUSIBLE`       | looser floor for placing an asserted (manually tagged) person | calibrate |
-| `SIM_SAME`            | bootstrap: every kept face similar to the others           | calibrate |
-| `SIM_MERGE`           | auto-merge an unnamed cluster into a named person          | calibrate |
+| `SIM_AUTO`            | cosine to a prototype for automatic placement              | 0.40  |
+| `SIM_PLAUSIBLE`       | looser floor for placing an asserted (manually tagged) person | 0.25 |
+| `SIM_SAME`            | bootstrap: every kept face similar to the others           | 0.35  |
+| `SIM_MERGE`           | auto-merge an unnamed cluster into a named person          | 0.50  |
 | `MARGIN`              | "clearly better than the runner-up"                        | 0.05  |
-| `CONCEPT_DEFAULT_THRESHOLD` | zero-shot sigmoid threshold                          | calibrate |
+| `CONCEPT_DEFAULT_THRESHOLD` | zero-shot sigmoid threshold                          | 0.01  |
 | `PROBE_MIN_POSITIVES` | positives from which a learned probe replaces zero-shot    | 3     |
 | `PROBE_DEFAULT_THRESHOLD` | a probe's probability threshold (balanced classes)     | 0.5   |
 
-Phase 6 calibrates the `SIM_*` values with an `#[ignore]` test on a public labelled face-pair set
-(e.g. LFW pairs: false-accept rate ≤ 1 % at `SIM_AUTO`). Phase 3 calibrates the concept threshold
-on a handful of labelled pictures. Both record their results in §19.
+The `SIM_*` values are calibrated on LFW (§19, follow-up after phase 8), the concept threshold in
+phase 3. `SIM_*`, `CONCEPT_DEFAULT_THRESHOLD` and `PROBE_DEFAULT_THRESHOLD` are only defaults: an
+instance overrides them with the §17 settings (env or admin dashboard), read through
+`thresholds::get()`.
 
 ### 4.4 The `archypix-ml` crate
 
@@ -368,7 +369,9 @@ The kept faces become P's first prototypes. This is a pure function, unit-tested
 not conclusive, nothing happens.
 
 **Auto-merge.** An unnamed person whose prototypes come within `SIM_MERGE` of a **named** person is
-merged into it. Two named people are only ever *suggested*.
+merged into it (an unnamed person the user tagged counts as named). Two named people are only ever
+*suggested*: the routine keeps the board's suggestions in `grouping_models.state` (§15), recomputing
+the pairs only when the people, their prototypes or `SIM_MERGE` changed; a dismissal is kept.
 
 **Incremental routine.** The model re-solves only pictures that may have changed:
 - new analyses;
@@ -828,7 +831,8 @@ filter. A `score` field is returned per item.
   - an unnamed person whose faces carry one consistent hint is named from it (the identity's
     username, or the free-text name);
   - user-chosen names are never overridden;
-  - conflicting hints → board suggestions only.
+  - conflicting hints → a `hint_conflict` board suggestion (each hint with its face count); naming
+    stays the user's.
 - **Trust:** remote vectors and hints are untrusted input. At worst they cause a wrong tag or a wrong
   suggestion on a received picture. Remote analyses are bounded (≤ 256 faces, the worker's geometry
   ranges, unit vectors), and a hint names a person only when **≥ 2** of its faces carry it and none
@@ -852,6 +856,7 @@ All under `/api/authenticated` unless noted; documented in 06 by the phase that 
 | `POST /grouping-models/{id}/groups/{gid}/merge` `{into}` | 3 |
 | `DELETE /grouping-models/{id}/groups/{gid}` | 3 |
 | `GET /grouping-models/{id}/pictures?group=&state=` — `PictureListItem` pages (`state`: members / face_unknown / pool / unmatched) | 3 / 6 |
+| `GET /grouping-models/{id}/suggestions`, `DELETE …/suggestions/{key}` (dismiss) — named-pair merges, hint conflicts | 8+ |
 | `GET /pictures/{id}/faces`, `PUT /pictures/{id}/faces/{face_id}` | 6 |
 | `GET /pictures?semantic=…|similar_to=…&sort=semantic_near` | 9 |
 | tagging-service create/update accepts `service_type: grouping` (+ validation) | 3 |
@@ -899,6 +904,7 @@ Reuse first (05 §11, AGENTS.md):
 | `ml_text_idle_unload_secs` | 300 |
 | `ml_models_dir` (env-only, core) | `/models` |
 | `ml_concepts_default_list` (JSON) | the starter list |
+| `ml_sim_auto`, `ml_sim_plausible`, `ml_sim_same`, `ml_sim_merge`, `ml_concept_threshold`, `ml_probe_threshold` | the §4.3 constants; a change re-solves every model |
 
 - **Worker settings:** `ML_ENABLED` (true), `ML_MODELS_DIR` (`/models`), `MAX_CONCURRENT_ML_JOBS`
   (1).
@@ -1457,6 +1463,38 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   (`common::federation::second_db`) — with the suite's shared one, reuse would hand the owner's
   analysis over by key and the pull would never run; the five tests are serialised (one extra database
   at a time) to stop connection starvation of the parallel suites.
+
+**Follow-up after phase 8 (suggestions, thresholds).**
+- **Suggestions:** `ModelState.suggestions` (routine-written at the end of `grow`) holds `merge {a, b,
+  similarity}` for named pairs within `SIM_MERGE` and `hint_conflict {group, hints[{identity|name,
+  count}]}` for unnamed, untagged people whose hinted faces name more than one person. The pairs are
+  recomputed only when a digest of the people (ids, named flag, prototype faces, `SIM_MERGE`)
+  changes; conflicts every grow. Dismissals are `state.dismissed` keys (`merge:a:b`,
+  `hint_conflict:group`), appended by the API in one statement; `set_model_state` now merges
+  top-level keys (`state || $2`), so the routine never clobbers them. `GET` drops suggestions on
+  merged-away people and conflicts on people named since; a dismiss must name an open suggestion
+  (`404`), which bounds the list. Accepting reuses the board: the merge dialog prefilled (smaller
+  into larger), or the rename dialog with the hint's text (an identity is linked in the person
+  editor). An unnamed person the user tagged now counts as **named** for auto-merge too (it may
+  receive an unnamed cluster; it is still never merged away).
+- **`SIM_*` calibrated on LFW** (`pairs.txt` from the scikit-learn figshare mirror, 6000 pairs, all
+  faces found): genuine vs the 3000 impostor pairs, FAR 1 % at cosine 0.213 (TAR 99.4 %), 0.1 % at
+  0.274; and every cross-identity pair of the ~7.7k embedded images (29.6 M, now printed by the test)
+  for the open-set tail: FAR 1e-3 at 0.293 (TAR 98.4 %), 1e-4 at 0.361 (95.9 %), 1e-5 at 0.426
+  (90.2 %), 1e-6 at 0.513 (75.6 %). A face is compared with every prototype (≈ 400 for 100 people), so
+  per-pair FARs are chosen far below the 1 % target: `SIM_AUTO` 0.40 (≈ 2e-5, ≈ 1 % per face against
+  400 prototypes; anchoring at 0.45 ≈ 1e-5), `SIM_PLAUSIBLE` 0.25 (≈ 3e-3: only among one picture's
+  faces for a person the user asserted), `SIM_SAME` 0.35 (≈ 1e-4, every pair of ≥ 3 faces plus the
+  margin), `SIM_MERGE` 0.50 (≈ 1e-6 per pair, best of ≤ 16: an unattended merge). LFW is celebrities;
+  relatives in a family library are harder, hence the conservative picks. No published threshold
+  for AuraFace / glintr100 was found (InsightFace reports TAR@FAR only).
+- **Overrides:** `ml_sim_auto`, `ml_sim_plausible`, `ml_sim_same`, `ml_sim_merge`,
+  `ml_concept_threshold`, `ml_probe_threshold` (group *ML*, routine `grouping_models`, env
+  `ML_SIM_AUTO`…; defaults computed from the constants). The backend publishes them to a process-wide
+  `archypix_ml::thresholds::{get, set}` at startup and on every admin settings write (one value for the
+  pipeline and the routine, inv. 8); a write to one wakes every model for a full re-solve. Unset, `get()`
+  is the constants, so the tests are unchanged. The frontend still shows the constant concept defaults
+  as placeholders.
 
 ---
 

@@ -106,7 +106,7 @@ services/
     refresh.rs      # the model routine's work (seed, re-solve, diff, invalidate flipped)
     corrections.rs  # removability, reject_under, validate_rename / rename / merge
     board.rs        # model + group CRUD behind /grouping-models, the people model get-or-create
-    people.rs       # people learning in the routine: prototypes, bootstrap, discovery, auto-merge
+    people.rs       # people learning in the routine: prototypes, bootstrap, discovery, auto-merge, suggestions
     faces.rs        # the face API (GET / PUT /pictures/{id}/faces)
   pictures.rs       # the shared types (PictureVariant/ThumbnailSize, list params/items); the
                     #   functions live in pictures/
@@ -419,8 +419,10 @@ re-solving, it rebuilds the prototypes (k-medoids over `derived_members.anchored
 people whose rows changed — kept unless they move materially — and re-solves the pictures near their
 new prototypes (one batched exact pgvector range scan), their members and their manual tags (the
 rest is invalidated at the round cap); once settled it bootstraps, discovers (HDBSCAN over the
-SQL pool, at most hourly unless the backlog is drained; counter in `grouping_models.state`) and
-auto-merges. See `doc/features/40_ml_workers.md` §7–§10.
+SQL pool, at most hourly unless the backlog is drained; counter in `grouping_models.state`),
+auto-merges, names from hints and stores the board suggestions in `state` (named pairs, hint
+conflicts). Its thresholds come from `archypix_ml::thresholds::get()`, which the settings
+(`ml_sim_*`, …) set at startup and on each admin write. See `doc/features/40_ml_workers.md` §7–§10.
 
 **Physical copy & content dedup (11)** — `POST /pictures/{id}/copy` copies a received (or owned)
 picture's bytes into the caller's library as a new owned identity with root-resolved `copy_source_*`

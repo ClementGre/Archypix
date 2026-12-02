@@ -3,6 +3,7 @@
 //! fields are rejected) and hot-swap the live snapshot so the next request sees the change.
 
 use crate::api::middleware::auth_admin::AuthAdmin;
+use crate::infra::settings;
 use crate::repository::app_settings::AppSettingsRepository;
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -37,7 +38,7 @@ pub async fn patch_setting(
         .settings
         .validate_override_str(&payload.key, &payload.value)?;
     AppSettingsRepository::upsert(&state.db, &payload.key, &coerced).await?;
-    reload(&state).await?;
+    reload(&state, &payload.key).await?;
     Ok(Json(state.settings.field_meta()))
 }
 
@@ -54,16 +55,25 @@ pub async fn reset_setting(
         )));
     }
     AppSettingsRepository::delete(&state.db, &key).await?;
-    reload(&state).await?;
+    reload(&state, &key).await?;
     Ok(Json(state.settings.field_meta()))
 }
 
-/// Rebuild the live snapshot from the current DB overrides after a write.
-async fn reload(state: &AppState) -> Result<(), AppError> {
+/// Rebuild the live snapshot from the current DB overrides after a write to `key`.
+async fn reload(state: &AppState, key: &str) -> Result<(), AppError> {
     let overrides = AppSettingsRepository::load_all(&state.db).await?;
     state.settings.reload(&overrides).map_err(|e| {
         AppError::InternalServerError(format!("failed to reload runtime settings: {e}"))
-    })
+    })?;
+    settings::apply_ml_thresholds(&state.settings);
+    let meta = state.settings.field_meta();
+    if meta
+        .iter()
+        .any(|m| m.key == key && m.routine.as_deref() == Some(settings::MODELS))
+    {
+        state.routines.models.wake_all();
+    }
+    Ok(())
 }
 
 // ── Routines tab (feature 23 §5.2 refinement) ───────────────────────────────────

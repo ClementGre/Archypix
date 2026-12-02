@@ -435,10 +435,31 @@ mod tests {
             genuine.len(),
             impostor.len()
         );
-        for far in [0.1, 0.05, 0.01, 0.005, 0.001] {
-            let t = impostor[((impostor.len() as f64 * far) as usize).min(impostor.len() - 1)];
-            let tar = genuine.iter().filter(|s| **s > t).count() as f64 / genuine.len() as f64;
-            println!("FAR {far:>6}: cosine {t:.3}, TAR {tar:.4}");
-        }
+        let report = |impostor: &[f32], fars: &[f64]| {
+            for far in fars {
+                let t = impostor[((impostor.len() as f64 * far) as usize).min(impostor.len() - 1)];
+                let tar = genuine.iter().filter(|s| **s > t).count() as f64 / genuine.len() as f64;
+                println!("FAR {far:>8}: cosine {t:.3}, TAR {tar:.4}");
+            }
+        };
+        report(&impostor, &[0.1, 0.05, 0.01, 0.005, 0.001]);
+        // Every cross-identity pair of the embedded images: the open-set tail one pair list cannot reach.
+        let faces: Vec<(&str, &Vec<f32>)> = cache
+            .iter()
+            .filter_map(|(k, v)| Some((k.split('/').next()?, v.as_ref()?)))
+            .collect();
+        let mut all: Vec<f32> = faces
+            .iter()
+            .enumerate()
+            .flat_map(|(i, a)| {
+                faces[i + 1..]
+                    .iter()
+                    .filter(|b| b.0 != a.0)
+                    .map(|b| dot(a.1, b.1))
+            })
+            .collect();
+        all.sort_by(|a, b| b.total_cmp(a));
+        println!("{} cross-identity pairs", all.len());
+        report(&all, &[0.01, 0.001, 1e-4, 1e-5, 1e-6]);
     }
 }

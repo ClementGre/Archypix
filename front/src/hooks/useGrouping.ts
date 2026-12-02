@@ -4,6 +4,7 @@ import {
     createModel,
     deleteGroup,
     deleteModel,
+    dismissSuggestion,
     editFace,
     getMlStatus,
     getModel,
@@ -13,6 +14,7 @@ import {
     listGroups,
     listModelPictures,
     listModels,
+    listSuggestions,
     mergeGroup,
     type ModelPatch,
     type ModelPictureState,
@@ -87,6 +89,24 @@ export function useModelGroups(modelId: string | null) {
         enabled: !!modelId,
         queryFn: () => listGroups(modelId!),
         refetchInterval: 15_000,
+    })
+}
+
+/** The board's suggestions trail the routine like its counts. */
+export function useModelSuggestions(modelId: string | null) {
+    return useQuery({
+        queryKey: queryKeys.modelSuggestions(modelId ?? ''),
+        enabled: !!modelId,
+        queryFn: () => listSuggestions(modelId!),
+        refetchInterval: 15_000,
+    })
+}
+
+export function useDismissSuggestion() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: (v: { modelId: string; key: string }) => dismissSuggestion(v.modelId, v.key),
+        onSuccess: (_r, v) => void qc.invalidateQueries({queryKey: queryKeys.modelSuggestions(v.modelId)}),
     })
 }
 

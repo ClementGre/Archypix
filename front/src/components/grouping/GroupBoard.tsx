@@ -1,6 +1,6 @@
 // The group board (feature 40 §16): the model's groups as a tree (concepts) or by category (people)
-// with covers and counts, the model-wide lists, and the board edits — new / rename / merge / hide /
-// delete, and setting a cover from the selected photo.
+// with covers and counts, the model-wide lists, people suggestions, and the board edits — new /
+// rename / merge / hide / delete, and setting a cover from the selected photo.
 
 import {useMemo, useState} from 'react'
 import {
@@ -14,6 +14,7 @@ import {
     Plus,
     Sparkles,
     Trash2,
+    X,
 } from 'lucide-react'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
@@ -38,7 +39,7 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
-import {useGroupingMutations} from '@/hooks/useGrouping'
+import {useDismissSuggestion, useGroupingMutations, useModelSuggestions} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
 import {apiErrorMessage} from '@/api/client'
@@ -54,7 +55,7 @@ import {
     subtreeIds,
 } from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
-import type {GroupingModel, ModelGroup, TagCover} from '@/lib/types'
+import type {GroupingModel, HintWho, ModelGroup, ModelSuggestion, TagCover} from '@/lib/types'
 
 /** What the members grid shows: a group's members (or, people, its face-unknown pictures), a
  *  model-wide list, or (null) every member. */
@@ -62,8 +63,8 @@ export type BoardPick = { group: string; faceUnknown?: boolean } | ModelList | n
 
 type BoardDialog =
     | { kind: 'new'; parent: ModelGroup | null }
-    | { kind: 'rename'; group: ModelGroup }
-    | { kind: 'merge'; node: GroupTreeNode }
+    | { kind: 'rename'; group: ModelGroup; text?: string }
+    | { kind: 'merge'; node: GroupTreeNode; into?: string }
     | { kind: 'delete'; group: ModelGroup }
 
 /** The served tag cover at the group's path (explicit → group → recent), else the routine's. */
@@ -181,6 +182,7 @@ export function GroupBoard({model, groups, pick, onPick}: {
             ) : (
                 <ul>{tree.map((n) => row(n, 0))}</ul>
             )}
+            {people && <Suggestions modelId={modelId} tree={tree} onDialog={setDialog}/>}
             {copy.lists.map(([list, label]) => (
                 <button
                     key={list}
@@ -195,6 +197,68 @@ export function GroupBoard({model, groups, pick, onPick}: {
             ))}
             <BoardDialogs modelId={modelId} people={people} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
                           onRemoved={(ids, into) => picked && ids.has(picked) && onPick(into ? {group: into} : null)}/>
+        </div>
+    )
+}
+
+const hintText = (h: HintWho) =>
+    'identity' in h ? h.identity.replace(/^@/, '').split(':')[0] : h.name
+
+/** People suggestions (§7.1, §14): accepting opens the board's own merge / rename dialog. */
+function Suggestions({modelId, tree, onDialog}: {
+    modelId: string
+    tree: GroupTreeNode[]
+    onDialog: (d: BoardDialog) => void
+}) {
+    const {data: suggestions = []} = useModelSuggestions(modelId)
+    const dismiss = useDismissSuggestion()
+    const node = (id: string) => tree.find((n) => n.group.id === id)
+    const item = (s: ModelSuggestion) => {
+        if (s.kind === 'merge') {
+            const [a, b] = [node(s.a), node(s.b)]
+            if (!a || !b) return null
+            // The smaller person merges into the larger one.
+            const [from, into] = a.group.member_count <= b.group.member_count ? [a, b] : [b, a]
+            return (
+                <>
+                    <span className="min-w-0 flex-1">
+                        <b>{groupName(a.group)}</b> and <b>{groupName(b.group)}</b> may be the same person
+                    </span>
+                    <Button variant="ghost" size="sm" className="h-6 px-2 text-xs"
+                            onClick={() => onDialog({kind: 'merge', node: from, into: into.group.id})}>
+                        <GitMerge className="mr-1 h-3.5 w-3.5"/> Merge…
+                    </Button>
+                </>
+            )
+        }
+        const g = node(s.group)
+        if (!g) return null
+        return (
+            <span className="min-w-0 flex-1">
+                Shared as{' '}
+                {s.hints.map((h, i) => (
+                    <button key={i} className="mr-1 underline decoration-dotted"
+                            onClick={() => onDialog({kind: 'rename', group: g.group, text: hintText(h)})}>
+                        {hintText(h)} ({h.count})
+                    </button>
+                ))}
+                — name <b>{groupName(g.group)}</b>?
+            </span>
+        )
+    }
+    if (!suggestions.length) return null
+    return (
+        <div className="mt-2 space-y-1">
+            <h4 className="px-1 text-[11px] font-medium text-muted-foreground">Suggestions</h4>
+            {suggestions.map((s) => (
+                <div key={s.key} className="flex items-center gap-1 rounded-md bg-muted/40 px-2 py-1 text-xs">
+                    {item(s)}
+                    <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0 text-muted-foreground" aria-label="Dismiss"
+                            onClick={() => dismiss.mutate({modelId, key: s.key}, {onError: (e) => toast.error(apiErrorMessage(e))})}>
+                        <X className="h-3.5 w-3.5"/>
+                    </Button>
+                </div>
+            ))}
         </div>
     )
 }
@@ -276,8 +340,8 @@ function BoardDialogs({modelId, people, groups, dialog, onClose, onRemoved}: {
     const [syncedFor, setSyncedFor] = useState<BoardDialog | null>(null)
     if (dialog !== syncedFor) {
         setSyncedFor(dialog)
-        setText(dialog?.kind === 'rename' ? dialog.group.slug : '')
-        setInto('')
+        setText(dialog?.kind === 'rename' ? dialog.text ?? dialog.group.slug : '')
+        setInto(dialog?.kind === 'merge' ? dialog.into ?? '' : '')
         setLabel(null)
     }
     const onError = (e: unknown) => toast.error(apiErrorMessage(e))

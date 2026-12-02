@@ -15,7 +15,7 @@ mod users;
 
 use crate::state::AppState;
 use axum::Router;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 
 pub fn auth_routes() -> Router<AppState> {
     Router::new()
@@ -79,6 +79,11 @@ pub fn authenticated_routes() -> Router<AppState> {
             post(grouping::merge_group),
         )
         .route("/grouping-models/{id}/pictures", get(grouping::pictures))
+        .route("/grouping-models/{id}/suggestions", get(grouping::suggestions))
+        .route(
+            "/grouping-models/{id}/suggestions/{key}",
+            delete(grouping::dismiss_suggestion),
+        )
         // Invites + invitation graph (feature 23 §6)
         .route(
             "/invites",

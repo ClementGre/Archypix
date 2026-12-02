@@ -9,6 +9,7 @@
 use crate::repository::app_settings::AppSettingsRepository;
 use archypix_common::registration::RegistrationMode;
 use archypix_common::settings::{SettingSpec, Settings};
+use archypix_ml::thresholds as th;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -199,6 +200,12 @@ pub mod keys {
         SettingKey::new("ml_text_idle_unload_secs");
     pub const ML_CONCEPTS_DEFAULT_LIST: SettingKey<Vec<String>> =
         SettingKey::new("ml_concepts_default_list");
+    pub const ML_SIM_AUTO: SettingKey<f64> = SettingKey::new("ml_sim_auto");
+    pub const ML_SIM_PLAUSIBLE: SettingKey<f64> = SettingKey::new("ml_sim_plausible");
+    pub const ML_SIM_SAME: SettingKey<f64> = SettingKey::new("ml_sim_same");
+    pub const ML_SIM_MERGE: SettingKey<f64> = SettingKey::new("ml_sim_merge");
+    pub const ML_CONCEPT_THRESHOLD: SettingKey<f64> = SettingKey::new("ml_concept_threshold");
+    pub const ML_PROBE_THRESHOLD: SettingKey<f64> = SettingKey::new("ml_probe_threshold");
 
     // ── Registration ──
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
@@ -385,6 +392,19 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(ML_CONCEPTS_DEFAULT_LIST, group::ML)
             .default("screenshot,document,receipt,whiteboard,meme,food,landscape,selfie")
             .doc("Starter concepts offered when creating a concepts model (comma-separated, any language).", "screenshot,document,receipt"),
+        // Defaults are the model set's constants (archypix_ml::thresholds); a change re-solves every model.
+        SettingSpec::new(ML_SIM_AUTO, group::ML).default_computed(|_| threshold(th::SIM_AUTO), "SIM_AUTO").routine(MODELS)
+            .doc("Face cosine to a person's prototype for automatic placement.", "0.4"),
+        SettingSpec::new(ML_SIM_PLAUSIBLE, group::ML).default_computed(|_| threshold(th::SIM_PLAUSIBLE), "SIM_PLAUSIBLE").routine(MODELS)
+            .doc("Looser face cosine for placing a manually tagged (or identity-hinted) person.", "0.25"),
+        SettingSpec::new(ML_SIM_SAME, group::ML).default_computed(|_| threshold(th::SIM_SAME), "SIM_SAME").routine(MODELS)
+            .doc("Bootstrap: face cosine every kept face must reach to the others.", "0.4"),
+        SettingSpec::new(ML_SIM_MERGE, group::ML).default_computed(|_| threshold(th::SIM_MERGE), "SIM_MERGE").routine(MODELS)
+            .doc("Prototype cosine merging an unnamed person into a named one (named pairs: a suggestion).", "0.5"),
+        SettingSpec::new(ML_CONCEPT_THRESHOLD, group::ML).default_computed(|_| threshold(th::CONCEPT_DEFAULT_THRESHOLD), "CONCEPT_DEFAULT_THRESHOLD").routine(MODELS)
+            .doc("Default zero-shot probability for a concept (and a concept_score rule without min).", "0.01"),
+        SettingSpec::new(ML_PROBE_THRESHOLD, group::ML).default_computed(|_| threshold(th::PROBE_DEFAULT_THRESHOLD), "PROBE_DEFAULT_THRESHOLD").routine(MODELS)
+            .doc("Default probability of a learned concept probe.", "0.5"),
 
         // ── Registration ──
         SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open")
@@ -495,7 +515,32 @@ pub async fn reload_from_db(settings: &Settings, db: &sqlx::PgPool) -> anyhow::R
     let overrides = AppSettingsRepository::load_all(db).await?;
     settings.reload(&overrides)?;
     validate(settings)?;
+    apply_ml_thresholds(settings);
     Ok(())
+}
+
+/// The model routine, which a threshold change wakes in full.
+pub const MODELS: &str = "grouping_models";
+
+/// An `f32` constant as its shortest decimal (`0.3`, not `0.30000001`).
+fn threshold(x: f32) -> Value {
+    x.to_string()
+        .parse::<f64>()
+        .map_or(Value::Null, Value::from)
+}
+
+/// Publish the tunable ML thresholds to `archypix_ml` (feature 40 §17).
+pub fn apply_ml_thresholds(s: &Settings) {
+    use keys::*;
+    let f = |k| s.get(k) as f32;
+    th::set(th::Tuned {
+        sim_auto: f(ML_SIM_AUTO),
+        sim_plausible: f(ML_SIM_PLAUSIBLE),
+        sim_same: f(ML_SIM_SAME),
+        sim_merge: f(ML_SIM_MERGE),
+        concept: f(ML_CONCEPT_THRESHOLD),
+        probe: f(ML_PROBE_THRESHOLD),
+    });
 }
 
 /// Cross-field invariants not expressible per-field.

@@ -66,6 +66,7 @@ export const queryKeys = {
     groupingModels: () => ['grouping', 'models'] as const,
     groupingModel: (id: string) => ['grouping', 'models', id] as const,
     modelGroups: (id: string) => ['grouping', 'groups', id] as const,
+    modelSuggestions: (id: string) => ['grouping', 'suggestions', id] as const,
     modelPictures: (id: string, group: string | null, state: string, variant: string) =>
         ['grouping', 'pictures', id, group, state, variant] as const,
     mlStatus: () => ['grouping', 'ml-status'] as const,

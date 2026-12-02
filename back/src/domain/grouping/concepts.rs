@@ -2,9 +2,7 @@
 //! membership.
 
 use super::{Decisions, Groups, How, Member, ModelGroup, dot};
-use archypix_ml::thresholds::{
-    CONCEPT_DEFAULT_THRESHOLD, PROBE_DEFAULT_THRESHOLD, PROBE_MIN_POSITIVES,
-};
+use archypix_ml::thresholds::{self, PROBE_MIN_POSITIVES};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -120,8 +118,8 @@ impl Concept {
 
     pub fn threshold(&self) -> f32 {
         self.threshold.unwrap_or(match self.trained() {
-            Some(_) => PROBE_DEFAULT_THRESHOLD,
-            None => CONCEPT_DEFAULT_THRESHOLD,
+            Some(_) => thresholds::get().probe,
+            None => thresholds::get().concept,
         })
     }
 
@@ -396,6 +394,7 @@ impl ConceptModel {
 mod tests {
     use super::*;
     use crate::domain::grouping::GroupNode;
+    use archypix_ml::thresholds::{CONCEPT_DEFAULT_THRESHOLD, PROBE_DEFAULT_THRESHOLD};
     use std::collections::HashSet;
 
     fn unit(i: usize) -> Vec<f32> {

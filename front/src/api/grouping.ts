@@ -5,6 +5,7 @@ import type {
     MlStatusCounts,
     ModelGroup,
     ModelKind,
+    ModelSuggestion,
     PeopleSettings,
     PictureFaces,
     PictureListResponse,
@@ -96,6 +97,15 @@ export async function mergeGroup(modelId: string, groupId: string, into: string)
 
 export async function deleteGroup(modelId: string, groupId: string): Promise<void> {
     await apiClient.delete(`${BASE}/${modelId}/groups/${groupId}`)
+}
+
+export async function listSuggestions(modelId: string): Promise<ModelSuggestion[]> {
+    const {data} = await apiClient.get<ModelSuggestion[]>(`${BASE}/${modelId}/suggestions`)
+    return data
+}
+
+export async function dismissSuggestion(modelId: string, key: string): Promise<void> {
+    await apiClient.delete(`${BASE}/${modelId}/suggestions/${encodeURIComponent(key)}`)
 }
 
 export type ModelPictureState = 'members' | 'unmatched' | 'face_unknown' | 'pool'

@@ -2,7 +2,7 @@
 //! prototypes (k-medoids), bootstrap, discovery (HDBSCAN) and auto-merge. Pure.
 
 use super::{Decisions, How, Member, ModelGroup, dot, parse_slug};
-use archypix_ml::thresholds::{MARGIN, SIM_AUTO, SIM_MERGE, SIM_PLAUSIBLE, SIM_SAME};
+use archypix_ml::thresholds::{self, MARGIN};
 use pathfinding::kuhn_munkres::kuhn_munkres;
 use pathfinding::matrix::Matrix;
 use serde::{Deserialize, Serialize};
@@ -99,11 +99,61 @@ pub struct ModelState {
     pub discovered_at: Option<chrono::NaiveDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovered_pool: Option<String>,
+    /// Board suggestions, and the digest of the people they were computed from.
+    #[serde(default)]
+    pub suggestions: Vec<Suggestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_from: Option<String>,
+    /// Dismissed suggestion keys: written by the API only, so the routine never serializes them.
+    #[serde(default, skip_serializing)]
+    pub dismissed: Vec<String>,
 }
 
 impl ModelState {
     pub fn read(v: &Value) -> Self {
         serde_json::from_value(v.clone()).unwrap_or_default()
+    }
+
+    /// The suggestions not dismissed.
+    pub fn open_suggestions(&self) -> impl Iterator<Item = &Suggestion> {
+        self.suggestions
+            .iter()
+            .filter(|s| !self.dismissed.contains(&s.key()))
+    }
+}
+
+/// A board suggestion (§7.1, §14): only ever shown, never applied by the routine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Suggestion {
+    /// Two named people whose prototypes come within `SIM_MERGE` (`a < b`).
+    Merge { a: Uuid, b: Uuid, similarity: f32 },
+    /// An unnamed person whose faces carry conflicting hints, most frequent first.
+    HintConflict { group: Uuid, hints: Vec<HintCount> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HintCount {
+    #[serde(flatten)]
+    pub hint: HintWho,
+    pub count: usize,
+}
+
+impl Suggestion {
+    /// Stable across recomputations: what a dismissal records.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Merge { a, b, .. } => format!("merge:{a}:{b}"),
+            Self::HintConflict { group, .. } => format!("hint_conflict:{group}"),
+        }
+    }
+
+    /// The people it names.
+    pub fn groups(&self) -> Vec<Uuid> {
+        match self {
+            Self::Merge { a, b, .. } => vec![*a, *b],
+            Self::HintConflict { group, .. } => vec![*group],
+        }
     }
 }
 
@@ -214,6 +264,22 @@ pub const MIN_NAMING_HINTS: usize = 2;
 pub fn naming_hint(hints: &[HintWho]) -> Option<HintWho> {
     let first = hints.first()?;
     (hints.len() >= MIN_NAMING_HINTS && hints.iter().all(|h| h == first)).then(|| first.clone())
+}
+
+/// `hints` counted, most frequent first, when they name more than one person (§14 conflict).
+pub fn hint_conflict(hints: &[HintWho]) -> Option<Vec<HintCount>> {
+    let mut counts: Vec<HintCount> = Vec::new();
+    for h in hints {
+        match counts.iter_mut().find(|c| c.hint == *h) {
+            Some(c) => c.count += 1,
+            None => counts.push(HintCount {
+                hint: h.clone(),
+                count: 1,
+            }),
+        }
+    }
+    counts.sort_by(|a, b| b.count.cmp(&a.count));
+    (counts.len() > 1).then_some(counts)
 }
 
 impl HintWho {
@@ -329,6 +395,7 @@ impl PeopleModel {
     /// automatic people; what is left is the pool.
     /// `prior`: the picture's cached members (an anchored automatic placement stays anchored).
     pub fn solve(&self, faces: &[Face], d: &Decisions, prior: &[Member]) -> FaceSolution {
+        let t = thresholds::get();
         let faces: Vec<&Face> = faces
             .iter()
             .filter(|f| !self.flags.contains(&f.id))
@@ -387,7 +454,7 @@ impl PeopleModel {
                     })
                 })
                 .flatten()
-                .filter(|(_, s)| *s >= SIM_AUTO)
+                .filter(|(_, s)| *s >= t.sim_auto)
                 .map_or(0.0, |(_, s)| s)
         };
         let known: Vec<Uuid> = asserted
@@ -403,7 +470,7 @@ impl PeopleModel {
                     .iter()
                     .map(|f| {
                         let s = self.sim(*p, &f.embedding)?;
-                        (s >= SIM_PLAUSIBLE).then(|| s - displaced(f))
+                        (s >= t.sim_plausible).then(|| s - displaced(f))
                     })
                     .collect()
             })
@@ -443,7 +510,7 @@ impl PeopleModel {
                     held.contains(&f.id)
                         || self
                             .nearest(&f.embedding, |_| true)
-                            .is_some_and(|(p, s)| d.rejected.contains(&p) && s >= SIM_PLAUSIBLE)
+                            .is_some_and(|(p, s)| d.rejected.contains(&p) && s >= t.sim_plausible)
                 })
                 .copied()
                 .collect();
@@ -504,7 +571,11 @@ impl PeopleModel {
                 people
                     .iter()
                     .map(|p| {
-                        let min = if self.hinted(f, *p) { SIM_PLAUSIBLE } else { SIM_AUTO };
+                        let min = if self.hinted(f, *p) {
+                            t.sim_plausible
+                        } else {
+                            t.sim_auto
+                        };
                         self.sim(*p, &f.embedding).filter(|s| *s >= min)
                     })
                     .collect()
@@ -524,7 +595,7 @@ impl PeopleModel {
                 How::Auto,
                 Some(s),
                 Some(f.id),
-                kept || s >= SIM_AUTO + MARGIN,
+                kept || s >= t.sim_auto + MARGIN,
             ));
         }
 
@@ -666,6 +737,7 @@ pub fn moved(old: &[Vec<f32>], new: &[Vec<f32>]) -> bool {
 /// A new person's first faces from group photos where they are tagged but unplaced (§7.1
 /// bootstrap: per picture the most shared candidate, kept only when conclusive).
 pub fn bootstrap(pictures: &[Vec<(Uuid, Vec<f32>)>]) -> Option<Vec<Uuid>> {
+    let t = thresholds::get();
     if pictures.len() < 3 || pictures.iter().any(Vec::is_empty) {
         return None;
     }
@@ -694,16 +766,18 @@ pub fn bootstrap(pictures: &[Vec<(Uuid, Vec<f32>)>]) -> Option<Vec<Uuid>> {
         }
         kept.push(scored[0].1);
     }
-    let coherent = kept
-        .iter()
-        .enumerate()
-        .all(|(i, a)| kept.iter().skip(i + 1).all(|b| dot(&a.1, &b.1) >= SIM_SAME));
+    let coherent = kept.iter().enumerate().all(|(i, a)| {
+        kept.iter()
+            .skip(i + 1)
+            .all(|b| dot(&a.1, &b.1) >= t.sim_same)
+    });
     coherent.then(|| kept.iter().map(|(id, _)| *id).collect())
 }
 
 /// HDBSCAN (`min_cluster_size` 3) over pool faces; a cluster keeps the faces ≥ `SIM_AUTO` to its
 /// medoid and proposes a person when 3 remain. Returns the clusters' faces.
 pub fn discover(pool: &[(Uuid, Vec<f32>)]) -> Vec<Vec<(Uuid, Vec<f32>)>> {
+    let t = thresholds::get();
     use petal_clustering::{Fit, HDbscan};
     if pool.len() < MIN_CLUSTER_SIZE {
         return Vec::new();
@@ -734,7 +808,7 @@ pub fn discover(pool: &[(Uuid, Vec<f32>)]) -> Vec<Vec<(Uuid, Vec<f32>)>> {
             let centre = medoids(&members, 1).pop()?;
             let kept: Vec<_> = members
                 .into_iter()
-                .filter(|(_, v)| dot(v, &centre.1) >= SIM_AUTO)
+                .filter(|(_, v)| dot(v, &centre.1) >= t.sim_auto)
                 .collect();
             (kept.len() >= MIN_CLUSTER_SIZE).then_some(kept)
         })
@@ -743,7 +817,7 @@ pub fn discover(pool: &[(Uuid, Vec<f32>)]) -> Vec<Vec<(Uuid, Vec<f32>)>> {
     out
 }
 
-/// A person as auto-merge reads it.
+/// A person as auto-merge and merge suggestions read it.
 #[derive(Debug, Clone)]
 pub struct MergeCandidate {
     pub id: Uuid,
@@ -751,15 +825,18 @@ pub struct MergeCandidate {
     pub prototypes: Vec<Vec<f32>>,
 }
 
+/// The best cosine between two people's prototypes.
+fn closeness(a: &MergeCandidate, b: &MergeCandidate) -> f32 {
+    a.prototypes
+        .iter()
+        .flat_map(|x| b.prototypes.iter().map(move |y| dot(x, y)))
+        .fold(f32::NEG_INFINITY, f32::max)
+}
+
 /// Unnamed people whose prototypes come within `SIM_MERGE` of a named person: `(from, into)`,
 /// into the nearest. Named people are never merged together.
 pub fn merges(people: &[MergeCandidate]) -> Vec<(Uuid, Uuid)> {
-    let closeness = |a: &MergeCandidate, b: &MergeCandidate| {
-        a.prototypes
-            .iter()
-            .flat_map(|x| b.prototypes.iter().map(move |y| dot(x, y)))
-            .fold(f32::NEG_INFINITY, f32::max)
-    };
+    let t = thresholds::get();
     people
         .iter()
         .filter(|u| u.unnamed)
@@ -768,16 +845,43 @@ pub fn merges(people: &[MergeCandidate]) -> Vec<(Uuid, Uuid)> {
                 .iter()
                 .filter(|n| !n.unnamed)
                 .map(|n| (n.id, closeness(u, n)))
-                .filter(|(_, s)| *s >= SIM_MERGE)
+                .filter(|(_, s)| *s >= t.sim_merge)
                 .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
                 .map(|(into, _)| (u.id, into))
         })
         .collect()
 }
 
+/// Named people within `SIM_MERGE` of each other: suggested only (§7.1), closest first.
+pub fn merge_suggestions(people: &[MergeCandidate]) -> Vec<Suggestion> {
+    let t = thresholds::get();
+    let mut named: Vec<&MergeCandidate> = people.iter().filter(|p| !p.unnamed).collect();
+    named.sort_by_key(|p| p.id);
+    let mut out: Vec<Suggestion> = named
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| named[i + 1..].iter().map(move |b| (*a, *b)))
+        .filter_map(|(a, b)| {
+            let s = closeness(a, b);
+            (s >= t.sim_merge).then_some(Suggestion::Merge {
+                a: a.id,
+                b: b.id,
+                similarity: s,
+            })
+        })
+        .collect();
+    let sim = |s: &Suggestion| match s {
+        Suggestion::Merge { similarity, .. } => *similarity,
+        Suggestion::HintConflict { .. } => 0.0,
+    };
+    out.sort_by(|x, y| sim(y).total_cmp(&sim(x)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use archypix_ml::thresholds::{SIM_AUTO, SIM_PLAUSIBLE};
 
     /// A unit vector along `axis`, tilted towards `axis + 1` by `t` (cosine to the pure axis falls
     /// as `t` grows).
@@ -1139,6 +1243,62 @@ mod tests {
         );
         let m = merges(&[alice.clone(), bob, person7.clone(), stranger]);
         assert_eq!(m, [(person7.id, alice.id)]);
+    }
+
+    /// Two close named people are only suggested; unnamed ones are auto-merge's (§7.1).
+    #[test]
+    fn named_pairs_are_suggested() {
+        let c = |unnamed, axis, t| MergeCandidate {
+            id: Uuid::new_v4(),
+            unnamed,
+            prototypes: vec![v(axis, t)],
+        };
+        let (alice, alice2, bob, person7) = (
+            c(false, 0, 0.0),
+            c(false, 0, 0.1),
+            c(false, 5, 0.0),
+            c(true, 0, 0.05),
+        );
+        let s = merge_suggestions(&[alice.clone(), alice2.clone(), bob, person7]);
+        let [Suggestion::Merge { a, b, similarity }] = s.as_slice() else {
+            panic!("one pair: {s:?}");
+        };
+        let mut pair = [alice.id, alice2.id];
+        pair.sort();
+        assert_eq!([*a, *b], pair);
+        assert!(*similarity >= thresholds::get().sim_merge);
+        assert_eq!(s[0].key(), format!("merge:{}:{}", pair[0], pair[1]));
+    }
+
+    #[test]
+    fn conflicting_hints_are_counted() {
+        let id = HintWho::Identity("@alice:a.test".into());
+        let name = HintWho::Name("Bob".into());
+        assert_eq!(
+            hint_conflict(&[id.clone(), id.clone()]),
+            None,
+            "agreeing hints"
+        );
+        let c = hint_conflict(&[name.clone(), id.clone(), id.clone()]).unwrap();
+        assert_eq!(c[0], HintCount { hint: id, count: 2 });
+        assert_eq!(
+            c[1],
+            HintCount {
+                hint: name,
+                count: 1
+            }
+        );
+        let s = Suggestion::HintConflict {
+            group: Uuid::nil(),
+            hints: c,
+        };
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["kind"], "hint_conflict");
+        assert_eq!(
+            json["hints"][0],
+            serde_json::json!({"identity": "@alice:a.test", "count": 2})
+        );
+        assert_eq!(serde_json::from_value::<Suggestion>(json).unwrap(), s);
     }
 
     #[test]

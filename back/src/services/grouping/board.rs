@@ -3,7 +3,9 @@
 use super::corrections::{merge, validate_rename};
 use super::{Tree, primary_tree, scope_overlaps, trees};
 use crate::domain::grouping::concepts::ConceptData;
-use crate::domain::grouping::people::{PeopleSettings, PersonData, parse_identity};
+use crate::domain::grouping::people::{
+    ModelState, PeopleSettings, PersonData, Suggestion, parse_identity,
+};
 use crate::domain::grouping::{GroupingKind, GroupingModel, Groups, ModelGroup, parse_slug};
 use crate::domain::routine::TagRenameInput;
 use crate::domain::tag::TagPath;
@@ -259,6 +261,57 @@ pub async fn list_groups(
             }
         })
         .collect())
+}
+
+/// A board suggestion with the key that dismisses it.
+#[derive(Debug, Serialize)]
+pub struct SuggestionView {
+    pub key: String,
+    #[serde(flatten)]
+    pub suggestion: Suggestion,
+}
+
+/// The model's open suggestions (§7.1, §14) on people still live (and, for a hint conflict, still
+/// unnamed): the routine's list trails board edits.
+pub async fn suggestions(
+    db: &PgPool,
+    user_id: Uuid,
+    model_id: Uuid,
+) -> Result<Vec<SuggestionView>, AppError> {
+    let model = owned_model(db, user_id, model_id).await?;
+    let rows = GroupingRepository::list_groups(db, model_id).await?;
+    let unnamed = |id: Uuid| {
+        rows.iter()
+            .find(|g| g.id == id)
+            .map(|g| PersonData::from_group(g).unnamed)
+    };
+    let state = ModelState::read(&model.state);
+    Ok(state
+        .open_suggestions()
+        .filter(|s| match s {
+            Suggestion::Merge { a, b, .. } => unnamed(*a).is_some() && unnamed(*b).is_some(),
+            Suggestion::HintConflict { group, .. } => unnamed(*group) == Some(true),
+        })
+        .map(|s| SuggestionView {
+            key: s.key(),
+            suggestion: s.clone(),
+        })
+        .collect())
+}
+
+/// Dismiss an open suggestion for good.
+pub async fn dismiss_suggestion(
+    db: &PgPool,
+    user_id: Uuid,
+    model_id: Uuid,
+    key: &str,
+) -> Result<(), AppError> {
+    let model = owned_model(db, user_id, model_id).await?;
+    let state = ModelState::read(&model.state);
+    if !state.open_suggestions().any(|s| s.key() == key) {
+        return Err(AppError::NotFound);
+    }
+    GroupingRepository::add_model_state_item(db, model_id, "dismissed", key).await
 }
 
 /// Each of `rows`' path in the model's primary tree and display name there (feature 34).

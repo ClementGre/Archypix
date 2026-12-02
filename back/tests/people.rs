@@ -869,6 +869,68 @@ async fn d2_auto_merge(db: PgPool) {
     assert_eq!(merged, Some(alice));
 }
 
+/// Close named people and conflicting hints are suggestions (§7.1, §14); a dismissal survives
+/// the routine, and a suggestion on a merged-away person is gone.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn suggestions_and_dismissals(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let alice = person(&db, &k, "Alice", Some(ALICE)).await;
+    let alicia = person(&db, &k, "Alicia", Some(ALICE)).await;
+    person(&db, &k, "Bob", Some(BOB)).await;
+    let p2 = person_data(&db, &k, "Person_2", Some(40), true).await;
+    for (j, name) in ["Eve", "Eva"].iter().enumerate() {
+        let (p, faces) = pic(&db, &k, &format!("s{j}"), &[near(40, 0.97, 200 + j)]).await;
+        sqlx::query("INSERT INTO ml_face_hints (picture_id, face_id, name) VALUES ($1, $2, $3)")
+            .bind(p)
+            .bind(faces[0])
+            .bind(name)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    settle(&db, &k).await;
+    let (user, model) = (k.user, k.model);
+    let list = move |db: PgPool| async move {
+        let s = board::suggestions(&db, user, model).await.unwrap();
+        s.into_iter()
+            .map(|v| serde_json::to_value(v).unwrap())
+            .collect::<Vec<Value>>()
+    };
+    let s = list(db.clone()).await;
+    assert_eq!(s.len(), 2, "{s:?}");
+    let merge = s.iter().find(|v| v["kind"] == "merge").unwrap();
+    let mut pair = [alice.to_string(), alicia.to_string()];
+    pair.sort();
+    assert_eq!(
+        [&merge["a"], &merge["b"]],
+        [&json!(pair[0]), &json!(pair[1])]
+    );
+    let conflict = s.iter().find(|v| v["kind"] == "hint_conflict").unwrap();
+    assert_eq!(conflict["group"], json!(p2));
+    assert_eq!(conflict["hints"].as_array().unwrap().len(), 2);
+
+    let key = conflict["key"].as_str().unwrap().to_string();
+    board::dismiss_suggestion(&db, k.user, k.model, &key)
+        .await
+        .unwrap();
+    assert!(matches!(
+        board::dismiss_suggestion(&db, k.user, k.model, "merge:nope").await,
+        Err(AppError::NotFound)
+    ));
+    refresh(&db, k.model).await;
+    let s = list(db.clone()).await;
+    assert_eq!(s.len(), 1, "the dismissal outlives a refresh");
+    assert_eq!(s[0]["kind"], "merge");
+
+    sqlx::query("UPDATE model_groups SET merged_into = $1 WHERE id = $2")
+        .bind(alice)
+        .bind(alicia)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(list(db.clone()).await.is_empty(), "accepted merge");
+}
+
 /// Owner hints (§14) name an unnamed person only when ≥ 2 of its faces agree; a conflict, a lone
 /// hint or a chosen name blocks it; a non-ASCII name keeps the free label as a display name.
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -877,11 +939,27 @@ async fn hints_name_only_on_agreement(db: PgPool) {
     let k = setup(&db, json!({})).await;
     type Hint = (Option<&'static str>, Option<&'static str>);
     let cases: [(&str, bool, &[Hint]); 5] = [
-        ("Person_1", true, &[(Some("@dan:x.test"), None), (Some("@dan:x.test"), None)]),
-        ("Person_2", true, &[(None, Some("Eve")), (None, Some("Eva"))]),
+        (
+            "Person_1",
+            true,
+            &[(Some("@dan:x.test"), None), (Some("@dan:x.test"), None)],
+        ),
+        (
+            "Person_2",
+            true,
+            &[(None, Some("Eve")), (None, Some("Eva"))],
+        ),
         ("Person_3", true, &[(None, Some("Zoe"))]),
-        ("Person_4", true, &[(None, Some("Élodie")), (None, Some("Élodie"))]),
-        ("Bobby", false, &[(None, Some("Robert")), (None, Some("Robert"))]),
+        (
+            "Person_4",
+            true,
+            &[(None, Some("Élodie")), (None, Some("Élodie"))],
+        ),
+        (
+            "Bobby",
+            false,
+            &[(None, Some("Robert")), (None, Some("Robert"))],
+        ),
     ];
     let mut ids = Vec::new();
     for (i, (slug, unnamed, hints)) in cases.iter().enumerate() {
@@ -925,7 +1003,11 @@ async fn hints_name_only_on_agreement(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(meta[0].display_name.as_deref(), Some("Élodie"));
-    assert_eq!(get(ids[4]).slug, "Bobby", "a chosen name is never overridden");
+    assert_eq!(
+        get(ids[4]).slug,
+        "Bobby",
+        "a chosen name is never overridden"
+    );
 }
 
 /// Discovery: three similar pool faces become `Person_1`; covers focus on the main prototype.

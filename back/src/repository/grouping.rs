@@ -723,7 +723,7 @@ impl GroupingRepository {
         Ok(())
     }
 
-    /// Overwrite the routine-owned `state` of a model.
+    /// Merge `state`'s top-level keys into a model's `state` (keys it lacks are kept).
     #[tracing::instrument(skip(ex, state))]
     pub async fn set_model_state<'e, E>(
         ex: E,
@@ -734,9 +734,35 @@ impl GroupingRepository {
         E: Executor<'e, Database = Postgres>,
     {
         sqlx::query!(
-            "UPDATE grouping_models SET state = $2 WHERE id = $1",
+            "UPDATE grouping_models SET state = state || $2 WHERE id = $1",
             model_id,
             state
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Append `item` to the array `state->field` of a model, once.
+    #[tracing::instrument(skip(ex))]
+    pub async fn add_model_state_item<'e, E>(
+        ex: E,
+        model_id: Uuid,
+        field: &str,
+        item: &str,
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE grouping_models
+             SET state = jsonb_set(state, ARRAY[$2::text],
+                                   COALESCE(state -> $2, '[]'::jsonb) || to_jsonb($3::text))
+             WHERE id = $1 AND NOT COALESCE(state -> $2, '[]'::jsonb) ? $3",
+            model_id,
+            field,
+            item
         )
         .execute(ex)
         .await

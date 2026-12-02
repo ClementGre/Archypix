@@ -7,7 +7,7 @@ use crate::repository::grouping::GroupingRepository;
 use crate::repository::picture::{GroupingFilter, GroupingState};
 use crate::services;
 use crate::services::grouping::board::{
-    self, GroupEdit, GroupEdited, GroupView, ModelEdit, NewGroup, NewModel,
+    self, GroupEdit, GroupEdited, GroupView, ModelEdit, NewGroup, NewModel, SuggestionView,
 };
 use crate::services::grouping::faces::{self, FaceEdit, PictureFaces};
 use crate::services::pictures::{PictureListParams, PictureListResult};
@@ -254,4 +254,27 @@ pub async fn pictures(
     )
     .await?;
     Ok(Json(result))
+}
+
+/// `GET /grouping-models/{id}/suggestions` — the board's open suggestions (§7.1, §14).
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn suggestions(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<SuggestionView>>, AppError> {
+    Ok(Json(
+        board::suggestions(&state.db, auth.user_id()?, id).await?,
+    ))
+}
+
+/// `DELETE /grouping-models/{id}/suggestions/{key}` — dismiss a suggestion for good.
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), model_id = %id))]
+pub async fn dismiss_suggestion(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path((id, key)): Path<(Uuid, String)>,
+) -> Result<Json<Value>, AppError> {
+    board::dismiss_suggestion(&state.db, auth.user_id()?, id, &key).await?;
+    Ok(Json(json!({ "dismissed": true })))
 }

@@ -426,6 +426,8 @@ interface Group {
 | `POST /grouping-models/{id}/groups/{gid}/merge` | `{ into }` | `{ ok: true }` |
 | `DELETE /grouping-models/{id}/groups/{gid}` | — | `{ deleted: true }` |
 | `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched` \| `face_unknown` \| `pool`), + every `GET /pictures` list param | `PictureListResult` |
+| `GET /grouping-models/{id}/suggestions` | — | `Suggestion[]` (below; `[]` for other kinds) |
+| `DELETE /grouping-models/{id}/suggestions/{key}` | — | `{ dismissed: true }`, for good; `404` unless an open suggestion |
 | `GET /pictures/{id}/faces` | — | `PictureFaces` (below); `409` when faces are off |
 | `PUT /pictures/{id}/faces/{face_id}` | `{ person: <group id> \| {"new": "<label>"} \| "not_a_person" \| null }` | the re-solved `PictureFaces` |
 
@@ -441,6 +443,11 @@ interface Group {
 - `POST /grouping-models/{id}/groups` creates concepts only (people come from tags and faces).
 - People settings: `{ after_removal?: "reassign" | "hold", categories?: string[], default_category?:
   string (default "Others") }`, unknown keys a `400`.
+- Suggestions (people, feature 40 §7.1 / §14) are computed by the model routine and only shown:
+  `{ key; kind: "merge"; a; b; similarity }` (two named people whose prototypes come within
+  `SIM_MERGE`; accept with the merge endpoint) or `{ key; kind: "hint_conflict"; group; hints:
+  ({ identity } | { name } & { count })[] }` (an unnamed person whose owner hints disagree; accept by
+  renaming). Suggestions on merged-away people, or on a person named since, are left out.
 
 ```ts
 interface PictureFaces {
@@ -463,8 +470,8 @@ under the primary root; on a one-face picture the previous person's manual tags 
 `"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. A trashed
 picture is a `409`, so is `{"new"}` naming a category or the `unmatched` bucket. The model routine
 and the pipeline are woken for the picture.
-- `threshold` applies to the concept's active scorer; unset, it defaults to `0.01` for zero-shot and
-  `0.5` once a probe is learned.
+- `threshold` applies to the concept's active scorer; unset, it defaults to the instance's
+  `ml_concept_threshold` (`0.01`) for zero-shot and `ml_probe_threshold` (`0.5`) once a probe is learned.
 
 ---
 

@@ -61,6 +61,11 @@ impl ModelRoutines {
         Self { handle, pending }
     }
 
+    /// Wake every model for a full re-solve (a threshold changed).
+    pub fn wake_all(&self) {
+        self.handle.trigger_debounced(ModelWake::All);
+    }
+
     /// Wake every model of `user_id` for a full re-solve (debounced).
     pub fn wake_user(&self, user_id: Uuid) {
         self.handle.trigger_debounced(ModelWake::User(user_id));

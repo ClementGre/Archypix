@@ -686,6 +686,15 @@ export interface PersonData {
     prototypes?: number
 }
 
+/** An origin owner's hint on a face (feature 40 §14). */
+export type HintWho = { identity: string } | { name: string }
+
+/** `GET /grouping-models/{id}/suggestions` (feature 40 §7.1, §14); `key` dismisses it. */
+export type ModelSuggestion = { key: string } & (
+    | { kind: 'merge'; a: string; b: string; similarity: number }
+    | { kind: 'hint_conflict'; group: string; hints: (HintWho & { count: number })[] }
+)
+
 /** People model settings (feature 40 §7.1). */
 export interface PeopleSettings {
     after_removal?: 'reassign' | 'hold'

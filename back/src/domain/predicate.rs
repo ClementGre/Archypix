@@ -584,7 +584,7 @@ fn parse_concept_score(value: &Value, path: &str) -> Result<Predicate, String> {
     let prompt = crate::domain::grouping::concepts::validate_prompt(prompt)
         .map_err(|e| format!("{}: {e}", at(path)))?;
     let min = match obj.get("min") {
-        None => archypix_ml::thresholds::CONCEPT_DEFAULT_THRESHOLD,
+        None => archypix_ml::thresholds::get().concept,
         Some(v) => num_value(v, "min", path)? as f32,
     };
     if !(0.0..=1.0).contains(&min) {

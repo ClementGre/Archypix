@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE grouping_models\n             SET state = jsonb_set(state, ARRAY[$2::text],\n                                   COALESCE(state -> $2, '[]'::jsonb) || to_jsonb($3::text))\n             WHERE id = $1 AND NOT COALESCE(state -> $2, '[]'::jsonb) ? $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f8edb3c3acbe226529e213998872ae14c5a7a574d3f0a9e037f764c588a4d2c"
+}

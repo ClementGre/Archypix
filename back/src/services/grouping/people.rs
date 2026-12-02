@@ -1,11 +1,12 @@
 //! The people model's learning in its routine (feature 40 §7.1): prototypes from anchored faces,
-//! bootstrap from group photos, discovery over the pool, auto-merge into named people.
+//! bootstrap from group photos, discovery over the pool, auto-merge into named people, suggestions.
 
 use super::corrections::merge;
 use super::refresh::Decided;
 use super::{KindModel, LoadedModel};
 use crate::domain::grouping::people::{
     self, HintWho, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
+    Suggestion,
 };
 use crate::domain::grouping::{How, ModelGroup, dot, parse_slug};
 use crate::domain::tag_metadata::TagMetadata;
@@ -16,7 +17,7 @@ use crate::repository::tag_metadata::TagMetadataRepository;
 use crate::services::grouping::board;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
-use archypix_ml::thresholds::{SIM_MERGE, SIM_PLAUSIBLE};
+use archypix_ml::thresholds;
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -159,11 +160,16 @@ pub(super) async fn affected(
         .iter()
         .flat_map(|p| model.persons.get(p).into_iter().flatten().cloned())
         .collect();
-    let mut out: HashSet<Uuid> =
-        GroupingRepository::pictures_near(db, &loaded.model, MODEL_SET, &vectors, SIM_PLAUSIBLE)
-            .await?
-            .into_iter()
-            .collect();
+    let mut out: HashSet<Uuid> = GroupingRepository::pictures_near(
+        db,
+        &loaded.model,
+        MODEL_SET,
+        &vectors,
+        thresholds::get().sim_plausible,
+    )
+    .await?
+    .into_iter()
+    .collect();
     for p in changed {
         if let Some(ex) = decided.examples.get(p) {
             out.extend(ex.positives.iter().map(|(id, _)| *id));
@@ -188,19 +194,90 @@ pub(super) async fn grow(
     bootstrap(db, loaded, &mut out).await?;
     discover(db, loaded, &mut out).await?;
     auto_merge(db, loaded, decided, &mut out).await?;
-    name_from_hints(db, loaded, decided, &mut out).await?;
+    let conflicts = name_from_hints(db, loaded, decided, &mut out).await?;
+    suggest(db, loaded, decided, conflicts).await?;
     Ok(out)
+}
+
+/// People as merges read them: an unnamed person the user tagged counts as named (its tag names it).
+fn merge_candidates(rows: &[ModelGroup], decided: &Decided) -> Vec<MergeCandidate> {
+    rows.iter()
+        .map(|g| {
+            let data = PersonData::from_group(g);
+            let tagged = decided
+                .examples
+                .get(&g.id)
+                .is_some_and(|e| !e.positives.is_empty());
+            MergeCandidate {
+                id: g.id,
+                unnamed: data.unnamed && !tagged,
+                prototypes: data.prototypes.into_iter().map(|p| p.vector).collect(),
+            }
+        })
+        .filter(|c| !c.prototypes.is_empty())
+        .collect()
+}
+
+/// Board suggestions (§7.1, §14): named pairs within `SIM_MERGE`, recomputed only when the people,
+/// their prototypes or the threshold changed, plus the hint `conflicts`.
+async fn suggest(
+    db: &PgPool,
+    loaded: &mut LoadedModel,
+    decided: &Decided,
+    conflicts: Vec<Suggestion>,
+) -> Result<(), AppError> {
+    let rows = GroupingRepository::list_groups(db, loaded.model.id).await?;
+    let candidates = merge_candidates(&rows, decided);
+    let digest = {
+        let mut h = Sha256::new();
+        h.update(thresholds::get().sim_merge.to_le_bytes());
+        for g in &rows {
+            let data = PersonData::from_group(g);
+            h.update(g.id.as_bytes());
+            h.update([u8::from(
+                candidates.iter().any(|c| c.id == g.id && c.unnamed),
+            )]);
+            data.prototypes
+                .iter()
+                .for_each(|p| h.update(p.face.as_bytes()));
+        }
+        hex::encode(&h.finalize()[..16])
+    };
+    let mut state = ModelState::read(&loaded.model.state);
+    let mut next: Vec<Suggestion> = if state.suggested_from.as_deref() == Some(digest.as_str()) {
+        state
+            .suggestions
+            .iter()
+            .filter(|s| matches!(s, Suggestion::Merge { .. }))
+            .cloned()
+            .collect()
+    } else {
+        tokio::task::spawn_blocking(move || people::merge_suggestions(&candidates))
+            .await
+            .map_err(|e| AppError::InternalServerError(e.to_string()))?
+    };
+    next.extend(conflicts);
+    if next == state.suggestions && state.suggested_from.as_deref() == Some(digest.as_str()) {
+        return Ok(());
+    }
+    state.suggestions = next;
+    state.suggested_from = Some(digest);
+    let state = serde_json::to_value(&state).expect("model state serializes");
+    GroupingRepository::set_model_state(db, loaded.model.id, &state).await?;
+    loaded.model.state = state;
+    Ok(())
 }
 
 /// An unnamed person (without manual tags) whose hinted faces agree (`people::naming_hint`) takes
 /// the hint's name, and its identity for an identity hint (§14). A name with no lossless label
-/// keeps the free label and becomes the display name at the primary path.
+/// keeps the free label and becomes the display name at the primary path. Returns the people
+/// whose hints conflict, as suggestions.
 async fn name_from_hints(
     db: &PgPool,
     loaded: &LoadedModel,
     decided: &Decided,
     out: &mut Grown,
-) -> Result<(), AppError> {
+) -> Result<Vec<Suggestion>, AppError> {
     let model_id = loaded.model.id;
     let rows = GroupingRepository::list_groups(db, model_id).await?;
     let unnamed: Vec<&ModelGroup> = rows
@@ -215,13 +292,20 @@ async fn name_from_hints(
         })
         .collect();
     if unnamed.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let ids: Vec<Uuid> = unnamed.iter().map(|g| g.id).collect();
     let mut hints: HashMap<Uuid, Vec<HintWho>> = HashMap::new();
     for (g, who) in GroupingRepository::member_hints(db, model_id, &ids).await? {
         hints.entry(g).or_default().push(who);
     }
+    let conflicts: Vec<Suggestion> = unnamed
+        .iter()
+        .filter_map(|g| {
+            let hints = people::hint_conflict(hints.get(&g.id)?)?;
+            Some(Suggestion::HintConflict { group: g.id, hints })
+        })
+        .collect();
     let paths: HashMap<Uuid, String> = rows
         .iter()
         .zip(board::group_names(db, &loaded.model, &rows).await?)
@@ -290,7 +374,8 @@ async fn name_from_hints(
         taken.extend(slug);
         out.regrouped = true;
     }
-    tx.commit().await.map_err(map_sqlx_error)
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(conflicts)
 }
 
 /// A person without prototypes, manually tagged but unplaced on ≥ 3 pictures, takes the face those
@@ -386,6 +471,7 @@ async fn discover(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Res
         .people()
         .map(|p| p.persons.values().flatten().cloned().collect())
         .unwrap_or_default();
+    let merge_at = thresholds::get().sim_merge;
     let clusters = tokio::task::spawn_blocking(move || {
         people::discover(&pool)
             .into_iter()
@@ -397,7 +483,7 @@ async fn discover(db: &PgPool, loaded: &mut LoadedModel, out: &mut Grown) -> Res
             .filter(|(_, protos)| {
                 protos
                     .first()
-                    .is_some_and(|(_, m)| existing.iter().all(|e| dot(e, m) < SIM_MERGE))
+                    .is_some_and(|(_, m)| existing.iter().all(|e| dot(e, m) < merge_at))
             })
             .map(|(_, protos)| protos)
             .collect::<Vec<_>>()
@@ -445,27 +531,7 @@ async fn auto_merge(
     out: &mut Grown,
 ) -> Result<(), AppError> {
     let rows: Vec<ModelGroup> = GroupingRepository::list_groups(db, loaded.model.id).await?;
-    let candidates: Vec<MergeCandidate> = rows
-        .iter()
-        .map(|g| {
-            let data = PersonData::from_group(g);
-            MergeCandidate {
-                id: g.id,
-                unnamed: data.unnamed,
-                prototypes: data.prototypes.into_iter().map(|p| p.vector).collect(),
-            }
-        })
-        .filter(|c| !c.prototypes.is_empty())
-        // A manual tag names the person: merging would re-seed it from that tag.
-        .filter(|c| {
-            !c.unnamed
-                || decided
-                    .examples
-                    .get(&c.id)
-                    .is_none_or(|e| e.positives.is_empty())
-        })
-        .collect();
-    let merges = people::merges(&candidates);
+    let merges = people::merges(&merge_candidates(&rows, decided));
     if merges.is_empty() {
         return Ok(());
     }
