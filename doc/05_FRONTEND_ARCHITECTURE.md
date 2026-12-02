@@ -95,7 +95,7 @@ The **register page** keeps the account/instance editor (and the health warning)
 | `/tagging`                           | `TaggingPage`       | required             | tagging-services editor                                                                                                                                   |
 | `/tagging/:id`                       | `TaggingPage`       | required             | same page, with that service open in the editor pane                                                                                                      |
 | `/models`                            | `ModelsPage`        | required             | grouping models (feature 40) with their trees' roots, the ML progress line, **New model**                                                                 |
-| `/models/:id`                        | `ModelPage`         | required             | the model page: settings + scope gates, trees, the group board; `?group=` / `?state=` (`unmatched`, people: `face_unknown`, `pool`) picks the members grid |
+| `/models/:id`                        | `ModelPage`         | required             | the model page (concepts, timeline): settings + scope gates, trees, the group board; `?group=` / `?state=` (`unmatched`, people: `face_unknown`, `pool`) picks the members grid |
 | `/people`                            | `PeoplePage`        | required             | the same page (`ModelView`) on the people model, get-or-created on visit; nav entry and page only while the user's *faces* are on                         |
 | `/shares`                            | `SharesPage`        | required             | placeholder (share UI lives in the gallery panel)                                                                                                         |
 | `/settings`                          | `SettingsPage`      | required             | **Profile** page — account (profile + versioning + retention + seasons + sensitive display mode, one explicit Save; the tab-only show-all button is never saved), storage, invites + invitation graph (via user menu, labelled "Profile") |
@@ -444,7 +444,7 @@ service prunes manual shadows).
 `ServiceEditor` keeps **one draft** for the whole service under a fixed header (type badge, name input, the single Save / Reset,
 `ServiceActions`; outside the scrolling body on md+, pinned under the top bar below md): gates (two `TagListField`s), `PruneSettings` (feature 39: the `prune_shadowed_manual_tags` checkbox and the
 `keep_manual_tags` floor; new services are created with pruning on) and the type editor. `RuleEditor`, `SegmentEditor`, `MappingEditor` and `GroupingEditor` (feature 40 §8: `GroupingBasics` = `ModelPicker` with an
-inline *New concepts model…*, root and primary — shared with `NewGroupingDialog`, which defaults primary on a model's first tree — then
+inline *New concepts / timeline model…*, root and primary — shared with `NewGroupingDialog`, which defaults primary on a model's first tree — then
 the `unmatched` bucket, minimum group size and `select` subtree / include / exclude; no pruning section for grouping) keep
 their own draft and report it up through `useReportDraft`; Save sends the changed service fields (`PATCH`) then the config (`PUT …/config`), and
 Reset remounts the type editor. A service's `last_error_msg` shows as a red banner (and an *error* mark on its row); a `503` on
@@ -482,7 +482,16 @@ Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`
 `useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
 `ModelPicker` offers *People* (get-or-create) when the people model does not exist yet; `GroupingEditor` adds the people options
 (unnamed, by category, faces per picture, categories selection), and `PredicateBuilder` the *Person* / *People count* leaves and the
-*Faces* / *Unknown faces* fields. **`faces/`**: `FaceOverlay` + `FaceStatus` (above) and `FacesSection`, the details panel's **Faces**
+*Faces* / *Unknown faces* fields. **Timeline** models (§7.3) reuse the same board in two sections (`timelineSections`): *Zones* by
+size, then *Trips and events* (series with their events, lone events) newest first; a row's second line is its place and span
+(`timelineSummary`), with *conflict*, *out of series* and *made from your tags* marks. The `…` menu adds the place corrections
+(*this place is a zone*, *not a zone*, *split this series*, *take out of its series*: `PATCH …/groups/{gid}` `{correction}`), merges stay
+within a kind, and `TimelineGroupInfo` shows the picked group's place hierarchy, span and flags. `TimelineSettingsFields` (with the
+scope gates) edits the thresholds, name templates, series-tag removal and the *Place corrections* lists — removing an entry undoes it.
+`GeoNamesCredit` (CC BY 4.0) sits under the board and the group facts. `NewModelDialog` switches between concepts and timeline (a
+timeline's primary tree nests by year), `GroupingEditor` adds the timeline levels (ordered chips), *one tag per series* and the
+kinds / minimum days / abroad-only selection, and `PredicateBuilder` the *Country* / *Region* / *City* (`place_*`) Location fields.
+**`faces/`**: `FaceOverlay` + `FaceStatus` (above) and `FacesSection`, the details panel's **Faces**
 section (still images, faces on): face crops (`OrientedCoverImage` focused on the box) linking to `/people?group=`, face-unknown chips,
 the count of faces nobody is on, and *Edit faces* (opens the Lightbox in faces mode). The *faces* switch is the Profile page's **Faces**
 card (applied at once; off is confirmed, as it deletes the people model).

@@ -657,12 +657,27 @@ export interface GroupingConfig {
     unmatched?: string
     unnamed?: boolean
     min_group_size?: number
-    select?: { include?: string[]; exclude?: string[]; subtree?: string; categories?: string[] }
+    select?: {
+        include?: string[]
+        exclude?: string[]
+        subtree?: string
+        categories?: string[]
+        /** Timeline: series go with events. */
+        kinds?: ('events' | 'zones')[]
+        min_days?: number
+        abroad_only?: boolean
+    }
     /** People: `<root>.<category>.<person>`. */
     by_category?: boolean
     /** People: eligible unflagged faces on the picture. */
     faces_per_picture?: { min?: number; max?: number }
+    /** Timeline: levels above the group, in order. */
+    layout?: TimelineLevel[]
+    /** Timeline: `series` tags a whole series in place of its events. */
+    leaf?: 'event' | 'series'
 }
+
+export type TimelineLevel = 'country' | 'region' | 'year' | 'series'
 
 // ---------- Grouping models (feature 40 §7) ----------
 
@@ -722,6 +737,52 @@ export interface PeopleSettings {
     default_category?: string
 }
 
+/** Timeline model settings (feature 40 §7.3); absent keys take the server defaults. */
+export interface TimelineSettings {
+    zone_radius_m?: number
+    zone_min_days?: number
+    zone_min_months?: number
+    max_gap_hours?: number
+    min_pictures?: number
+    events_in_zones?: boolean
+    series_radius_m?: number
+    names?: { event?: string; series?: string; zone?: string }
+    series_removal?: 'picture' | 'event' | 'series'
+    /** Place corrections, `[lat, lng]`; removing an entry undoes it. */
+    zones?: [number, number][]
+    not_zones?: [number, number][]
+    no_series?: [number, number][]
+}
+
+export type TimelineKind = 'zone' | 'event' | 'series'
+
+/** A timeline group's place: its medoid, the widened `{place}` label and GeoNames ASCII names. */
+export interface TimelinePlace {
+    lat: number
+    lng: number
+    label: string
+    city: string
+    admin2?: string
+    region?: string
+    country: string
+    country_code: string
+}
+
+/** Routine-written timeline group data; a series is its events' parent. */
+export interface TimelineData {
+    kind: TimelineKind
+    place?: TimelinePlace
+    starts_at?: string
+    ends_at?: string
+    days: number
+    /** From a new label: exactly its tagged pictures. */
+    manual?: true
+    /** Kept out of series. */
+    detached?: true
+    /** A new picture would have merged it with another group: both kept. */
+    conflict?: true
+}
+
 export interface ModelGroup {
     id: string
     model_id: string
@@ -731,8 +792,8 @@ export interface ModelGroup {
     member_count: number
     cover_picture_id: string | null
     cover_focus: number[] | null
-    /** The kind's fields: concepts or people. */
-    data: Partial<ConceptData> & PersonData
+    /** The kind's fields: concepts, people or timeline. */
+    data: Partial<ConceptData> & PersonData & Partial<TimelineData>
     /** Its path in the primary tree, when the model has one. */
     path: string | null
     display_name: string | null

@@ -5,28 +5,11 @@
 import {type DragEvent, useState} from 'react'
 import {ArrowUpRight, ChevronRight, Hash} from 'lucide-react'
 import {countsFor, effectiveDate, type TagNode, type TrashView} from '@/lib/tagTree'
-import {cn, TagPath} from '@/lib/utils'
-import {parseNaive} from '@/lib/fixDate'
+import {cn, formatRange, TagPath} from '@/lib/utils'
 import {useTagDragStore} from '@/stores/tagDrag'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 
-/** `2026-08-01` + `2026-08-14` → "Aug 1 – 14"; a single day collapses to one label. A tag's range is
- *  MIN/MAX(captured_at) — wall-clock, like the grouping buckets, so it is never shifted to local. */
-export function formatRange(from: string | null, to: string | null): string | null {
-    if (!from && !to) return null
-    const fmt = (iso: string, withYear: boolean) =>
-        parseNaive(iso.replace(' ', 'T')).date.toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            ...(withYear ? {year: 'numeric'} : {}),
-        })
-    if (!from || !to) return fmt((from ?? to)!, true)
-    const sameDay = from.slice(0, 10) === to.slice(0, 10)
-    if (sameDay) return fmt(from, true)
-    const sameYear = from.slice(0, 4) === to.slice(0, 4)
-    return `${fmt(from, !sameYear)} – ${fmt(to, true)}`
-}
 
 export function SubtagBlock({
                                 node,

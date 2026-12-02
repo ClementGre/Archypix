@@ -11,6 +11,7 @@ import type {
     PictureFaces,
     PictureListResponse,
     PictureVariant,
+    TimelineSettings,
 } from '@/lib/types'
 
 const BASE = '/api/authenticated/grouping-models'
@@ -50,7 +51,7 @@ export interface ModelPatch {
     name?: string
     requires?: string[]
     excludes?: string[]
-    settings?: PeopleSettings
+    settings?: PeopleSettings | TimelineSettings
 }
 
 export async function updateModel(id: string, body: ModelPatch): Promise<GroupingModel> {
@@ -80,9 +81,13 @@ export async function createGroup(modelId: string, body: NewGroupBody): Promise<
     return data
 }
 
+/** Timeline board corrections (§7.3): the first three append the group's place to a settings list. */
+export type PlaceCorrection = 'zone' | 'not_zone' | 'split_series' | 'detach'
+
 /** `threshold: null` resets it to the active scorer's default; people: `category` / `identity` null
  *  reset to the default category / unlink. */
 export interface GroupPatch {
+    correction?: PlaceCorrection
     slug?: string
     hidden?: boolean
     prompts?: string[]

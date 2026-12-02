@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
-import {ArrowUpRight, ChevronDown} from 'lucide-react'
+import {ArrowUpRight, ChevronDown, Plus, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
@@ -18,7 +18,7 @@ import {ModelPicker} from '@/components/grouping/ModelPicker'
 import {useGroupingModel, useModelGroups} from '@/hooks/useGrouping'
 import {groupName, peopleCategories, rootToWire} from '@/lib/models'
 import {TagPath} from '@/lib/utils'
-import type {GroupingConfig, GroupingServiceDetail, ModelGroup} from '@/lib/types'
+import type {GroupingConfig, GroupingServiceDetail, ModelGroup, TimelineLevel} from '@/lib/types'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
 
 const WHOLE = '__whole__'
@@ -34,6 +34,7 @@ export function GroupingBasics({config, onChange}: {
             {/* Kind options do not carry over to another model (people-only ones are a 400 on concepts). */}
             <ModelPicker value={config.model_id || null} onChange={(model_id) => onChange({
                 model_id, select: undefined, unnamed: undefined, by_category: undefined, faces_per_picture: undefined,
+                layout: undefined, leaf: undefined,
             })}/>
             <TagPathField label="Root tag" value={root} onChange={(v) => {
                 setRoot(v)
@@ -111,6 +112,107 @@ function SetField({label, options, values, onChange, empty}: {
     )
 }
 
+const LEVELS: [TimelineLevel, string, string][] = [
+    ['year', 'Year', '2024'],
+    ['country', 'Country', 'Italy'],
+    ['region', 'Region', 'Lazio'],
+    ['series', 'Series', 'Rome'],
+]
+
+/** Timeline levels above the group, in order, and the leaf (§8). */
+function TimelineLayout({config, onChange}: {
+    config: GroupingConfig
+    onChange: (patch: Partial<GroupingConfig>) => void
+}) {
+    const layout = config.layout ?? []
+    const setLayout = (next: TimelineLevel[]) => onChange({layout: next.length ? next : undefined})
+    const label = (l: TimelineLevel) => LEVELS.find(([k]) => k === l)!
+    const example = [
+        TagPath.toDisplay(config.root || 'Trips'),
+        ...layout.flatMap((l) => (l === 'series' && config.leaf === 'series' ? [] : [label(l)[2]])),
+        config.leaf === 'series' ? 'Rome' : 'Rome_2024_05',
+    ].join(' / ')
+    return (
+        <div className="space-y-2 rounded-lg border p-3">
+            <h4 className="text-xs font-medium text-muted-foreground">Timeline</h4>
+            <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">Levels above each event or zone</Label>
+                <div className="flex flex-wrap items-center gap-1">
+                    {layout.map((l, i) => (
+                        <span key={l} className="flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs">
+                            {i > 0 && <span className="text-muted-foreground">/</span>}
+                            {label(l)[1]}
+                            <button aria-label={`Remove the ${l} level`} className="text-muted-foreground hover:text-foreground"
+                                    onClick={() => setLayout(layout.filter((x) => x !== l))}>
+                                <X className="h-3 w-3"/>
+                            </button>
+                        </span>
+                    ))}
+                    {LEVELS.filter(([k]) => !layout.includes(k)).map(([k, name]) => (
+                        <Button key={k} variant="ghost" size="sm" className="h-6 gap-0.5 px-1.5 text-xs text-muted-foreground"
+                                onClick={() => setLayout([...layout, k])}>
+                            <Plus className="h-3 w-3"/> {name}
+                        </Button>
+                    ))}
+                </div>
+                <p className="font-mono text-[11px] text-muted-foreground">{example}</p>
+                <p className="text-[11px] text-muted-foreground">
+                    Zones get no year; an event outside a series skips the series level. Rename a year or a place level
+                    with its display name only.
+                </p>
+            </div>
+            <label className="flex items-start gap-2">
+                <Checkbox checked={config.leaf === 'series'} className="mt-0.5"
+                          onCheckedChange={(v) => onChange({leaf: v === true ? 'series' : undefined})}/>
+                <span>
+                    One tag per series
+                    <span className="block text-xs text-muted-foreground">
+                        Tags a recurring place as a whole instead of each of its events.
+                    </span>
+                </span>
+            </label>
+        </div>
+    )
+}
+
+type TreeSelect = NonNullable<GroupingConfig['select']>
+
+/** Timeline selection: kinds, minimum span, abroad only (§8). */
+function TimelineSelect({select, onChange}: { select: TreeSelect; onChange: (patch: TreeSelect) => void }) {
+    const kinds = select.kinds ?? ['events', 'zones']
+    const toggle = (k: 'events' | 'zones', on: boolean) => {
+        const next = on ? [...kinds, k] : kinds.filter((x) => x !== k)
+        onChange({kinds: next.length === 2 ? undefined : next})
+    }
+    return (
+        <div className="space-y-2">
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {([['events', 'Events and series'], ['zones', 'Zones']] as const).map(([k, name]) => (
+                    <label key={k} className="flex items-center gap-1.5">
+                        <Checkbox checked={kinds.includes(k)} disabled={kinds.length === 1 && kinds.includes(k)}
+                                  onCheckedChange={(v) => toggle(k, v === true)}/>
+                        {name}
+                    </label>
+                ))}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                Events spanning at least
+                <NumberInput min={0} value={select.min_days ?? ''} placeholder="any" className="h-8 w-20 text-xs"
+                             onChange={(e) => onChange({min_days: e.target.value === '' ? undefined : Math.max(0, Math.round(Number(e.target.value)))})}/>
+                days
+            </div>
+            <label className="flex items-start gap-2">
+                <Checkbox checked={select.abroad_only ?? false} className="mt-0.5"
+                          onCheckedChange={(v) => onChange({abroad_only: v === true || undefined})}/>
+                <span>
+                    Abroad only
+                    <span className="block text-xs text-muted-foreground">In another country than your main zone's.</span>
+                </span>
+            </label>
+        </div>
+    )
+}
+
 /** Type editor of a `grouping` service (feature 40 §8): generic options, plus the kind's. */
 export function GroupingEditor({service, onDraft}: { service: GroupingServiceDetail; onDraft: (d: ConfigDraft) => void }) {
     const serverKey = JSON.stringify(service.config)
@@ -128,6 +230,9 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
         if (!next.exclude?.length) delete next.exclude
         if (!next.subtree) delete next.subtree
         if (!next.categories?.length) delete next.categories
+        if (!next.kinds?.length) delete next.kinds
+        if (!next.min_days) delete next.min_days
+        if (!next.abroad_only) delete next.abroad_only
         set({select: Object.keys(next).length ? next : undefined})
     }
     useReportDraft(onDraft, draft, JSON.stringify(draft) !== serverKey)
@@ -136,6 +241,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
     const {data: groups = []} = useModelGroups(draft.model_id || null)
     const select = draft.select ?? {}
     const people = model?.kind === 'people'
+    const timeline = model?.kind === 'timeline'
     const faces = draft.faces_per_picture ?? {}
     const setFaces = (patch: { min?: number; max?: number }) => {
         const next = {...faces, ...patch}
@@ -212,11 +318,15 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                 </div>
             )}
 
+            {timeline && <TimelineLayout config={draft} onChange={set}/>}
+
             <div className="space-y-2 rounded-lg border p-3">
                 <h4 className="text-xs font-medium text-muted-foreground">Selection</h4>
                 {people ? (
                     <NameSetField label="Only these categories" names={peopleCategories(model).all} values={select.categories ?? []}
                                   onChange={(categories) => setSelect({categories})}/>
+                ) : timeline ? (
+                    <TimelineSelect select={select} onChange={setSelect}/>
                 ) : (
                     <div className="space-y-1">
                         <Label className="text-xs text-muted-foreground">Concept subtree</Label>

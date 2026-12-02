@@ -27,7 +27,8 @@ import {useUIStore} from '@/stores/ui'
 import type {PictureFilters, PictureListItem, TagViewMode} from '@/lib/types'
 import {useRegisterSection} from './GroupedGridContext'
 import {PhotoCards, useFixTargetDetail, useGridVariant} from './PhotoCards'
-import {formatRange, OpenTagButton, SubtagBlock} from './SubtagBlock'
+import {OpenTagButton, SubtagBlock} from './SubtagBlock'
+import {formatRange} from '@/lib/utils'
 
 /** Blocks placed once before the first section (`top`); `-1` keeps them ahead of it in order (§8). */
 const TOP_BLOCKS = -1

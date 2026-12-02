@@ -1,6 +1,7 @@
-// The group board (feature 40 §16): the model's groups as a tree (concepts) or by category (people)
-// with covers and counts, the model-wide lists, people suggestions, and the board edits — new /
-// rename / merge / hide / delete, and setting a cover from the selected photo.
+// The group board (feature 40 §16): the model's groups as a tree (concepts), by category (people) or
+// as zones and trips (timeline) with covers and counts, the model-wide lists, people suggestions, and
+// the board edits — new / rename / merge / hide / delete, timeline place corrections, and setting a
+// cover from the selected photo.
 
 import {useMemo, useState} from 'react'
 import {
@@ -8,12 +9,18 @@ import {
     Eye,
     EyeOff,
     GitMerge,
+    Hand,
+    House,
     ImageIcon,
+    MapPinOff,
     MoreHorizontal,
     Pencil,
     Plus,
     Sparkles,
+    Split,
     Trash2,
+    TriangleAlert,
+    Unlink,
     X,
 } from 'lucide-react'
 import {toast} from 'sonner'
@@ -39,10 +46,12 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
+import {GeoNamesCredit} from '@/components/grouping/TimelineGroupInfo'
 import {useDismissSuggestion, useGroupingMutations, useModelSuggestions} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
 import {apiErrorMessage} from '@/api/client'
+import type {PlaceCorrection} from '@/api/grouping'
 import {
     buildGroupTree,
     categoryOf,
@@ -53,9 +62,11 @@ import {
     type ModelList,
     peopleCategories,
     subtreeIds,
+    timelineSections,
+    timelineSummary,
 } from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
-import type {GroupingModel, HintWho, ModelGroup, ModelSuggestion, TagCover} from '@/lib/types'
+import type {GroupingModel, HintWho, ModelGroup, ModelKind, ModelSuggestion, TagCover} from '@/lib/types'
 
 /** What the members grid shows: a group's members (or, people, its face-unknown pictures), a
  *  model-wide list, or (null) every member. */
@@ -99,9 +110,13 @@ export function GroupBoard({model, groups, pick, onPick}: {
     onPick: (p: BoardPick) => void
 }) {
     const modelId = model.id
-    const people = model.kind === 'people'
-    const copy = kindCopy(model.kind)
+    const kind = model.kind
+    const people = kind === 'people'
+    const timeline = kind === 'timeline'
+    const copy = kindCopy(kind)
     const tree = useMemo(() => buildGroupTree(groups), [groups])
+    const sections: [string | null, GroupTreeNode[]][] =
+        people ? peopleSections(model, tree) : timeline ? timelineSections(tree) : [[null, tree]]
     const covers = useGroupCovers(groups)
     const [dialog, setDialog] = useState<BoardDialog | null>(null)
     const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -142,17 +157,23 @@ export function GroupBoard({model, groups, pick, onPick}: {
                     )}
                     <span className="min-w-0 flex-1">
                         <span className={cn('block truncate', g.data.unnamed && 'italic text-muted-foreground')}>{groupName(g)}</span>
-                        <span className="block truncate font-mono text-[10px] text-muted-foreground">
-                            {g.path ? TagPath.toDisplay(g.path) : g.slug}
+                        <span className={cn('block truncate text-[10px] text-muted-foreground', !timeline && 'font-mono')}>
+                            {timeline ? timelineSummary(g) : g.path ? TagPath.toDisplay(g.path) : g.slug}
                         </span>
                     </span>
                     {g.data.learned && (
                         <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary"
                                   aria-label={`Learned from ${g.data.learned.positives} examples`}/>
                     )}
+                    {g.data.conflict && (
+                        <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-500"
+                                       aria-label="Bridged with another group: both kept"/>
+                    )}
+                    {g.data.detached && <Unlink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Out of series"/>}
+                    {g.data.manual && <Hand className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Made from your tags"/>}
                     {g.hidden && <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Hidden"/>}
                     <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.member_count}</span>
-                    <GroupActions modelId={modelId} group={g} people={people}
+                    <GroupActions modelId={modelId} group={g} kind={kind}
                                   onDialog={(d) => setDialog(d === 'merge' ? {kind: 'merge', node} : d)}/>
                 </div>
                 {expanded && node.children.length > 0 && <ul>{node.children.map((c) => row(c, depth + 1))}</ul>}
@@ -164,7 +185,7 @@ export function GroupBoard({model, groups, pick, onPick}: {
         <div className="space-y-1">
             <div className="flex items-center justify-between">
                 <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{copy.groups}</h3>
-                {!people && (
+                {kind === 'concepts' && (
                     <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => setDialog({kind: 'new', parent: null})}>
                         <Plus className="h-3.5 w-3.5"/> New concept
                     </Button>
@@ -172,15 +193,13 @@ export function GroupBoard({model, groups, pick, onPick}: {
             </div>
             {tree.length === 0 ? (
                 <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">{copy.empty}</p>
-            ) : people ? (
-                peopleSections(model, tree).map(([category, nodes]) => (
-                    <div key={category ?? ''}>
-                        {category && <h4 className="mt-2 px-1 text-[11px] font-medium text-muted-foreground">{category}</h4>}
+            ) : (
+                sections.map(([header, nodes]) => (
+                    <div key={header ?? ''}>
+                        {header && <h4 className="mt-2 px-1 text-[11px] font-medium text-muted-foreground">{header}</h4>}
                         <ul>{nodes.map((n) => row(n, 0))}</ul>
                     </div>
                 ))
-            ) : (
-                <ul>{tree.map((n) => row(n, 0))}</ul>
             )}
             {people && <Suggestions modelId={modelId} tree={tree} onDialog={setDialog}/>}
             {copy.lists.map(([list, label]) => (
@@ -195,7 +214,8 @@ export function GroupBoard({model, groups, pick, onPick}: {
                     <span className="ml-5 italic">{label}</span>
                 </button>
             ))}
-            <BoardDialogs modelId={modelId} people={people} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
+            {timeline && tree.length > 0 && <GeoNamesCredit/>}
+            <BoardDialogs modelId={modelId} kind={kind} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
                           onRemoved={(ids, into) => picked && ids.has(picked) && onPick(into ? {group: into} : null)}/>
         </div>
     )
@@ -263,10 +283,21 @@ function Suggestions({modelId, tree, onDialog}: {
     )
 }
 
-function GroupActions({modelId, group, people, onDialog}: {
+/** The timeline corrections a group takes (§7.3); list ones are undone under the model's settings. */
+function placeCorrections(g: ModelGroup): [PlaceCorrection, string, typeof House][] {
+    const {kind, place, detached} = g.data
+    const out: [PlaceCorrection, string, typeof House][] = []
+    if (place && (kind === 'event' || kind === 'series')) out.push(['zone', 'This place is a zone', House])
+    if (place && kind === 'zone') out.push(['not_zone', 'Not a zone', MapPinOff])
+    if (place && kind === 'series') out.push(['split_series', 'Split this series', Split])
+    if (kind === 'event' && g.parent_id && !detached) out.push(['detach', 'Take out of its series', Unlink])
+    return out
+}
+
+function GroupActions({modelId, group, kind, onDialog}: {
     modelId: string
     group: ModelGroup
-    people: boolean
+    kind: ModelKind
     onDialog: (d: BoardDialog | 'merge') => void
 }) {
     const {updateGroup} = useGroupingMutations()
@@ -274,18 +305,19 @@ function GroupActions({modelId, group, people, onDialog}: {
     const includeIds = useSelectionStore((s) => s.includeIds)
     const query = useSelectionStore((s) => s.query)
     const single = query === null && includeIds.length === 1 ? includeIds[0] : null
+    const corrections = placeCorrections(group)
 
     return (
         <span onClick={(e) => e.stopPropagation()}>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" aria-label={people ? 'Person actions' : 'Concept actions'}
+                    <Button variant="ghost" size="icon" aria-label={`Actions for ${groupName(group)}`}
                             className="h-6 w-6 text-muted-foreground opacity-0 group-hover/row:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100">
                         <MoreHorizontal className="h-4 w-4"/>
                     </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                    {!people && (
+                    {kind === 'concepts' && (
                         <DropdownMenuItem onSelect={() => onDialog({kind: 'new', parent: group})}>
                             <Plus className="mr-2 h-4 w-4"/> New sub-concept…
                         </DropdownMenuItem>
@@ -313,6 +345,22 @@ function GroupActions({modelId, group, people, onDialog}: {
                             <ImageIcon className="mr-2 h-4 w-4"/> Use selected photo as cover
                         </DropdownMenuItem>
                     )}
+                    {corrections.length > 0 && <DropdownMenuSeparator/>}
+                    {corrections.map(([correction, label, Icon]) => (
+                        <DropdownMenuItem key={correction} onSelect={() => updateGroup.mutate(
+                            {modelId, groupId: group.id, body: {correction}},
+                            {
+                                onSuccess: () => toast.success(label, {
+                                    description: correction === 'detach'
+                                        ? 'The model re-runs shortly.'
+                                        : 'The model re-runs shortly. Undo it under Place corrections.',
+                                }),
+                                onError: (e) => toast.error(apiErrorMessage(e)),
+                            },
+                        )}>
+                            <Icon className="mr-2 h-4 w-4"/> {label}
+                        </DropdownMenuItem>
+                    ))}
                     <DropdownMenuSeparator/>
                     <DropdownMenuItem className="text-destructive" onSelect={() => onDialog({kind: 'delete', group})}>
                         <Trash2 className="mr-2 h-4 w-4"/> Delete…
@@ -323,9 +371,9 @@ function GroupActions({modelId, group, people, onDialog}: {
     )
 }
 
-function BoardDialogs({modelId, people, groups, dialog, onClose, onRemoved}: {
+function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
     modelId: string
-    people: boolean
+    kind: ModelKind
     groups: ModelGroup[]
     dialog: BoardDialog | null
     onClose: () => void
@@ -333,7 +381,7 @@ function BoardDialogs({modelId, people, groups, dialog, onClose, onRemoved}: {
     onRemoved: (ids: Set<string>, into: string | null) => void
 }) {
     const {createGroup, updateGroup, mergeGroup, deleteGroup} = useGroupingMutations()
-    const copy = kindCopy(people ? 'people' : 'concepts')
+    const copy = kindCopy(kind)
     const [text, setText] = useState('')
     const [label, setLabel] = useState<string | null>(null)
     const [into, setInto] = useState<string>('')
@@ -370,7 +418,8 @@ function BoardDialogs({modelId, people, groups, dialog, onClose, onRemoved}: {
     const mergeTargets = dialog?.kind === 'merge'
         ? (() => {
             const inside = subtreeIds(dialog.node)
-            return groups.filter((g) => !inside.has(g.id))
+            // Timeline: an event merges into an event, a zone into a zone…
+            return groups.filter((g) => !inside.has(g.id) && g.data.kind === dialog.node.group.data.kind)
         })()
         : []
 

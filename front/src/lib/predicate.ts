@@ -42,6 +42,10 @@ export const RULE_FIELDS: FieldDef[] = [
     {name: 'gps_lat', label: 'GPS latitude', type: 'float', group: 'Location'},
     {name: 'gps_lng', label: 'GPS longitude', type: 'float', group: 'Location'},
     {name: 'gps_alt', label: 'GPS altitude', type: 'int', unit: 'm', group: 'Location'},
+    // Feature 40 §11: offline GeoNames geocoding of the GPS position, ASCII names.
+    {name: 'place_country', label: 'Country', type: 'str', group: 'Location'},
+    {name: 'place_region', label: 'Region', type: 'str', group: 'Location'},
+    {name: 'place_city', label: 'City', type: 'str', group: 'Location'},
     {name: 'filename', label: 'Filename', type: 'str', group: 'File'},
     {name: 'mime_type', label: 'MIME type', type: 'str', group: 'File'},
     {name: 'file_size', label: 'File size', type: 'int', unit: 'bytes', group: 'File'},

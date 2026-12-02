@@ -1,6 +1,6 @@
 // A grouping model's page (feature 40 §16): settings and scope gates, its trees, the group board,
-// and the selected group's concept or person editor over its members grid. `/people` is the same
-// page on the people model.
+// and the selected group's concept / person editor or timeline facts over its members grid.
+// `/people` is the same page on the people model.
 
 import {useEffect, useState} from 'react'
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom'
@@ -33,6 +33,8 @@ import {NewGroupingDialog} from '@/components/tagging/NewGroupingDialog'
 import {type BoardPick, GroupBoard} from '@/components/grouping/GroupBoard'
 import {ConceptEditor} from '@/components/grouping/ConceptEditor'
 import {PersonEditor} from '@/components/grouping/PersonEditor'
+import {TimelineGroupInfo} from '@/components/grouping/TimelineGroupInfo'
+import {TimelineSettingsFields} from '@/components/grouping/TimelineSettingsFields'
 import {ChipListInput} from '@/components/common/ChipListInput'
 import {useGroupingModel, useGroupingMutations, useModelGroups, useModelPictures} from '@/hooks/useGrouping'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
@@ -43,7 +45,7 @@ import {apiErrorMessage} from '@/api/client'
 import type {ModelPictureState} from '@/api/grouping'
 import {groupName, kindCopy, type ModelList} from '@/lib/models'
 import {cn, TagPath, withPendingChip} from '@/lib/utils'
-import type {GroupingModel, GroupingServiceDetail, PeopleSettings} from '@/lib/types'
+import type {GroupingModel, GroupingServiceDetail, ModelGroup, PeopleSettings, TimelineSettings} from '@/lib/types'
 
 /** The people model's settings (§7.1); categories are tag labels. */
 function PeopleSettingsFields({settings, onChange, pending, onPending}: {
@@ -80,14 +82,15 @@ function PeopleSettingsFields({settings, onChange, pending, onPending}: {
     )
 }
 
-function ModelSettings({model}: { model: GroupingModel }) {
+function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGroup[] }) {
     const {updateModel} = useGroupingMutations()
     const people = model.kind === 'people'
+    // Concepts models have no settings keys.
     const server = {
         name: model.name,
         requires: model.requires,
         excludes: model.excludes,
-        ...(people ? {settings: model.settings as PeopleSettings} : {}),
+        ...(model.kind !== 'concepts' ? {settings: model.settings} : {}),
     }
     const serverKey = JSON.stringify(server)
     const [draft, setDraft] = useState(server)
@@ -97,6 +100,7 @@ function ModelSettings({model}: { model: GroupingModel }) {
         setSynced(serverKey)
     }
     const [category, setCategory] = useState('')
+    const peopleDraft = draft.settings as PeopleSettings
     const dirty = JSON.stringify(draft) !== serverKey || !!category.trim()
     // The category still being typed is saved too.
     const save = () =>
@@ -106,8 +110,8 @@ function ModelSettings({model}: { model: GroupingModel }) {
                 body: {
                     ...draft,
                     name: draft.name.trim(),
-                    ...(draft.settings
-                        ? {settings: {...draft.settings, categories: withPendingChip(draft.settings.categories ?? [], category, TagPath.slugify)}}
+                    ...(people
+                        ? {settings: {...peopleDraft, categories: withPendingChip(peopleDraft.categories ?? [], category, TagPath.slugify)}}
                         : {}),
                 },
             },
@@ -138,9 +142,13 @@ function ModelSettings({model}: { model: GroupingModel }) {
                 <TagListField label="Excludes" values={draft.excludes} onChange={(excludes) => setDraft({...draft, excludes})}
                               excludePaths={draft.requires} color="red" allowCreate={false} emptyHint="None"/>
             </div>
-            {draft.settings && (
-                <PeopleSettingsFields settings={draft.settings} onChange={(settings) => setDraft({...draft, settings})}
+            {people && (
+                <PeopleSettingsFields settings={peopleDraft} onChange={(settings) => setDraft({...draft, settings: {...settings}})}
                                       pending={category} onPending={setCategory}/>
+            )}
+            {model.kind === 'timeline' && (
+                <TimelineSettingsFields settings={draft.settings as TimelineSettings} groups={groups}
+                                        onChange={(settings) => setDraft({...draft, settings: {...settings}})}/>
             )}
         </section>
     )
@@ -284,7 +292,7 @@ export function ModelView({id}: { id: string }) {
                 <Link to="/models" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
                     <ArrowLeft className="h-3.5 w-3.5"/> Models
                 </Link>
-                <ModelSettings model={model}/>
+                <ModelSettings model={model} groups={groups}/>
                 <ModelTrees modelId={model.id} trees={trees}/>
                 <GroupBoard model={model} groups={groups} pick={pick} onPick={setPick}/>
             </div>
@@ -321,6 +329,9 @@ export function ModelView({id}: { id: string }) {
                         <ConceptEditor key={picked.id} group={picked} hasChildren={groups.some((g) => g.parent_id === picked.id)}/>
                     )}
                     {picked && people && <PersonEditor key={picked.id} model={model} group={picked}/>}
+                    {picked && model.kind === 'timeline' && (
+                        <TimelineGroupInfo group={picked} parent={groups.find((g) => g.id === picked.parent_id) ?? null}/>
+                    )}
                 </div>
                 <MembersGrid model={model} pick={pick}/>
             </div>

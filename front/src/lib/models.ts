@@ -1,13 +1,13 @@
-// Grouping models (feature 40): scorer defaults, the concept tree as the board shows it, and root input.
+// Grouping models (feature 40): scorer defaults, the concept tree and timeline sections as the board shows them, and root input.
 
-import type {ConceptDefaults, GroupingModel, ModelGroup, ModelKind, PeopleSettings} from '@/lib/types'
-import {TagPath} from '@/lib/utils'
+import type {ConceptDefaults, GroupingModel, ModelGroup, ModelKind, PeopleSettings, TimelineKind} from '@/lib/types'
+import {formatRange, TagPath} from '@/lib/utils'
 
 /** A model-wide picture list (no group): `GET …/pictures?state=`. */
 export type ModelList = 'unmatched' | 'face_unknown' | 'pool'
 
 /** The board's wording per kind; its lists in display order. */
-export const KIND_COPY: Record<Exclude<ModelKind, 'timeline'>, {
+export const KIND_COPY: Record<ModelKind, {
     groups: string
     group: string
     empty: string
@@ -35,9 +35,54 @@ export const KIND_COPY: Record<Exclude<ModelKind, 'timeline'>, {
         merge: 'Their faces, pins and rejections move to the target, which keeps its name.',
         remove: 'The person, their pins and rejections, and your manual tags under their path are deleted; their faces return to the pool. To stop them tagging, hide them instead.',
     },
+    timeline: {
+        groups: 'Timeline',
+        group: 'group',
+        empty: "No zones or events yet. They appear once dated pictures are in scope, or tag pictures under the primary tree's root.",
+        lists: [['unmatched', 'Pictures in no group', 'Every dated picture in scope is in a zone or an event.']],
+        merge: 'Its pictures join the target, which keeps its name.',
+        remove: 'The group (a series: with its events), its rejections and your manual tags under its path are deleted. The model may find it again from the pictures: to stop it tagging, hide it instead.',
+    },
 }
 
-export const kindCopy = (kind: ModelKind) => KIND_COPY[kind === 'people' ? 'people' : 'concepts']
+export const kindCopy = (kind: ModelKind) => KIND_COPY[kind]
+
+export const TIMELINE_KIND_LABEL: Record<TimelineKind, string> = {zone: 'Zone', event: 'Event', series: 'Series'}
+
+/** Board sections of a timeline: zones, then trips (series with their events, lone events), newest first. */
+export function timelineSections(tree: GroupTreeNode[]): [string, GroupTreeNode[]][] {
+    const newest = (a: GroupTreeNode, b: GroupTreeNode) =>
+        (b.group.data.ends_at ?? '').localeCompare(a.group.data.ends_at ?? '')
+    const sort = (nodes: GroupTreeNode[]): GroupTreeNode[] =>
+        [...nodes].sort(newest).map((n) => ({...n, children: sort(n.children)}))
+    const zones = tree.filter((n) => n.group.data.kind === 'zone').sort((a, b) => b.group.member_count - a.group.member_count)
+    return ([['Zones', zones], ['Trips and events', sort(tree.filter((n) => n.group.data.kind !== 'zone'))]] as [string, GroupTreeNode[]][])
+        .filter(([, nodes]) => nodes.length > 0)
+}
+
+/** `Lyon · Jun 3 – 9, 2024`, or a zone's day count. */
+export function timelineSummary(g: ModelGroup): string {
+    const d = g.data
+    const when = d.kind === 'zone'
+        ? `${d.days ?? 0} day${d.days === 1 ? '' : 's'}`
+        : formatRange(d.starts_at ?? null, d.ends_at ?? null)
+    return [d.place?.label ?? 'No place', when].filter(Boolean).join(' · ')
+}
+
+/** The group whose place lies nearest a corrected point (within 2 km), to name a settings entry. */
+export function groupAt(groups: ModelGroup[], [lat, lng]: [number, number]): ModelGroup | null {
+    let best: ModelGroup | null = null
+    let bestD = 2000
+    for (const g of groups) {
+        const p = g.data.place
+        if (!p) continue
+        // Equirectangular: exact enough at this range.
+        const x = (p.lng - lng) * Math.cos(((p.lat + lat) / 2) * Math.PI / 180)
+        const d = Math.hypot(x, p.lat - lat) * 111_195
+        if (d <= bestD) [best, bestD] = [g, d]
+    }
+    return best
+}
 
 /** The people model's categories, the default one last (§7.1). */
 export function peopleCategories(model: GroupingModel | null | undefined): { all: string[]; fallback: string } {

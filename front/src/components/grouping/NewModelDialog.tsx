@@ -15,12 +15,32 @@ import {createService} from '@/api/tagging'
 import {apiErrorMessage} from '@/api/client'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
 import {rootToWire} from '@/lib/models'
-import {TagPath} from '@/lib/utils'
+import {cn, TagPath} from '@/lib/utils'
+import type {GroupingConfig} from '@/lib/types'
 
 /** `screenshot` → `Screenshot`: the starter label is the prompt, its capitalised slug the tag. */
 const starterSlug = (label: string) => TagPath.slugify(label.charAt(0).toUpperCase() + label.slice(1))
 
-/** A concepts model, its starter concepts (§7.2) and, optionally, its primary tree in one go. */
+type Creatable = 'concepts' | 'timeline'
+
+/** Per kind: default name (and root), description, and the primary tree's extra options. */
+const KINDS: Record<Creatable, { label: string; name: string; about: string; tree: Partial<GroupingConfig> }> = {
+    concepts: {
+        label: 'Concepts',
+        name: 'Kinds',
+        about: 'Concepts sort pictures by what they show. Each starts from its text prompts and learns from the pictures you tag under the primary tree.',
+        tree: {},
+    },
+    timeline: {
+        label: 'Timeline',
+        name: 'Trips',
+        about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The primary tree nests events by year: Trips / 2024 / Rome_2024_05.',
+        tree: {layout: ['year']},
+    },
+}
+
+/** A concepts model with its starter concepts (§7.2), or a timeline model, and optionally its
+ *  primary tree in one go. */
 export function NewModelDialog({open, onOpenChange, onCreated}: {
     open: boolean
     onOpenChange: (open: boolean) => void
@@ -29,12 +49,18 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
     const qc = useQueryClient()
     const {data} = useGroupingModels()
     const {data: services} = useTaggingServices()
-    const starters = data?.starter_concepts ?? []
+    const [kind, setKind] = useState<Creatable>('concepts')
+    const starters = kind === 'concepts' ? data?.starter_concepts ?? [] : []
     const [name, setName] = useState('Kinds')
     const [root, setRoot] = useState('/Kinds')
     const [picked, setPicked] = useState<string[] | null>(null)
+    const pickKind = (k: Creatable) => {
+        setKind(k)
+        setName(KINDS[k].name)
+        setRoot(`/${KINDS[k].name}`)
+    }
     const [pending, setPending] = useState(false)
-    const chosen = picked ?? starters
+    const chosen = starters.length ? picked ?? starters : []
     const wire = rootToWire(root)
     // Grouping roots never overlap (§3 inv. 6): checked up front, so the model is not created for nothing.
     const overlap = !!wire && (services ?? []).some((s) => {
@@ -46,8 +72,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
     const close = (o: boolean) => {
         onOpenChange(o)
         if (o) return
-        setName('Kinds')
-        setRoot('/Kinds')
+        pickKind('concepts')
         setPicked(null)
     }
 
@@ -55,9 +80,12 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
         setPending(true)
         let modelId: string | null = null
         try {
-            modelId = (await createModel({kind: 'concepts', name: name.trim()})).id
+            modelId = (await createModel({kind, name: name.trim()})).id
             for (const label of chosen) await createGroup(modelId, {slug: starterSlug(label), prompts: [label]})
-            if (wire) await createService({service_type: 'grouping', config: {model_id: modelId, root: wire, primary: true}})
+            if (wire) {
+                const config = {...KINDS[kind].tree, model_id: modelId, root: wire, primary: true}
+                await createService({service_type: 'grouping', config})
+            }
         } catch (err) {
             toast.error(modelId ? 'The model was created, but setting it up failed' : 'Could not create the model', {
                 description: apiErrorMessage(err),
@@ -78,13 +106,19 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
         <Dialog open={open} onOpenChange={close}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>New concepts model</DialogTitle>
-                    <DialogDescription>
-                        Concepts sort pictures by what they show. Each starts from its text prompts and learns from
-                        the pictures you tag under the primary tree.
-                    </DialogDescription>
+                    <DialogTitle>New model</DialogTitle>
+                    <DialogDescription>{KINDS[kind].about}</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3">
+                    <div className="flex rounded-md border p-0.5 text-sm">
+                        {(Object.keys(KINDS) as Creatable[]).map((k) => (
+                            <button key={k} onClick={() => pickKind(k)}
+                                    className={cn('flex-1 rounded px-2 py-1', kind === k
+                                        ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+                                {KINDS[k].label}
+                            </button>
+                        ))}
+                    </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="model-name">Name</Label>
                         <Input id="model-name" value={name} onChange={(e) => setName(e.target.value)} className="h-8"/>

@@ -2,8 +2,8 @@
 
 ## 0. Status & how to use this document
 
-**Spec, ready for implementation.** Built over 14 design rounds; this is a clean rewrite with every
-decision taken. §19 cuts the work into **12 phases**. Each phase is sized for one agent, leaves the
+**Implemented** (all 12 phases; deviations per phase in §19). Built over 14 design rounds; this is a
+clean rewrite with every decision taken. §19 cuts the work into **12 phases**. Each phase is sized for one agent, leaves the
 tree compiling with its tests passing, and is followed where relevant by a frontend phase that
 exercises it. The phases run one by one, in order.
 
@@ -1136,7 +1136,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 ### Checklist
 
 - [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
-- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [x] Phase 10 - [x] Phase 11 - [ ] Phase 12
+- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [x] Phase 10 - [x] Phase 11 - [x] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
 
@@ -1627,6 +1627,18 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   nearest its medoid (no focus), then a series takes its latest event's cover.
 - Tests share `tag_rows` / `add_manual_tag` / `remove_tag` / `seed_dated_picture` through
   `tests/common` (the grouping and people suites now use them).
+
+**Phase 12.**
+- **One board, two sections:** zones, then trips (series with their events, lone events). Corrections
+  are `…` menu items; the three place lists are edited, and undone, with the model settings on the
+  same page, each entry named after the group whose place lies within 2 km (else its coordinates).
+- **Detach has no undo:** the API only sets `detached`; the board shows the mark. Open.
+- **Model settings** (thresholds, name templates, `series_removal`) are editable on the page, beyond
+  the §16 row. A timeline primary tree made from *New model* gets `layout: [year]`.
+- **Merges stay within a kind** (event → event, zone → zone) in the board's merge dialog.
+- **Attribution:** a GeoNames / CC BY 4.0 line under the board and the picked group's facts; the rule
+  builder's `place_*` fields carry none.
+- `formatRange` moved from `SubtagBlock` to `lib/utils`. Not checked in a browser.
 
 ---
 

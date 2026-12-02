@@ -1,6 +1,7 @@
 import {type ClassValue, clsx} from "clsx"
 import {twMerge} from "tailwind-merge"
 import type {PictureVariant} from "@/lib/types"
+import {parseNaive} from "@/lib/fixDate"
 
 export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs))
@@ -98,6 +99,23 @@ export function formatDateTime(iso: string | null | undefined): string {
         hour: '2-digit',
         minute: '2-digit',
     })
+}
+
+/** `2026-08-01` + `2026-08-14` → "Aug 1 – 14"; a single day collapses to one label. Capture ranges
+ *  are wall-clock, like the grouping buckets, so they are never shifted to local. */
+export function formatRange(from: string | null, to: string | null): string | null {
+    if (!from && !to) return null
+    const fmt = (iso: string, withYear: boolean) =>
+        parseNaive(iso.replace(' ', 'T')).date.toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            ...(withYear ? {year: 'numeric'} : {}),
+        })
+    if (!from || !to) return fmt((from ?? to)!, true)
+    const sameDay = from.slice(0, 10) === to.slice(0, 10)
+    if (sameDay) return fmt(from, true)
+    const sameYear = from.slice(0, 4) === to.slice(0, 4)
+    return `${fmt(from, !sameYear)} – ${fmt(to, true)}`
 }
 
 // ── Tag paths ────────────────────────────────────────────────────────────────
