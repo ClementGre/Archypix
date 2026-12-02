@@ -108,18 +108,22 @@ impl TextEncoder {
         Ok(Embedded { vectors, missing })
     }
 
-    /// Embed and cache `texts`, or `503` when the encoder cannot (a rule save, feature 40 §11).
+    /// Embeddings of all `texts`, or `503` when the encoder cannot (a rule save §11, a search §13.2).
     pub async fn embed_all(
         self: &Arc<Self>,
         db: &PgPool,
         texts: &[String],
-    ) -> Result<(), AppError> {
-        if texts.is_empty() || self.embed_cached(db, texts).await?.missing.is_empty() {
-            return Ok(());
+    ) -> Result<HashMap<String, Vec<f32>>, AppError> {
+        if texts.is_empty() {
+            return Ok(HashMap::new());
         }
-        Err(AppError::ServiceUnavailable(
-            "the text encoder is unavailable: prompts cannot be embedded".into(),
-        ))
+        let embedded = self.embed_cached(db, texts).await?;
+        if !embedded.missing.is_empty() {
+            return Err(AppError::ServiceUnavailable(
+                "the text encoder is unavailable: prompts cannot be embedded".into(),
+            ));
+        }
+        Ok(embedded.vectors)
     }
 }
 

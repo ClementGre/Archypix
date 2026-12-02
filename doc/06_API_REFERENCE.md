@@ -630,9 +630,9 @@ Paginated picture list.
 |---|---|---|---|
 | `page` | `number` | `1` | Page number (1-indexed) |
 | `page_size` | `number` | `50` | Items per page |
-| `sort` | `"captured_at" \| "ingested_at" \| "updated_at" \| "file_size" \| "filename" \| "time_near" \| "geo_near"` | `"ingested_at"` | Sort field.
-Ordering is stable (`NULLS LAST`, `id` tiebreaker). `time_near`/`geo_near` are proximity sorts (feature 29 §6): always nearest-first, `order` ignored,
-and rows **missing the sort field are excluded** (undated for `time_near`, ungeotagged for `geo_near`) |
+| `sort` | `"captured_at" \| "ingested_at" \| "updated_at" \| "file_size" \| "filename" \| "time_near" \| "geo_near" \| "semantic_near"` | `"ingested_at"` | Sort field.
+Ordering is stable (`NULLS LAST`, `id` tiebreaker). `time_near`/`geo_near`/`semantic_near` are proximity sorts (feature 29 §6): always nearest-first, `order` ignored,
+and rows **missing the sort field are excluded** (undated for `time_near`, ungeotagged for `geo_near`, unanalysed for `semantic_near`) |
 | `order` | `"asc" \| "desc"` | `"desc"` | Sort direction (ignored for proximity sorts) |
 | `include_tags` | `string` | — | Comma-separated ltree paths the picture must match (inclusive `<@`), combined per `match`. For a single tag, pass one entry |
 | `exclude_tags` | `string` | — | Comma-separated ltree paths; reject the picture if it has any (inclusive) |
@@ -656,6 +656,10 @@ client sends `missing`; the server never infers it from the user's setting |
 `captured_at` — pass a picture's `captured_at` straight through (**400** if that sort is set without it) |
 | `near_lat` / `near_lng` | `number` | — | Reference point. Required for `sort=geo_near` (**400** if that sort is set without both); may also be given
 with **any** sort to get per-row `distance_m` without reordering (feature 30 date-fix overlay) |
+| `semantic` | `string` | — | Text query (1–200 chars, any language) for `sort=semantic_near` (feature 40 §13.2): embedded by the backend text encoder
+(cached), **503** when the encoder is unavailable |
+| `similar_to` | `uuid` | — | Reference picture for `sort=semantic_near` ("more like this"; the reference itself ranks first): **404** when not the
+caller's, **409** until it is analysed. `semantic` and `similar_to` are exclusive, and each requires `sort=semantic_near` (and vice versa): **400** |
 | `undated_first` | `boolean` | `false` | Date-fix mode (feature 30 §4): float undated pictures (`captured_at IS NULL`) to the top of the current
 sort, with a `filename, id` tiebreak |
 | `thumbnail` | `"original" \| "small" \| "medium" \| "large"` | — | If set, each item includes a `thumbnail_url` presigned for this variant |
@@ -685,6 +689,8 @@ interface PictureListItem {
     sensitive: boolean;            // at or under one of the holder's sensitive tags — feature 38 §5
     distance_m?: number;           // great-circle metres from near_lat/near_lng; present whenever a
                                    // near_lat/near_lng reference is given (any sort), omitted otherwise
+    score?: number;                // semantic_near only (feature 40 §13.2): the concept_score value of the
+                                   // `semantic` text, or the similar_to (cosine) value of the reference
     blurhash: string | null;
     orientation: number | null;    // EXIF orientation (1–8); thumbnails are raw pixels — the client rotates them
     thumbnail_url: string | null;  // presigned URL for the `thumbnail` variant; null when that param
@@ -1457,7 +1463,7 @@ interface ServiceBase {
     prune_shadowed_manual_tags: boolean;
     keep_manual_tags: string[];  // ltree paths; inert while pruning is off
     last_error_at: string | null;   // last pipeline failure on this service (e.g. a missing
-    last_error_msg: string | null;  // concept_score prompt), cleared once it runs again
+    last_error_msg: string | null;  // concept_score prompt or similar_to reference), cleared once it runs again
     created_at: string;
     updated_at: string;
 }
@@ -1543,6 +1549,7 @@ type RulePredicate =
         | { gps_bbox: { lat_min; lat_max; lon_min; lon_max } }
         | { gps_radius: { lat; lng; km } }
         | { concept_score: { prompt: string; min?: number } }  // feature 40 §11, see below
+        | { similar_to: { picture_id: string; min: number } }   // feature 40 §11, see below
         | { person: string }                    // a member of the people model (group id; 400 if unknown, merged ids resolve)
         | { people_count: { ids?: string[]; category?: string; min?: number; max?: number } }
         | ({ field: string } & Record<string, unknown>);  // typed field condition leaf
@@ -1553,6 +1560,12 @@ chars, any language) is ≥ `min` (∈ [0, 1], default `0.01`); a picture withou
 matches. Creating or updating a rule embeds its prompts: `503` when the text encoder is unavailable.
 Should one still be missing at evaluation, that service keeps its current tags and reports it in
 `last_error_msg` until it runs again.
+
+`similar_to` matches when the cosine similarity of the picture's image embedding to the reference
+picture's is ≥ `min` (∈ [0, 1], required); a picture without an analysis never matches. The
+reference must be one of the caller's pictures (`400`) and analysed when the rule is saved (`409`);
+should its analysis be gone at evaluation (purged, or re-pending after an orientation edit), the
+service keeps its tags and reports it in `last_error_msg`, as for a missing prompt.
 
 Fields: `captured_at` / `ingested_at` / `updated_at` (date), `gps_lat`/`gps_lng`/`gps_alt`,
 `iso_speed`, `f_number`, `focal_length_mm`, `exposure_time` (s), `orientation`, `camera_brand`,
@@ -2116,7 +2129,7 @@ node wins" predicate and reuses the picture list machinery — the client only e
 `GET /pictures`: `page`, `page_size`, `sort`, `order`, `trash`, `owned_only`,
 `shared_with_me`, `captured_after`, `captured_before`, `gps`, `capture_date`, `missing_any`,
 `sensitive`, `near_time`, `near_lat`, `near_lng`, `thumbnail` (same presence/proximity semantics and
-400s).
+400s). Semantic search is not offered here (`sort=semantic_near` is a **400**).
 
 **Response `200`:** identical shape to `GET /pictures` (`{ total, page, page_size, items }`). A
 `static` directory (no direct files) returns an empty page.

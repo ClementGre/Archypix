@@ -1135,7 +1135,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 ### Checklist
 
 - [x] Phase 1  - [x] Phase 2  - [x] Phase 3  - [x] Phase 4  - [x] Phase 5  - [x] Phase 6
-- [x] Phase 7  - [x] Phase 8  - [ ] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
+- [x] Phase 7  - [x] Phase 8  - [x] Phase 9  - [ ] Phase 10 - [ ] Phase 11 - [ ] Phase 12
 
 *Deviations and calibration results are recorded here by each phase.*
 
@@ -1501,6 +1501,41 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   invalid env. Unset, `get()` is the constants; tests never call `set()`. `GET /grouping-models`
   serves the concept / probe defaults in force for the concept editor. The pool digest of discovery
   also hashes `sim_auto` / `sim_merge`.
+
+**Phase 9.**
+- **Wire:** `semantic` and `similar_to` are exclusive and go with `sort=semantic_near` both ways (a
+  param without the sort is a `400`, unlike feature 29's `near_lat` which also badges other sorts).
+  The text is validated as a prompt (`validate_prompt`, 1–200 chars) and embedded through
+  `TextEncoder::embed_all` (now returning the vectors; `503` when the encoder cannot). `similar_to`
+  is `404` for another user's picture and `409` until it is analysed (`services::ml::picture_embedding`,
+  shared with the rule save). The reference itself ranks first (score ≈ 1), like a feature-29
+  "nearby" from a picture; phase 10 may drop it client-side. Not on hierarchy `browse` or public
+  shares (`semantic_near` without a reference is the generic `400`).
+- **Order and `score`:** by dot product (`<#>`, largest first; unit vectors, so cosine), `id`
+  tiebreak. `score` is computed over the page in Rust and is exactly what the matching leaf compares:
+  `prompt_score` (the `concept_score` sigmoid, monotonic in the dot product) for text, the dot
+  product for a picture. Present only under the sort.
+- **Performance — exact scan, no HNSW on `ml_analyses.embedding`.** A global ANN index serves every
+  user from one graph: per-user and filter predicates are post-filters, so pgvector 0.8's iterative
+  scan (`strict_order` to keep pages stable) walks most of the graph for a user holding a small share
+  of the instance, `relaxed_order` breaks `OFFSET` pagination, and recall < 1 makes `total` disagree
+  with the pages. The list also needs the exact `total` anyway, which scans the user's filtered rows.
+  So the arm is an `EXISTS` in `push_filters` (counts and selections agree) and the page query
+  **joins** `ml_analyses` (a parallel hash join; a correlated ORDER BY subquery measured 2–3× slower,
+  one index probe per row) with a top-N heapsort. Measured on pgvector 0.8.2, one user holding
+  100k analysed rows among 300k: ~160 ms for the count and ~175–250 ms for a page (warm, JIT off;
+  JIT adds ~150 ms on a cold plan). Revisit with per-user partitioning or a `(local_user_id)`-led
+  index only past ~500k rows per user.
+- **`similar_to` leaf:** `{"similar_to": {"picture_id", "min"}}`, `min` **required** in [0, 1] (no
+  calibrated picture-to-picture default). References are collected by `ServiceConfig::parse`
+  (`RuleConfig::references`), checked on save (the user's, `400`; analysed, `409`), and loaded once
+  per run (`RunModels::references`) into `PipelineInput::similarities`. A reference without an analysis
+  at evaluation (purged, re-pending after an orientation edit) **fails the service closed** like a
+  missing prompt (`blocked`, `last_error_msg`); the reference's later re-analysis does not
+  re-run the user's other pictures.
+- **Selections:** a sort does not reach a set (feature 29 §7), so *select all* over a search is the
+  whole filter, analysed or not. Phase 10 should select explicit ids from a search grid.
+- **Not done:** search texts accumulate in `ml_text_embeddings` (shared, never collected).
 
 ---
 

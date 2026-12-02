@@ -171,6 +171,15 @@ list item never exposes raw GPS coordinates, so the geo distance can only come f
 `distance_m` now has a second consumer: feature 35 §4 buckets it into the `geo_near` grouping ladder
 (<10 m … >1000 km), for the same reason — the client cannot derive it.
 
+**`semantic_near` (feature 40 §13.2)** is the third proximity sort, in embedding space: the
+reference is a text query (`semantic`) or a picture (`similar_to`), resolved to a vector by the
+service (`PictureListFilter::semantic`). Same rules: required reference (400 both ways), unanalysed
+rows excluded by a `push_filters` `EXISTS` arm (so `total`, counts and selections agree), `order`
+ignored, `id` tiebreaker. The page query joins `ml_analyses sa` and orders by `sa.embedding <#> $q`
+(largest dot product first) — an exact per-user scan, no ANN index (feature 40 §19, phase 9).
+`PictureListItem.score` is surfaced over the page in Rust, like `distance_m`, but only under the
+sort. `GET /pictures` only (not hierarchy `browse`); not bucketable by the timeline.
+
 ## 7. Selection threading
 
 `PictureFilter` (`services/selection.rs`) gains `gps`/`capture_date`/`missing_any` so a
@@ -233,3 +242,5 @@ set, not an ordered page).
   field-missing-last + stable tiebreak + antimeridian; selection `count_selection` with a presence
   filter.
 - [x] Docs (§10): 06 API reference, 03 backend architecture, 05 frontend (below).
+- [x] `semantic_near` (feature 40 phase 9): `semantic` / `similar_to` params, analysed arm, joined
+  dot-product ordering, per-item `score` (`back/tests/semantic_search.rs`).

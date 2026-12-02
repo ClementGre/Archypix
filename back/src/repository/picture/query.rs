@@ -1,6 +1,7 @@
 use crate::domain::hierarchy::TagPredicate;
 use crate::domain::picture::Picture;
 use archypix_common::error::{AppError, map_sqlx_error};
+use pgvector::HalfVector;
 use sqlx::{PgPool, Postgres};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -46,9 +47,14 @@ impl PictureRepository {
                           p.content_hash, p.copy_source_owner_username,
                           p.copy_source_owner_instance, p.copy_source_picture_id,
                           p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key
-                   FROM pictures p WHERE p.local_user_id = "#,
+                   FROM pictures p"#,
             );
-            q.push_bind(local_user_id);
+            if matches!(filter.sort, PictureSortField::SemanticNear) {
+                // A join, not a per-row subquery: the planner hashes it (feature 40 §19, phase 9).
+                q.push(" JOIN ml_analyses sa ON sa.ml_key = p.ml_key AND sa.model_set = ")
+                    .push_bind(archypix_ml::MODEL_SET);
+            }
+            q.push(" WHERE p.local_user_id = ").push_bind(local_user_id);
             Self::push_filters(&mut q, filter);
             Self::push_order_by(&mut q, filter, sort_dir);
             q.push(" LIMIT ");
@@ -150,6 +156,17 @@ impl PictureRepository {
                 q.push_bind(filter.near_lng);
                 q.push(")/2)^2 ASC, p.id ASC");
             }
+            PictureSortField::SemanticNear => {
+                // Largest dot product first (`sa` joined by `list`): the order of both leaves'
+                // scores. An exact per-user scan, no ANN index (feature 40 §19, phase 9).
+                let v = filter
+                    .semantic
+                    .as_ref()
+                    .map(|s| HalfVector::from_f32_slice(s.vector()));
+                q.push(" ORDER BY sa.embedding <#> ")
+                    .push_bind(v)
+                    .push(" ASC, p.id ASC");
+            }
             _ => {
                 let sort_col = match filter.sort {
                     PictureSortField::CapturedAt => "p.captured_at",
@@ -158,7 +175,9 @@ impl PictureRepository {
                     PictureSortField::FileSize => "p.file_size",
                     PictureSortField::Filename => "p.filename",
                     // Proximity variants handled above.
-                    PictureSortField::TimeNear | PictureSortField::GeoNear => unreachable!(),
+                    PictureSortField::TimeNear
+                    | PictureSortField::GeoNear
+                    | PictureSortField::SemanticNear => unreachable!(),
                 };
                 // Date-fix mode (feature 30 §4): undated rows first, then the column sort, then the
                 // load-bearing `filename, id` tiebreak (undated rows have no captured_at to order by,
@@ -249,6 +268,11 @@ impl PictureRepository {
             }
             PictureSortField::GeoNear => {
                 q.push(" AND p.gps_lat IS NOT NULL AND p.gps_lng IS NOT NULL");
+            }
+            PictureSortField::SemanticNear => {
+                q.push(" AND EXISTS (SELECT 1 FROM ml_analyses a WHERE a.ml_key = p.ml_key AND a.model_set = ")
+                    .push_bind(archypix_ml::MODEL_SET)
+                    .push(")");
             }
             _ => {}
         }

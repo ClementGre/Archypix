@@ -344,6 +344,11 @@ pub enum Predicate {
         prompt: String,
         min: f32,
     },
+    /// Cosine similarity of the picture's embedding to a reference picture's (feature 40 §11).
+    SimilarTo {
+        picture_id: uuid::Uuid,
+        min: f32,
+    },
     /// A member of the people model (feature 40 §11).
     Person(uuid::Uuid),
     /// How many members are among `ids` / in `category` (all when neither), in `[min, max]`.
@@ -362,6 +367,16 @@ impl Predicate {
             Predicate::And(c) | Predicate::Or(c) => c.iter().for_each(|p| p.prompts(out)),
             Predicate::Not(c) => c.prompts(out),
             Predicate::ConceptScore { prompt, .. } => out.push(prompt.clone()),
+            _ => {}
+        }
+    }
+
+    /// The reference pictures of its `similar_to` leaves.
+    pub fn references(&self, out: &mut Vec<uuid::Uuid>) {
+        match self {
+            Predicate::And(c) | Predicate::Or(c) => c.iter().for_each(|p| p.references(out)),
+            Predicate::Not(c) => c.references(out),
+            Predicate::SimilarTo { picture_id, .. } => out.push(*picture_id),
             _ => {}
         }
     }
@@ -424,6 +439,9 @@ impl Predicate {
             // No analysis reads as missing: never matches.
             Predicate::ConceptScore { prompt, min } => {
                 input.concept_scores.get(prompt).is_some_and(|s| s >= min)
+            }
+            Predicate::SimilarTo { picture_id, min } => {
+                input.similarities.get(picture_id).is_some_and(|s| s >= min)
             }
             // Outside the people scope or without the model: missing, never matches.
             Predicate::Person(id) => input
@@ -498,6 +516,10 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Predicate, Stri
         reject_extra_keys(obj, &["concept_score"], path)?;
         return parse_concept_score(v, &child_path(path, "concept_score"));
     }
+    if let Some(v) = obj.get("similar_to") {
+        reject_extra_keys(obj, &["similar_to"], path)?;
+        return parse_similar_to(v, &child_path(path, "similar_to"));
+    }
     if let Some(v) = obj.get("person") {
         reject_extra_keys(obj, &["person"], path)?;
         return uuid_value(v, &child_path(path, "person")).map(Predicate::Person);
@@ -511,7 +533,7 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Predicate, Stri
     }
 
     Err(format!(
-        "{}: unrecognised predicate node (expected one of: and, or, not, gps_bbox, gps_radius, concept_score, person, people_count, field)",
+        "{}: unrecognised predicate node (expected one of: and, or, not, gps_bbox, gps_radius, concept_score, similar_to, person, people_count, field)",
         at(path)
     ))
 }
@@ -591,6 +613,28 @@ fn parse_concept_score(value: &Value, path: &str) -> Result<Predicate, String> {
         return Err(format!("{}: 'min' must be in [0, 1]", at(path)));
     }
     Ok(Predicate::ConceptScore { prompt, min })
+}
+
+/// `{"similar_to": {"picture_id": "…", "min": 0.8}}`: `min` in [0, 1] is required (no calibrated
+/// default for picture-to-picture similarity).
+fn parse_similar_to(value: &Value, path: &str) -> Result<Predicate, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| format!("{}: expected an object", at(path)))?;
+    reject_extra_keys(obj, &["picture_id", "min"], path)?;
+    let picture_id = obj
+        .get("picture_id")
+        .and_then(Value::as_str)
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        .ok_or_else(|| format!("{}: 'picture_id' must be a picture id", at(path)))?;
+    let min = obj
+        .get("min")
+        .ok_or_else(|| format!("{}: 'min' is required", at(path)))
+        .and_then(|v| num_value(v, "min", path))? as f32;
+    if !(0.0..=1.0).contains(&min) {
+        return Err(format!("{}: 'min' must be in [0, 1]", at(path)));
+    }
+    Ok(Predicate::SimilarTo { picture_id, min })
 }
 
 fn parse_children(
@@ -914,6 +958,7 @@ mod tests {
             owner: "@alice:example.test".to_string(),
             creator: None,
             concept_scores: Default::default(),
+            similarities: Default::default(),
             people: None,
         }
     }
@@ -1429,6 +1474,35 @@ mod tests {
         };
         assert!(pred.matches(&scored(0.2)));
         assert!(!pred.matches(&scored(0.19)));
+        assert!(
+            !pred.matches(&blank_input()),
+            "no analysis reads as missing"
+        );
+    }
+
+    #[test]
+    fn similar_to_leaf() {
+        let id = uuid::Uuid::new_v4();
+        for bad in [
+            json!({"similar_to": {"picture_id": id}}),
+            json!({"similar_to": {"picture_id": "nope", "min": 0.5}}),
+            json!({"similar_to": {"picture_id": id, "min": 1.5}}),
+            json!({"similar_to": {"picture_id": id, "min": 0.5, "x": 1}}),
+        ] {
+            assert!(Predicate::parse(&bad).is_err(), "{bad}");
+        }
+        let pred =
+            Predicate::parse(&json!({"or": [{"similar_to": {"picture_id": id, "min": 0.8}}]}))
+                .unwrap();
+        let mut refs = Vec::new();
+        pred.references(&mut refs);
+        assert_eq!(refs, [id]);
+        let scored = |s: f32| PipelineInput {
+            similarities: [(id, s)].into(),
+            ..blank_input()
+        };
+        assert!(pred.matches(&scored(0.8)));
+        assert!(!pred.matches(&scored(0.79)));
         assert!(
             !pred.matches(&blank_input()),
             "no analysis reads as missing"

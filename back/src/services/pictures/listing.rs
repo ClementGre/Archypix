@@ -1,18 +1,25 @@
 use crate::clients::federation::FederationClient;
+use crate::domain::grouping::concepts::{prompt_score, validate_prompt};
+use crate::domain::grouping::dot;
 use crate::domain::hierarchy::TagPredicate;
 use crate::domain::picture::Picture;
 use crate::domain::tag::TagPath;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::keys;
-use crate::repository::picture::{GroupingFilter, PictureListFilter, PictureRepository};
+use crate::repository::ml::MlRepository;
+use crate::repository::picture::{
+    GroupingFilter, PictureListFilter, PictureRepository, PictureSortField, SemanticNear,
+};
 use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::tag::TagRepository;
+use crate::services::ml::text::TextEncoder;
 use crate::services::users::find_local_user_id;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 use super::*;
@@ -87,13 +94,43 @@ fn build_flat_predicate(params: &PictureListParams) -> Result<Option<TagPredicat
     }))
 }
 
-#[tracing::instrument(skip(db, cache, storage, settings, federation, params), fields(user_id = %user_id))]
+/// The `semantic_near` reference (feature 40 §13.2): the sort and exactly one of `semantic` /
+/// `similar_to` go together (`400`); a text the encoder cannot embed is a `503`.
+async fn semantic_near(
+    db: &PgPool,
+    text: &Arc<TextEncoder>,
+    user_id: Uuid,
+    params: &PictureListParams,
+) -> Result<Option<SemanticNear>, AppError> {
+    let sorted = matches!(params.sort, PictureSortField::SemanticNear);
+    match (&params.semantic, params.similar_to) {
+        (Some(_), Some(_)) => Err(AppError::BadRequest(
+            "semantic and similar_to are exclusive".to_string(),
+        )),
+        (None, None) => Ok(None),
+        _ if !sorted => Err(AppError::BadRequest(
+            "semantic and similar_to require sort=semantic_near".to_string(),
+        )),
+        (Some(query), None) => {
+            let query = validate_prompt(query).map_err(AppError::BadRequest)?;
+            let mut vectors = text.embed_all(db, std::slice::from_ref(&query)).await?;
+            Ok(vectors.remove(&query).map(SemanticNear::Text))
+        }
+        (None, Some(id)) => Ok(Some(SemanticNear::Picture(
+            crate::services::ml::picture_embedding(db, user_id, id).await?,
+        ))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tracing::instrument(skip(db, cache, storage, settings, federation, text, params), fields(user_id = %user_id))]
 pub async fn list_pictures(
     db: &PgPool,
     cache: &dyn Cache,
     storage: &dyn Storage,
     settings: &Settings,
     federation: &FederationClient,
+    text: &Arc<TextEncoder>,
     user_id: Uuid,
     params: PictureListParams,
     grouping: Option<GroupingFilter>,
@@ -105,6 +142,7 @@ pub async fn list_pictures(
     }
 
     let predicate = build_flat_predicate(&params)?;
+    let semantic = semantic_near(db, text, user_id, &params).await?;
 
     let filter = PictureListFilter {
         page: params.page as i64,
@@ -124,6 +162,7 @@ pub async fn list_pictures(
         near_time: params.near_time,
         near_lat: params.near_lat,
         near_lng: params.near_lng,
+        semantic,
         undated_first: params.undated_first,
         grouping,
     };
@@ -190,6 +229,22 @@ pub async fn list_with_filter(
 
     let ids: Vec<Uuid> = pictures.iter().map(|p| p.id).collect();
     let sensitive = PictureRepository::sensitive_ids(db, &ids).await?;
+    let scores: HashMap<Uuid, f32> = match &filter.semantic {
+        Some(near) => {
+            MlRepository::embeddings(db, &ids, archypix_ml::MODEL_SET)
+                .await?
+                .into_iter()
+                .map(|(id, e)| {
+                    let score = match near {
+                        SemanticNear::Text(t) => prompt_score(t, &e),
+                        SemanticNear::Picture(r) => dot(r, &e),
+                    };
+                    (id, score)
+                })
+                .collect()
+        }
+        None => HashMap::new(),
+    };
 
     let items = pictures
         .into_iter()
@@ -210,6 +265,7 @@ pub async fn list_with_filter(
             distance_m: geo_ref
                 .zip(pic.gps_lat.zip(pic.gps_lng))
                 .map(|((ref_lat, ref_lng), (lat, lng))| haversine_m(ref_lat, ref_lng, lat, lng)),
+            score: scores.get(&pic.id).copied(),
             blurhash: pic.blurhash,
             orientation: pic.orientation,
             thumbnail_url: thumbnail_urls
@@ -446,6 +502,8 @@ mod tests {
             near_time: None,
             near_lat: None,
             near_lng: None,
+            semantic: None,
+            similar_to: None,
             undated_first: false,
             thumbnail: None,
         }

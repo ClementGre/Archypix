@@ -144,6 +144,19 @@ group tags reach rules through gates. A picture without an analysis reads as mis
 still-missing prompt fails that rule service closed (it keeps its stored tags, records
 `last_error_msg`) while the rest of the run proceeds.
 
+### 2.4b `similar_to` (feature 40 §11)
+
+```jsonc
+{"similar_to": {"picture_id": "<one of the user's pictures>", "min": 0.8}}   // min ∈ [0, 1], required
+```
+
+The cosine similarity of the picture's image embedding to the reference picture's (the per-item
+`score` of a `similar_to` search, feature 40 §13.2). `min` has no default: no picture-to-picture
+threshold is calibrated. `PipelineInput.similarities` carries each reference's similarity; a picture
+without an analysis reads as missing. Saving a rule checks every reference is the user's (`400`) and
+analysed (`409`); a reference without an analysis at evaluation fails the service closed, as a
+missing prompt does.
+
 ### 2.5 People leaves (feature 40 §11)
 
 ```jsonc

@@ -20,6 +20,7 @@ use archypix_back::services::grouping::{self, BatchModels, RunModels};
 use archypix_back::services::ml::text::TextEncoder;
 use archypix_back::services::tags::{self, TagBatchOutcome};
 use archypix_common::error::AppError;
+use common::mix;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -712,35 +713,10 @@ async fn analyses_invalidate_users_with_a_tree(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn endpoints_models_groups_and_pictures(db: PgPool) {
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode, header};
-    use tower::ServiceExt;
-    let settings = archypix_back::infra::settings::test_settings_with(&[]);
-    let app = archypix_back::api::routes(settings.clone())
-        .with_state(common::test_app_state(db.clone(), &settings));
+    use axum::http::StatusCode;
     let user = common::seed_user(&db, "alice", "pass").await;
-    let token = common::federation::user_jwt(&settings, "alice", user);
-    let call = |method: &str, uri: String, body: Option<Value>| {
-        let req = Request::builder()
-            .method(method)
-            .uri(format!("/api/authenticated{uri}"))
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
-            .unwrap();
-        let app = app.clone();
-        async move {
-            let resp = app.oneshot(req).await.unwrap();
-            let status = resp.status();
-            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
-                .await
-                .unwrap();
-            (
-                status,
-                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
-            )
-        }
-    };
+    let api = common::Api::new(&db, "alice", user);
+    let call = |method: &'static str, uri: String, body: Option<Value>| api.call(method, uri, body);
 
     let (s, _) = call(
         "POST",
@@ -939,17 +915,6 @@ async fn root_renames_keep_roots_apart_and_scopes_follow(db: PgPool) {
 }
 
 // ── Phase 4: probes, concept_score, covers ─────────────────────────────────────────
-
-/// `normalise((1 - t)·a + t·b)`.
-fn mix(a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
-    let v: Vec<f32> = a
-        .iter()
-        .zip(b)
-        .map(|(a, b)| (1.0 - t) * a + t * b)
-        .collect();
-    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    v.into_iter().map(|x| x / n).collect()
-}
 
 async fn dirty(db: &PgPool, picture: Uuid) -> bool {
     sqlx::query_scalar("SELECT last_pipeline_run_at IS NULL FROM pictures WHERE id = $1")

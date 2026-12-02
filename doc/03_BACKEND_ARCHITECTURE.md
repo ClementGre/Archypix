@@ -478,7 +478,9 @@ GeoNear}` are reference-point proximity sorts (`push_order_by`): nearest-first, 
 antimeridian-safe, no PostGIS/index). `PictureListItem` carries a derived `has_gps` and a Rust-computed
 `distance_m` (same haversine as the order) populated **whenever a `near_lat`/`near_lng` reference is
 given** — under a `geo_near` sort, or with any sort so the photos-fix date mode can badge distance
-from the picture being fixed without reordering the grid.
+from the picture being fixed without reordering the grid. `SemanticNear` (feature 40 §13.2) is the
+embedding-space variant: the service resolves `semantic` / `similar_to` to a vector, `list` joins
+`ml_analyses` and orders by dot product, and a Rust-computed `score` rides the page.
 See `doc/features/29_query_proximity_and_missing_filter.md`.
 
 **Photos fix tools (30)** — a mostly-frontend feature with two backend touchpoints. A nullable

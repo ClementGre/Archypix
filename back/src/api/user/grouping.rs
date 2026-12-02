@@ -253,6 +253,7 @@ pub async fn pictures(
         state.storage.as_ref(),
         &state.settings,
         &state.federation,
+        &state.text,
         user_id,
         params,
         Some(filter),

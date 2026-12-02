@@ -48,6 +48,9 @@ pub struct PipelineInput {
     /// Zero-shot score of the picture's analysis per rule prompt (feature 40 §11); empty without
     /// an analysis.
     pub concept_scores: HashMap<String, f32>,
+    /// Similarity to each rule `similar_to` reference picture (feature 40 §11); empty without an
+    /// analysis.
+    pub similarities: HashMap<Uuid, f32>,
     /// The people model's solution (feature 40 §11); `None` outside its scope or without one.
     pub people: Option<PeopleFacts>,
 }

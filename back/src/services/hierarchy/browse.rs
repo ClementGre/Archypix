@@ -89,6 +89,8 @@ pub async fn browse(
         near_time: params.near_time,
         near_lat: params.near_lat,
         near_lng: params.near_lng,
+        // Semantic search is `GET /pictures` only (feature 40 §13.2): `semantic_near` is a 400 here.
+        semantic: None,
         // Hierarchy browse order is directory/name-based, so date-fix float-to-top does not apply
         // (feature 30 §12 edge 10).
         undated_first: false,

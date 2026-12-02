@@ -1300,6 +1300,7 @@ async fn face_unknown_and_pool_listings(db: PgPool) {
                 state.storage.as_ref(),
                 &state.settings,
                 &state.federation,
+                &state.text,
                 k.user,
                 serde_json::from_value(json!({})).unwrap(),
                 Some(filter),

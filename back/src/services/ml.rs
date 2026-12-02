@@ -11,6 +11,7 @@ use crate::domain::ml::{self, MlStatusCounts};
 use crate::infra::settings::keys;
 use crate::repository::job::JobRepository;
 use crate::repository::ml::{Flip, Flipped, MlCandidate, MlInstanceStats, MlOrigin, MlRepository};
+use crate::repository::picture::PictureRepository;
 use crate::routines::RoutineHandle;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::settings::Settings;
@@ -176,6 +177,23 @@ pub async fn collect_garbage(db: &PgPool, batch: i64) -> Result<u64, AppError> {
             return Ok(deleted);
         }
     }
+}
+
+/// The image embedding of the user's picture (a `similar_to` reference, §13.2): `404` when it is
+/// not theirs, `409` until it is analysed.
+pub async fn picture_embedding(
+    db: &PgPool,
+    user_id: Uuid,
+    picture_id: Uuid,
+) -> Result<Vec<f32>, AppError> {
+    PictureRepository::find_by_id(db, picture_id)
+        .await?
+        .filter(|p| p.local_user_id == user_id)
+        .ok_or(AppError::NotFound)?;
+    MlRepository::embeddings(db, &[picture_id], MODEL_SET)
+        .await?
+        .remove(&picture_id)
+        .ok_or_else(|| AppError::Conflict(format!("picture {picture_id} is not analysed yet")))
 }
 
 /// `GET /ml/status`: the user's pictures per status.

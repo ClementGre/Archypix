@@ -22,6 +22,25 @@ pub enum PictureSortField {
     /// Proximity sort by approximate (equirectangular) distance to `near_lat`/`near_lng` (feature 29
     /// §6). Requires both; ungeotagged rows sort last; `SortOrder` is ignored.
     GeoNear,
+    /// Nearest to `PictureListFilter::semantic` first (feature 40 §13.2); unanalysed rows are
+    /// excluded; `SortOrder` is ignored.
+    SemanticNear,
+}
+
+/// The reference of a `semantic_near` sort (feature 40 §13.2): a text query's or a picture's
+/// embedding. The kind picks the per-item score: the `concept_score` or `similar_to` leaf's value.
+#[derive(Debug, Clone)]
+pub enum SemanticNear {
+    Text(Vec<f32>),
+    Picture(Vec<f32>),
+}
+
+impl SemanticNear {
+    pub fn vector(&self) -> &[f32] {
+        match self {
+            Self::Text(v) | Self::Picture(v) => v,
+        }
+    }
 }
 
 /// Per-field metadata-presence filter (feature 29 §4). AND-composed with every other list arm.
@@ -93,6 +112,8 @@ pub struct PictureListFilter {
     /// Reference point for `PictureSortField::GeoNear`.
     pub near_lat: Option<f64>,
     pub near_lng: Option<f64>,
+    /// Reference for `PictureSortField::SemanticNear`.
+    pub semantic: Option<SemanticNear>,
     /// Date-fix mode (feature 30 §4): float undated rows (`captured_at IS NULL`) to the top with a
     /// `filename, id` tiebreaker so the broken ones surface for fixing while the dated references stay
     /// scrollable below. A prefix on top of the current column sort; ignored for proximity sorts.
@@ -144,6 +165,11 @@ impl PictureListFilter {
             PictureSortField::GeoNear if self.near_lat.is_none() || self.near_lng.is_none() => {
                 return Err(AppError::BadRequest(
                     "sort=geo_near requires near_lat and near_lng".to_string(),
+                ));
+            }
+            PictureSortField::SemanticNear if self.semantic.is_none() => {
+                return Err(AppError::BadRequest(
+                    "sort=semantic_near requires semantic or similar_to".to_string(),
                 ));
             }
             _ => {}

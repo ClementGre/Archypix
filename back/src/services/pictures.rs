@@ -152,6 +152,9 @@ pub struct PictureListParams {
     pub near_time: Option<NaiveDateTime>,
     pub near_lat: Option<f64>,
     pub near_lng: Option<f64>,
+    /// `sort=semantic_near` references (feature 40 §13.2), exclusive: a text query, or a picture.
+    pub semantic: Option<String>,
+    pub similar_to: Option<Uuid>,
     /// Date-fix mode (feature 30 §4): float undated pictures to the top of the current sort so the
     /// user can fix them while the dated references stay scrollable below (`?undated_first=true`).
     #[serde(default)]
@@ -186,6 +189,10 @@ pub struct PictureListItem {
     /// this is the only way the client gets a per-picture distance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distance_m: Option<f64>,
+    /// Under `semantic_near` only (feature 40 §13.2): the `concept_score` (text) or `similar_to`
+    /// (picture) leaf's value for this row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
     /// BlurHash string for progressive loading. `None` until the thumbnail worker runs.
     pub blurhash: Option<String>,
     /// EXIF orientation value (1–8). Thumbnails are stored in raw pixel orientation, so the

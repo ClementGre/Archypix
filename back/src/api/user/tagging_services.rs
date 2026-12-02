@@ -180,6 +180,16 @@ async fn validate_config(
         ),
         ServiceConfig::Rule(c) => {
             services::grouping::validate_person_ids(&state.db, user_id, &c.persons).await?;
+            for &id in &c.references {
+                services::ml::picture_embedding(&state.db, user_id, id)
+                    .await
+                    .map_err(|e| match e {
+                        AppError::NotFound => {
+                            AppError::BadRequest(format!("{id} is not a picture"))
+                        }
+                        e => e,
+                    })?;
+            }
             ServiceConfig::Rule(c)
         }
         other => other,

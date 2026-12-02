@@ -177,6 +177,7 @@ pub async fn list(
         state.storage.as_ref(),
         &state.settings,
         &state.federation,
+        &state.text,
         auth.user_id()?,
         params,
         None,

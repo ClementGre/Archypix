@@ -379,6 +379,48 @@ pub fn test_app_state(db: PgPool, settings: &Arc<Settings>) -> AppState {
     test_app_state_with_cache(db, settings, cache)
 }
 
+/// The authenticated API router acting as one user, for endpoint tests.
+pub struct Api {
+    app: axum::Router,
+    token: String,
+}
+
+impl Api {
+    pub fn new(db: &PgPool, username: &str, user_id: Uuid) -> Self {
+        let settings = archypix_back::infra::settings::test_settings_with(&[]);
+        let app = archypix_back::api::routes(settings.clone())
+            .with_state(test_app_state(db.clone(), &settings));
+        let token = federation::user_jwt(&settings, username, user_id);
+        Self { app, token }
+    }
+
+    /// `method /api/authenticated{uri}` with an optional JSON body: the status and the JSON reply
+    /// (`Null` when the body is not JSON).
+    pub async fn call(
+        &self,
+        method: &'static str,
+        uri: String,
+        body: Option<serde_json::Value>,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
+        use axum::body::Body;
+        use axum::http::{Request, header};
+        use tower::ServiceExt;
+        let req = Request::builder()
+            .method(method)
+            .uri(format!("/api/authenticated{uri}"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .unwrap();
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+}
+
 // ── DB helpers ────────────────────────────────────────────────────────────────
 
 pub async fn seed_user(db: &PgPool, username: &str, password: &str) -> Uuid {
@@ -554,6 +596,17 @@ pub async fn run_pipeline(db: &PgPool, user_id: Uuid) {
 /// The stub text encoder's embedding of `text` (`archypix_ml::stub`).
 pub fn text_vector(text: &str) -> Vec<f32> {
     archypix_ml::stub::hashed_unit_vector(text.as_bytes(), archypix_ml::IMAGE_EMBEDDING_DIM)
+}
+
+/// `normalise((1 - t)·a + t·b)`.
+pub fn mix(a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
+    let v: Vec<f32> = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| (1.0 - t) * a + t * b)
+        .collect();
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.into_iter().map(|x| x / n).collect()
 }
 
 /// An owned, thumbnailed picture analysed with image `embedding` (no faces).

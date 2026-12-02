@@ -11,6 +11,7 @@ use crate::domain::grouping::concepts::{ConceptData, ConceptModel, prompt_score}
 use crate::domain::grouping::people::{Face, FaceSolution, PeopleModel, PeopleSettings};
 use crate::domain::grouping::{
     Decisions, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup, differs,
+    dot,
 };
 use crate::domain::pipeline::PeopleFacts;
 use crate::domain::tag::TagPath;
@@ -407,7 +408,10 @@ pub fn scope_overlaps(model: &GroupingModel, root: &TagPath) -> bool {
 pub struct RunModels {
     models: HashMap<Uuid, LoadedModel>,
     prompts: HashMap<String, Vec<f32>>,
-    /// Rule services with a prompt the encoder could not embed: they keep their tags this run.
+    /// The rules' `similar_to` reference embeddings.
+    references: HashMap<Uuid, Vec<f32>>,
+    /// Rule services with a prompt the encoder could not embed, or a reference without an
+    /// analysis: they keep their tags this run.
     blocked: HashSet<Uuid>,
 }
 
@@ -420,12 +424,8 @@ impl RunModels {
         configs: &HashMap<Uuid, ServiceConfig>,
     ) -> Result<Self, AppError> {
         let enabled = || services.iter().filter(|s| s.enabled);
-        let rule_prompts = || {
-            enabled()
-                .filter_map(|s| Some((s.id, configs.get(&s.id)?.prompts())))
-                .filter(|(_, p)| !p.is_empty())
-        };
-        let mut prompts: Vec<String> = rule_prompts().flat_map(|(_, p)| p.to_vec()).collect();
+        let rules = || enabled().filter_map(|s| Some((s.id, configs.get(&s.id)?)));
+        let mut prompts: Vec<String> = rules().flat_map(|(_, c)| c.prompts().to_vec()).collect();
         prompts.sort();
         prompts.dedup();
         let embedded = if prompts.is_empty() {
@@ -433,13 +433,25 @@ impl RunModels {
         } else {
             text.embed_cached(db, &prompts).await?
         };
-        let blocked = rule_prompts()
-            .filter(|(_, p)| p.iter().any(|p| embedded.missing.contains(p)))
+        let mut refs: Vec<Uuid> = rules().flat_map(|(_, c)| c.references().to_vec()).collect();
+        refs.sort();
+        refs.dedup();
+        let references = if refs.is_empty() {
+            HashMap::new()
+        } else {
+            MlRepository::embeddings(db, &refs, MODEL_SET).await?
+        };
+        let blocked = rules()
+            .filter(|(_, c)| {
+                c.prompts().iter().any(|p| embedded.missing.contains(p))
+                    || c.references().iter().any(|r| !references.contains_key(r))
+            })
             .map(|(id, _)| id)
             .collect();
         let mut run = Self {
             models: HashMap::new(),
             prompts: embedded.vectors,
+            references,
             blocked,
         };
         let used: HashSet<Uuid> = enabled()
@@ -467,10 +479,10 @@ impl RunModels {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.models.is_empty() && self.prompts.is_empty()
+        self.models.is_empty() && self.prompts.is_empty() && self.references.is_empty()
     }
 
-    /// A rule service whose prompts are not all embedded (feature 40 §11): it fails closed.
+    /// A rule service missing a prompt or reference embedding (feature 40 §11): it fails closed.
     pub fn blocked(&self, service_id: Uuid) -> bool {
         self.blocked.contains(&service_id)
     }
@@ -637,6 +649,18 @@ impl<'a> BatchModels<'a> {
             .prompts
             .iter()
             .map(|(p, v)| (p.clone(), prompt_score(v, e)))
+            .collect()
+    }
+
+    /// The rules' reference similarities for a picture (`PipelineInput::similarities`).
+    pub fn similarities(&self, picture_id: Uuid) -> HashMap<Uuid, f32> {
+        let Some(e) = self.embeddings.get(&picture_id) else {
+            return HashMap::new();
+        };
+        self.run
+            .references
+            .iter()
+            .map(|(id, v)| (*id, dot(v, e)))
             .collect()
     }
 

@@ -61,11 +61,11 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
     let models = RunModels::load(db, run.text, user_id, &services, &configs).await?;
     for svc in services
         .iter()
-        .filter(|s| !configs.get(&s.id).is_none_or(|c| c.prompts().is_empty()))
+        .filter(|s| configs.get(&s.id).is_some_and(|c| c.reads_embeddings()))
     {
         let error = models
             .blocked(svc.id)
-            .then_some("concept_score prompt embeddings unavailable: tags kept as they were");
+            .then_some("ML inputs unavailable (a concept_score prompt or a similar_to reference): tags kept as they were");
         if error.is_some() || svc.last_error_at.is_some() {
             TaggingServiceRepository::set_error(db, svc.id, error).await?;
         }
@@ -199,6 +199,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                 owner,
                 creator,
                 concept_scores: batch_models.concept_scores(picture.id),
+                similarities: batch_models.similarities(picture.id),
                 people: batch_models.people_facts(
                     picture.id,
                     picture.trashed,

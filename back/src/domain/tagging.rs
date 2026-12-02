@@ -204,6 +204,9 @@ pub struct RuleConfig {
     /// The person ids its people leaves name.
     #[serde(skip)]
     pub persons: Vec<Uuid>,
+    /// The reference pictures of its `similar_to` leaves.
+    #[serde(skip)]
+    pub references: Vec<Uuid>,
 }
 
 /// One rule: a structured JSONB predicate tree (feature 13) → an assigned tag.
@@ -265,6 +268,7 @@ impl ServiceConfig {
                 let mut prompts = Vec::new();
                 let mut people = false;
                 let mut persons = Vec::new();
+                let mut references = Vec::new();
                 let rules = input
                     .rules
                     .into_iter()
@@ -275,6 +279,7 @@ impl ServiceConfig {
                         p.prompts(&mut prompts);
                         people |= p.reads_people();
                         p.person_ids(&mut persons);
+                        p.references(&mut references);
                         let assign_tag = parse_assign_tag(&r.assign_tag)
                             .map_err(|e| format!("rules[{i}].assign_tag: {e}"))?;
                         Ok(RuleItem {
@@ -286,11 +291,14 @@ impl ServiceConfig {
                     .collect::<Result<Vec<_>, String>>()?;
                 prompts.sort();
                 prompts.dedup();
+                references.sort();
+                references.dedup();
                 Ok(ServiceConfig::Rule(RuleConfig {
                     rules,
                     prompts,
                     people,
                     persons,
+                    references,
                 }))
             }
             ServiceType::SharedTagMapping => {
@@ -347,6 +355,19 @@ impl ServiceConfig {
             ServiceConfig::Rule(c) => &c.prompts,
             _ => &[],
         }
+    }
+
+    /// The rules' `similar_to` reference pictures (feature 40 §11).
+    pub fn references(&self) -> &[Uuid] {
+        match self {
+            ServiceConfig::Rule(c) => &c.references,
+            _ => &[],
+        }
+    }
+
+    /// Whether the rules read prompt or reference embeddings (they may be blocked, feature 40 §11).
+    pub fn reads_embeddings(&self) -> bool {
+        !self.prompts().is_empty() || !self.references().is_empty()
     }
 
     /// Whether the rules read the people model (feature 40 §11).
@@ -469,6 +490,7 @@ mod tests {
             owner: "@alice:example.test".to_string(),
             creator: None,
             concept_scores: Default::default(),
+            similarities: Default::default(),
             people: None,
         }
     }
