@@ -42,7 +42,7 @@ export interface GalleryParams {
     hedit: string | null
     /** Photos-fix mode (feature 30 §3): `gps` | `date` | null (off). Highlights problem pictures. */
     fix: FixMode | null
-    /** `/search` only (feature 40 §13): the text query (`q`) or the "more like this" picture (`sim`). */
+    /** Semantic search (feature 40 §13): the text query (`q`) or the "more like this" picture (`sim`); either ranks by `semantic_near`. */
     semantic: string | null
     similarTo: string | null
 }
@@ -80,10 +80,10 @@ const VIEW_KEYS: (keyof GalleryParamsPatch)[] = ['tag', 'include', 'exclude', 'h
 const closesEditor = (patch: GalleryParamsPatch) =>
     'hedit' in patch ? true : VIEW_KEYS.some((k) => k in patch)
 
-/** The gallery workspace's routes: the browse view and the search view share its URL state. */
-export const isGalleryPath = (pathname: string) => pathname === '/' || pathname === '/search'
+/** The gallery workspace's route. */
+export const isGalleryPath = (pathname: string) => pathname === '/'
 
-/** Search has one sort and no hierarchy or fix mode, so asking for one returns to the gallery. */
+/** Search has one sort and no hierarchy or fix mode, so asking for one ends the search. */
 const leavesSearch = (patch: GalleryParamsPatch) =>
     'sort' in patch || !!patch.fix || !!patch.hedit || !!patch.hierarchy
 
@@ -134,14 +134,13 @@ export function useGalleryParams() {
         }),
         [sp],
     )
-    const searching = pathname === '/search'
+    const searching = !!(params.semantic || params.similarTo)
 
     const update = useCallback(
-        (patch: GalleryParamsPatch, opts?: { replace?: boolean; path?: '/' | '/search' }) => {
-            const target = opts?.path ?? (pathname === '/search' && !leavesSearch(patch) ? '/search' : '/')
+        (patch: GalleryParamsPatch, opts?: { replace?: boolean }) => {
             const write = (prev: URLSearchParams) => {
                 const next = new URLSearchParams(prev)
-                if (target === '/') {
+                if (leavesSearch(patch)) {
                     next.delete('q')
                     next.delete('sim')
                 }
@@ -177,16 +176,10 @@ export function useGalleryParams() {
                 if ('similarTo' in patch) setOrDelete('sim', patch.similarTo, false)
                 return next
             }
-            // Switching between browse and search keeps the filters; off the gallery (a picture panel
-            // on a model page), a view change opens it fresh.
-            const cross = () => {
-                const base = new URLSearchParams(isGalleryPath(pathname) ? window.location.search : undefined)
-                base.delete('view')
-                return `${target}?${write(base)}`
-            }
-            const apply = () => target === pathname
+            // Off the gallery (a picture panel on a model page), a view change opens it fresh.
+            const apply = () => isGalleryPath(pathname)
                 ? setSp(write, {replace: opts?.replace})
-                : navigate(cross(), {replace: opts?.replace})
+                : navigate(`/?${write(new URLSearchParams())}`, {replace: opts?.replace})
             const {owner, guard} = useUnsavedChanges.getState()
             const leaving = owner?.startsWith('hierarchy:') && closesEditor(patch) && owner !== `hierarchy:${patch.hedit}`
             if (leaving) guard(apply)
@@ -285,7 +278,7 @@ export function useMoreLikeThis() {
             hierarchy: null,
             hpath: '',
             fix: null,
-        }, {path: '/search'}),
+        }),
         [update],
     )
 }

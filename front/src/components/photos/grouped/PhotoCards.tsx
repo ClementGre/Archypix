@@ -129,6 +129,7 @@ export function PhotoCards({items, sourceTag}: { items: PictureListItem[]; sourc
                         showPurgeCountdown={params.trash === 'only'}
                         retentionDays={settings?.trash_retention_days ?? 30}
                         proximityRefTime={filters.sort === 'time_near' ? filters.nearTime : refTime}
+                        scoreScale={params.similarTo ? 'linear' : 'zero_shot'}
                         fixMode={referenceActive ? null : params.fix}
                         dimmed={refDisabled}
                         anchorRole={

@@ -8,6 +8,7 @@ import {useIsMobile} from '@/hooks/useMediaQuery'
 import {recordImage} from '@/stores/imageCache'
 import {cn, isVideoMime, variantForSize} from '@/lib/utils'
 import {countdown, deadlineLabel, ownedPurgeAt} from '@/lib/trash'
+import {formatScore, type ScoreScale} from '@/lib/models'
 import {Blurhash} from './Blurhash'
 import {FileTypeIcon} from './FileTypeIcon'
 import {PlayBadge} from './PlayBadge'
@@ -79,6 +80,8 @@ interface PhotoCardProps {
     retentionDays?: number
     /** Reference instant under a `time_near` sort — drives the per-tile time-delta badge (feature 29). */
     proximityRefTime?: string | null
+    /** How `item.score` reads (feature 40 §13): a `similar_to` cosine, else a text's zero-shot one. */
+    scoreScale?: ScoreScale
     /** Fix mode (feature 30): highlight pictures missing the active field (`gps` / `date`). */
     fixMode?: FixMode | null
     /**
@@ -120,6 +123,7 @@ export const PhotoCard = memo(function PhotoCard({
                                                      showPurgeCountdown,
                                                      retentionDays,
                                                      proximityRefTime,
+                                                     scoreScale = 'zero_shot',
                                                      fixMode,
                                                      anchorRole,
                                                      dimmed,
@@ -391,7 +395,7 @@ export const PhotoCard = memo(function PhotoCard({
             {item.score != null && (
                 <CornerLabel top={false} left={false} title="Search score — the value a rule's “Looks like” or “Similar to” compares">
                     <Sparkles className="h-2.5 w-2.5 shrink-0"/>
-                    {item.score.toPrecision(2)}
+                    {formatScore(item.score, scoreScale)}
                 </CornerLabel>
             )}
 

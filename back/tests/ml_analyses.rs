@@ -259,6 +259,30 @@ async fn a_dead_job_fails_only_its_eligible_rows_and_failed_rows_recover(db: PgP
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn the_admin_retry_re_enqueues_failed_rows_and_rechecks_unsupported_ones(db: PgPool) {
+    let alice = common::seed_user_bare(&db).await;
+    let failed = common::seed_thumbnailed_picture(&db, alice, "aa").await;
+    let unsupported = common::seed_picture(&db, alice).await;
+    let analysed = common::seed_thumbnailed_picture(&db, alice, "bb").await;
+    record(&db, analysed, "bb:1", 0).await;
+    for (id, s) in [(failed, "failed"), (unsupported, "unsupported")] {
+        sqlx::query("UPDATE pictures SET ml_status = $2::ml_status, ml_status_key = ml_key WHERE id = $1")
+            .bind(id)
+            .bind(s)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(ml::retry_failed(&db, &settings()).await.unwrap(), 2);
+    let report = drain(&db, &settings()).await.unwrap();
+    assert_eq!((report.unsupported, report.enqueued), (1, 1));
+    assert_eq!(ml_jobs(&db).await, [(alice, failed, "aa:1".to_string())]);
+    assert_eq!(status(&db, unsupported).await, "unsupported");
+    assert_eq!(status(&db, analysed).await, "analyzed");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn gc_deletes_analyses_no_row_carries(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
     let kept = common::seed_thumbnailed_picture(&db, alice, "aa").await;

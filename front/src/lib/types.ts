@@ -23,7 +23,7 @@ export type SortField =
     /** Proximity sorts (feature 29 §6): nearest-first, need a `near_*` reference, `order` ignored. */
     | 'time_near'
     | 'geo_near'
-    /** `/search` only (feature 40 §13): with a `semantic` text or a `similar_to` picture. */
+    /** With a `semantic` text or a `similar_to` picture (feature 40 §13). */
     | 'semantic_near'
 
 export type SortOrder = 'asc' | 'desc'

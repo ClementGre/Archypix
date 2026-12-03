@@ -405,7 +405,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(ML_SIM_MERGE, group::ML).default_computed(|_| threshold(th::SIM_MERGE), "SIM_MERGE").routine(MODELS)
             .doc("Prototype cosine merging an unnamed person into a named one (named pairs: a suggestion).", "0.5"),
         SettingSpec::new(ML_CONCEPT_THRESHOLD, group::ML).default_computed(|_| threshold(th::CONCEPT_DEFAULT_THRESHOLD), "CONCEPT_DEFAULT_THRESHOLD").routine(MODELS)
-            .doc("Default zero-shot probability for a concept (and a concept_score rule without min).", "0.01"),
+            .doc("Default zero-shot probability for a concept (and a concept_score rule without min).", "0.003"),
         SettingSpec::new(ML_PROBE_THRESHOLD, group::ML).default_computed(|_| threshold(th::PROBE_DEFAULT_THRESHOLD), "PROBE_DEFAULT_THRESHOLD").routine(MODELS)
             .doc("Default probability of a learned concept probe.", "0.5"),
 

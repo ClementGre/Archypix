@@ -623,7 +623,7 @@ fn parse_people_count(value: &Value, path: &str) -> Result<Predicate, String> {
     })
 }
 
-/// `{"concept_score": {"prompt": "…", "min"?: 0.01}}`: the prompt is trimmed (1–200 chars), `min`
+/// `{"concept_score": {"prompt": "…", "min"?: 0.003}}`: the prompt is trimmed (1–200 chars), `min`
 /// in [0, 1] (default `CONCEPT_DEFAULT_THRESHOLD`).
 fn parse_concept_score(value: &Value, path: &str) -> Result<Predicate, String> {
     let obj = value

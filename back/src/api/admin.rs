@@ -48,6 +48,7 @@ pub fn routes() -> Router<AppState> {
             post(handlers::regenerate_thumbnails),
         )
         .route("/pictures/recheck-exif", post(handlers::recheck_exif))
+        .route("/pictures/retry-ml", post(handlers::retry_ml))
         // ── Share management ──────────────────────────────────────────────────
         .route("/shares/errored", get(handlers::list_errored_shares))
         .route(

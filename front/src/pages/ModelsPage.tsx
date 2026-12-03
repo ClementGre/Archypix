@@ -42,7 +42,7 @@ export default function ModelsPage() {
             )}
             <div className="space-y-2">
                 {data?.models.map((m) => (
-                    <Link key={m.id} to={m.kind === 'people' ? '/people' : `/models/${m.id}`}
+                    <Link key={m.id} to={`/models/${m.id}`}
                           className="flex items-center gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/50">
                         <Boxes className="h-5 w-5 shrink-0 text-muted-foreground"/>
                         <div className="min-w-0 flex-1">

@@ -10,8 +10,7 @@ import GalleryPage from '@/pages/GalleryPage'
 import TagsPage from '@/pages/TagsPage'
 import TaggingPage from '@/pages/TaggingPage'
 import ModelsPage from '@/pages/ModelsPage'
-import ModelPage from '@/pages/ModelPage'
-import PeoplePage from '@/pages/PeoplePage'
+import ModelPage, {PeopleRedirect} from '@/pages/ModelPage'
 import SharesPage from '@/pages/SharesPage'
 import SettingsPage from '@/pages/SettingsPage'
 import AdminPage from '@/pages/AdminPage'
@@ -45,13 +44,12 @@ export default function App() {
                     <Route element={<ProtectedRoute/>}>
                         <Route element={<AppShell/>}>
                             <Route path="/" element={<GalleryPage/>}/>
-                            <Route path="/search" element={<GalleryPage/>}/>
                             <Route path="/tags" element={<TagsPage/>}/>
                             <Route path="/tagging" element={<TaggingPage/>}/>
                             <Route path="/tagging/:id" element={<TaggingPage/>}/>
                             <Route path="/models" element={<ModelsPage/>}/>
                             <Route path="/models/:id" element={<ModelPage/>}/>
-                            <Route path="/people" element={<PeoplePage/>}/>
+                            <Route path="/people" element={<PeopleRedirect/>}/>
                             <Route path="/shares" element={<SharesPage/>}/>
                             <Route path="/settings" element={<SettingsPage/>}/>
                         </Route>

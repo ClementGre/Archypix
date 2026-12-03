@@ -381,6 +381,20 @@ pub async fn recheck_exif(
     Ok(Json(serde_json::json!({ "started": true })))
 }
 
+// ── ML analysis retry (feature 40 §5.3) ───────────────────────────────────────
+
+/// `POST /api/admin/pictures/retry-ml` — `failed` / `unsupported` rows back to `pending`, then a
+/// drain pass enqueues them.
+#[tracing::instrument(skip(_auth, state), fields(user = %_auth.claims.sub))]
+pub async fn retry_ml(
+    _auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let reset = services::ml::retry_failed(&state.db, &state.settings).await?;
+    state.routines.ml_drain.trigger(());
+    Ok(Json(serde_json::json!({ "reset": reset })))
+}
+
 // ── Job list ──────────────────────────────────────────────────────────────────
 
 #[tracing::instrument(skip(_auth, state, query), fields(user = %_auth.claims.sub))]

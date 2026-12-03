@@ -1,8 +1,8 @@
 import {useState} from 'react'
 import {useMutation} from '@tanstack/react-query'
-import {AlertTriangle, FileSearch, Loader2, RefreshCw, RotateCcw, XCircle} from 'lucide-react'
+import {AlertTriangle, FileSearch, Loader2, RefreshCw, RotateCcw, Sparkles, XCircle} from 'lucide-react'
 import {toast} from 'sonner'
-import {type RecheckScope, recheckExif, regenerateThumbnails} from '@/api/admin'
+import {type RecheckScope, recheckExif, regenerateThumbnails, retryMl} from '@/api/admin'
 import {useAdminClient} from '@/api/adminClient'
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table'
 import {Button} from '@/components/ui/button'
@@ -318,11 +318,37 @@ function RecheckExifPanel() {
     )
 }
 
+/** ML analysis retry (feature 40 §5.3). */
+function RetryMlPanel() {
+    const {client} = useAdminClient()
+    const retry = useMutation({
+        mutationFn: () => retryMl(client),
+        onSuccess: (r) => toast.success(`${r.reset} picture${r.reset !== 1 ? 's' : ''} queued for analysis`),
+        onError: (e: unknown) => toast.error('Could not retry the analyses', {description: apiErrorMessage(e)}),
+    })
+    return (
+        <div className="space-y-3 rounded-md border border-border p-4">
+            <div>
+                <h3 className="text-sm font-medium">Retry ML analysis</h3>
+                <p className="text-xs text-muted-foreground">
+                    Sets failed and unsupported pictures back to pending; the ML drain re-enqueues
+                    <code> ml_analyze</code> for them. Pictures still without a thumbnail return to unsupported.
+                </p>
+            </div>
+            <Button variant="outline" size="sm" className="gap-1.5" disabled={retry.isPending} onClick={() => retry.mutate()}>
+                {retry.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Sparkles className="h-3.5 w-3.5"/>}
+                Retry failed / unsupported
+            </Button>
+        </div>
+    )
+}
+
 export function JobsTab() {
     return (
         <div className="space-y-4">
             <RegenPanel/>
             <RecheckExifPanel/>
+            <RetryMlPanel/>
             <Tabs defaultValue="all">
                 <TabsList>
                     <TabsTrigger value="all">All jobs</TabsTrigger>

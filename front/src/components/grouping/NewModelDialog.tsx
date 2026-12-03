@@ -8,9 +8,9 @@ import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {TagPathField} from '@/components/tags/TagMetaFields'
-import {useGroupingModels} from '@/hooks/useGrouping'
+import {useFacesEnabled, useGroupingModels} from '@/hooks/useGrouping'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
-import {createGroup, createModel} from '@/api/grouping'
+import {createGroup, createModel, getPeopleModel, updateModel} from '@/api/grouping'
 import {createService} from '@/api/tagging'
 import {apiErrorMessage} from '@/api/client'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
@@ -21,7 +21,7 @@ import type {GroupingConfig} from '@/lib/types'
 /** `screenshot` → `Screenshot`: the starter label is the prompt, its capitalised slug the tag. */
 const starterSlug = (label: string) => TagPath.slugify(label.charAt(0).toUpperCase() + label.slice(1))
 
-type Creatable = 'concepts' | 'timeline'
+type Creatable = 'concepts' | 'timeline' | 'people'
 
 /** Per kind: default name (and root), description, and the primary tree's extra options. */
 const KINDS: Record<Creatable, { label: string; name: string; about: string; tree: Partial<GroupingConfig> }> = {
@@ -37,10 +37,23 @@ const KINDS: Record<Creatable, { label: string; name: string; about: string; tre
         about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The primary tree nests events by year: Trips / 2024 / Rome_2024_05.',
         tree: {layout: ['year']},
     },
+    people: {
+        label: 'People',
+        name: 'People',
+        about: 'People finds the faces in your pictures and groups them by person. Name a face in the viewer (F) to teach it; there is one people model.',
+        tree: {},
+    },
 }
 
-/** A concepts model with its starter concepts (§7.2), or a timeline model, and optionally its
- *  primary tree in one go. */
+/** The people model is get-or-create (§7): created under its default name, then renamed. */
+async function peopleModel(name: string): Promise<string> {
+    const model = await getPeopleModel()
+    if (name && name !== model.name) await updateModel(model.id, {name})
+    return model.id
+}
+
+/** A concepts model with its starter concepts (§7.2), a timeline model, or the people model (once,
+ *  faces on), and optionally its primary tree in one go. */
 export function NewModelDialog({open, onOpenChange, onCreated}: {
     open: boolean
     onOpenChange: (open: boolean) => void
@@ -49,6 +62,9 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
     const qc = useQueryClient()
     const {data} = useGroupingModels()
     const {data: services} = useTaggingServices()
+    const faces = useFacesEnabled()
+    const kinds = (Object.keys(KINDS) as Creatable[])
+        .filter((k) => k !== 'people' || (faces && !data?.models.some((m) => m.kind === 'people')))
     const [kind, setKind] = useState<Creatable>('concepts')
     const starters = kind === 'concepts' ? data?.starter_concepts ?? [] : []
     const [name, setName] = useState('Kinds')
@@ -80,7 +96,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
         setPending(true)
         let modelId: string | null = null
         try {
-            modelId = (await createModel({kind, name: name.trim()})).id
+            modelId = kind === 'people' ? await peopleModel(name.trim()) : (await createModel({kind, name: name.trim()})).id
             for (const label of chosen) await createGroup(modelId, {slug: starterSlug(label), prompts: [label]})
             if (wire) {
                 const config = {...KINDS[kind].tree, model_id: modelId, root: wire, primary: true}
@@ -111,7 +127,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                 </DialogHeader>
                 <div className="space-y-3">
                     <div className="flex rounded-md border p-0.5 text-sm">
-                        {(Object.keys(KINDS) as Creatable[]).map((k) => (
+                        {kinds.map((k) => (
                             <button key={k} onClick={() => pickKind(k)}
                                     className={cn('flex-1 rounded px-2 py-1', kind === k
                                         ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}>

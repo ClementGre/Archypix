@@ -21,8 +21,8 @@ pub const SIM_SAME: f32 = 0.35;
 pub const SIM_MERGE: f32 = 0.50;
 /// "Clearly better than the runner-up".
 pub const MARGIN: f32 = 0.05;
-/// Zero-shot sigmoid threshold: calibrated in phase 3 (feature 40 §19), precision-leaning.
-pub const CONCEPT_DEFAULT_THRESHOLD: f32 = 0.01;
+/// Zero-shot sigmoid threshold: calibrated in phase 3, lowered on real photos (feature 40 §19).
+pub const CONCEPT_DEFAULT_THRESHOLD: f32 = 0.003;
 /// Positives from which a concept's learned probe replaces zero-shot (§7.2).
 pub const PROBE_MIN_POSITIVES: usize = 3;
 /// A probe's probability threshold: its classes are balanced in training (feature 40 §19, phase 4).

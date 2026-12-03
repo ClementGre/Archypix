@@ -16,7 +16,7 @@ export function FacesSection({pictureId}: { pictureId: string }) {
     const [, setSp] = useSearchParams()
     const setFacesMode = useLightboxStore((s) => s.setFacesMode)
     const {data: faces} = usePictureFaces(pictureId)
-    const {groups} = usePeopleGroups()
+    const {model, groups} = usePeopleGroups()
     if (!faces) return null
     const names = personNames(groups)
     const placed = faces.faces.filter((f) => f.person)
@@ -29,7 +29,7 @@ export function FacesSection({pictureId}: { pictureId: string }) {
             return next
         })
     }
-    const openPerson = (id: string) => navigate(`/people?group=${id}`)
+    const openPerson = (id: string) => model && navigate(`/models/${model.id}?group=${id}`)
 
     return (
         <Section

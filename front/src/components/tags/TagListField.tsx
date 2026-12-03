@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react'
 import {X} from 'lucide-react'
 import {Badge} from '@/components/ui/badge'
 import {TagPicker} from '@/components/tags/TagPicker'
@@ -15,7 +16,7 @@ export function TagListField({
                                  emptyHint,
                                  excludePaths = [],
                              }: {
-    label: string
+    label: ReactNode
     values: string[]
     onChange: (next: string[]) => void
     color?: 'muted' | 'emerald' | 'red'
@@ -39,7 +40,7 @@ export function TagListField({
 
     return (
         <div className="flex flex-wrap items-center gap-1.5">
-            <span className="w-20 shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <span className="flex min-w-20 shrink-0 items-center gap-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 {label}
             </span>
             {values.length === 0 && emptyHint && (

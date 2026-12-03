@@ -90,13 +90,12 @@ The **register page** keeps the account/instance editor (and the health warning)
 | `/login`                             | `LoginPage`         | public               | resolver login + instance switcher                                                                                                                        |
 | `/register`                          | `RegisterPage`      | public               | instance switcher (stays editable when registration is closed) + live health/CORS ping, then auto-logs in                                                 |
 | `/`                                  | `GalleryPage`       | required             | the main three-pane workspace                                                                                                                             |
-| `/search`                            | `GalleryPage`       | required             | the same workspace as a semantic search (feature 40 §13): query box, ranked grid with scores, the gallery filters; `PhotoGrid` swaps in `SearchView` |
 | `/tags`                              | `TagsPage`          | required             | placeholder (tag tree lives in the gallery panel)                                                                                                         |
 | `/tagging`                           | `TaggingPage`       | required             | tagging-services editor                                                                                                                                   |
 | `/tagging/:id`                       | `TaggingPage`       | required             | same page, with that service open in the editor pane                                                                                                      |
 | `/models`                            | `ModelsPage`        | required             | grouping models (feature 40) with their trees' roots, the ML progress line, **New model**                                                                 |
-| `/models/:id`                        | `ModelPage`         | required             | the model page (concepts, timeline): settings + scope gates, trees, the group board; `?group=` / `?state=` (`unmatched`, people: `face_unknown`, `pool`) picks the members grid |
-| `/people`                            | `PeoplePage`        | required             | the same page (`ModelView`) on the people model, get-or-created on visit; nav entry and page only while the user's *faces* are on                         |
+| `/models/:id`                        | `ModelPage`         | required             | the model page (concepts, people, timeline): settings + scope gates, trees, the group board; `?group=` / `?state=` (`unmatched`, people: `face_unknown`, `pool`) picks the members grid |
+| `/people`                            | `PeopleRedirect`    | required             | old links: redirects to the people model's `/models/:id` (query kept), else `/models`                                                                   |
 | `/shares`                            | `SharesPage`        | required             | placeholder (share UI lives in the gallery panel)                                                                                                         |
 | `/settings`                          | `SettingsPage`      | required             | **Profile** page — account (profile + versioning + retention + seasons + sensitive display mode, one explicit Save; the tab-only show-all button is never saved), storage, invites + invitation graph (via user menu, labelled "Profile") |
 | `/admin`                             | `AdminPage`         | admin only           | tabs: Overview / Users / Jobs / Shares / **Settings** / **Routines** / **Rate limiting** / **Invites** (+ Fleet link, cache-clear refresh)                |
@@ -159,17 +158,17 @@ The gallery view lives entirely in the URL so it is shareable and back/forward-f
 | `hedit`                | hierarchy id whose config editor occupies the center view (overrides the grid). A patch asking for a picture view (`tag`, `inc`, `exc`, `hierarchy`, `hpath`) without `hedit` drops it, through the unsaved-changes guard |
 | `view`                 | open the Lightbox on this picture id (set by `PhotoGrid`)                                                                                                                       |
 | `fix`                  | photos-fix mode (feature 30): `gps` \| `date` \| absent — highlights problem pictures, swaps the right panel for the fix surface, and (date) floats undated pictures to the top |
-| `q` / `sim`            | `/search` only (feature 40 §13): the text query or the "more like this" picture (exclusive), ranked by `sort=semantic_near` — every other sort param is ignored there |
+| `q` / `sim`            | semantic search (feature 40 §13): the text query or the "more like this" picture (exclusive), ranked by `sort=semantic_near` — every other sort param is ignored then |
 
 `filters` also carries one **derived** field that is never URL state: `sensitive: 'missing'` while the effective sensitive
 display mode is Hidden (setting, minus the tab's show-all override, minus a view rooted in a sensitive tag — feature 38 §3.2).
 `lib/scopeParams.ts` maps `filters` to the shared wire scope arm (`ScopeParams`) used by `GET /pictures`, hierarchy `browse` and
 selection queries alike.
 
-`/` and `/search` share this state (`isGalleryPath`): `update` stays on the current one, except that a patch setting
-`sort`, `fix`, `hierarchy` or `hedit` leaves search for `/` (search has one sort and no hierarchy or fix mode), dropping
-`q`/`sim`; crossing keeps the filters. On `/search`, `filters` carries `sort: 'semantic_near'` + `semantic`/`similarTo`.
-`useMoreLikeThis()` opens `/search?sim=<id>`, clearing the tag, presence and hierarchy filters like "Nearby".
+A `q` or `sim` param makes the gallery a semantic search (`searching`): `filters` carries `sort: 'semantic_near'` +
+`semantic`/`similarTo`, and a patch setting `sort`, `fix`, `hierarchy` or `hedit` ends it, dropping `q`/`sim` (search has
+one sort and no hierarchy or fix mode). `useMoreLikeThis()` sets `sim=<id>`, clearing the tag, presence and hierarchy
+filters like "Nearby".
 
 ---
 
@@ -186,7 +185,7 @@ One file per domain under `src/api/` (typed axios wrappers using `apiClient`), w
 | shares        | `shares.ts` — `list/accept/reject/revoke/createOutgoing`                                                                                                                                                                                                                                                                                                                                 | `useShares` — `useIncomingShares, useOutgoingShares, useShareMutations`; `useShareMappings`                                                                                                                                                                                              |
 | public shares | `publicShares.ts` (feature 27) — public (no-auth) `resolvePublicBackend/getPublicMeta/unlockPublicShare/listPublicPictures/getPublicPictureUrl/getPublicPictureDetail/publicAggregate/publicUploadBatch/publicCompleteUpload` (own axios instance, no interceptors) + authed `saveCopyFromPublic/subscribeToPublic` + owner `list/create/update/revoke/trashContributions` (`apiClient`) | `usePublicShares` (owner: `usePublicShares/usePublicShareMutations`); the public page uses inline `useInfiniteQuery`/`useQuery`                                                                                                                                                          |
 | tagging       | `tagging.ts` — service + rule/segment/mapping CRUD, `reorderServices`                                                                                                                                                                                                                                                                                                                    | `useTaggingServices` — `useTaggingServices, useTaggingService, useTaggingMutations`                                                                                                                                                                                                      |
-| grouping      | `grouping.ts` (feature 40) — models / groups CRUD, `mergeGroup`, `listModelPictures` (`group`, `state`), `getMlStatus`, `getPeopleModel`, `getPictureFaces` / `editFace`, `listSuggestions` / `dismissSuggestion`                                                                                                                                                                                                                 | `useGrouping` — `useGroupingModels, useGroupingModel, useModelGroups` (polls 15 s: counts trail the routine), `useModelPictures` (infinite), `useMlStatus, useGroupingMutations`, `useFacesEnabled`, `usePeopleModel` (get-or-create, `/people` only), `usePeopleGroups` (the existing model's groups), `usePictureFaces`, `useEditFace`, `useModelSuggestions` / `useDismissSuggestion`; `['grouping']` keys are refreshed with every tag invalidation                    |
+| grouping      | `grouping.ts` (feature 40) — models / groups CRUD, `mergeGroup`, `listModelPictures` (`group`, `state`), `getMlStatus`, `getPeopleModel`, `getPictureFaces` / `editFace`, `listSuggestions` / `dismissSuggestion`                                                                                                                                                                                                                 | `useGrouping` — `useGroupingModels, useGroupingModel, useModelGroups` (polls 15 s: counts trail the routine), `useModelPictures` (infinite), `useMlStatus, useGroupingMutations`, `useFacesEnabled`, `usePeopleGroups` (the existing model's groups), `usePictureFaces`, `useEditFace`, `useModelSuggestions` / `useDismissSuggestion`; `['grouping']` keys are refreshed with every tag invalidation                    |
 | hierarchies   | `hierarchies.ts` — CRUD + `getHierarchyTree`, `browseHierarchy`, `getWebdav`/`regenerateWebdavToken`/`setWebdavUseRedirect`                                                                                                                                                                                                                                                              | `useHierarchies` — `useHierarchies, useHierarchy, useHierarchyTree, useHierarchyBrowse, useHierarchyMutations, useWebdav, useWebdavMutations`                                                                                                                                            |
 | settings      | `settings.ts` — `getSettings, updateSettings` (versioning + `trash_retention_days`)`, updateProfile`                                                                                                                                                                                                                                                                                     | `useSettings` — `useSettings, useUpdateSettings, useUpdateProfile`                                                                                                                                                                                                                       |
 | admin         | `admin.ts` — instance/stats/users/jobs/shares + **runtime config** `getAdminSettings/patchAdminSetting/resetAdminSetting`, `getAdminRoutines/triggerAdminRoutine`                                                                                                                                                                                                                        | `useAdmin` — `…, useAdminSettings/useAdminSettingMutations, useAdminRoutines/useTriggerRoutine`                                                                                                                                                                                          |
@@ -248,10 +247,12 @@ look (`Button` outline `sm`, `text-xs font-normal`): **muted/grayed at their def
 than a value, then **coloured** (primary, or destructive for Trashed) and showing the active value once a non-default is picked. Proximity sorts are
 set from `SelectionPanel`'s overflow (`⋯`) menu **Find nearby in time / place** (`time_near`/`geo_near` + `near_*`, clearing tag/hierarchy **and**
 presence filters); under `geo_near` each `PhotoCard` shows a `distance_m` badge, under `time_near` a client-computed time-delta badge.
-**Search** (`SearchView`, feature 40 §13) tops the grid on `/search` with `SearchBar` (the query box, and the reference chip for
-"more like this") and replaces the stream with `SearchStream` (a `FlatStream` over `usePictures`, the reference itself dropped);
-`ViewMenu` and `SortMenu` hide, the other filters apply, and each card shows its `score` badge. **More like this** is in the
-`SelectionPanel` overflow menu and the `Lightbox` top bar (not on trashed pictures or the public viewer).
+**Search** (`SearchFilter`, feature 40 §13) is the first header filter (not while browsing a hierarchy): a *Search* button
+that expands into a query box (`q`), or the "more like this" reference chip (`sim`), each clearable. While searching, the
+stream is `PhotoGrid`'s `SearchStream` (a `FlatStream` over `usePictures`, the reference itself dropped); `ViewMenu` and
+`SortMenu` hide, the other filters apply, and each card shows its `score` badge as a percentage (`lib/models.ts:formatScore`:
+a text score through the zero-shot odds mapping, a `sim` cosine ×100). **More like this** is in the `SelectionPanel`
+overflow menu and the `Lightbox` top bar (not on trashed pictures or the public viewer).
 `TagFilterBar` (`components/tags/`, the breadcrumb-style bar of the view root + the cross-cutting include / `⦸`-exclude tag
 chips, each tinted with the tag's own colour and removable, plus Clear; occupies the toolbar's left, the hierarchy
 breadcrumb replacing it when browsing), `Lightbox` (full-screen viewer driven by the `view` param;
@@ -454,8 +455,8 @@ group, into a sibling group) as well as reorder within one; field-condition leav
 searchable `FieldPicker`** (Dates / Camera / Location / File / Ownership) + a type-aware operator/value (numbers use the
 `NumberInput` stepper component; **is set** / **is not set** are two distinct operators with no value field — both serialize to the `is_present`
 leaf; string comparisons carry an **ignore case** checkbox → the `ignore_case` sibling flag, replacing the old `eq_ic` operator), date conditions use the shared `DateRangePicker` (datetime), and GPS leaves open
-`MapZonePopover` (rectangle/circle on a real map); a **Looks like…** leaf is `concept_score` (prompt + minimum score), a **Similar to…** leaf `similar_to` (the gallery's single selected picture as the reference, **Use selected picture**, and a
-minimum similarity defaulting to `SIMILAR_DEFAULT_MIN` 0.8; ML and people leaves share `LeafRow` and `leafError`). Existing rules are **editable inline** (hydrated via
+`MapZonePopover` (rectangle/circle on a real map); a **Looks like…** leaf is `concept_score` (prompt + minimum score, entered as a percentage through the zero-shot mapping of `ScoreInput`), a **Similar to…** leaf `similar_to` (the gallery's single selected picture as the reference, **Use selected picture**, and a
+minimum similarity defaulting to `SIMILAR_DEFAULT_MIN` 0.8, a plain percentage; ML and people leaves share `LeafRow` and `leafError`). Existing rules are **editable inline** (hydrated via
 `lib/predicate.ts:deserialize`) and **drag-reorderable** (persisted via `POST …/rules/reorder`). Predicate model +
 serialize/deserialize/describe + tree-move helpers live in `lib/predicate.ts`. **Every service (rule / segmentation /
 shared-mapping) is inline-renameable** via `ServiceNameEditor` (the card, the editor-page header, and the shared-mapping
@@ -472,11 +473,11 @@ tags and faces. A row click, or a trailing list row (*Pictures in no concept*; p
 *Suggestions* (`useModelSuggestions`): two people that may be the same (*Merge…* opens the merge dialog, smaller into larger) and
 conflicting owner hints (a hint opens the rename dialog with it); each can be dismissed for good. `PersonEditor` edits a
 person's category, linked account (`ContactInput`) and *share the name*; the people model's settings (categories via `ChipListInput`,
-default category, *hold a face once its person is removed*) sit with the scope gates. `ConceptEditor` edits
-the picked concept as one draft: prompts, threshold (placeholder = the active scorer's default in force, `useConceptDefaults` from `GET /grouping-models`, with
+default category, *hold a face once its person is removed*) sit with the scope gates. Each settings field title (scope gates, people, timeline, concept) has an (i) `InfoPopover` with a 1–2 sentence explanation (`lib/models.ts:SETTING_HELP`, rendered by `grouping/SettingLabel`). `ConceptEditor` edits
+the picked concept as one draft: prompts, threshold (a `ScoreInput` percentage on the active scorer's scale, `conceptScale`; placeholder = the active scorer's default in force, `useConceptDefaults` from `GET /grouping-models`, with
 **Reset** and a warning when a zero-shot-tuned override outlived the switch to a probe), *exclusive* (when it has children) and the
 `learned` positives / negatives. `NewModelDialog` creates a concepts model with the instance's starter concepts (each its own prompt)
-and, optionally, its primary tree. `ModelPicker`, `MlProgress` / `MlStatusChip`. The page puts the board column (settings + scope gates,
+and, optionally, its primary tree; while the faces are on and no people model exists, it also offers *People* (get-or-create, then renamed). `ModelPicker`, `MlProgress` / `MlStatusChip`. The page puts the board column (settings + scope gates,
 trees linking to `/tagging/:id`, *New tree*) beside the members grid (`FlatStream` over `useModelPictures`, the shared `PhotoCards` +
 Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`, so tagging / untagging works in place.
 `useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
@@ -492,7 +493,7 @@ scope gates) edits the thresholds, name templates, series-tag removal and the *P
 timeline's primary tree nests by year), `GroupingEditor` adds the timeline levels (ordered chips), *one tag per series* and the
 kinds / minimum days / abroad-only selection, and `PredicateBuilder` the *Country* / *Region* / *City* (`place_*`) Location fields.
 **`faces/`**: `FaceOverlay` + `FaceStatus` (above) and `FacesSection`, the details panel's **Faces**
-section (still images, faces on): face crops (`OrientedCoverImage` focused on the box) linking to `/people?group=`, face-unknown chips,
+section (still images, faces on): face crops (`OrientedCoverImage` focused on the box) linking to the people model page (`?group=`), face-unknown chips,
 the count of faces nobody is on, and *Edit faces* (opens the Lightbox in faces mode). The *faces* switch is the Profile page's **Faces**
 card (applied at once; off is confirmed, as it deletes the people model).
 
@@ -587,7 +588,7 @@ excludes; `drop` is a name + assign-tags inbox editor, created with `trashedDupl
 tagging-service gates and keep-list.
 
 **`admin/`** (backend `/admin` + shared) — `OverviewTab` (stats, health, consistency, **ML analysis** card from `/admin/ml`)/`UsersTab`/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
-recheck sweep, one `scope` select, feature 33 §8 / 36 §5)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
+recheck sweep, one `scope` select, feature 33 §8 / 36 §5, and **Retry ML analysis** for failed / unsupported pictures, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
 metadata-driven runtime-config editor — a filter box, then groups `FieldMeta[]` by `group`, renders a control per `kind` (bool→Switch, enum→Select,
 numbers→**`NumberInput` with per-kind min/max/step** — u16 0–65535 etc., list→comma-string), a `FieldInfoPopover` (i) with the copyable env name /
 type /
@@ -628,7 +629,9 @@ back-to-{instance}-admin button when a user session exists. `AdminDashboard` tak
 without
 leaking into the shared dashboard.
 
-**`common/`** — `ConfirmDialog` (AlertDialog wrapper gating sensitive actions), `ContactInput` (feature 26 — a `@user:domain`
+**`common/`** — `ConfirmDialog` (AlertDialog wrapper gating sensitive actions), `InfoPopover` (the (i) button + popover,
+also behind the admin `FieldInfoPopover`), `ScoreInput` (an ML score threshold edited as a percentage on a `ScoreScale`, the raw
+score stored), `ContactInput` (feature 26 — a `@user:domain`
 contact autocomplete drawn from the user's incoming + outgoing share partners, with a best-effort existence check
 (`checkIdentityExists`, `api/resolve.ts`) that hits `/archypix-resolver/resolve` **directly** — same path on resolver and standalone backend, no
 `/info` bootstrap — distinguishing a resolver `404` (**"no account … on {domain}"**, the instance answered but the user is missing) from a connection

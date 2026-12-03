@@ -8,7 +8,6 @@ import {
     editFace,
     getMlStatus,
     getModel,
-    getPeopleModel,
     getPictureFaces,
     type GroupPatch,
     listGroups,
@@ -40,12 +39,6 @@ export function useConceptDefaults(): ConceptDefaults {
 /** The user's *faces* setting (feature 40 §17): off hides every people surface. */
 export function useFacesEnabled(): boolean {
     return useSettings().data?.faces_enabled ?? false
-}
-
-/** Get-or-create: only the People page calls it, so merely browsing never creates the model. */
-export function usePeopleModel() {
-    const enabled = useFacesEnabled()
-    return useQuery({queryKey: queryKeys.peopleModel(), queryFn: getPeopleModel, enabled})
 }
 
 /** The people model, if it exists yet, and its groups. */

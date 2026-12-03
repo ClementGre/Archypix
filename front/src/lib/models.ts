@@ -47,6 +47,30 @@ export const KIND_COPY: Record<ModelKind, {
 
 export const kindCopy = (kind: ModelKind) => KIND_COPY[kind]
 
+/** The (i) explanations of the model page's settings fields (feature 40 §7). */
+export const SETTING_HELP = {
+    requires: 'Only pictures with all of these tags are learned from and tagged by the model.',
+    excludes: 'Pictures with any of these tags are left out: never learned from, never tagged.',
+    categories: "A level of the people tree, e.g. Family / Friends. Each person has at most one, set in the person's editor.",
+    default_category: 'The category of people you did not put in one.',
+    after_removal: 'When you take a person off a face, hold keeps the face unassigned; otherwise the model offers it to the next most likely person.',
+    zone_radius_m: 'Geotagged pictures this close to each other form a candidate place.',
+    zone_min_days: 'A place becomes a zone (home, work, family) once its pictures span at least this many distinct days…',
+    zone_min_months: '…spread over at least this many months, so a few long stays do not make a zone.',
+    max_gap_hours: 'Outside zones, pictures further apart in time than this start a new event.',
+    min_pictures: 'Fewer pictures than this do not make an event.',
+    series_radius_m: 'Events whose main places lie this close form a series, e.g. repeated trips to the same town.',
+    events_in_zones: 'Also cuts the pictures taken inside zones into events. Off, zones keep them all.',
+    names: '{place} is the main city, widening to the region or country when the pictures spread further. Renamed groups keep their names.',
+    series_removal: 'What removing a series tag from one picture means for the model.',
+    place_corrections: 'Places you marked from the board as a zone, not a zone, or out of series. Remove one to undo it.',
+    prompts: 'Texts describing the concept, in any language; a picture takes its best prompt score. From 3 tagged examples, a classifier learned from them replaces the prompts.',
+    threshold: 'Pictures scoring at least this join the concept. Prompt scores are rescaled so 50% is a strict match; a learned score is a plain probability.',
+    exclusive: 'Its sub-concepts compete: a picture goes to the best one above its threshold only. A manual tag always wins.',
+} as const
+
+export type SettingHelpKey = keyof typeof SETTING_HELP
+
 export const TIMELINE_KIND_LABEL: Record<TimelineKind, string> = {zone: 'Zone', event: 'Event', series: 'Series'}
 
 /** Board sections of a timeline: zones, then trips (series with their events, lone events), newest first. */
@@ -102,7 +126,7 @@ export function categoryOf(model: GroupingModel | null | undefined, group: Model
 }
 
 /** Zero-shot cut (`concepts::CONCEPT_DEFAULT_THRESHOLD`), also the `concept_score` default. */
-export const CONCEPT_DEFAULT_THRESHOLD = 0.01
+export const CONCEPT_DEFAULT_THRESHOLD = 0.003
 /** A learned probe's cut (`PROBE_DEFAULT_THRESHOLD`) — a balanced-class probability (§19 phase 4). */
 export const PROBE_DEFAULT_THRESHOLD = 0.5
 /** A new `similar_to` leaf's cut: the backend has no default (§19 phase 9); uncalibrated, kept strict. */
@@ -122,6 +146,29 @@ export function effectiveThreshold(g: ModelGroup, d: ConceptDefaults): number {
 export function staleThreshold(g: ModelGroup, d: ConceptDefaults): boolean {
     return !!g.data.learned && g.data.threshold != null && g.data.threshold < d.probe / 5
 }
+
+/** How a score shows as a percentage: `zero_shot` (SigLIP sigmoids, tiny) through odds anchored at
+ *  0.01 = 50 %; `linear` (probes, cosines) ×100. The stored value stays the raw one. */
+export type ScoreScale = 'zero_shot' | 'linear'
+
+// Odds of the 0.01 anchor: shown = sigmoid(logit(p) − logit(0.01)).
+const ANCHOR_ODDS = 0.01 / 0.99
+
+export function scoreToPercent(p: number, scale: ScoreScale): number {
+    if (scale === 'linear') return p * 100
+    return (100 * p) / (p + ANCHOR_ODDS * (1 - p))
+}
+
+export function percentToScore(pct: number, scale: ScoreScale): number {
+    const s = pct / 100
+    if (scale === 'linear') return s
+    return (s * ANCHOR_ODDS) / (1 - s + s * ANCHOR_ODDS)
+}
+
+export const formatScore = (p: number, scale: ScoreScale) => `${Math.round(scoreToPercent(p, scale))}%`
+
+/** A concept's threshold scale follows its active scorer. */
+export const conceptScale = (g: ModelGroup): ScoreScale => (g.data.learned ? 'linear' : 'zero_shot')
 
 /** Display-form root text → wire path (the root field shows and edits display form). */
 export const rootToWire = (display: string) => TagPath.toWire(TagPath.sanitize(display).clean)

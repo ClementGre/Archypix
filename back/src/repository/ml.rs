@@ -256,6 +256,30 @@ impl MlRepository {
         .map_err(map_sqlx_error)
     }
 
+    /// Up to `limit` live `failed` or `unsupported` rows back to `pending`, their owner pull asked
+    /// afresh (admin retry). A row still without a thumbnail goes back to `unsupported`.
+    #[tracing::instrument(skip(ex))]
+    pub async fn retry_failed<'e, E>(ex: E, limit: i64) -> Result<Flipped, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_as!(
+            Flip,
+            r#"WITH u AS (
+                   UPDATE pictures SET ml_status = 'pending', ml_pull_since = NULL, ml_retry_at = NULL
+                    WHERE id IN (
+                        SELECT id FROM pictures
+                         WHERE deleted_at IS NULL AND ml_status IN ('failed', 'unsupported')
+                         LIMIT $1)
+                   RETURNING local_user_id)
+               SELECT local_user_id AS "user_id!", count(*) AS "n!" FROM u GROUP BY 1"#,
+            limit,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     /// Up to `limit` distinct pending keys with no live job, interleaving users (round-robin by
     /// ingest order). Owned rows need their thumbnails, received ones a local decision of the owner
     /// pull ([`Self::schedule_pull`]); an owned row stands for its key first.

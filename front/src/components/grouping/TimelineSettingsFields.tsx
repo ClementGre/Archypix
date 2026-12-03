@@ -4,7 +4,7 @@
 import {X} from 'lucide-react'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
-import {Label} from '@/components/ui/label'
+import {SettingInfo, SettingLabel} from './SettingLabel'
 import {NumberInput} from '@/components/ui/number-input'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {groupAt, groupName} from '@/lib/models'
@@ -51,7 +51,7 @@ export function TimelineSettingsFields({settings, groups, onChange}: {
             <div className="grid grid-cols-2 gap-2">
                 {NUMS.map(([k, label, unit, def]) => (
                     <div key={k} className="space-y-1">
-                        <Label className="text-xs text-muted-foreground">{label}</Label>
+                        <SettingLabel help={k}>{label}</SettingLabel>
                         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                             <NumberInput min={1} value={settings[k] ?? ''} placeholder={String(def)} className="h-7 text-xs"
                                          onChange={(e) => onChange({...settings, [k]: e.target.value === '' ? undefined : Number(e.target.value)})}/>
@@ -64,12 +64,12 @@ export function TimelineSettingsFields({settings, groups, onChange}: {
                 <Checkbox checked={settings.events_in_zones ?? false} className="mt-0.5"
                           onCheckedChange={(v) => onChange({...settings, events_in_zones: v === true || undefined})}/>
                 <span>
-                    Events inside zones
+                    Events inside zones <SettingInfo help="events_in_zones"/>
                     <span className="block text-xs text-muted-foreground">Also finds dense bursts at home, e.g. a birthday.</span>
                 </span>
             </label>
             <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Names</Label>
+                <SettingLabel help="names">Names</SettingLabel>
                 {NAMES.map(([k, label, def]) => (
                     <div key={k} className="flex items-center gap-2">
                         <span className="w-12 text-xs text-muted-foreground">{label}</span>
@@ -82,7 +82,7 @@ export function TimelineSettingsFields({settings, groups, onChange}: {
                 </p>
             </div>
             <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">Removing a series tag from a picture</Label>
+                <SettingLabel help="series_removal">Removing a series tag from a picture</SettingLabel>
                 <Select value={settings.series_removal ?? 'picture'}
                         onValueChange={(v) => onChange({...settings, series_removal: v as TimelineSettings['series_removal']})}>
                     <SelectTrigger className="h-8 text-xs"><SelectValue/></SelectTrigger>
@@ -94,7 +94,7 @@ export function TimelineSettingsFields({settings, groups, onChange}: {
                 </Select>
             </div>
             <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">Place corrections</Label>
+                <SettingLabel help="place_corrections">Place corrections</SettingLabel>
                 {corrections.length === 0 && (
                     <p className="text-[11px] text-muted-foreground">None. Make them from a group's menu on the board.</p>
                 )}

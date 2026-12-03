@@ -1,16 +1,14 @@
 // A grouping model's page (feature 40 §16): settings and scope gates, its trees, the group board,
 // and the selected group's concept / person editor or timeline facts over its members grid.
-// `/people` is the same page on the people model.
 
 import {useEffect, useState} from 'react'
-import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom'
+import {Link, Navigate, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom'
 import {ArrowLeft, ArrowUpRight, Loader2, Plus, Save, Trash2} from 'lucide-react'
 import {toast} from 'sonner'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
-import {Label} from '@/components/ui/label'
 import {Skeleton} from '@/components/ui/skeleton'
 import {
     AlertDialog,
@@ -35,8 +33,9 @@ import {ConceptEditor} from '@/components/grouping/ConceptEditor'
 import {PersonEditor} from '@/components/grouping/PersonEditor'
 import {TimelineGroupInfo} from '@/components/grouping/TimelineGroupInfo'
 import {TimelineSettingsFields} from '@/components/grouping/TimelineSettingsFields'
+import {SettingInfo, SettingLabel} from '@/components/grouping/SettingLabel'
 import {ChipListInput} from '@/components/common/ChipListInput'
-import {useGroupingModel, useGroupingMutations, useModelGroups, useModelPictures} from '@/hooks/useGrouping'
+import {useGroupingModel, useGroupingModels, useGroupingMutations, useModelGroups, useModelPictures} from '@/hooks/useGrouping'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {hasSelection, useSelectionStore} from '@/stores/selection'
@@ -57,12 +56,12 @@ function PeopleSettingsFields({settings, onChange, pending, onPending}: {
     return (
         <div className="space-y-3 rounded-lg border p-3 text-sm">
             <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Categories</Label>
+                <SettingLabel help="categories">Categories</SettingLabel>
                 <ChipListInput values={settings.categories ?? []} onChange={(categories) => onChange({...settings, categories})}
                                pending={pending} onPending={onPending} normalize={TagPath.slugify}
                                placeholder="e.g. Family"/>
                 <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">People without one go to</span>
+                    <span className="flex items-center gap-0.5 text-xs text-muted-foreground">People without one go to <SettingInfo help="default_category"/></span>
                     <Input value={settings.default_category ?? 'Others'} className="h-7 w-32 font-mono text-xs"
                            onChange={(e) => onChange({...settings, default_category: e.target.value})}
                            onBlur={(e) => onChange({...settings, default_category: TagPath.slugify(e.target.value) || 'Others'})}/>
@@ -72,7 +71,7 @@ function PeopleSettingsFields({settings, onChange, pending, onPending}: {
                 <Checkbox checked={(settings.after_removal ?? 'reassign') === 'hold'} className="mt-0.5"
                           onCheckedChange={(v) => onChange({...settings, after_removal: v === true ? 'hold' : 'reassign'})}/>
                 <span>
-                    Hold a face once its person is removed
+                    Hold a face once its person is removed <SettingInfo help="after_removal"/>
                     <span className="block text-xs text-muted-foreground">
                         Otherwise the model offers that face to the next most likely person.
                     </span>
@@ -137,9 +136,9 @@ function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGro
             </div>
             <div className="space-y-2 rounded-lg border p-3 text-sm">
                 <p className="text-xs text-muted-foreground">Scope: what the model learns from and may tag at all.</p>
-                <TagListField label="Requires" values={draft.requires} onChange={(requires) => setDraft({...draft, requires})}
+                <TagListField label={<>Requires <SettingInfo help="requires"/></>} values={draft.requires} onChange={(requires) => setDraft({...draft, requires})}
                               excludePaths={draft.excludes} color="emerald" allowCreate={false} emptyHint="None"/>
-                <TagListField label="Excludes" values={draft.excludes} onChange={(excludes) => setDraft({...draft, excludes})}
+                <TagListField label={<>Excludes <SettingInfo help="excludes"/></>} values={draft.excludes} onChange={(excludes) => setDraft({...draft, excludes})}
                               excludePaths={draft.requires} color="red" allowCreate={false} emptyHint="None"/>
             </div>
             {people && (
@@ -248,8 +247,9 @@ function MembersGrid({model, pick}: { model: GroupingModel; pick: BoardPick }) {
 
 const LISTS = new Set<string>(['unmatched', 'face_unknown', 'pool'])
 
-/** A model's page body, for `/models/:id` and `/people` (feature 40 §16). */
-export function ModelView({id}: { id: string }) {
+/** `/models/:id` (feature 40 §16). */
+export default function ModelPage() {
+    const {id = ''} = useParams<{ id: string }>()
     const [sp, setSp] = useSearchParams()
     const {data: model, isLoading, error} = useGroupingModel(id)
     const {data: groups = []} = useModelGroups(id)
@@ -349,7 +349,11 @@ export function ModelView({id}: { id: string }) {
     )
 }
 
-export default function ModelPage() {
-    const {id = ''} = useParams<{ id: string }>()
-    return <ModelView id={id}/>
+/** Old `/people` links: the people model's page, else the model list. */
+export function PeopleRedirect() {
+    const {search} = useLocation()
+    const {data} = useGroupingModels()
+    if (!data) return null
+    const people = data.models.find((m) => m.kind === 'people')
+    return <Navigate to={people ? `/models/${people.id}${search}` : '/models'} replace/>
 }

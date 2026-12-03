@@ -22,6 +22,7 @@ import {Checkbox} from '@/components/ui/checkbox'
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList} from '@/components/ui/command'
 import {DateRangePicker} from '@/components/common/DateRangePicker'
+import {ScoreInput} from '@/components/common/ScoreInput'
 import {MapZonePopover, type Zone} from './MapZonePopover'
 import {CONCEPT_DEFAULT_THRESHOLD, groupName, peopleCategories, SIMILAR_DEFAULT_MIN} from '@/lib/models'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
@@ -662,13 +663,8 @@ function ConceptScoreView({node, onChange, onRemove}: NodeViewProps) {
                 className="h-7 min-w-0 flex-1 basis-40 text-xs"
             />
             <span className="text-xs text-muted-foreground">score ≥</span>
-            <NumVal
-                value={node.score.min?.toString()}
-                onChange={(v) => set({min: v === '' ? undefined : Number(v)})}
-                step="0.005"
-                placeholder={String(CONCEPT_DEFAULT_THRESHOLD)}
-                width="w-24"
-            />
+            <ScoreInput value={node.score.min} scale="zero_shot" placeholder={CONCEPT_DEFAULT_THRESHOLD} className="w-24"
+                        onChange={(min) => set({min: min ?? undefined})}/>
         </LeafRow>
     )
 }
@@ -703,13 +699,8 @@ function SimilarToView({node, onChange, onRemove}: NodeViewProps) {
                 Use selected picture
             </Button>
             <span className="text-xs text-muted-foreground">similarity ≥</span>
-            <NumVal
-                value={Number.isNaN(node.similar.min) ? '' : node.similar.min.toString()}
-                onChange={(v) => set({min: v === '' ? NaN : Number(v)})}
-                step="0.01"
-                placeholder={String(SIMILAR_DEFAULT_MIN)}
-                width="w-24"
-            />
+            <ScoreInput value={node.similar.min} scale="linear" placeholder={SIMILAR_DEFAULT_MIN} className="w-24"
+                        onChange={(min) => set({min: min ?? NaN})}/>
         </LeafRow>
     )
 }

@@ -148,7 +148,7 @@ They live in `archypix_ml::thresholds`, versioned with the model set. Names and 
 | `SIM_SAME`            | bootstrap: every kept face similar to the others           | 0.35  |
 | `SIM_MERGE`           | auto-merge an unnamed cluster into a named person          | 0.50  |
 | `MARGIN`              | "clearly better than the runner-up"                        | 0.05  |
-| `CONCEPT_DEFAULT_THRESHOLD` | zero-shot sigmoid threshold                          | 0.01  |
+| `CONCEPT_DEFAULT_THRESHOLD` | zero-shot sigmoid threshold                          | 0.003 |
 | `PROBE_MIN_POSITIVES` | positives from which a learned probe replaces zero-shot    | 3     |
 | `PROBE_DEFAULT_THRESHOLD` | a probe's probability threshold (balanced classes)     | 0.5   |
 
@@ -156,6 +156,11 @@ The `SIM_*` values are calibrated on LFW (§19, follow-up after phase 8), the co
 phase 3. `SIM_*`, `CONCEPT_DEFAULT_THRESHOLD` and `PROBE_DEFAULT_THRESHOLD` are only defaults: an
 instance overrides them with the §17 settings (env or admin dashboard), read through
 `thresholds::get()`.
+
+**Display.** Zero-shot sigmoids are tiny (real mountains score ~0.04 on *mountains*), so the
+frontend shows zero-shot scores and thresholds through odds anchored at 0.01 = 50 %:
+`shown = sigmoid(logit(p) − logit(0.01))` (0.1 → 92 %, 0.003 → 23 %, 0.001 → 9 %). Probe
+probabilities and image cosines show as plain percentages. The API keeps raw values.
 
 ### 4.4 The `archypix-ml` crate
 
@@ -244,6 +249,10 @@ batches (`ml_drain_batch`, 500):
 
 With `ml_enabled = false` the drain does nothing.
 
+`failed` rows are not retried by the drain (a received one is, by its owner pull's backoff). The admin
+*Retry ML analysis* (`POST /admin/pictures/retry-ml`) sets every `failed` and `unsupported` row back
+to `pending`; a row still without a thumbnail returns to `unsupported` on the next pass.
+
 ### 5.4 Garbage collection
 
 A daily `ml_gc` sweep deletes analyses whose `ml_key` no picture row carries. Faces cascade. Pins on
@@ -316,7 +325,7 @@ The compose files use `pgvector/pgvector:0.8.2-pg18-trixie` (official `postgres:
 
 Common to every kind:
 - **Creation:**
-  - The **people model** is created on first use (People page, first people service, or face API).
+  - The **people model** is created on first use (*New model*, first people service, or face API).
   - **Concepts and timeline models** are created by the user, or by "new model" while creating a
     grouping service.
 - **Scope gates** (`requires` / `excludes` over tags):
@@ -849,6 +858,7 @@ All under `/api/authenticated` unless noted; documented in 06 by the phase that 
 |:---------|:------|
 | `GET /ml/status` — the user's `ml_status` counts (progress indicator) | 2 |
 | `GET /admin/ml` — backlog, oldest pending age, analyses / faces counts, storage | 2 |
+| `POST /admin/pictures/retry-ml` — `failed` / `unsupported` rows back to `pending` | after 12 |
 | `GET/POST /grouping-models`, `GET/PATCH/DELETE /grouping-models/{id}` (name, scope, settings) | 3 |
 | `GET /grouping-models/people` — get-or-create the people model | 6 |
 | `GET /grouping-models/{id}/groups` — slug, display name, parent, hidden, count, cover, kind data | 3 |
@@ -883,10 +893,10 @@ Reuse first (05 §11, AGENTS.md):
 | `/models` (list), `/models/:id` **model page**: settings + scope gates, the **group board** (groups with covers and counts, hide / rename / merge / delete, concept tree with prompts / threshold / exclusive), members grid | 5 |
 | Focused and default covers in `OrientedCoverImage` / `SubtagBlock` | 5 |
 | ML progress indicator (from `/ml/status`); admin ML card; user *faces* toggle | 5 |
-| `/people` (the people model page on the same component): categories, identity / share_name, face-unknown and pool grids, suggestions | 7 |
+| The people model page (`/models/{id}`; no separate page since the feedback after 12): categories, identity / share_name, face-unknown and pool grids, suggestions | 7 |
 | Lightbox **faces mode** (`F`, top-bar toggle): `FaceOverlay` boxes inside `ZoomableArea`, popover (person picker, new person, not a person, unpin, use as cover), face-unknown chips | 7 |
 | Details panel **Faces** section (people with face crops, face-unknown chips, unknown count, *Edit faces*) | 7 |
-| `/search` page (text box, results grid, "more like this" action in the Lightbox and the selection panel) | 10 |
+| Semantic search as a gallery header filter (text box, ranked grid, "more like this" action in the Lightbox and the selection panel; a `/search` page until the feedback after 12) | 10 |
 | Timeline model page specifics (zones / events / series board, place corrections, GeoNames attribution) | 12 |
 
 ---
@@ -1264,7 +1274,8 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   (104 / 108); 0.01 leans to precision (one screenshot at 0.0074 is missed). Bare words beat
   `"a photo of a {}"` here (that template lifts a document to 0.026 on *screenshot*). Real photos were
   not available offline: re-run it on a real labelled set before relying on recall; phase 4 probes take
-  over after three positives anyway.
+  over after three positives anyway. **Lowered to 0.003** after use on real photos: mountains score
+  ~0.04 on *mountains*, *landscape* tops out at 0.006, so 0.01 left groups empty.
 
 **Phase 4.**
 - **Probe negatives:** rejections alone cannot place a boundary (most concepts have none), so the
@@ -1288,7 +1299,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   under the primary root, or a rejection) by id only, and their vectors plus the backgrounds only
   when a digest changed. Seeding moved to that pass.
 - **Threshold calibration note:** a probe's output is a balanced-class probability, not on the
-  zero-shot scale, so `threshold` unset defaults per scorer (`CONCEPT_DEFAULT_THRESHOLD` 0.01 zero-shot,
+  zero-shot scale, so `threshold` unset defaults per scorer (`CONCEPT_DEFAULT_THRESHOLD` 0.003 zero-shot,
   `PROBE_DEFAULT_THRESHOLD` 0.5 probe). A user threshold applies to whichever scorer is active: an
   override tuned for zero-shot is far too low once a probe takes over — phase 5's editor should show
   `learned` and offer a reset. Probe calibration on real photos is open (stub-vector tests only).
@@ -1641,6 +1652,19 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Attribution:** a GeoNames / CC BY 4.0 line under the board and the picked group's facts; the rule
   builder's `place_*` fields carry none.
 - `formatRange` moved from `SubtagBlock` to `lib/utils`. Not checked in a browser.
+
+**After phase 12 (user feedback).**
+- **Search is a gallery filter**, not a page: the header's *Search* button expands into the query
+  box, and "more like this" shows there as the reference chip. `/search` is gone.
+- **No People page:** the people model is a model like the others, at `/models/{id}`; *New model*
+  offers it (get-or-create) while the faces are on and it does not exist. `/people` redirects.
+- **Score display:** zero-shot scores and thresholds show as `p / (p + 0.01·(1−p)/0.99)`, i.e. 50 %
+  at 0.01 (§4.3); probes and image similarity as plain percentages. Stored values stay raw.
+- `CONCEPT_DEFAULT_THRESHOLD` lowered to 0.003 (≈ 23 % shown).
+- (i) explanations on the model page's settings fields; the admin *Retry ML analysis* (§5.3).
+- **Open:** an admin "re-analyse all" — an analysis is keyed `(ml_key, model_set)`, so re-running
+  one in place would drop its faces' pins and flags (cascade) unless they are remapped onto the new
+  faces of the same key; not built.
 
 ---
 

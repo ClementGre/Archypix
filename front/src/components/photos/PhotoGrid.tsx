@@ -1,7 +1,9 @@
 import {Fragment, useCallback, useEffect, useMemo, useState} from 'react'
+import axios from 'axios'
 import {ChevronRight, FolderOpen} from 'lucide-react'
 import {useHierarchies, useHierarchyBrowse} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
+import {usePictures} from '@/hooks/usePictures'
 import {useTimelineView} from '@/hooks/useTimelineView'
 import {useBatchEditTags, useTagTree} from '@/hooks/useTags'
 import {type SelectionScope, useSelectionStore} from '@/stores/selection'
@@ -25,7 +27,7 @@ import {ScopeToggle} from './ScopeToggle'
 import {SortMenu} from './SortMenu'
 import {ViewMenu} from './ViewMenu'
 import {DateFilter} from './DateFilter'
-import {SearchBar, SearchStream} from './SearchView'
+import {SearchFilter} from './SearchFilter'
 import {SelectionActionBar} from './batch/SelectionActionBar'
 import {TrashShortcut} from './batch/TrashShortcut'
 import {ReferenceBar} from './fix/ReferenceBar'
@@ -72,6 +74,29 @@ function HierarchyStream({filters}: { filters: PictureFilters }) {
     const variant = useGridVariant()
     const q = useHierarchyBrowse(params.hierarchy, params.hpath, filters, {enabled: true, variant})
     return <FlatStream sectionKey="hierarchy" query={q} empty="This directory has no photos."/>
+}
+
+/** A semantic search (feature 40 §13): one flat ranking, the gallery's filters applied. */
+function SearchStream({filters}: { filters: PictureFilters }) {
+    const variant = useGridVariant()
+    const q = usePictures(filters, {enabled: true, variant})
+    // The reference ranks first (score ≈ 1); the header already shows it.
+    const data = useMemo(
+        () => q.data && filters.similarTo
+            ? {pages: q.data.pages.map((p) => ({...p, items: p.items.filter((i) => i.id !== filters.similarTo)}))}
+            : q.data,
+        [q.data, filters.similarTo],
+    )
+    return <FlatStream sectionKey="search" query={{...q, data}} empty="No analysed picture matches these filters."
+                       errorTitle="Search failed" describeError={searchError} dimmed={q.isPlaceholderData}/>
+}
+
+function searchError(e: unknown): string {
+    const status = axios.isAxiosError(e) ? e.response?.status : undefined
+    if (status === 503) return 'The text encoder is unavailable right now; try again in a moment.'
+    if (status === 409) return 'This picture is not analysed yet; try again once its analysis is done.'
+    if (status === 404) return 'This picture is in the trash or no longer yours.'
+    return apiErrorMessage(e)
 }
 
 /**
@@ -226,7 +251,7 @@ export function PhotoGrid() {
             <div className="isolate min-h-full p-3 max-md:[--sticky-base:var(--spacing-topbar)]"
                  onMouseDown={(e) => e.target === e.currentTarget && clear()}>
                 {searching ? (
-                    <SearchStream/>
+                    <SearchStream filters={filters}/>
                 ) : isBrowsing ? (
                     <HierarchyStream filters={filters}/>
                 ) : (
@@ -255,7 +280,6 @@ export function PhotoGrid() {
     return (
         <>
             <div className="flex h-full min-h-0 flex-col">
-                {searching && <SearchBar/>}
                 {/* `mr-auto` on the breadcrumb (content-sized, not flex-1) pushes the control cluster
                     right and lets it wrap to the next line when a long breadcrumb leaves no room. */}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-1.5">
@@ -263,6 +287,7 @@ export function PhotoGrid() {
                         {isBrowsing ? <HierarchyBreadcrumb/> : <TagFilterBar/>}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                        {!isBrowsing && <SearchFilter/>}
                         <DateFilter/>
                         <IssuesFilter/>
                         <ScopeToggle/>

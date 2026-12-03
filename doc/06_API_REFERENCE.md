@@ -495,7 +495,7 @@ under the primary root; on a one-face picture the previous person's manual tags 
 picture is a `409`, so is `{"new"}` naming a category or the `unmatched` bucket. The model routine
 and the pipeline are woken for the picture.
 - `threshold` applies to the concept's active scorer; unset, it defaults to the instance's
-  `ml_concept_threshold` (`0.01`) for zero-shot and `ml_probe_threshold` (`0.5`) once a probe is learned.
+  `ml_concept_threshold` (`0.003`) for zero-shot and `ml_probe_threshold` (`0.5`) once a probe is learned.
 
 ---
 
@@ -2798,6 +2798,17 @@ scope, and rows with a `gen_thumbnail` job already in flight are skipped. Each s
 `extracting`. A row that already has thumbnails is re-read **without** regenerating them.
 
 **Response `200`:** `{ started: true }`
+
+---
+
+### `POST /api/admin/pictures/retry-ml`
+
+Retry ML analysis (feature 40 §5.3): every live picture whose `ml_status` is `failed` or
+`unsupported` goes back to `pending` (the owner pull of a received one is asked afresh), in bounded
+batches (`ml_drain_batch`), then the `ml_drain` routine is woken to enqueue the `ml_analyze` jobs.
+An owned picture still without a thumbnail returns to `unsupported` on that pass. No body.
+
+**Response `200`:** `{ reset: number }`
 
 ---
 

@@ -7,12 +7,12 @@ import {toast} from 'sonner'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
-import {Label} from '@/components/ui/label'
+import {SettingInfo, SettingLabel} from '@/components/grouping/SettingLabel'
 import {ChipListInput} from '@/components/common/ChipListInput'
-import {NumberInput} from '@/components/ui/number-input'
+import {ScoreInput} from '@/components/common/ScoreInput'
 import {useConceptDefaults, useGroupingMutations} from '@/hooks/useGrouping'
 import {apiErrorMessage} from '@/api/client'
-import {defaultThreshold, effectiveThreshold, staleThreshold} from '@/lib/models'
+import {conceptScale, defaultThreshold, effectiveThreshold, formatScore, staleThreshold} from '@/lib/models'
 import {withPendingChip} from '@/lib/utils'
 import type {ModelGroup} from '@/lib/types'
 
@@ -43,6 +43,7 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
     const learned = group.data.learned
     const defaults = useConceptDefaults()
     const defaultCut = defaultThreshold(group, defaults)
+    const scale = conceptScale(group)
 
     const withPending = (d: Draft): Draft => ({...d, prompts: withPendingChip(d.prompts, prompt)})
     // The prompt still being typed is saved too.
@@ -82,25 +83,20 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
             </div>
 
             <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Prompts (any language)</Label>
+                <SettingLabel help="prompts">Prompts (any language)</SettingLabel>
                 <ChipListInput values={draft.prompts} onChange={(prompts) => setDraft({...draft, prompts})}
                                pending={prompt} onPending={setPrompt} maxLength={200} placeholder="Add a prompt…"/>
             </div>
 
             <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Threshold</Label>
+                <SettingLabel help="threshold">Threshold</SettingLabel>
                 <div className="flex flex-wrap items-center gap-2">
-                    <NumberInput
-                        step="0.005"
-                        min={0}
-                        max={1}
-                        value={draft.threshold ?? ''}
-                        placeholder={String(defaultCut)}
-                        onChange={(e) => setDraft({...draft, threshold: e.target.value === '' ? null : Number(e.target.value)})}
-                        className="h-7 w-28 text-xs"
-                    />
+                    <ScoreInput value={draft.threshold} scale={scale} placeholder={defaultCut} className="w-28"
+                                onChange={(threshold) => setDraft({...draft, threshold})}/>
                     <span className="text-xs text-muted-foreground">
-                        {draft.threshold == null ? `Default for the ${learned ? 'learned' : 'prompt'} scorer` : `Default ${defaultCut}`}
+                        {draft.threshold == null
+                            ? `Default for the ${learned ? 'learned' : 'prompt'} scorer`
+                            : `Default ${formatScore(defaultCut, scale)}`}
                     </span>
                     {draft.threshold != null && (
                         <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs"
@@ -112,8 +108,8 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
                 {staleThreshold(group, defaults) && draft.threshold != null && (
                     <p className="flex items-start gap-1 text-[11px] text-amber-500">
                         <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0"/>
-                        This threshold ({effectiveThreshold(group, defaults)}) suits prompt scoring. Now that the concept has
-                        learned, it lets almost everything in — reset it to use {defaults.probe}.
+                        This threshold ({formatScore(effectiveThreshold(group, defaults), scale)}) suits prompt scoring. Now
+                        that the concept has learned, it lets almost everything in — reset it to use {formatScore(defaults.probe, scale)}.
                     </p>
                 )}
             </div>
@@ -123,7 +119,7 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
                     <Checkbox checked={draft.exclusive} onCheckedChange={(v) => setDraft({...draft, exclusive: v === true})}
                               className="mt-0.5"/>
                     <span>
-                        Exclusive
+                        Exclusive <SettingInfo help="exclusive"/>
                         <span className="block text-xs text-muted-foreground">
                             Its sub-concepts compete: a picture gets the best one only.
                         </span>

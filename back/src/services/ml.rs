@@ -134,6 +134,14 @@ pub async fn drain(
     })
 }
 
+/// Admin retry: every live `failed` / `unsupported` row back to `pending` for the next drain.
+/// Returns how many.
+pub async fn retry_failed(db: &PgPool, settings: &Settings) -> Result<i64, AppError> {
+    let batch = settings.get(keys::ML_DRAIN_BATCH);
+    let flipped = until_drained(batch, || MlRepository::retry_failed(db, batch)).await?;
+    Ok(count(&flipped))
+}
+
 /// Once fewer than half of `ml_queue_cap` `ml_analyze` jobs are live, top them up to it.
 async fn top_up(db: &PgPool, settings: &Settings) -> Result<usize, AppError> {
     let cap = settings.get(keys::ML_QUEUE_CAP);

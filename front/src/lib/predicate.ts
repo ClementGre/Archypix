@@ -5,7 +5,7 @@
 // See doc/features/13_better_rules.md for the model the backend validates against.
 
 import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, PeopleCount, RulePredicate, SimilarTo} from './types'
-import {CONCEPT_DEFAULT_THRESHOLD, SIMILAR_DEFAULT_MIN} from './models'
+import {CONCEPT_DEFAULT_THRESHOLD, formatScore, SIMILAR_DEFAULT_MIN} from './models'
 
 export type FieldType = 'int' | 'float' | 'str' | 'date' | 'bool'
 
@@ -540,9 +540,9 @@ export function describePredicate(p: RulePredicate, people?: Map<string, string>
         }
         if ('concept_score' in p) {
             const c = p.concept_score as ConceptScore
-            return `looks like "${c.prompt}" ≥ ${c.min ?? CONCEPT_DEFAULT_THRESHOLD}`
+            return `looks like "${c.prompt}" ≥ ${formatScore(c.min ?? CONCEPT_DEFAULT_THRESHOLD, 'zero_shot')}`
         }
-        if ('similar_to' in p) return `similar to a picture ≥ ${(p.similar_to as SimilarTo).min}`
+        if ('similar_to' in p) return `similar to a picture ≥ ${formatScore((p.similar_to as SimilarTo).min, 'linear')}`
         if ('field' in p) {
             return describeField(p as FieldPredicate)
         }
