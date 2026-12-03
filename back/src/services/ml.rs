@@ -22,6 +22,7 @@ use archypix_ml::MODEL_SET;
 use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 use std::collections::BTreeSet;
+use tracing::info;
 use uuid::Uuid;
 
 /// The config of an `ml_analyze` job for a picture's current state (§5.2).
@@ -48,23 +49,34 @@ pub async fn record_analysis(
 ) -> Result<Vec<Uuid>, AppError> {
     let Some(analysis) = analysis else {
         MlRepository::mark_failed(&mut *conn, &cfg.ml_key, MODEL_SET).await?;
+        MlRepository::cancel_reanalysis(&mut *conn, &cfg.ml_key, MODEL_SET).await?;
         return Ok(Vec::new());
     };
     ml::validate(analysis).map_err(AppError::BadRequest)?;
-    record(conn, &cfg.ml_key, MlOrigin::Local, analysis).await
+    record(conn, &cfg.ml_key, MlOrigin::Local, analysis, cfg.faces).await
 }
 
-/// Store a validated `analysis` for `ml_key` (or keep a concurrent one), remap pins, and set every
-/// row of the key `analyzed`. Returns the users to wake once the transaction commits.
+/// Store a validated `analysis` for `ml_key` (or keep a concurrent one, unless flagged for
+/// re-analysis: then it replaces it, §5.3), remap pins, and set every row of the key `analyzed`.
+/// `faces`: whether detection ran. Returns the users to wake once the transaction commits.
 async fn record(
     conn: &mut PgConnection,
     ml_key: &str,
     origin: MlOrigin,
     analysis: &MlAnalysis,
+    faces: bool,
 ) -> Result<Vec<Uuid>, AppError> {
-    MlRepository::insert_analysis(conn, ml_key, origin, analysis).await?;
+    let dropped = if MlRepository::insert_analysis(conn, ml_key, origin, analysis).await? {
+        None
+    } else {
+        MlRepository::replace_analysis(conn, ml_key, origin, analysis, faces).await?
+    };
+    let replaced = dropped.is_some();
+    if let Some(n @ 1..) = dropped {
+        info!(ml_key, dropped = n, "re-analysis dropped face corrections with no matching face");
+    }
     MlRepository::remap_face_refs(conn, MODEL_SET, Some(ml_key)).await?;
-    let mut woken = users(&MlRepository::mark_analyzed(&mut *conn, ml_key).await?);
+    let mut woken = users(&MlRepository::mark_analyzed(&mut *conn, ml_key, replaced).await?);
     // A `similar_to` reference re-analysed changes every picture's similarity (§11).
     woken.extend(TaggingServiceRepository::invalidate_referencing(&mut *conn, ml_key).await?);
     woken.sort();
@@ -132,6 +144,20 @@ pub async fn drain(
         enqueued,
         users,
     })
+}
+
+/// Admin re-analysis of everything (§5.3): flag every analysis; the drain re-runs them and each
+/// result replaces its analysis. Returns how many were flagged.
+pub async fn request_reanalysis(db: &PgPool, settings: &Settings) -> Result<u64, AppError> {
+    let batch = settings.get(keys::ML_DRAIN_BATCH);
+    let mut flagged = 0;
+    loop {
+        let n = MlRepository::request_reanalysis(db, MODEL_SET, batch).await?;
+        flagged += n;
+        if (n as i64) < batch {
+            return Ok(flagged);
+        }
+    }
 }
 
 /// Admin retry: every live `failed` / `unsupported` row back to `pending` for the next drain.

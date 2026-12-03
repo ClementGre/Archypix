@@ -167,6 +167,12 @@ export async function retryMl(client: AxiosInstance): Promise<{ reset: number }>
     return data
 }
 
+/** Re-analyse every picture (feature 40 §5.3): each analysis stays until its replacement lands. */
+export async function reanalyzeMl(client: AxiosInstance): Promise<{ flagged: number }> {
+    const {data} = await client.post('/api/admin/pictures/reanalyze-ml')
+    return data
+}
+
 // ── Rate limiting observability (feature 28 §9.3) ────────────────────────────────
 
 export async function getRateLimits(client: AxiosInstance = apiClient): Promise<RateLimitsResponse> {

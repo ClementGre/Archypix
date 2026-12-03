@@ -381,7 +381,7 @@ pub async fn recheck_exif(
     Ok(Json(serde_json::json!({ "started": true })))
 }
 
-// ── ML analysis retry (feature 40 §5.3) ───────────────────────────────────────
+// ── ML analysis retry / re-analysis (feature 40 §5.3) ─────────────────────────
 
 /// `POST /api/admin/pictures/retry-ml` — `failed` / `unsupported` rows back to `pending`, then a
 /// drain pass enqueues them.
@@ -393,6 +393,18 @@ pub async fn retry_ml(
     let reset = services::ml::retry_failed(&state.db, &state.settings).await?;
     state.routines.ml_drain.trigger(());
     Ok(Json(serde_json::json!({ "reset": reset })))
+}
+
+/// `POST /api/admin/pictures/reanalyze-ml` — flag every analysis for re-analysis; each stays live
+/// until its replacement lands, face corrections carried over.
+#[tracing::instrument(skip(_auth, state), fields(user = %_auth.claims.sub))]
+pub async fn reanalyze_ml(
+    _auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let flagged = services::ml::request_reanalysis(&state.db, &state.settings).await?;
+    state.routines.ml_drain.trigger(());
+    Ok(Json(serde_json::json!({ "flagged": flagged })))
 }
 
 // ── Job list ──────────────────────────────────────────────────────────────────

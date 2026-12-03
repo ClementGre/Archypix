@@ -53,6 +53,8 @@ pub struct MlPullCandidate {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MlInstanceStats {
     pub analyses: i64,
+    /// Analyses flagged for an admin re-analysis, not yet replaced.
+    pub reanalyzing: i64,
     pub faces: i64,
     /// `ml_analyses` + `ml_faces`, indexes included.
     pub storage_bytes: i64,
@@ -97,8 +99,17 @@ impl MlRepository {
         .await
         .map_err(map_sqlx_error)?;
         let Some(id) = id else { return Ok(false) };
+        Self::insert_faces(conn, id, &analysis.faces).await?;
+        Ok(true)
+    }
 
-        let faces: Vec<_> = analysis.faces.iter().enumerate().collect();
+    /// Faces of analysis `id`, indexed from 0.
+    async fn insert_faces(
+        conn: &mut PgConnection,
+        id: Uuid,
+        faces: &[MlFace],
+    ) -> Result<(), AppError> {
+        let faces: Vec<_> = faces.iter().enumerate().collect();
         for chunk in faces.chunks(FACE_INSERT_CHUNK) {
             let mut q = QueryBuilder::<Postgres>::new(
                 "INSERT INTO ml_faces \
@@ -118,12 +129,147 @@ impl MlRepository {
                 .await
                 .map_err(map_sqlx_error)?;
         }
-        Ok(true)
+        Ok(())
     }
 
-    /// Set every row carrying `ml_key` `analyzed` for that key (those not already so).
+    /// Replace the analysis of `ml_key` in place if an admin asked to re-run it (`reanalyze`):
+    /// pins, holds, flags and hints move to the new face with IoU ≥ 0.5 in the raw frame; those
+    /// with none are dropped, and their count returned. `faces: false` (detection was off) keeps
+    /// the old faces. `None` when the stored analysis was not flagged (a concurrent job won).
+    #[tracing::instrument(skip(conn, analysis))]
+    pub async fn replace_analysis(
+        conn: &mut PgConnection,
+        ml_key: &str,
+        origin: MlOrigin,
+        analysis: &MlAnalysis,
+        faces: bool,
+    ) -> Result<Option<i64>, AppError> {
+        let id = sqlx::query_scalar!(
+            "SELECT id FROM ml_analyses
+              WHERE ml_key = $1 AND model_set = $2 AND reanalyze FOR UPDATE",
+            ml_key,
+            analysis.model_set,
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        let Some(id) = id else { return Ok(None) };
+        let mut dropped = 0;
+        if faces {
+            // The old faces step aside (negative indexes) until their references have moved.
+            sqlx::query!(
+                "UPDATE ml_faces SET face_index = -1 - face_index WHERE analysis_id = $1",
+                id
+            )
+            .execute(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+            Self::insert_faces(conn, id, &analysis.faces).await?;
+            dropped = sqlx::query_scalar!(
+                r#"WITH m AS (
+                       SELECT DISTINCT ON (o.id) o.id AS old_face, n.id AS new_face
+                         FROM ml_faces o JOIN ml_faces n ON n.analysis_id = o.analysis_id
+                        WHERE o.analysis_id = $1 AND o.face_index < 0 AND n.face_index >= 0
+                          AND bbox_iou(o.bbox, n.bbox) >= 0.5
+                        ORDER BY o.id, bbox_iou(o.bbox, n.bbox) DESC, n.id),
+                   pins AS (
+                       INSERT INTO face_pins (model_id, face_id, person_id, state)
+                       SELECT fp.model_id, m.new_face, fp.person_id, fp.state
+                         FROM m JOIN face_pins fp ON fp.face_id = m.old_face
+                       ON CONFLICT (model_id, face_id) DO NOTHING),
+                   flags AS (
+                       INSERT INTO face_flags (user_id, face_id, not_a_person)
+                       SELECT ff.user_id, m.new_face, ff.not_a_person
+                         FROM m JOIN face_flags ff ON ff.face_id = m.old_face
+                       ON CONFLICT (user_id, face_id) DO NOTHING),
+                   hints AS (
+                       INSERT INTO ml_face_hints (picture_id, face_id, identity, name)
+                       SELECT h.picture_id, m.new_face, h.identity, h.name
+                         FROM m JOIN ml_face_hints h ON h.face_id = m.old_face
+                       ON CONFLICT (picture_id, face_id) DO NOTHING),
+                   old AS (
+                       SELECT id FROM ml_faces WHERE analysis_id = $1 AND face_index < 0
+                          AND id NOT IN (SELECT old_face FROM m))
+               SELECT (SELECT count(*) FROM face_pins WHERE face_id IN (SELECT id FROM old))
+                    + (SELECT count(*) FROM face_flags WHERE face_id IN (SELECT id FROM old))
+                      AS "dropped!""#,
+                id,
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+            sqlx::query!(
+                "DELETE FROM ml_faces WHERE analysis_id = $1 AND face_index < 0",
+                id
+            )
+            .execute(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+        }
+        sqlx::query!(
+            "UPDATE ml_analyses
+                SET embedding = $2, origin = $3, reanalyze = false,
+                    analyzed_at = now() AT TIME ZONE 'utc'
+              WHERE id = $1",
+            id,
+            HalfVector::from_f32_slice(&analysis.embedding) as HalfVector,
+            origin.as_str(),
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(Some(dropped))
+    }
+
+    /// Flag up to `limit` analyses of `model_set` for re-analysis (admin); returns how many.
     #[tracing::instrument(skip(ex))]
-    pub async fn mark_analyzed<'e, E>(ex: E, ml_key: &str) -> Result<Flipped, AppError>
+    pub async fn request_reanalysis<'e, E>(
+        ex: E,
+        model_set: &str,
+        limit: i64,
+    ) -> Result<u64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let r = sqlx::query!(
+            "UPDATE ml_analyses SET reanalyze = true
+              WHERE id IN (SELECT id FROM ml_analyses
+                            WHERE model_set = $1 AND NOT reanalyze LIMIT $2)",
+            model_set,
+            limit,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(r.rows_affected())
+    }
+
+    /// Withdraw the re-analysis of `ml_key` (its job died): the stored analysis stays.
+    #[tracing::instrument(skip(ex))]
+    pub async fn cancel_reanalysis<'e, E>(
+        ex: E,
+        ml_key: &str,
+        model_set: &str,
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE ml_analyses SET reanalyze = false
+              WHERE ml_key = $1 AND model_set = $2 AND reanalyze",
+            ml_key,
+            model_set,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Set every row carrying `ml_key` `analyzed` for that key: those not already so, or all of
+    /// them (`all`, the analysis was replaced) so their readers re-run.
+    #[tracing::instrument(skip(ex))]
+    pub async fn mark_analyzed<'e, E>(ex: E, ml_key: &str, all: bool) -> Result<Flipped, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
@@ -133,10 +279,11 @@ impl MlRepository {
                    UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key,
                           last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END
                     WHERE ml_key = $1
-                      AND (ml_status <> 'analyzed' OR ml_status_key IS DISTINCT FROM ml_key)
+                      AND ($2 OR ml_status <> 'analyzed' OR ml_status_key IS DISTINCT FROM ml_key)
                    RETURNING local_user_id)
                SELECT local_user_id AS "user_id!", count(*) AS "n!" FROM u GROUP BY 1"#,
             ml_key,
+            all,
         )
         .fetch_all(ex)
         .await
@@ -282,7 +429,8 @@ impl MlRepository {
 
     /// Up to `limit` distinct pending keys with no live job, interleaving users (round-robin by
     /// ingest order). Owned rows need their thumbnails, received ones a local decision of the owner
-    /// pull ([`Self::schedule_pull`]); an owned row stands for its key first.
+    /// pull ([`Self::schedule_pull`]); an owned row stands for its key first. Keys flagged for
+    /// re-analysis count too, through their analysed rows.
     #[tracing::instrument(skip(ex))]
     pub async fn pending_candidates<'e, E>(
         ex: E,
@@ -301,10 +449,15 @@ impl MlRepository {
                          FROM (SELECT DISTINCT ON (p.ml_key)
                                       p.id, p.local_user_id, p.ml_key, p.orientation, p.ingested_at
                                  FROM pictures p
-                                WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL
-                                  AND CASE WHEN p.remote_picture_id IS NULL
-                                           THEN p.thumbnails_generated_at IS NOT NULL
-                                           ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END
+                                WHERE p.deleted_at IS NULL
+                                  AND (p.ml_status = 'pending'
+                                       AND CASE WHEN p.remote_picture_id IS NULL
+                                                THEN p.thumbnails_generated_at IS NOT NULL
+                                                ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END
+                                       OR p.ml_status = 'analyzed'
+                                          AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)
+                                          AND p.ml_key IN (SELECT a.ml_key FROM ml_analyses a
+                                                            WHERE a.reanalyze AND a.model_set = $1))
                                   AND NOT EXISTS (
                                       SELECT 1 FROM jobs j
                                        WHERE j.idempotency_key = 'ml:' || p.ml_key || ':' || $1
@@ -619,6 +772,7 @@ impl MlRepository {
         sqlx::query_as!(
             MlInstanceStats,
             r#"SELECT (SELECT count(*) FROM ml_analyses) AS "analyses!",
+                      (SELECT count(*) FROM ml_analyses WHERE reanalyze) AS "reanalyzing!",
                       (SELECT count(*) FROM ml_faces) AS "faces!",
                       (pg_total_relation_size('ml_analyses')
                        + pg_total_relation_size('ml_faces'))::bigint AS "storage_bytes!",

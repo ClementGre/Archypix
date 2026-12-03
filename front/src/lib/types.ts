@@ -845,6 +845,8 @@ export interface AdminMlStats {
     status: MlStatusCounts
     live_jobs: number
     analyses: number
+    /** Analyses flagged for an admin re-analysis, not yet replaced. */
+    reanalyzing: number
     faces: number
     storage_bytes: number
     oldest_pending_at: string | null

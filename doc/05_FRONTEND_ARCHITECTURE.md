@@ -588,7 +588,7 @@ excludes; `drop` is a name + assign-tags inbox editor, created with `trashedDupl
 tagging-service gates and keep-list.
 
 **`admin/`** (backend `/admin` + shared) — `OverviewTab` (stats, health, consistency, **ML analysis** card from `/admin/ml`)/`UsersTab`/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
-recheck sweep, one `scope` select, feature 33 §8 / 36 §5, and **Retry ML analysis** for failed / unsupported pictures, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
+recheck sweep, one `scope` select, feature 33 §8 / 36 §5, and **ML analysis** — *Retry* failed / unsupported pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
 metadata-driven runtime-config editor — a filter box, then groups `FieldMeta[]` by `group`, renders a control per `kind` (bool→Switch, enum→Select,
 numbers→**`NumberInput` with per-kind min/max/step** — u16 0–65535 etc., list→comma-string), a `FieldInfoPopover` (i) with the copyable env name /
 type /

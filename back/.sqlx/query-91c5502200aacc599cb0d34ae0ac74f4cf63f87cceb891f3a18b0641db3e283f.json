@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"picture_id!\", local_user_id AS \"user_id!\", ml_key AS \"ml_key!\", orientation\n                 FROM (SELECT c.*, row_number() OVER (PARTITION BY c.local_user_id\n                                                      ORDER BY c.ingested_at, c.id) AS rn\n                         FROM (SELECT DISTINCT ON (p.ml_key)\n                                      p.id, p.local_user_id, p.ml_key, p.orientation, p.ingested_at\n                                 FROM pictures p\n                                WHERE p.deleted_at IS NULL\n                                  AND (p.ml_status = 'pending'\n                                       AND CASE WHEN p.remote_picture_id IS NULL\n                                                THEN p.thumbnails_generated_at IS NOT NULL\n                                                ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END\n                                       OR p.ml_status = 'analyzed'\n                                          AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)\n                                          AND p.ml_key IN (SELECT a.ml_key FROM ml_analyses a\n                                                            WHERE a.reanalyze AND a.model_set = $1))\n                                  AND NOT EXISTS (\n                                      SELECT 1 FROM jobs j\n                                       WHERE j.idempotency_key = 'ml:' || p.ml_key || ':' || $1\n                                         AND j.status IN ('pending', 'processing'))\n                                ORDER BY p.ml_key, p.remote_picture_id IS NOT NULL, p.ingested_at) c) r\n                ORDER BY rn, local_user_id\n                LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "picture_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "local_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "ml_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "orientation",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "orientation"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "91c5502200aacc599cb0d34ae0ac74f4cf63f87cceb891f3a18b0641db3e283f"
+}

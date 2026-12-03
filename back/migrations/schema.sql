@@ -437,6 +437,7 @@ CREATE TABLE public.ml_analyses (
     origin text DEFAULT 'local'::text NOT NULL,
     embedding public.halfvec(768) NOT NULL,
     analyzed_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    reanalyze boolean DEFAULT false NOT NULL,
     CONSTRAINT ml_analyses_origin_check CHECK ((origin = ANY (ARRAY['local'::text, 'remote'::text])))
 );
 
@@ -848,6 +849,8 @@ CREATE INDEX idx_jobs_picture ON public.jobs USING btree (picture_id) WHERE (pic
 CREATE INDEX idx_jobs_status ON public.jobs USING btree (status);
 
 CREATE INDEX idx_jobs_type ON public.jobs USING btree (job_type);
+
+CREATE INDEX idx_ml_analyses_reanalyze ON public.ml_analyses USING btree (ml_key) WHERE reanalyze;
 
 CREATE INDEX idx_ml_face_hints_face ON public.ml_face_hints USING btree (face_id);
 

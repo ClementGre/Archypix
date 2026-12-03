@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH u AS (\n                   UPDATE pictures SET ml_status = 'analyzed', ml_status_key = ml_key,\n                          last_pipeline_run_at = CASE WHEN reads_analyses(local_user_id) THEN NULL ELSE last_pipeline_run_at END\n                    WHERE ml_key = $1\n                      AND ($2 OR ml_status <> 'analyzed' OR ml_status_key IS DISTINCT FROM ml_key)\n                   RETURNING local_user_id)\n               SELECT local_user_id AS \"user_id!\", count(*) AS \"n!\" FROM u GROUP BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "local_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "41c76a4b82a2bbaefd9391cc286e1cc570a58e7efba8f802da5e9dfe7cb74dfd"
+}

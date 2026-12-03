@@ -238,6 +238,7 @@ function MlCard() {
             ['Oldest pending', data.oldest_pending_at ? relativeTime(data.oldest_pending_at) : '—'],
             ['Jobs queued or running', data.live_jobs.toLocaleString()],
             ['Analysed', data.status.analyzed.toLocaleString()],
+            ['Being re-analysed', data.reanalyzing.toLocaleString()],
             ['Unsupported · failed', `${data.status.unsupported.toLocaleString()} · ${data.status.failed.toLocaleString()}`],
             ['Analyses · faces', `${data.analyses.toLocaleString()} · ${data.faces.toLocaleString()}`],
             ['Storage', formatBytes(data.storage_bytes)],

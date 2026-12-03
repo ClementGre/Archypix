@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH m AS (\n                       SELECT DISTINCT ON (o.id) o.id AS old_face, n.id AS new_face\n                         FROM ml_faces o JOIN ml_faces n ON n.analysis_id = o.analysis_id\n                        WHERE o.analysis_id = $1 AND o.face_index < 0 AND n.face_index >= 0\n                          AND bbox_iou(o.bbox, n.bbox) >= 0.5\n                        ORDER BY o.id, bbox_iou(o.bbox, n.bbox) DESC, n.id),\n                   pins AS (\n                       INSERT INTO face_pins (model_id, face_id, person_id, state)\n                       SELECT fp.model_id, m.new_face, fp.person_id, fp.state\n                         FROM m JOIN face_pins fp ON fp.face_id = m.old_face\n                       ON CONFLICT (model_id, face_id) DO NOTHING),\n                   flags AS (\n                       INSERT INTO face_flags (user_id, face_id, not_a_person)\n                       SELECT ff.user_id, m.new_face, ff.not_a_person\n                         FROM m JOIN face_flags ff ON ff.face_id = m.old_face\n                       ON CONFLICT (user_id, face_id) DO NOTHING),\n                   hints AS (\n                       INSERT INTO ml_face_hints (picture_id, face_id, identity, name)\n                       SELECT h.picture_id, m.new_face, h.identity, h.name\n                         FROM m JOIN ml_face_hints h ON h.face_id = m.old_face\n                       ON CONFLICT (picture_id, face_id) DO NOTHING),\n                   old AS (\n                       SELECT id FROM ml_faces WHERE analysis_id = $1 AND face_index < 0\n                          AND id NOT IN (SELECT old_face FROM m))\n               SELECT (SELECT count(*) FROM face_pins WHERE face_id IN (SELECT id FROM old))\n                    + (SELECT count(*) FROM face_flags WHERE face_id IN (SELECT id FROM old))\n                      AS \"dropped!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "dropped!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0a8b6be53fd0aa7e247048e337722093ad31ffcfe24ea70041077c07f2a461ac"
+}

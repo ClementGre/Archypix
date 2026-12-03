@@ -434,3 +434,84 @@ async fn status_endpoints_count_by_status(db: PgPool) {
     );
     assert_eq!(body["model_set"], archypix_ml::MODEL_SET);
 }
+
+/// An analysis with one face per bbox.
+fn analysis_with(bboxes: &[[f32; 4]]) -> archypix_common::transfer::MlAnalysis {
+    let mut a = common::stub_analysis(bboxes.len());
+    for (f, b) in a.faces.iter_mut().zip(bboxes) {
+        f.bbox = *b;
+    }
+    a
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_forced_re_analysis_replaces_the_analysis_and_carries_face_corrections(db: PgPool) {
+    let alice = common::seed_user_bare(&db).await;
+    let pic = common::seed_thumbnailed_picture(&db, alice, "aa").await;
+    let mut conn = db.acquire().await.unwrap();
+    let first = analysis_with(&[[0.1, 0.1, 0.2, 0.2], [0.6, 0.6, 0.2, 0.2]]);
+    ml::record_analysis(&mut conn, &cfg(pic, "aa:1"), Some(&first))
+        .await
+        .unwrap();
+    let face = |index: i16| {
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM ml_faces WHERE face_index = $1")
+            .bind(index)
+            .fetch_one(&db)
+    };
+    let (kept, gone) = (face(0).await.unwrap(), face(1).await.unwrap());
+    let model = archypix_back::services::grouping::board::people_model(&db, alice)
+        .await
+        .unwrap()
+        .id;
+    sqlx::query("INSERT INTO face_pins (model_id, face_id, state) VALUES ($1, $2, 'hold')")
+        .bind(model)
+        .bind(kept)
+        .execute(&db)
+        .await
+        .unwrap();
+    for f in [kept, gone] {
+        sqlx::query("INSERT INTO face_flags (user_id, face_id) VALUES ($1, $2)")
+            .bind(alice)
+            .bind(f)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    // Flagged: the analysed row is enqueued, and a dead job keeps the old analysis.
+    assert_eq!(ml::request_reanalysis(&db, &settings()).await.unwrap(), 1);
+    let report = drain(&db, &settings()).await.unwrap();
+    assert_eq!(report.enqueued, 1);
+    assert_eq!(status(&db, pic).await, "analyzed");
+    ml::record_analysis(&mut conn, &cfg(pic, "aa:1"), None)
+        .await
+        .unwrap();
+    assert_eq!(status(&db, pic).await, "analyzed");
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_analyses WHERE reanalyze").await, 0);
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_faces").await, 2);
+
+    // Re-flagged, the result replaces it: the shifted face keeps its hold and flag, the vanished
+    // one's flag is dropped.
+    ml::request_reanalysis(&db, &settings()).await.unwrap();
+    let second = analysis_with(&[[0.11, 0.1, 0.2, 0.2], [0.3, 0.7, 0.1, 0.1]]);
+    let woken = ml::record_analysis(&mut conn, &cfg(pic, "aa:1"), Some(&second))
+        .await
+        .unwrap();
+    assert_eq!(woken, [alice]);
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_analyses").await, 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_analyses WHERE reanalyze").await, 0);
+    let new_face = face(0).await.unwrap();
+    assert!(new_face != kept);
+    let pinned: Vec<Uuid> = sqlx::query_scalar("SELECT face_id FROM face_pins")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(pinned, [new_face]);
+    let flagged: Vec<Uuid> = sqlx::query_scalar("SELECT face_id FROM face_flags")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(flagged, [new_face]);
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_faces").await, 2);
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_faces WHERE face_index < 0").await, 0);
+}

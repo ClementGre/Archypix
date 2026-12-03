@@ -2443,6 +2443,7 @@ ML analysis backlog and storage (feature 40 §15).
     status: { pending: number; analyzed: number; unsupported: number; failed: number };  // untrashed rows
     live_jobs: number;                // ml_analyze jobs pending or processing
     analyses: number;
+    reanalyzing: number;              // analyses flagged by `reanalyze-ml`, not yet replaced
     faces: number;
     storage_bytes: number;            // ml_analyses + ml_faces, indexes included
     oldest_pending_at: string | null; // ingest time of the oldest pending row
@@ -2809,6 +2810,19 @@ batches (`ml_drain_batch`), then the `ml_drain` routine is woken to enqueue the 
 An owned picture still without a thumbnail returns to `unsupported` on that pass. No body.
 
 **Response `200`:** `{ reset: number }`
+
+---
+
+### `POST /api/admin/pictures/reanalyze-ml`
+
+Re-analyse every picture (feature 40 §5.3): every analysis of the current model set is flagged
+(`ml_analyses.reanalyze`, in `ml_drain_batch` batches), then `ml_drain` is woken. A flagged analysis
+stays in use until its replacement lands; the drain enqueues its key like a pending one. The new
+result replaces it in place, and each face pin, hold, *not a person* flag and owner hint moves to
+the new face with IoU ≥ 0.5; those with no match are dropped. A job that dies keeps the old analysis
+and clears the flag. `GET /api/admin/ml` counts the flagged ones (`reanalyzing`). No body.
+
+**Response `200`:** `{ flagged: number }`
 
 ---
 

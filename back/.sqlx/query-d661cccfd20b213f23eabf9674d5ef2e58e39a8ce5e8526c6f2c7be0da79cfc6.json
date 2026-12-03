@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ml_analyses SET reanalyze = false\n              WHERE ml_key = $1 AND model_set = $2 AND reanalyze",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d661cccfd20b213f23eabf9674d5ef2e58e39a8ce5e8526c6f2c7be0da79cfc6"
+}

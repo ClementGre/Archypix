@@ -253,6 +253,16 @@ With `ml_enabled = false` the drain does nothing.
 *Retry ML analysis* (`POST /admin/pictures/retry-ml`) sets every `failed` and `unsupported` row back
 to `pending`; a row still without a thumbnail returns to `unsupported` on the next pass.
 
+**Re-analyse all** (`POST /admin/pictures/reanalyze-ml`, admin) flags every analysis
+(`ml_analyses.reanalyze`). A flagged analysis stays live: readers keep using it and its rows stay
+`analyzed`, but the enqueue step takes its key through an analysable row. When the result lands,
+`record_analysis` replaces it **in place**, in the response's transaction: the embedding is
+updated, the new faces are inserted beside the old ones, every pin, hold, *not a person* flag and
+owner hint moves to the new face with IoU ≥ 0.5 in the raw frame (best match), the rest are dropped
+(counted in the log), the old faces are deleted, and every row of the key is invalidated. A job that
+dies withdraws the flag and keeps the old analysis. A job that ran with faces off keeps the old
+faces.
+
 ### 5.4 Garbage collection
 
 A daily `ml_gc` sweep deletes analyses whose `ml_key` no picture row carries. Faces cascade. Pins on
@@ -265,7 +275,8 @@ those faces are remapped first (§7.1, *re-analysis*), so the sweep never drops 
 ```sql
 -- content-keyed analyses (phase 2)
 ml_analyses (id uuid PK, ml_key text, model_set text, origin text CHECK (origin IN ('local','remote')),
-             embedding halfvec(768), analyzed_at timestamp, UNIQUE (ml_key, model_set))
+             embedding halfvec(768), analyzed_at timestamp, UNIQUE (ml_key, model_set),
+             reanalyze bool -- admin re-analysis pending (§5.3))
 ml_faces    (id uuid PK, analysis_id uuid REFERENCES ml_analyses ON DELETE CASCADE, face_index smallint,
              bbox real[4], landmarks real[10], score real, eligible bool, embedding halfvec(512))
             -- HNSW index on embedding (halfvec_cosine_ops)
@@ -859,6 +870,7 @@ All under `/api/authenticated` unless noted; documented in 06 by the phase that 
 | `GET /ml/status` — the user's `ml_status` counts (progress indicator) | 2 |
 | `GET /admin/ml` — backlog, oldest pending age, analyses / faces counts, storage | 2 |
 | `POST /admin/pictures/retry-ml` — `failed` / `unsupported` rows back to `pending` | after 12 |
+| `POST /admin/pictures/reanalyze-ml` — re-run every analysis, face corrections carried over; `/admin/ml` counts `reanalyzing` | after 12 |
 | `GET/POST /grouping-models`, `GET/PATCH/DELETE /grouping-models/{id}` (name, scope, settings) | 3 |
 | `GET /grouping-models/people` — get-or-create the people model | 6 |
 | `GET /grouping-models/{id}/groups` — slug, display name, parent, hidden, count, cover, kind data | 3 |
@@ -1661,10 +1673,10 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Score display:** zero-shot scores and thresholds show as `p / (p + 0.01·(1−p)/0.99)`, i.e. 50 %
   at 0.01 (§4.3); probes and image similarity as plain percentages. Stored values stay raw.
 - `CONCEPT_DEFAULT_THRESHOLD` lowered to 0.003 (≈ 23 % shown).
-- (i) explanations on the model page's settings fields; the admin *Retry ML analysis* (§5.3).
-- **Open:** an admin "re-analyse all" — an analysis is keyed `(ml_key, model_set)`, so re-running
-  one in place would drop its faces' pins and flags (cascade) unless they are remapped onto the new
-  faces of the same key; not built.
+- (i) explanations on the model page's settings fields; the admin *Retry ML analysis* and
+  *Re-analyse all* (§5.3). The latter needed one column, `ml_analyses.reanalyze` (migration 0033):
+  with the analysis keyed `(ml_key, model_set)`, nothing else could mark it for a re-run while
+  keeping it live.
 
 ---
 
