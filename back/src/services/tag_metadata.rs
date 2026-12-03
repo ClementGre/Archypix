@@ -6,7 +6,7 @@
 
 use crate::domain::tag::{TagPath, TagSource};
 use crate::domain::tag_metadata::{
-    SharedTagMeta, TagMetadata, TagMetadataPatch, validate_metadata_path,
+    SharedTagMeta, TagMetadata, TagMetadataPatch, validate_display_name, validate_metadata_path,
 };
 use crate::infra::redis::{Cache, RedisKey, cache_get_json, cache_set_json_ex};
 use crate::repository::picture::PictureRepository;
@@ -14,7 +14,7 @@ use crate::repository::tag::{TagCounts, TagRepository};
 use crate::repository::tag_metadata::TagMetadataRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -312,6 +312,32 @@ pub async fn upsert(
 
     bust_cache(cache, user_id).await;
     Ok(writes)
+}
+
+/// Set (or clear) one path's display name inside the caller's transaction, keeping its other
+/// fields; an all-default row is deleted. The caller busts the cache once committed.
+pub async fn set_display_name(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    path: &str,
+    name: Option<String>,
+) -> Result<(), AppError> {
+    let name = name
+        .as_deref()
+        .map(validate_display_name)
+        .transpose()
+        .map_err(AppError::BadRequest)?;
+    let mut row = TagMetadataRepository::find_many(&mut *conn, user_id, &[path.to_string()])
+        .await?
+        .pop()
+        .unwrap_or_else(|| TagMetadata::new(path.to_string()));
+    row.display_name = name;
+    if row.is_all_default() {
+        TagMetadataRepository::delete_many(&mut *conn, user_id, &[row.tag_path]).await?;
+    } else {
+        TagMetadataRepository::upsert_many(&mut *conn, user_id, &[row]).await?;
+    }
+    Ok(())
 }
 
 /// *Reset metadata* (§6): drop the rows, keep the tags.

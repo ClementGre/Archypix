@@ -139,8 +139,17 @@ impl LoadedModel {
         }
     }
 
-    pub fn decisions(&self, manual: &[TagPath], rejected: HashSet<Uuid>) -> Decisions {
-        Decisions::read(self.groups(), self.primary.as_ref(), manual, rejected)
+    pub fn decisions(
+        &self,
+        picture_id: Uuid,
+        manual: &[TagPath],
+        rejected: HashSet<Uuid>,
+    ) -> Decisions {
+        let mut d = Decisions::read(self.groups(), self.primary.as_ref(), manual, rejected);
+        if let Some(drawn) = self.people().and_then(|p| p.drawn.get(&picture_id)) {
+            d.drawn = drawn.clone();
+        }
+        d
     }
 
     pub fn solve(&self, input: PictureInput<'_>, d: &Decisions) -> Solution {
@@ -244,6 +253,7 @@ pub async fn load_model(
             let mut people = PeopleModel::new(&rows, &PeopleSettings::read(&model.settings));
             people.pins = GroupingRepository::pins(db, model.id).await?;
             people.flags = GroupingRepository::flags(db, model.user_id).await?;
+            people.drawn = GroupingRepository::drawn_people(db, model.id).await?;
             people.aliases = GroupingRepository::merged_into(db, model.id).await?;
             KindModel::People(people)
         }
@@ -322,7 +332,7 @@ pub async fn face_focus(
 pub const PEOPLE_UNMATCHED: &str = "Unknown";
 
 /// Validate a `grouping` config on save (§8): ownership, primary, overlaps, groups, kind options.
-/// `service_id` is the tree itself (`None` on create).
+/// A primary's filtering options are cleared. `service_id` is the tree itself (`None` on create).
 pub async fn validate_tree(
     db: &PgPool,
     user_id: Uuid,
@@ -387,6 +397,9 @@ pub async fn validate_tree(
         return bad("the model already has a primary tree".into());
     }
     cfg.primary = Some(primary);
+    if primary {
+        cfg = cfg.without_filters();
+    }
     if model.kind == GroupingKind::People && primary && service_id.is_none() {
         cfg.unmatched.get_or_insert_with(|| PEOPLE_UNMATCHED.into());
     }
@@ -629,7 +642,7 @@ impl<'a> BatchModels<'a> {
                 .cloned()
                 .unwrap_or_default();
             let decided = model.decided(manual, !rejected.is_empty());
-            let d = model.decisions(manual, rejected);
+            let d = model.decisions(picture_id, manual, rejected);
             let input = self.input(key.0, picture_id);
             let solution = model.solve(input, &d);
             let timeline =

@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {type ReactNode, useState} from 'react'
 import {Link} from 'react-router-dom'
 import {ArrowUpRight, ChevronDown, Plus, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
@@ -6,7 +6,8 @@ import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {NumberInput} from '@/components/ui/number-input'
-import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
+import {CommandGroup, CommandItem} from '@/components/ui/command'
+import {GroupPickerButton} from '@/components/grouping/GroupPicker'
 import {
     DropdownMenu,
     DropdownMenuCheckboxItem,
@@ -17,7 +18,7 @@ import {TagPathField} from '@/components/tags/TagMetaFields'
 import {ModelPicker} from '@/components/grouping/ModelPicker'
 import {useGroupingModel, useModelGroups} from '@/hooks/useGrouping'
 import {groupName, peopleCategories, rootToWire} from '@/lib/models'
-import {TagPath} from '@/lib/utils'
+import {cn, TagPath} from '@/lib/utils'
 import type {GroupingConfig, GroupingServiceDetail, ModelGroup, TimelineLevel} from '@/lib/types'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
 
@@ -54,6 +55,16 @@ export function GroupingBasics({config, onChange}: {
     )
 }
 
+/** Filtering a primary tree would drop groups its manual tags still name (§8): disabled there. */
+export function PrimaryLocked({locked, children}: { locked: boolean; children: ReactNode }) {
+    return (
+        <fieldset disabled={locked} className={cn('min-w-0 space-y-2', locked && 'opacity-60')}>
+            {locked && <p className="text-[11px] text-muted-foreground">Not available for the primary tree: every group must be represented.</p>}
+            {children}
+        </fieldset>
+    )
+}
+
 /** Group ids picked from the model's board. */
 function GroupSetField({label, groups, values, onChange}: {
     label: string
@@ -61,8 +72,15 @@ function GroupSetField({label, groups, values, onChange}: {
     values: string[]
     onChange: (next: string[]) => void
 }) {
-    const options = groups.map((g) => ({value: g.id, label: g.path ? TagPath.toDisplay(g.path) : groupName(g), short: groupName(g)}))
-    return <SetField label={label} options={options} values={values} onChange={onChange} empty="No groups yet."/>
+    const names = groups.filter((g) => values.includes(g.id)).map(groupName)
+    return (
+        <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">{label}</Label>
+            <GroupPickerButton multiple groups={groups} selected={values} empty="No groups yet." className="w-full"
+                               label={names.length ? names.join(', ') : 'None'}
+                               onPick={(g) => onChange(values.includes(g.id) ? values.filter((v) => v !== g.id) : [...values, g.id])}/>
+        </div>
+    )
 }
 
 /** Plain names (people categories). */
@@ -240,6 +258,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
     const {data: model} = useGroupingModel(draft.model_id || null)
     const {data: groups = []} = useModelGroups(draft.model_id || null)
     const select = draft.select ?? {}
+    const subtree = groups.find((g) => g.id === select.subtree)
     const people = model?.kind === 'people'
     const timeline = model?.kind === 'timeline'
     const faces = draft.faces_per_picture ?? {}
@@ -250,6 +269,11 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
         set({faces_per_picture: Object.keys(next).length ? next : undefined})
     }
     const bound = (v: string) => (v === '' ? undefined : Math.max(0, Math.round(Number(v)) || 0))
+    const primary = draft.primary ?? false
+    // Becoming primary drops the filters (the server clears them, and the tree gates, too).
+    const setBasics = (patch: Partial<GroupingConfig>) => set(patch.primary
+        ? {...patch, select: undefined, faces_per_picture: undefined, min_group_size: undefined, unnamed: undefined}
+        : patch)
 
     return (
         <div className="space-y-4 text-sm">
@@ -261,7 +285,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                     </Button>
                 )}
             </div>
-            <GroupingBasics key={syncedKey} config={draft} onChange={set}/>
+            <GroupingBasics key={syncedKey} config={draft} onChange={setBasics}/>
 
             <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
@@ -274,28 +298,43 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                     />
                     <p className="text-[11px] text-muted-foreground">Tags in-scope pictures with nothing under the root.</p>
                 </div>
-                <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Minimum group size</Label>
-                    <NumberInput
-                        min={1}
-                        value={draft.min_group_size ?? 1}
-                        onChange={(e) => set({min_group_size: Math.max(1, Number(e.target.value) || 1)})}
-                        className="h-8 text-xs"
-                    />
-                    <p className="text-[11px] text-muted-foreground">Smaller groups produce no tag.</p>
-                </div>
+                <PrimaryLocked locked={primary}>
+                    <div className="space-y-1">
+                        <Label className="text-xs text-muted-foreground">Minimum group size</Label>
+                        <NumberInput
+                            min={1}
+                            value={draft.min_group_size ?? 1}
+                            onChange={(e) => set({min_group_size: Math.max(1, Number(e.target.value) || 1)})}
+                            className="h-8 text-xs"
+                        />
+                        <p className="text-[11px] text-muted-foreground">Smaller groups produce no tag.</p>
+                    </div>
+                </PrimaryLocked>
             </div>
 
             {people && (
                 <div className="space-y-2 rounded-lg border p-3">
                     <h4 className="text-xs font-medium text-muted-foreground">People</h4>
-                    <label className="flex items-start gap-2">
-                        <Checkbox checked={draft.unnamed ?? true} onCheckedChange={(v) => set({unnamed: v === true ? undefined : false})} className="mt-0.5"/>
-                        <span>
-                            Unnamed people
-                            <span className="block text-xs text-muted-foreground">Tags the people the model found but you have not named (Person_N).</span>
-                        </span>
-                    </label>
+                    <PrimaryLocked locked={primary}>
+                        <label className="flex items-start gap-2">
+                            <Checkbox checked={draft.unnamed ?? true} onCheckedChange={(v) => set({unnamed: v === true ? undefined : false})} className="mt-0.5"/>
+                            <span>
+                                Unnamed people
+                                <span className="block text-xs text-muted-foreground">Tags the people the model found but you have not named (Person_N).</span>
+                            </span>
+                        </label>
+                        <div className="space-y-1">
+                            <Label className="text-xs text-muted-foreground">Faces on the picture</Label>
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                <NumberInput min={0} value={faces.min ?? ''} placeholder="any" className="h-8 w-20 text-xs"
+                                             onChange={(e) => setFaces({min: bound(e.target.value)})}/>
+                                to
+                                <NumberInput min={0} value={faces.max ?? ''} placeholder="any" className="h-8 w-20 text-xs"
+                                             onChange={(e) => setFaces({max: bound(e.target.value)})}/>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a tree of portraits. Shows only people on a face.</p>
+                        </div>
+                    </PrimaryLocked>
                     <label className="flex items-start gap-2">
                         <Checkbox checked={draft.by_category ?? false} onCheckedChange={(v) => set({by_category: v === true || undefined})}
                                   className="mt-0.5"/>
@@ -304,17 +343,6 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                             <span className="block text-xs text-muted-foreground">One level per category: root / Family / Alice.</span>
                         </span>
                     </label>
-                    <div className="space-y-1">
-                        <Label className="text-xs text-muted-foreground">Faces on the picture</Label>
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <NumberInput min={0} value={faces.min ?? ''} placeholder="any" className="h-8 w-20 text-xs"
-                                         onChange={(e) => setFaces({min: bound(e.target.value)})}/>
-                            to
-                            <NumberInput min={0} value={faces.max ?? ''} placeholder="any" className="h-8 w-20 text-xs"
-                                         onChange={(e) => setFaces({max: bound(e.target.value)})}/>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a tree of portraits. Shows only people on a face.</p>
-                    </div>
                 </div>
             )}
 
@@ -322,34 +350,34 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
 
             <div className="space-y-2 rounded-lg border p-3">
                 <h4 className="text-xs font-medium text-muted-foreground">Selection</h4>
-                {people ? (
-                    <NameSetField label="Only these categories" names={peopleCategories(model).all} values={select.categories ?? []}
-                                  onChange={(categories) => setSelect({categories})}/>
-                ) : timeline ? (
-                    <TimelineSelect select={select} onChange={setSelect}/>
-                ) : (
-                    <div className="space-y-1">
-                        <Label className="text-xs text-muted-foreground">Concept subtree</Label>
-                        <Select value={select.subtree ?? WHOLE} onValueChange={(v) => setSelect({subtree: v === WHOLE ? undefined : v})}>
-                            <SelectTrigger className="h-8 text-xs"><SelectValue/></SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={WHOLE}>The whole concept tree</SelectItem>
-                                {groups.map((g) => (
-                                    <SelectItem key={g.id} value={g.id}>{g.path ? TagPath.toDisplay(g.path) : groupName(g)}</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                <PrimaryLocked locked={primary}>
+                    {people ? (
+                        <NameSetField label="Only these categories" names={peopleCategories(model).all} values={select.categories ?? []}
+                                      onChange={(categories) => setSelect({categories})}/>
+                    ) : timeline ? (
+                        <TimelineSelect select={select} onChange={setSelect}/>
+                    ) : (
+                        <div className="space-y-1">
+                            <Label className="text-xs text-muted-foreground">Concept subtree</Label>
+                            <GroupPickerButton groups={groups} selected={select.subtree} className="w-full text-xs"
+                                               onPick={(g) => setSelect({subtree: g.id})} placeholder="Search concepts…"
+                                               label={subtree ? groupName(subtree) : 'The whole concept tree'}>
+                                <CommandGroup>
+                                    <CommandItem value={WHOLE} onSelect={() => setSelect({subtree: undefined})}>The whole concept tree</CommandItem>
+                                </CommandGroup>
+                            </GroupPickerButton>
+                        </div>
+                    )}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        <GroupSetField label="Only these groups" groups={groups} values={select.include ?? []}
+                                       onChange={(include) => setSelect({include})}/>
+                        <GroupSetField label="Leave out" groups={groups} values={select.exclude ?? []}
+                                       onChange={(exclude) => setSelect({exclude})}/>
                     </div>
-                )}
-                <div className="grid gap-2 sm:grid-cols-2">
-                    <GroupSetField label="Only these groups" groups={groups} values={select.include ?? []}
-                                   onChange={(include) => setSelect({include})}/>
-                    <GroupSetField label="Leave out" groups={groups} values={select.exclude ?? []}
-                                   onChange={(exclude) => setSelect({exclude})}/>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                    Hidden groups produce no tag unless listed in “Only these groups”.
-                </p>
+                    <p className="text-[11px] text-muted-foreground">
+                        Hidden groups produce no tag unless listed in “Only these groups”.
+                    </p>
+                </PrimaryLocked>
             </div>
         </div>
     )

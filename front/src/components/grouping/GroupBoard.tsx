@@ -28,7 +28,6 @@ import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
-import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog'
 import {
     DropdownMenu,
@@ -48,6 +47,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {GeoNamesCredit} from '@/components/grouping/TimelineGroupInfo'
+import {GroupPicker} from '@/components/grouping/GroupPicker'
 import {useDismissSuggestion, useGroupingMutations, useModelSuggestions} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
@@ -390,7 +390,7 @@ function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
     const [syncedFor, setSyncedFor] = useState<BoardDialog | null>(null)
     if (dialog !== syncedFor) {
         setSyncedFor(dialog)
-        setText(dialog?.kind === 'rename' ? dialog.text ?? dialog.group.slug : '')
+        setText(dialog?.kind === 'rename' ? dialog.text ?? groupName(dialog.group) : '')
         setInto(dialog?.kind === 'merge' ? dialog.into ?? '' : '')
         setLabel(null)
     }
@@ -404,7 +404,7 @@ function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
         if (dialog.kind === 'new') {
             createGroup.mutate({modelId, body: {slug, parent_id: dialog.parent?.id ?? null, prompts: [text.trim()]}}, done)
         } else if (dialog.kind === 'rename') {
-            updateGroup.mutate({modelId, groupId: dialog.group.id, body: {slug}}, done)
+            updateGroup.mutate({modelId, groupId: dialog.group.id, body: {name: text.trim()}}, done)
         } else if (dialog.kind === 'merge') {
             const ids = subtreeIds(dialog.node)
             mergeGroup.mutate({modelId, groupId: dialog.node.group.id, into}, {
@@ -438,21 +438,17 @@ function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
                     </DialogHeader>
                     {dialog?.kind === 'merge' ? (
                         <div className="space-y-2 text-sm">
-                            <Select value={into} onValueChange={setInto}>
-                                <SelectTrigger className="h-8"><SelectValue placeholder={`Choose a ${copy.group}`}/></SelectTrigger>
-                                <SelectContent>
-                                    {mergeTargets.map((g) => (
-                                        <SelectItem key={g.id} value={g.id}>{g.path ? TagPath.toDisplay(g.path) : groupName(g)}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <div className="rounded-md border">
+                                <GroupPicker groups={mergeTargets} selected={into} onPick={(g) => setInto(g.id)}
+                                             placeholder={`Search a ${copy.group}…`}/>
+                            </div>
                             <p className="text-xs text-muted-foreground">
                                 {copy.merge}
                             </p>
                         </div>
                     ) : (
                         <div className="space-y-1.5">
-                            <Label htmlFor="group-name">{dialog?.kind === 'new' ? 'Name (also its first prompt)' : 'Tag label'}</Label>
+                            <Label htmlFor="group-name">{dialog?.kind === 'new' ? 'Name (also its first prompt)' : 'Name'}</Label>
                             <Input id="group-name" autoFocus value={text} onChange={(e) => setText(e.target.value)}
                                    onKeyDown={(e) => e.key === 'Enter' && text.trim() && submit()}
                                    placeholder={dialog?.kind === 'new' ? 'e.g. receipt' : undefined}/>
@@ -465,7 +461,7 @@ function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
                             ) : text.trim() && <p className="font-mono text-[11px] text-muted-foreground">Tag label: {slug}</p>}
                             {dialog?.kind === 'rename' && dialog.group.path && (
                                 <p className="text-xs text-muted-foreground">
-                                    Renames the tag everywhere. A label already taken by a sibling merges into it.
+                                    Renames the tag everywhere and shows the name as typed. To join another {copy.group}, merge instead.
                                 </p>
                             )}
                         </div>

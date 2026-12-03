@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM face_flags WHERE user_id = $1 AND face_id = $2",
+  "query": "UPDATE user_faces SET person_id = $2 WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "00533a8441a96099694f42959f73616e743867f0ec0e8a3402920d95c7fc132c"
+  "hash": "0d9894cf7e89525349f7b6b8d54a558be55e0d4c74444f9a07bba74c722e9076"
 }

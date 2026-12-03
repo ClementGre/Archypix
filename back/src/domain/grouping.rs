@@ -150,6 +150,22 @@ pub fn parse_slug(raw: &str) -> Result<String, String> {
     TagPath::parse(slug, false).map(|p| p.as_ltree().to_string())
 }
 
+/// The label of a group named `name` (§10.4): the slugified name, suffixed `_2`, `_3`… while
+/// `taken`, with `name` as its display name when the label differs.
+pub fn name_label(name: &str, taken: impl Fn(&str) -> bool) -> (String, Option<String>) {
+    let name = name.trim();
+    let base = match TagPath::slugify_label(name) {
+        s if s == "untitled" && !name.eq_ignore_ascii_case("untitled") => "Someone".to_string(),
+        s => s,
+    };
+    let label = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}_{n}")))
+        .find(|l| !taken(l))
+        .expect("an unbounded sequence");
+    let display = (label != name).then(|| name.to_string());
+    (label, display)
+}
+
 // ── The group tree ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Default)]
@@ -398,6 +414,8 @@ pub struct Decisions {
     pub last: Option<Uuid>,
     pub rejected: HashSet<Uuid>,
     pub seeds: Vec<Seed>,
+    /// People: persons on a user-drawn face of the picture (§10.5), placed without a face.
+    pub drawn: Vec<Uuid>,
 }
 
 impl Decisions {
@@ -634,6 +652,17 @@ impl GroupingConfig {
 
     pub fn is_primary(&self) -> bool {
         self.primary.unwrap_or(false)
+    }
+
+    /// A primary shows every group (§8): its filtering options are cleared.
+    pub fn without_filters(self) -> Self {
+        Self {
+            unnamed: true,
+            min_group_size: default_min_group_size(),
+            select: Select::default(),
+            faces_per_picture: None,
+            ..self
+        }
     }
 
     pub fn root_path(&self) -> TagPath {
@@ -1153,6 +1182,22 @@ mod tests {
         assert!(c.validate().is_err());
         let bad = serde_json::json!({"model_id": Uuid::nil(), "root": "P", "nope": true});
         assert!(serde_json::from_value::<GroupingConfig>(bad).is_err());
+    }
+
+    #[test]
+    fn name_labels_slugify_dedup_and_keep_the_name() {
+        let none = |_: &str| false;
+        assert_eq!(name_label("Alice", none), ("Alice".into(), None));
+        assert_eq!(
+            name_label(" Élodie Dupont ", none),
+            ("Elodie_Dupont".into(), Some("Élodie Dupont".into()))
+        );
+        assert_eq!(name_label("李", none), ("Someone".into(), Some("李".into())));
+        let taken = |l: &str| l == "Alice" || l == "Alice_2";
+        assert_eq!(
+            name_label("Alice", taken),
+            ("Alice_3".into(), Some("Alice".into()))
+        );
     }
 
     #[test]

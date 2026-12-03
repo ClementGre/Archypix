@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO face_flags (user_id, face_id) SELECT $1, unnest($2::uuid[])\n                 ON CONFLICT (user_id, face_id) DO UPDATE SET not_a_person = true",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26f3f5761788acd092a71fa11107d00b5c5a2299b17e8e3f9cd9994ab828898f"
+}

@@ -290,14 +290,6 @@ impl HintWho {
             Self::Name(n) => Some(n.as_str()),
         }
     }
-
-    /// The text as a tag label, when it has one without losing letters (ASCII only, like the
-    /// frontend's new-person label); otherwise the person keeps a free label plus a display name.
-    pub fn slug(&self) -> Option<String> {
-        let raw = self.text()?;
-        (raw.is_ascii() && raw.chars().any(|c| c.is_ascii_alphanumeric()))
-            .then(|| crate::domain::tag::TagPath::slugify_label(raw))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,6 +320,8 @@ pub struct PeopleModel {
     pub pins: HashMap<Uuid, Pin>,
     /// The user's *not a person* faces.
     pub flags: HashSet<Uuid>,
+    /// The persons on user-drawn faces, by picture (§10.5).
+    pub drawn: HashMap<Uuid, Vec<Uuid>>,
     /// Merged-away person → the live person it ended in.
     pub aliases: HashMap<Uuid, Uuid>,
     /// Linked `@identity` → person: an identity-hinted face joins it at `SIM_PLAUSIBLE` (§14).
@@ -426,6 +420,12 @@ impl PeopleModel {
                     held.insert(f.id);
                 }
                 None => {}
+            }
+        }
+        // A drawn face is a pin without an embedding: it places its person and frees no real face.
+        for p in &d.drawn {
+            if self.persons.contains_key(p) && placed.insert(*p) {
+                out.members.push(member(*p, How::Pin, None, None, false));
             }
         }
         let free = |taken: &HashSet<Uuid>| -> Vec<&Face> {
@@ -1004,12 +1004,9 @@ mod tests {
     #[test]
     fn hint_slugs() {
         let id = HintWho::Identity("@alice.b:a.test".into());
-        assert_eq!(id.slug().as_deref(), Some("alice_b"));
+        assert_eq!(id.text(), Some("alice.b"));
         let name = HintWho::Name("Élodie Dupont".into());
-        assert_eq!(name.slug(), None, "no lossy label");
         assert_eq!(name.text(), Some("Élodie Dupont"));
-        assert_eq!(HintWho::Name("Alice Dupont".into()).slug().as_deref(), Some("Alice_Dupont"));
-        assert_eq!(HintWho::Name("—".into()).slug(), None);
         assert_eq!(naming_hint(&[id.clone(), id.clone()]), Some(id.clone()));
         assert_eq!(naming_hint(&[id.clone()]), None, "one face is not enough");
         assert_eq!(naming_hint(&[id.clone(), id.clone(), name]), None, "conflicting");
@@ -1133,6 +1130,15 @@ mod tests {
         let s = m.solve(&[f1.clone()], &asserted(&[w.alice]), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Manual, None)], "F3");
         assert_eq!((s.eligible, s.free_eligible), (0, 0));
+
+        // A drawn face places its person on no face and leaves the detected ones free.
+        let mut d = asserted(&[w.bob]);
+        d.drawn = vec![w.bob];
+        let s = w.m.solve(&[f1.clone()], &d, &[]);
+        let bob: Vec<_> = s.members.iter().filter(|m| m.group_id == w.bob).collect();
+        assert_eq!(bob.len(), 1);
+        assert_eq!((bob[0].how, bob[0].face_id, bob[0].anchored), (How::Pin, None, false));
+        assert_eq!(s.eligible, 1, "a drawn face counts no face");
     }
 
     /// A known asserted person takes the plausible face whose automatic pick is weakest (P5).

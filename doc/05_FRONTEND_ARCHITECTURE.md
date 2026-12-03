@@ -126,7 +126,7 @@ session exists.
 | `selection.ts`    | the feature-14 **selection descriptor** `query: PictureFilter \| null, includeIds, excludeIds, anchor, multiSelect` (explicit mode = `query null`; select-all = an adopted view `query` + `excludeIds`; helpers `isMemberSelected`/`toApiSelection`/`hasSelection`/`isSingleSelection`; click / ⌘-toggle / shift-range / ⌘A; `multiSelect` = touch long-press mode, see §9)                                                                                                                                   | none (session only)                                                            |
 | `upload.ts`       | `open, initialFiles, openDialog(files?), closeDialog` — upload dialog trigger shared by `TopBar` and `GalleryPage`                                                                                                                                                                                                                                                                                                                                                                                            | none (session only)                                                            |
 | `tagDrag.ts`      | the in-flight drag-to-tag (feature 34 §9): `selection, count, sourceTag` + `start`/`end`. Desktop only — HTML5 `draggable` does not fire on touch, so it cannot collide with the long-press multi-select.                                                                                                                                                                                                                                                                                                       | none (session only)                                                            |
-| `lightbox.ts`     | Lightbox chrome: top-bar / carousel visibility kept **separately per fullscreen vs non-fullscreen** (`toggleTopBar`/`toggleCarousel` flip the current mode's flag), `fullscreen` (mirrors `document.fullscreenElement`), `originalQuality` (session-only, defaults off — presign the `original` instead of `large`); `facesMode` (session-only, feature 40 faces mode); `topBarVisible`/`carouselVisible` selectors resolve the mode.                                                                                                                            | `archypix_lightbox` (visibility flags only; quality + fullscreen session-only) |
+| `lightbox.ts`     | Lightbox chrome: top-bar / carousel visibility kept **separately per fullscreen vs non-fullscreen** (`toggleTopBar`/`toggleCarousel` flip the current mode's flag), `fullscreen` (mirrors `document.fullscreenElement`), `originalQuality` (session-only, defaults off — presign the `original` instead of `large`); `facesMode` (session-only, feature 40 faces mode) and `drawingFace` (drawing a face there); `topBarVisible`/`carouselVisible` selectors resolve the mode.                                                                                                                            | `archypix_lightbox` (visibility flags only; quality + fullscreen session-only) |
 | `imageCache.ts`   | Per-picture registry of image URLs + which variants the browser has actually **loaded** (`record`/`recordImage`, `bestLoaded(entry, cap?)`). Lets the carousel/lightbox/sidebar reuse an already-loaded higher-or-equal variant with no new presign, and paint a lower-res one as a progressive placeholder.                                                                                                                                                                                                  | none (session only)                                                            |
 | `sensitive.ts`    | tab-scoped reveals of sensitive pictures (feature 38 §4): `revealed` (per-picture), `showAllUntil` (the timed show-all override) + `setRevealed`/`startShowAll`/`stopShowAll`. The base display mode is the user setting, provided by `AppShell` through `SensitiveModeProvider` (public pages get the `blurred` default); `hooks/useSensitive.ts` resolves the render precedence (`useVeil`) and the Hidden-mode list param. | none (never persisted — a reload re-veils) |
 
@@ -274,12 +274,15 @@ enters the browser fullscreen API; while the top bar is hidden the whole chrome 
 (top → bar, left/right → nav arrows, bottom → rotate). Still images support **ctrl/⌘ + wheel zoom-to-cursor and drag-to-pan** (`ZoomableArea`,
 double-click toggles), and reuse an already-loaded lower-res variant (`stores/imageCache.ts`) as a progressive placeholder (`OrientedContainImage`'s
 `placeholderSrc`, painted eager so a browser-cached thumbnail shows instantly with no blurhash flash). **Faces mode** (feature 40, **F** or the
-top-bar face toggle; session-only `facesMode` in `stores/lightbox.ts`, so it stays on across ←/→; still images only — F stays Vidstack's
-full screen on a video): `faces/FaceOverlay` draws the `GET /pictures/{id}/faces` boxes through `OrientedContainImage`'s `overlay` (so they
+top-bar face toggle; session-only `facesMode` in `stores/lightbox.ts`, so it stays on across ←/→; on a video it shows the
+analysed frame (the `large` thumbnail) instead of the player, and F stays Vidstack's full screen while the player shows): `faces/FaceOverlay` draws the `GET /pictures/{id}/faces` boxes through `OrientedContainImage`'s `overlay` (so they
 zoom with the image), mapped from the raw frame by `lib/faces.ts:orientBox` (the draft orientation); placed faces carry the person's name
-(italic when automatic, a pin when pinned), pool faces are dashed amber. A box opens the face menu (person picker with the picture's
-face-unknown people first, *New person “…”* (a free label when the name is not one, the name as display name), *Not a person*, *Unpin*, *Use as cover* with the box as `cover_focus`), each a `PUT …/faces/{id}`
-whose response replaces the cached faces; status and face-unknown chips sit bottom-left. `LightboxCarousel` is the optional bottom
+(italic when automatic, a pin when pinned), pool faces are dashed amber. A box opens the face menu (`grouping/GroupPicker` with the picture's
+face-unknown people first, *New person “…”* (the typed name; the server derives the label), *Not a person*, *Unpin* / *Remove this face*, *Use as cover* with the box as `cover_focus`), each a `PUT …/faces/{id}`
+whose response replaces the cached faces; on an auto-named person's face, picking someone else first asks *rename / merge it* or
+*only this face*. Bottom-left: *Draw a face* (`drawingFace` in the store: drag a box, `unorientBox` back to the raw frame, pick the
+person, `POST …/faces`), *Rest not people* (`POST …/faces/not-a-person`), status and face-unknown chips. A picture an edit takes out
+of the list (a pool grid) stays in view, ←/→ going on from where it sat. `LightboxCarousel` is the optional bottom
 filmstrip: the current picture centres (half-width end spacers let the first/last thumb reach the centre), clicking or sliding/scrolling a thumbnail
 into the centre changes it, thumbnails reuse already-loaded / list `thumbnail_url` images before requesting a `small` presign, and image work is
 **lazy** (per-thumb `IntersectionObserver`) so a large library doesn't presign every thumbnail; the viewer also pages in more grid items (`loadMore`)
@@ -466,8 +469,9 @@ timezone, as the backend requires).
 
 **`grouping/`** (feature 40) — the model page's parts. `GroupBoard` is **the board** (wording per kind in `lib/models.ts:KIND_COPY`): the concept tree (served parents first,
 `lib/models.ts:buildGroupTree`) with per-row cover (the tag payload's cover at the group's path, else the routine's derived one), display name,
-path, member count, a *learned* mark and a hidden mark, plus a `…` menu — new sub-concept, rename (a slug change, i.e. a tag rename under a
-primary tree), merge into (any group outside its subtree), hide / show, *use selected photo as cover* (writes the path's `tag_metadata` cover)
+path, member count, a *learned* mark and a hidden mark, plus a `…` menu — new sub-concept, rename (a free `name`: the server
+derives the label, a tag rename under a primary tree, and keeps the name as display name), merge into (any group outside its
+subtree, picked in a searchable `GroupPicker`; every group or person choice — tree selection, concept subtree, rule *Person* / *People count* leaves — uses it, behind `GroupPickerButton` outside the board), hide / show, *use selected photo as cover* (writes the path's `tag_metadata` cover)
 and delete (confirmed). For people it lists persons by category (named before unnamed `Person_N`), without *new*: people come from
 tags and faces. A row click, or a trailing list row (*Pictures in no concept*; people: *Tagged, face unknown*, *Faces nobody is on*,
 *Pictures with no one*), picks what the members grid shows; a picked person toggles members / face unknown. People also show
@@ -483,7 +487,8 @@ trees linking to `/tagging/:id`, *New tree*) beside the members grid (`FlatStrea
 Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`, so tagging / untagging works in place.
 `useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
 `ModelPicker` offers *People* (get-or-create) when the people model does not exist yet; `GroupingEditor` adds the people options
-(unnamed, by category, faces per picture, categories selection), and `PredicateBuilder` the *Person* / *People count* leaves and the
+(unnamed, by category, faces per picture, categories selection; on a primary tree the filtering fields and the service gates are
+disabled by `PrimaryLocked`, and turning *primary* on clears them), and `PredicateBuilder` the *Person* / *People count* leaves and the
 *Faces* / *Unknown faces* fields. **Timeline** models (§7.3) reuse the same board in two sections (`timelineSections`): *Zones* by
 size, then *Trips and events* (series with their events, lone events) newest first; a row's second line is its place and span
 (`timelineSummary`), with *conflict*, *out of series* and *made from your tags* marks. The `…` menu adds the place corrections
@@ -494,7 +499,7 @@ scope gates) edits the thresholds, name templates, series-tag removal and the *P
 timeline's primary tree nests by year), `GroupingEditor` adds the timeline levels (ordered chips), *one tag per series* and the
 kinds / minimum days / abroad-only selection, and `PredicateBuilder` the *Country* / *Region* / *City* (`place_*`) Location fields.
 **`faces/`**: `FaceOverlay` + `FaceStatus` (above) and `FacesSection`, the details panel's **Faces**
-section (still images, faces on): face crops (`OrientedCoverImage` focused on the box) linking to the people model page (`?group=`), face-unknown chips,
+section (faces on; *Edit faces* also with no face detected, to draw one): face crops (`OrientedCoverImage` focused on the box) linking to the people model page (`?group=`), face-unknown chips,
 the count of faces nobody is on, and *Edit faces* (opens the Lightbox in faces mode). The *faces* switch is the Profile page's **Faces**
 card (applied at once; off is confirmed, as it deletes the people model).
 

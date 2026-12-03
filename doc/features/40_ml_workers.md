@@ -513,8 +513,11 @@ A service of type `grouping` projects one model into one tag tree. It computes n
   `leaf: series` tags a whole series as one; a multi-country event sits under its dominant country.
 - **Derived levels** (`year`, `country`, `region`, `category`) are renamed only through
   `tag_metadata.display_name`. Renaming the level tag is refused (409).
-- **A filtered primary stays editable.** A manual tag naming a group the primary filters out still
-  asserts it; that tree just shows it as manual-only.
+- **A primary is never filtered:** every group must be represented, else a manual tag would keep a
+  group the tree drops. Its tree gates, `select`, `faces_per_picture`, `min_group_size` and
+  `unnamed: false` are cleared on save (also when an existing tree becomes primary; migration 0035
+  cleared the existing ones). Filtered views are non-primary trees. Hiding a group on the board
+  still applies.
 - **Read-only trees:** their grouping tags are not removable (no ×, WebDAV 409). Manual tags under
   their roots are allowed and ignored by the model.
 - **No primary:** the model still learns and its page works. Face edits write pins only, and no
@@ -535,7 +538,7 @@ A service of type `grouping` projects one model into one tag tree. It computes n
 | a hand-picked set                       | tree with `select.include`                                        | `Close.Alice` |
 | someone alone                           | tree `{root: Alone, faces_per_picture: {1, 1}}`                   | `Alone.Alice` |
 | group shots per person                  | tree `{root: Group_shots, faces_per_picture: {min: 3}}`           | `Group_shots.Alice` |
-| no crowds in the main tree              | primary `faces_per_picture: {max: 10}`                            | — |
+| no crowds                               | a view tree `faces_per_picture: {max: 10}` (never the primary)    | `Small_groups.Alice` |
 | a person by year                        | a segmentation service rooted at `People.Alice` (subtags are free) | `People.Alice.2019` |
 | portraits / group shots, flat           | *rule* `face_count = 1` / `≥ 5`                                   | `Portraits` |
 | Alice with Bob                          | *hierarchy* query node, or a *rule*                               | — |
@@ -698,6 +701,10 @@ garbage-collects rejections shadowed this way.
   - target label is an existing group of the same parent → **merge**: rejections, pins and
     derived members move to the target, `merged_into` is set, prototypes are rebuilt;
   - renaming the root → the existing config rename rewrites `root`.
+- **Names:** a group named from free text (board rename, new person from a face) gets a label in the
+  tag charset (accents stripped, other characters `_`, `_2`… past a taken sibling) and keeps the text
+  as `tag_metadata.display_name` at its primary path; the rename cascade carries it. Every surface
+  shows the display name, the label as fallback. Without a primary there is no path, so no name.
 - **Board delete** (after confirmation): deletes the group's manual tags under the primary (else they
   would re-seed it), its rejections and pins. Its faces return to the pool. To silence a group, hide
   it instead.
@@ -719,7 +726,21 @@ record everywhere. It returns the re-solved faces.
 | f → new "Dan" | create Dan, pin | add manual `Dan`; previous person as above |
 | f → *not a person* | flag (per user) | none; f stops counting as a face, and a manual previous person becomes face unknown |
 | unpin | drop pin and flag | none |
+| *rest not people* | flag every detected face nobody is on or pinned to | none |
+| draw a face → Bob | a **drawn face** (below) on Bob | add manual `Bob` |
 | *use as cover* | — | the person's `tag_metadata` cover + `cover_focus` (§12) |
+
+**Drawn faces** (a face the detector missed): a `user_faces` row per picture row (so per user, never
+in the content-keyed analysis), with its box and a person, and **no embedding**. The solver reads it
+as a decision (`Decisions.drawn`): its person is placed with `how = pin` and no face, reserving no
+detected face. It is a membership only: never a prototype, a match, discovery or merge material, nor
+a federation hint, and it counts no face (`face_count`, `faces_per_picture`). It survives
+re-analysis, follows its person on a merge, and goes with the person, the picture, a removal of the
+person's tag on the picture, or *unpin* / *not a person* on it.
+
+**Auto-named people** (`data.unnamed`, `Person_N`): picking someone else for one of their faces asks
+first. *Create "name"* defaults to renaming the person (all its faces follow); picking X defaults to
+merging it into X; *only this face* applies the face edit alone.
 
 ### 10.6 Behaviour catalogue (acceptance cases)
 
@@ -891,6 +912,7 @@ All under `/api/authenticated` unless noted; documented in 06 by the phase that 
 | `GET /grouping-models/{id}/pictures?group=&state=` — `PictureListItem` pages (`state`: members / face_unknown / pool / unmatched) | 3 / 6 |
 | `GET /grouping-models/{id}/suggestions`, `DELETE …/suggestions/{key}` (dismiss) — named-pair merges, hint conflicts | 8+ |
 | `GET /pictures/{id}/faces`, `PUT /pictures/{id}/faces/{face_id}` | 6 |
+| `POST /pictures/{id}/faces` (draw), `POST /pictures/{id}/faces/not-a-person`; `PATCH …/groups/{gid}` `name` | after 0.2.0 |
 | `GET /pictures?semantic=…|similar_to=…&sort=semantic_near` | 9 |
 | tagging-service create/update accepts `service_type: grouping` (+ validation) | 3 |
 | `POST /tags/rename` — grouping validation (409s) | 3 |
@@ -916,7 +938,7 @@ Reuse first (05 §11, AGENTS.md):
 | Focused and default covers in `OrientedCoverImage` / `SubtagBlock` | 5 |
 | ML progress indicator (from `/ml/status`); admin ML card; user *faces* toggle | 5 |
 | The people model page (`/models/{id}`; no separate page since the feedback after 12): categories, identity / share_name, face-unknown and pool grids, suggestions | 7 |
-| Lightbox **faces mode** (`F`, top-bar toggle): `FaceOverlay` boxes inside `ZoomableArea`, popover (person picker, new person, not a person, unpin, use as cover), face-unknown chips | 7 |
+| Lightbox **faces mode** (`F`, top-bar toggle): `FaceOverlay` boxes inside `ZoomableArea`, popover (person picker, new person, not a person, unpin, use as cover), face-unknown chips; *Draw a face*, *Rest not people*, the auto-named prompt, videos on their analysed frame (after 0.2.0) | 7 |
 | Details panel **Faces** section (people with face crops, face-unknown chips, unknown count, *Edit faces*) | 7 |
 | Semantic search as a gallery header filter (text box, ranked grid, "more like this" action in the Lightbox and the selection panel; a `/search` page until the feedback after 12) | 10 |
 | Timeline model page specifics (zones / events / series board, place corrections, GeoNames attribution) | 12 |
@@ -1688,6 +1710,24 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   with the analysis keyed `(ml_key, model_set)`, nothing else could mark it for a re-run while
   keeping it live.
 
+**After 0.2.0 (user feedback).**
+- **Merge into** is a searchable list (`GroupPicker`, also the face menu's person list, the tree editor's group choices and the rule person leaves) instead of a
+  select that overflowed.
+- **Names end to end** (§10.4): the server derives labels from typed names (`TagPath::slugify_label`
+  now strips accents like the frontend) and writes the display name in the same transaction; the board
+  rename sends `name`; hint naming slugifies too (`Élodie` → `Elodie` + display name) and moves the
+  person's metadata with its path; a category change moves it as well. The slug leaked where the
+  frontend wrote the display name in a second request (the board never refetched) and where a rename
+  replaced only the label.
+- **Primary trees are never filtered** (§8): fields disabled in the editor with a note, cleared server
+  side, migration 0035 for existing primaries.
+- **Videos in faces mode** show the analysed frame (the large thumbnail) instead of the player; F
+  stays Vidstack's full screen while the player shows.
+- **The viewer stays open** when an edit takes the picture out of its list (a pool grid emptied by
+  naming its last face); ←/→ go on from where it sat.
+- **Face tools:** *Rest not people* and *Draw a face* (§10.5; `user_faces`, migration 0034), and the
+  auto-named person prompt. Not checked in a browser.
+
 ---
 
 ## 20. Later, postponed, rejected
@@ -1696,8 +1736,9 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Model-set upgrade.** Analyse under the new set while serving the old, remap pins by IoU,
   re-embed prompts, retrain probes, drop the old set. Federation peers on another set answer
   `unavailable`.
-- **User-drawn faces:** a per-user `user_faces` row plus an `ml_embed_faces` job that embeds given
-  boxes. They count for capacity and can be pinned.
+- **Embedding drawn faces:** drawn faces exist (§10.5) without an embedding; an `ml_embed_faces` job
+  embedding the given boxes would let them feed prototypes and matching, and count for capacity.
+- **Drawn faces across a dedup handoff:** they stay on their picture row, as pins do not move either.
 - **GPU worker image** (CUDA execution provider).
 - **OCR**, a dedicated NSFW head, best-shot and burst stacks, video multi-frame.
 - **Several primaries per model.** Needs one home, a removal cascade and a rename cascade across

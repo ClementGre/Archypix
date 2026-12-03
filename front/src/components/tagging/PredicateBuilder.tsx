@@ -28,6 +28,7 @@ import {CONCEPT_DEFAULT_THRESHOLD, groupName, peopleCategories, SIMILAR_DEFAULT_
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {isSingleSelection, useSelectionStore} from '@/stores/selection'
 import {useFacesEnabled, usePeopleGroups} from '@/hooks/useGrouping'
+import {GroupPickerButton} from '@/components/grouping/GroupPicker'
 import {
     type BNode,
     type CondState,
@@ -712,15 +713,14 @@ const ANYONE = '__anyone__'
 function PeopleView({node, onChange, onRemove}: NodeViewProps) {
     const {model, groups} = usePeopleGroups()
     if (node.kind !== 'person' && node.kind !== 'people_count') return null
-    const people = groups.map((g) => ({id: g.id, name: groupName(g)}))
+    const nameOf = (id: string) => {
+        const g = groups.find((x) => x.id === id)
+        return g ? groupName(g) : 'someone removed'
+    }
     const personSelect = (value: string, onValue: (id: string) => void, placeholder: string) => (
-        <Select value={value || undefined} onValueChange={onValue}>
-            <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={placeholder}/></SelectTrigger>
-            <SelectContent>
-                {people.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">No people yet.</p>}
-                {people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-            </SelectContent>
-        </Select>
+        <GroupPickerButton groups={groups} selected={value} onPick={(g) => onValue(g.id)} empty="No people yet."
+                           placeholder="Search people…" className="h-7 w-40 text-xs"
+                           label={value ? nameOf(value) : <span className="text-muted-foreground">{placeholder}</span>}/>
     )
 
     let body
@@ -763,7 +763,7 @@ function PeopleView({node, onChange, onRemove}: NodeViewProps) {
                     <>
                         {(c.ids ?? []).map((id) => (
                             <span key={id} className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-xs">
-                                {people.find((p) => p.id === id)?.name ?? 'someone removed'}
+                                {nameOf(id)}
                                 <button onClick={() => set({ids: c.ids!.filter((x) => x !== id)})} aria-label="Remove person"
                                         className="text-muted-foreground hover:text-foreground">×</button>
                             </span>

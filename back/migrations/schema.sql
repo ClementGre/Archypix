@@ -666,6 +666,15 @@ CREATE TABLE public.user_credentials (
     updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL
 );
 
+CREATE TABLE public.user_faces (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    picture_id uuid NOT NULL,
+    person_id uuid NOT NULL,
+    bbox real[] NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    CONSTRAINT user_faces_bbox_check CHECK ((cardinality(bbox) = 4))
+);
+
 CREATE TABLE public.user_settings (
     user_id uuid NOT NULL,
     versioning_mode public.versioning_mode DEFAULT 'none'::public.versioning_mode NOT NULL,
@@ -803,6 +812,9 @@ ALTER TABLE ONLY public.users
 ALTER TABLE ONLY public.user_credentials
     ADD CONSTRAINT user_credentials_pkey PRIMARY KEY (user_id);
 
+ALTER TABLE ONLY public.user_faces
+    ADD CONSTRAINT user_faces_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.user_settings
     ADD CONSTRAINT user_settings_pkey PRIMARY KEY (user_id);
 
@@ -937,6 +949,10 @@ CREATE INDEX idx_tags_picture_token ON public.tags USING btree (picture_token) W
 CREATE INDEX idx_tags_source ON public.tags USING btree (source, source_id);
 
 CREATE INDEX idx_user_credentials_user ON public.user_credentials USING btree (user_id);
+
+CREATE INDEX idx_user_faces_person ON public.user_faces USING btree (person_id);
+
+CREATE INDEX idx_user_faces_picture ON public.user_faces USING btree (picture_id);
 
 CREATE INDEX idx_users_email ON public.users USING btree (email);
 
@@ -1092,6 +1108,12 @@ ALTER TABLE ONLY public.tags
 
 ALTER TABLE ONLY public.user_credentials
     ADD CONSTRAINT user_credentials_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.user_faces
+    ADD CONSTRAINT user_faces_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.model_groups(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.user_faces
+    ADD CONSTRAINT user_faces_picture_id_fkey FOREIGN KEY (picture_id) REFERENCES public.pictures(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.user_settings
     ADD CONSTRAINT user_settings_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;

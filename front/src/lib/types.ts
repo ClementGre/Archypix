@@ -826,9 +826,12 @@ export interface FaceView {
     not_a_person: boolean
     pin: { person_id: string | null; state: 'pinned' | 'hold' } | null
     person: (PersonRef & { how: 'pin' | 'manual' | 'auto'; score: number | null }) | null
+    /** Drawn by the user (feature 40 §10.5): always on a person, no embedding. */
+    drawn: boolean
 }
 
-/** A face edit: a person id, a new person's label, *not a person*, or `null` (unpin and unflag). */
+/** A face edit: a person id, a new person's name (free text), *not a person*, or `null` (unpin
+ *  and unflag; removes a drawn face). */
 export type FaceChoice = string | { new: string } | 'not_a_person' | null
 
 export interface MlStatusCounts {

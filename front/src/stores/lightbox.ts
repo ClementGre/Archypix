@@ -56,6 +56,9 @@ interface LightboxState extends Persisted {
     /** Faces mode (feature 40 §16): face boxes over the picture, kept across ←/→ (session-only). */
     facesMode: boolean
     setFacesMode: (v: boolean) => void
+    /** Faces mode: dragging on the picture draws a face the detector missed (§10.5). */
+    drawingFace: boolean
+    setDrawingFace: (v: boolean) => void
     setFullscreen: (v: boolean) => void
     toggleTopBar: () => void
     toggleCarousel: () => void
@@ -67,7 +70,9 @@ export const useLightboxStore = create<LightboxState>((set, get) => ({
     fullscreen: false,
     originalQuality: false,
     facesMode: false,
-    setFacesMode: (v) => set({facesMode: v}),
+    setFacesMode: (v) => set({facesMode: v, drawingFace: false}),
+    drawingFace: false,
+    setDrawingFace: (v) => set({drawingFace: v}),
     setFullscreen: (v) => set({fullscreen: v}),
     toggleTopBar: () => {
         const s = get()

@@ -39,10 +39,11 @@ export function FacesSection({pictureId}: { pictureId: string }) {
         >
             {!faces.analysed ? (
                 <p className="text-xs text-muted-foreground">Not analysed yet.</p>
-            ) : faces.faces.length === 0 && faces.face_unknown.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No faces found.</p>
             ) : (
                 <div className="space-y-2">
+                    {faces.faces.length === 0 && faces.face_unknown.length === 0 && (
+                        <p className="text-xs text-muted-foreground">No faces found.</p>
+                    )}
                     {placed.length > 0 && (
                         <div className="flex flex-wrap gap-2">
                             {placed.map((f) => (
@@ -73,8 +74,8 @@ export function FacesSection({pictureId}: { pictureId: string }) {
                             {!faces.in_scope ? "Outside the people model's scope." : `${unknown} face${unknown === 1 ? '' : 's'} nobody is on.`}
                         </p>
                     )}
-                    <Button variant="outline" size="sm" className="h-7 w-full gap-1.5 text-xs" onClick={editFaces}
-                            disabled={faces.faces.length === 0}>
+                    {/* Also with no face detected: one can be drawn (§10.5). */}
+                    <Button variant="outline" size="sm" className="h-7 w-full gap-1.5 text-xs" onClick={editFaces}>
                         <ScanFace className="h-3.5 w-3.5"/> Edit faces
                     </Button>
                 </div>

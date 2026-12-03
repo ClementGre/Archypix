@@ -432,19 +432,26 @@ interface Group {
 | `DELETE /grouping-models/{id}?promote_tags=` | — | `{ deleted: true }`; its trees are deleted (tags promoted or removed), then its state |
 | `GET /grouping-models/{id}/groups` | — | `Group[]` (live groups, parents first) |
 | `POST /grouping-models/{id}/groups` | `{ slug, parent_id?, prompts?, threshold?, exclusive? }` | the group; `409` on a taken sibling slug |
-| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug?, hidden?, category? (null: default), identity? (null unlinks), share_name? }`; timeline: `{ slug?, hidden?, correction? }` | `{ ok: true }`; `400` on another kind's fields |
+| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug? \| name?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug?, hidden?, category? (null: default), identity? (null unlinks), share_name? }`; timeline: `{ slug?, hidden?, correction? }` | `{ ok: true }`; `400` on another kind's fields |
 | `POST /grouping-models/{id}/groups/{gid}/merge` | `{ into }` | `{ ok: true }` |
 | `DELETE /grouping-models/{id}/groups/{gid}` | — | `{ deleted: true }` |
 | `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched` \| `face_unknown` \| `pool`), + every `GET /pictures` list param | `PictureListResult` |
 | `GET /grouping-models/{id}/suggestions` | — | `Suggestion[]` (below; `[]` for other kinds) |
 | `DELETE /grouping-models/{id}/suggestions/{key}` | — | `{ dismissed: true }`, for good; `404` unless an open suggestion |
 | `GET /pictures/{id}/faces` | — | `PictureFaces` (below); `409` when faces are off |
-| `PUT /pictures/{id}/faces/{face_id}` | `{ person: <group id> \| {"new": "<label>"} \| "not_a_person" \| null }` | the re-solved `PictureFaces` |
+| `PUT /pictures/{id}/faces/{face_id}` | `{ person: <group id> \| {"new": "<name>"} \| "not_a_person" \| null }` (a detected or a drawn face) | the re-solved `PictureFaces` |
+| `POST /pictures/{id}/faces` | `{ bbox: [x, y, w, h], person: <group id> \| {"new": "<name>"} }` (raw frame, within the picture) | the re-solved `PictureFaces`; `400` on a bad box or a keyword person |
+| `POST /pictures/{id}/faces/not-a-person` | — | the re-solved `PictureFaces`: every detected face nobody is on or pinned to is flagged |
 
 - With a primary tree, a slug change or a merge **is a tag rename** of the group's path (the
   tag-rename cascade renames or merges the group with its manual tags; `409`s as for
   `POST /tags/rename`); without one, it applies directly. A slug taken by a sibling is a `409` on
   `PATCH` (merge instead).
+- `name` (exclusive with `slug`) is free text: the label is derived from it (accents stripped, other
+  characters `_`, `Someone` when nothing is left, `_2`, `_3`… past a sibling, level or bucket) and the
+  name becomes the `display_name` at the group's primary path (cleared when it equals the label);
+  without a primary tree only the label changes. A people category change moves the person's path
+  metadata with it.
 - A board delete also removes the group's manual tags under the primary root (else they would re-seed
   it) and deletes its subtree.
 - `state=unmatched` lists in-scope live pictures with no cached member; `face_unknown` those with a
@@ -483,16 +490,19 @@ interface PictureFaces {
         pin: { person_id: string | null; state: "pinned" | "hold" } | null;
         person: { person_id: string; slug: string; path: string | null;
                   how: "pin" | "manual" | "auto"; score: number | null } | null;
+        drawn: boolean;  // user-drawn (index -1, not eligible, always pinned, no embedding)
     }[];
     face_unknown: { person_id: string; slug: string; path: string | null }[];
 }
 ```
 
-`PUT` (one transaction): a person (or `{"new"}`, an existing top-level slug reuses it) pins the face
-to it, unflags it, unpins that person from the picture's other faces and adds the person's manual tag
+`PUT` (one transaction): a person (or `{"new": name}`, a new top-level person named as `name`
+above) pins the face to it, unflags it, unpins that person from the picture's other faces and adds the person's manual tag
 under the primary root; on a one-face picture the previous person's manual tags go, as a rejection.
-`"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. A trashed
-picture is a `409`, so is `{"new"}` naming a category or the `unmatched` bucket, and a face replaced meanwhile by an admin re-analysis. The model routine
+`"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. On a drawn
+face a person re-points it, `null` or `"not_a_person"` deletes it (the manual tag stays). A drawn
+face (`POST`) is per picture row, places its person with no detected face and survives
+re-analyses. A trashed picture is a `409`, so is a face replaced meanwhile by an admin re-analysis. The model routine
 and the pipeline are woken for the picture.
 - `threshold` applies to the concept's active scorer; unset, it defaults to the instance's
   `ml_concept_threshold` (`0.003`) for zero-shot and `ml_probe_threshold` (`0.5`) once a probe is learned.
@@ -1561,7 +1571,9 @@ interface GroupingConfig {
 }
 ```
 
-A people primary tree created without `unmatched` gets `"Unknown"`. Kind options on a tree of
+A people primary tree created without `unmatched` gets `"Unknown"`. A primary tree takes no
+filtering: `select`, `faces_per_picture`, `min_group_size` and `unnamed: false` are cleared on save,
+and so are its gates (on `PUT …/config`; a `PATCH` setting gates on a primary is a `400`). Kind options on a tree of
 another kind (people, `select.subtree`, timeline) are a `400`. Timeline levels: the series level only
 for an event in a series, no year for a zone, an unknown place skips its levels; derived levels
 (years, countries, regions) are renamed only via `display_name` (`409`).

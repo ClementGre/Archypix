@@ -58,7 +58,14 @@ pub fn authenticated_routes() -> Router<AppState> {
         .route("/ml/status", get(ml::status))
         .route("/grouping-models", get(grouping::list).post(grouping::create))
         .route("/grouping-models/people", get(grouping::people))
-        .route("/pictures/{id}/faces", get(grouping::faces))
+        .route(
+            "/pictures/{id}/faces",
+            get(grouping::faces).post(grouping::draw_face),
+        )
+        .route(
+            "/pictures/{id}/faces/not-a-person",
+            post(grouping::flag_unknown_faces),
+        )
         .route("/pictures/{id}/faces/{face_id}", put(grouping::edit_face))
         .route(
             "/grouping-models/{id}",

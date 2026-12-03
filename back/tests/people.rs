@@ -688,6 +688,127 @@ async fn f3_not_a_person(db: PgPool) {
     assert_eq!(rows(&db, poster).await, [r("People.Unknown", "grouping")]);
 }
 
+async fn display_name(db: &PgPool, user: Uuid, path: &str) -> Option<String> {
+    use archypix_back::repository::tag_metadata::TagMetadataRepository;
+    TagMetadataRepository::find_many(db, user, &[path.to_string()])
+        .await
+        .unwrap()
+        .pop()
+        .and_then(|m| m.display_name)
+}
+
+/// A typed name gets a slugified, de-duplicated label and stays the display name; a board rename
+/// by name moves it with the tag rename.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn names_get_a_label_and_a_display_name(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let (p, f) = pic(&db, &k, "a", &[near(60, 1.0, 100), near(70, 1.0, 101)]).await;
+    let new = |n: &str| Some(PersonChoice::New { new: n.into() });
+    edit(&db, &k, p, f[0], new("Élodie Dupont")).await;
+    edit(&db, &k, p, f[1], new("Élodie Dupont")).await;
+    let first = group(&db, k.model, "Elodie_Dupont").await.unwrap();
+    assert!(
+        group(&db, k.model, "Elodie_Dupont_2").await.is_some(),
+        "two people, one name"
+    );
+    for path in ["People.Elodie_Dupont", "People.Elodie_Dupont_2"] {
+        assert_eq!(
+            display_name(&db, k.user, path).await.as_deref(),
+            Some("Élodie Dupont")
+        );
+    }
+
+    let edit = board::GroupEdit {
+        name: Some("Zoé".into()),
+        ..Default::default()
+    };
+    let out = board::update_group(&db, k.user, k.model, first, edit)
+        .await
+        .unwrap();
+    let rn = out.rename.expect("a tag rename under the primary");
+    assert_eq!(rn.new_tag, "People.Zoe");
+    rename(&db, k.user, &rn.old_tag, &rn.new_tag).await.unwrap();
+    assert_eq!(
+        display_name(&db, k.user, "People.Zoe").await.as_deref(),
+        Some("Zoé")
+    );
+    assert_eq!(group(&db, k.model, "Zoe").await, Some(first));
+}
+
+/// A primary tree shows every group: its filtering options are cleared on save.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn primary_tree_takes_no_filters(db: PgPool) {
+    let k = setup(
+        &db,
+        json!({"unnamed": false, "min_group_size": 3, "faces_per_picture": {"max": 2}}),
+    )
+    .await;
+    let cfg = TaggingServiceRepository::list_by_owner(&db, k.user)
+        .await
+        .unwrap()[0]
+        .grouping_config()
+        .unwrap();
+    assert!(cfg.is_primary());
+    assert!(cfg.unnamed && cfg.min_group_size == 1 && cfg.faces_per_picture.is_none());
+}
+
+/// A drawn face places its person on the picture without a detected face, never feeds the model,
+/// and goes with its person.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn drawn_faces_place_their_person(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let alice = person(&db, &k, "Alice", Some(ALICE)).await;
+    let (p, _) = pic(&db, &k, "a", &[near(ALICE, STRONG, 100)]).await;
+    let face = faces::NewFace {
+        bbox: [0.1, 0.1, 0.2, 0.2],
+        person: PersonChoice::New { new: "Bob".into() },
+    };
+    let (_, view) = faces::draw_face(&db, &text(), k.user, p, face)
+        .await
+        .unwrap();
+    let bob = group(&db, k.model, "Bob").await.unwrap();
+    let drawn = view.faces.iter().find(|x| x.drawn).expect("the drawn face");
+    assert_eq!(drawn.person.as_ref().unwrap().person_id, bob);
+    assert!(view.face_unknown.is_empty(), "Bob is on his drawn face");
+    settle(&db, &k).await;
+    let mut want = vec![
+        r("People.Alice", "grouping"),
+        r("People.Bob", "grouping"),
+        r("People.Bob", "manual"),
+    ];
+    want.sort();
+    assert_eq!(rows(&db, p).await, want, "Alice keeps her face");
+    let view = faces::picture_faces(&db, &text(), k.user, p).await.unwrap();
+    assert_eq!(view.faces[0].person.as_ref().unwrap().person_id, alice);
+    let anchored = GroupingRepository::anchored_faces(&db, k.model, &[bob])
+        .await
+        .unwrap();
+    assert!(
+        anchored.get(&bob).is_none_or(|v| v.is_empty()),
+        "no prototype material"
+    );
+
+    // Removing it leaves the manual tag: by capacity (P2) Bob now takes the one detected face.
+    let id = view.faces.iter().find(|x| x.drawn).unwrap().id;
+    edit(&db, &k, p, id, None).await;
+    let view = faces::picture_faces(&db, &text(), k.user, p).await.unwrap();
+    assert!(view.faces.iter().all(|x| !x.drawn));
+    assert_eq!(view.faces[0].person.as_ref().unwrap().person_id, bob);
+}
+
+/// *Not a person* for every face nobody is on or pinned to, in one go.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn rest_of_the_faces_are_not_people(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let alice = person(&db, &k, "Alice", Some(ALICE)).await;
+    let crowd = [near(60, 1.0, 100), near(70, 1.0, 101), near(80, 1.0, 102)];
+    let (p, f) = pic(&db, &k, "a", &crowd).await;
+    edit(&db, &k, p, f[0], Some(PersonChoice::Id(alice))).await;
+    let (_, view) = faces::flag_unknown(&db, &text(), k.user, p).await.unwrap();
+    let flagged: Vec<bool> = view.faces.iter().map(|x| x.not_a_person).collect();
+    assert_eq!(flagged, [false, true, true]);
+}
+
 // ── G: rename and merge ─────────────────────────────────────────────────────────
 
 async fn rename(db: &PgPool, user: Uuid, old: &str, new: &str) -> Result<(), AppError> {
@@ -922,7 +1043,7 @@ async fn suggestions_and_dismissals(db: PgPool) {
 }
 
 /// Owner hints (§14) name an unnamed person only when ≥ 2 of its faces agree; a conflict, a lone
-/// hint or a chosen name blocks it; a non-ASCII name keeps the free label as a display name.
+/// hint or a chosen name blocks it; a non-ASCII name is slugified and kept as the display name.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn hints_name_only_on_agreement(db: PgPool) {
     use archypix_back::repository::tag_metadata::TagMetadataRepository;
@@ -985,11 +1106,11 @@ async fn hints_name_only_on_agreement(db: PgPool) {
         assert!(PersonData::from_group(get(ids[i])).unnamed, "{slug}");
     }
     let elodie = get(ids[3]);
-    assert_eq!(elodie.slug, "Person_4", "no lossy label");
+    assert_eq!(elodie.slug, "Elodie", "the label is slugified");
     let data = PersonData::from_group(elodie);
     assert!(!data.unnamed);
     assert_eq!(data.identity, None, "a name hint never links an identity");
-    let meta = TagMetadataRepository::find_many(&db, k.user, &["People.Person_4".to_string()])
+    let meta = TagMetadataRepository::find_many(&db, k.user, &["People.Elodie".to_string()])
         .await
         .unwrap();
     assert_eq!(meta[0].display_name.as_deref(), Some("Élodie"));
@@ -1043,7 +1164,7 @@ async fn pins_follow_a_reanalysis(db: PgPool) {
     GroupingRepository::set_pin(&db, k.model, f[0], Pin::Person(alice))
         .await
         .unwrap();
-    GroupingRepository::set_flag(&db, k.user, f[0], true)
+    GroupingRepository::set_flags(&db, k.user, &[f[0]], true)
         .await
         .unwrap();
     sqlx::query("UPDATE pictures SET orientation = 6 WHERE id = $1")
@@ -1145,7 +1266,7 @@ async fn faces_off_deletes_the_people_model(db: PgPool) {
     person(&db, &k, "Alice", Some(ALICE)).await;
     let (p, f) = pic(&db, &k, "a", &[near(ALICE, STRONG, 100)]).await;
     manual(&db, k.user, p, "People.Bob").await;
-    GroupingRepository::set_flag(&db, k.user, f[0], true)
+    GroupingRepository::set_flags(&db, k.user, &[f[0]], true)
         .await
         .unwrap();
     settle(&db, &k).await;

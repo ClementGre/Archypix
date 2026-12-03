@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO user_faces (picture_id, person_id, bbox) VALUES ($1, $2, $3) RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "user_faces",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Float4Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7ab22a55c9c9a64354bef227cfc3bcf9a4517d83ce5796e52a4847dbc44726e1"
+}

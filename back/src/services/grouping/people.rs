@@ -8,13 +8,13 @@ use crate::domain::grouping::people::{
     self, HintWho, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
     Suggestion,
 };
-use crate::domain::grouping::{How, ModelGroup, dot, parse_slug};
-use crate::domain::tag_metadata::TagMetadata;
+use crate::domain::grouping::{How, ModelGroup, dot, name_label};
 use crate::repository::grouping::{GroupPatch, GroupingRepository};
 use crate::repository::ml::MlRepository;
 use crate::repository::pipeline::PipelineRepository;
 use crate::repository::tag_metadata::TagMetadataRepository;
 use crate::services::grouping::board;
+use crate::services::tag_metadata::set_display_name;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use archypix_ml::thresholds;
@@ -288,9 +288,9 @@ async fn suggest(
 }
 
 /// An unnamed person (without manual tags) whose hinted faces agree (`people::naming_hint`) takes
-/// the hint's name, and its identity for an identity hint (§14). A name with no lossless label
-/// keeps the free label and becomes the display name at the primary path. Returns the people
-/// whose hints conflict, as suggestions.
+/// the hint's name, and its identity for an identity hint (§14): the label is slugified, a free
+/// name is kept as the display name at the primary path. Returns the people whose hints conflict,
+/// as suggestions.
 async fn name_from_hints(
     db: &PgPool,
     loaded: &LoadedModel,
@@ -345,35 +345,29 @@ async fn name_from_hints(
         let Some(who) = hints.get(&g.id).and_then(|h| people::naming_hint(h)) else {
             continue;
         };
-        let slug = match who.slug() {
-            Some(s)
-                if taken.contains(&s)
-                    || loaded.groups().is_level(&s)
-                    || parse_slug(&s).is_err() =>
-            {
-                continue;
+        let Some(text) = who.text() else { continue };
+        // A taken label is likely the same person: left to a merge, not a `_2`.
+        let (slug, display) = name_label(text, |_| false);
+        if taken.contains(&slug) || loaded.groups().is_level(&slug) {
+            continue;
+        }
+        let display = display.filter(|_| matches!(who, HintWho::Name(_)));
+        if let Some(old) = paths.get(&g.id) {
+            let path = old
+                .rsplit_once('.')
+                .map_or(slug.clone(), |(p, _)| format!("{p}.{slug}"));
+            if *old != path {
+                TagMetadataRepository::rename_subtree(&mut *tx, user_id, old, &path).await?;
             }
-            Some(s) => Some(s),
-            None => {
-                // No lossless label: a display name on the free label, when there is a path.
-                let (Some(path), Some(text)) = (paths.get(&g.id), who.text()) else {
-                    continue;
-                };
-                let path = path.clone();
-                if !TagMetadataRepository::find_many(&mut *tx, user_id, &[path.clone()])
-                    .await?
-                    .is_empty()
-                {
-                    continue;
-                }
-                let row = TagMetadata {
-                    display_name: Some(text.to_string()),
-                    ..TagMetadata::new(path)
-                };
-                TagMetadataRepository::upsert_many(&mut *tx, user_id, &[row]).await?;
-                None
+            let named = TagMetadataRepository::find_many(&mut *tx, user_id, &[path.clone()])
+                .await?
+                .iter()
+                .any(|m| m.display_name.is_some());
+            if display.is_some() && !named {
+                set_display_name(&mut tx, user_id, &path, display).await?;
             }
-        };
+        }
+        let slug = Some(slug);
         let mut data = PersonData::from_group(g);
         data.unnamed = false;
         if let HintWho::Identity(i) = &who

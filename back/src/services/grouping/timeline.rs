@@ -65,7 +65,7 @@ pub(super) async fn refresh_partition(
     let mut fixed: HashMap<Uuid, Vec<(NaiveDateTime, Option<LatLng>)>> = HashMap::new();
     for_each_page(db, loaded, PageFilter::All, false, false, |p, _| {
         let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
-        let d = loaded.decisions(&manual, rejections.get(&p.id).cloned().unwrap_or_default());
+        let d = loaded.decisions(p.id, &manual, rejections.get(&p.id).cloned().unwrap_or_default());
         let asserted = d
             .last
             .filter(|g| data.get(g).is_some_and(|d| d.kind != Kind::Series));

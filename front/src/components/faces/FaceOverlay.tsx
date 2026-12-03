@@ -1,17 +1,21 @@
 // The Lightbox faces mode (feature 40 §16): face boxes over the oriented picture, each opening the
-// face menu (§10.5), and the picture's face status with its face-unknown people.
+// face menu (§10.5), drawing a face the detector missed, and the picture's face status and tools.
 
-import {type ReactNode, useState} from 'react'
-import {ImageIcon, Loader2, Pin, UserPlus, UserX, X} from 'lucide-react'
+import {type PointerEvent as ReactPointerEvent, type ReactNode, useRef, useState} from 'react'
+import {ImageIcon, Loader2, Pin, SquareDashedMousePointer, UserX, X} from 'lucide-react'
 import {toast} from 'sonner'
-import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
-import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator} from '@/components/ui/command'
-import {useEditFace, usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
+import {Popover, PopoverAnchor, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
+import {CommandGroup, CommandItem, CommandSeparator} from '@/components/ui/command'
+import {Button} from '@/components/ui/button'
+import {GroupPicker} from '@/components/grouping/GroupPicker'
+import {useDrawFace, useEditFace, useFlagUnknownFaces, useGroupingMutations, usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow} from '@/hooks/useTags'
+import {useLightboxStore} from '@/stores/lightbox'
 import {apiErrorMessage} from '@/api/client'
-import {isUnknownFace, orientBox, personName, personNames} from '@/lib/faces'
-import {cn, TagPath} from '@/lib/utils'
-import type {FaceChoice, FaceView, PictureFaces} from '@/lib/types'
+import {isRestFace, isUnknownFace, orientBox, personName, personNames, unorientBox} from '@/lib/faces'
+import {groupName} from '@/lib/models'
+import {cn} from '@/lib/utils'
+import type {FaceChoice, FaceView, ModelGroup, PictureFaces} from '@/lib/types'
 
 /** Stops a click reaching the Lightbox backdrop (closes it) or the zoom area (pans); portals bubble
  *  through the React tree too. */
@@ -21,115 +25,131 @@ const stop = {
     onDoubleClick: (e: React.SyntheticEvent) => e.stopPropagation(),
 }
 
-/** `Someone`, `Someone_2`… — a label no person has (`Person_N` is discovery's), for a name whose
- *  label is unusable or taken. */
-function freeLabel(taken: Set<string>): string {
-    if (!taken.has('Someone')) return 'Someone'
-    let n = 2
-    while (taken.has(`Someone_${n}`)) n++
-    return `Someone_${n}`
+type Person = string | { new: string }
+
+/** Choosing someone else for a face on an auto-named person: rename / merge it, or this face only. */
+function AutoNamedChoice({from, person, target, busy, onWhole, onFace}: {
+    from: ModelGroup
+    person: Person
+    target: ModelGroup | undefined
+    busy: boolean
+    onWhole: () => void
+    onFace: () => void
+}) {
+    const to = typeof person === 'string' ? (target ? groupName(target) : '…') : person.new
+    return (
+        <div className="space-y-2 p-3 text-xs">
+            <p><i>{groupName(from)}</i> was found by the model ({from.member_count} picture{from.member_count === 1 ? '' : 's'}).</p>
+            <Button size="sm" className="h-8 w-full justify-start text-xs" autoFocus disabled={busy} onClick={onWhole}>
+                {typeof person === 'string' ? <>Merge <i className="mx-1">{groupName(from)}</i> into {to}</> : <>Rename <i className="mx-1">{groupName(from)}</i> to {to}</>}
+            </Button>
+            <Button size="sm" variant="outline" className="h-8 w-full justify-start text-xs" disabled={busy} onClick={onFace}>
+                Only this face → {typeof person === 'string' ? to : `new person ${to}`}
+            </Button>
+        </div>
+    )
 }
 
-function FaceMenu({pictureId, faces, face, names, onDone}: {
+/** The person picker of a face, or of a face being drawn (`face` null, `bbox` raw). */
+function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
     pictureId: string
     faces: PictureFaces
-    face: FaceView
+    face: FaceView | null
+    bbox?: number[]
     names: Map<string, string>
     onDone: () => void
 }) {
-    const {groups} = usePeopleGroups()
+    const {model, groups} = usePeopleGroups()
     const edit = useEditFace()
+    const draw = useDrawFace()
+    const {updateGroup, mergeGroup} = useGroupingMutations()
     const setCover = useWriteTagMetaNow()
-    const setName = useWriteTagMetaNow()
-    const [text, setText] = useState('')
-    const pick = (person: FaceChoice) =>
-        edit.mutate({pictureId, faceId: face.id, person}, {onSuccess: onDone, onError: (e) => toast.error(apiErrorMessage(e))})
-    const typed = text.trim()
-    const exists = !!typed && groups.some((g) => (names.get(g.id) ?? g.slug).toLowerCase() === typed.toLowerCase())
-    // A name that is not a tag label as typed (accents, spaces, non-Latin) gets a free label and the
-    // typed name as its display name.
-    const createNamed = () => {
-        const taken = new Set(groups.map((g) => g.slug))
-        const slug = TagPath.slugify(typed)
-        const label = slug !== 'untitled' && !taken.has(slug) ? slug : freeLabel(taken)
-        edit.mutate({pictureId, faceId: face.id, person: {new: label}}, {
-            onSuccess: (res) => {
-                onDone()
-                if (label === typed) return
-                const path = res.faces.find((f) => f.id === face.id)?.person?.path
-                if (!path) {
-                    toast.info(`Named “${label}”`, {description: `Add a primary people tree to show it as “${typed}”.`})
-                    return
-                }
-                setName.mutate({tag_path: path, display_name: typed},
-                    {onError: (e) => toast.error('Could not set the name', {description: apiErrorMessage(e)})})
-            },
-            onError: (e) => toast.error(apiErrorMessage(e)),
-        })
+    const [pending, setPending] = useState<Person | null>(null)
+    const onError = (e: unknown) => toast.error(apiErrorMessage(e))
+    const current = face?.person ?? null
+    const auto = current ? groups.find((g) => g.id === current.person_id && g.data.unnamed) : undefined
+
+    const write = (person: FaceChoice) => {
+        const typed = person && typeof person === 'object' ? person.new : null
+        const onSuccess = (res: PictureFaces) => {
+            onDone()
+            // Without a primary tree a name has no path to be shown under.
+            const placed = res.faces.find((f) => f.person?.slug && typed && !f.person.path && f.person.slug !== typed)
+            if (placed) toast.info(`Named “${placed.person!.slug}”`, {description: `Add a primary people tree to show it as “${typed}”.`})
+        }
+        if (face) edit.mutate({pictureId, faceId: face.id, person}, {onSuccess, onError})
+        else if (person && person !== 'not_a_person') draw.mutate({pictureId, bbox: bbox!, person}, {onSuccess, onError})
+    }
+    const pick = (person: Person) => {
+        if (auto && person !== auto.id) setPending(person)
+        else write(person)
+    }
+    const whole = () => {
+        if (!pending || !auto || !model) return
+        const done = {onSuccess: onDone, onError}
+        if (typeof pending === 'string') mergeGroup.mutate({modelId: model.id, groupId: auto.id, into: pending}, done)
+        else updateGroup.mutate({modelId: model.id, groupId: auto.id, body: {name: pending.new}}, done)
+    }
+
+    if (pending && auto) {
+        return <AutoNamedChoice from={auto} person={pending} target={groups.find((g) => g.id === pending)}
+                                busy={mergeGroup.isPending || updateGroup.isPending || edit.isPending}
+                                onWhole={whole} onFace={() => write(pending)}/>
     }
     // Tagged here but on no face: the likeliest picks first.
     const hinted = new Set(faces.face_unknown.map((p) => p.person_id))
     const people = [...groups].sort((a, b) => Number(hinted.has(b.id)) - Number(hinted.has(a.id)))
-    const current = face.person
 
     return (
-        <Command className="bg-transparent">
+        <>
             <div className="border-b px-3 py-2 text-xs text-muted-foreground">
-                {current
-                    ? <>{personName(names, current)} · {current.how === 'pin' ? 'pinned' : current.how === 'manual' ? 'from your tag' : 'recognised'}</>
-                    : face.not_a_person ? 'Marked as not a person' : face.pin?.state === 'hold' ? 'Held: no one is placed here' : 'Nobody yet'}
-                {edit.isPending && <Loader2 className="ml-1 inline h-3 w-3 animate-spin"/>}
+                {!face ? 'New face'
+                    : current ? <>{personName(names, current)} · {face.drawn ? 'drawn' : current.how === 'pin' ? 'pinned' : current.how === 'manual' ? 'from your tag' : 'recognised'}</>
+                        : face.not_a_person ? 'Marked as not a person' : face.pin?.state === 'hold' ? 'Held: no one is placed here' : 'Nobody yet'}
+                {(edit.isPending || draw.isPending) && <Loader2 className="ml-1 inline h-3 w-3 animate-spin"/>}
             </div>
-            <CommandInput value={text} onValueChange={setText} placeholder="Who is this?"/>
-            <CommandList className="max-h-64">
-                <CommandEmpty>{typed ? null : 'No people yet. Type a name.'}</CommandEmpty>
-                {typed && !exists && (
-                    <CommandGroup>
-                        <CommandItem value={`new ${typed}`} onSelect={createNamed}>
-                            <UserPlus className="mr-2 h-4 w-4"/> New person “{typed}”
-                        </CommandItem>
-                    </CommandGroup>
+            <GroupPicker groups={people} heading="People" placeholder="Who is this?" empty="No people yet. Type a name."
+                         selected={face?.pin?.person_id ?? undefined}
+                         onPick={(g) => pick(g.id)} onCreate={(name) => pick({new: name})} createLabel="New person"
+                         disabled={(g) => current?.person_id === g.id && current.how === 'pin'}
+                         badge={(g) => hinted.has(g.id) && <span className="text-[10px] text-muted-foreground">tagged here</span>}>
+                {face && (
+                    <>
+                        <CommandSeparator/>
+                        <CommandGroup>
+                            {!face.not_a_person && !face.drawn && (
+                                <CommandItem value="__not_a_person" onSelect={() => write('not_a_person')}>
+                                    <UserX className="mr-2 h-4 w-4"/> Not a person
+                                </CommandItem>
+                            )}
+                            {(face.pin || face.not_a_person) && (
+                                <CommandItem value="__unpin" onSelect={() => write(null)}>
+                                    <X className="mr-2 h-4 w-4"/> {face.drawn ? 'Remove this face' : face.not_a_person ? 'It is a person' : 'Unpin'}
+                                </CommandItem>
+                            )}
+                            {current?.path && (
+                                <CommandItem value="__cover" onSelect={() => setCover.mutate(
+                                    {tag_path: current.path!, cover_picture_id: pictureId, cover_focus: face.bbox},
+                                    {
+                                        onSuccess: () => {
+                                            toast.success(`Cover set for ${personName(names, current)}`)
+                                            onDone()
+                                        },
+                                        onError: (e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}),
+                                    },
+                                )}>
+                                    <ImageIcon className="mr-2 h-4 w-4"/> Use as cover
+                                </CommandItem>
+                            )}
+                        </CommandGroup>
+                    </>
                 )}
-                <CommandGroup heading="People">
-                    {people.map((g) => (
-                        <CommandItem key={g.id} value={`${names.get(g.id)} ${g.slug} ${g.id}`} onSelect={() => pick(g.id)}
-                                     disabled={current?.person_id === g.id && current.how === 'pin'}>
-                            <span className={cn('flex-1 truncate', g.data.unnamed && 'italic')}>{names.get(g.id)}</span>
-                            {hinted.has(g.id) && <span className="text-[10px] text-muted-foreground">tagged here</span>}
-                        </CommandItem>
-                    ))}
-                </CommandGroup>
-                <CommandSeparator/>
-                <CommandGroup>
-                    {!face.not_a_person && (
-                        <CommandItem value="__not_a_person" onSelect={() => pick('not_a_person')}>
-                            <UserX className="mr-2 h-4 w-4"/> Not a person
-                        </CommandItem>
-                    )}
-                    {(face.pin || face.not_a_person) && (
-                        <CommandItem value="__unpin" onSelect={() => pick(null)}>
-                            <X className="mr-2 h-4 w-4"/> {face.not_a_person ? 'It is a person' : 'Unpin'}
-                        </CommandItem>
-                    )}
-                    {current?.path && (
-                        <CommandItem value="__cover" onSelect={() => setCover.mutate(
-                            {tag_path: current.path!, cover_picture_id: pictureId, cover_focus: face.bbox},
-                            {
-                                onSuccess: () => {
-                                    toast.success(`Cover set for ${personName(names, current)}`)
-                                    onDone()
-                                },
-                                onError: (e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}),
-                            },
-                        )}>
-                            <ImageIcon className="mr-2 h-4 w-4"/> Use as cover
-                        </CommandItem>
-                    )}
-                </CommandGroup>
-            </CommandList>
-        </Command>
+            </GroupPicker>
+        </>
     )
 }
+
+const container = () => document.fullscreenElement as HTMLElement | null
 
 function FaceBox({pictureId, faces, face, names, orientation}: {
     pictureId: string
@@ -179,10 +199,66 @@ function FaceBox({pictureId, faces, face, names, orientation}: {
                     )}
                 </button>
             </PopoverTrigger>
-            <PopoverContent {...stop} className="w-64 p-0" align="start" container={document.fullscreenElement as HTMLElement | null}>
+            <PopoverContent {...stop} className="w-64 p-0" align="start" container={container()}>
                 <FaceMenu pictureId={pictureId} faces={faces} face={face} names={names} onDone={() => setOpen(false)}/>
             </PopoverContent>
         </Popover>
+    )
+}
+
+type Box = [number, number, number, number]
+
+/** Drag a rectangle (displayed frame) to draw a face, then pick its person. */
+function DrawLayer({pictureId, faces, names, orientation}: {
+    pictureId: string
+    faces: PictureFaces
+    names: Map<string, string>
+    orientation: number
+}) {
+    const setDrawing = useLightboxStore((s) => s.setDrawingFace)
+    const ref = useRef<HTMLDivElement>(null)
+    const start = useRef<[number, number] | null>(null)
+    const [box, setBox] = useState<Box | null>(null)
+    const [picking, setPicking] = useState(false)
+    const at = (e: ReactPointerEvent): [number, number] => {
+        const r = ref.current!.getBoundingClientRect()
+        const c = (v: number) => Math.min(1, Math.max(0, v))
+        return [c((e.clientX - r.left) / r.width), c((e.clientY - r.top) / r.height)]
+    }
+    const span = (a: [number, number], b: [number, number]): Box =>
+        [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])]
+    const done = () => {
+        setBox(null)
+        setPicking(false)
+        setDrawing(false)
+    }
+    return (
+        <div ref={ref} {...stop} className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none"
+             onPointerDown={(e) => {
+                 e.stopPropagation()
+                 if (picking) return
+                 e.currentTarget.setPointerCapture(e.pointerId)
+                 start.current = at(e)
+                 setBox([...start.current, 0, 0])
+             }}
+             onPointerMove={(e) => start.current && setBox(span(start.current, at(e)))}
+             onPointerUp={() => {
+                 start.current = null
+                 if (box && box[2] > 0.01 && box[3] > 0.01) setPicking(true)
+                 else setBox(null)
+             }}>
+            {box && (
+                <Popover open={picking} onOpenChange={(o) => !o && done()}>
+                    <PopoverAnchor asChild>
+                        <div className="absolute rounded-sm border-2 border-dashed border-primary"
+                             style={{left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%`}}/>
+                    </PopoverAnchor>
+                    <PopoverContent {...stop} className="w-64 p-0" align="start" container={container()}>
+                        <FaceMenu pictureId={pictureId} faces={faces} face={null} bbox={unorientBox(box, orientation)} names={names} onDone={done}/>
+                    </PopoverContent>
+                </Popover>
+            )}
+        </div>
     )
 }
 
@@ -190,6 +266,7 @@ function FaceBox({pictureId, faces, face, names, orientation}: {
 export function FaceOverlay({pictureId, orientation}: { pictureId: string; orientation: number }) {
     const {data: faces} = usePictureFaces(pictureId)
     const {groups} = usePeopleGroups()
+    const drawing = useLightboxStore((s) => s.drawingFace)
     if (!faces) return null
     const names = personNames(groups)
     return (
@@ -197,6 +274,7 @@ export function FaceOverlay({pictureId, orientation}: { pictureId: string; orien
             {faces.faces.map((f) => (
                 <FaceBox key={f.id} pictureId={pictureId} faces={faces} face={f} names={names} orientation={orientation}/>
             ))}
+            {drawing && faces.analysed && <DrawLayer pictureId={pictureId} faces={faces} names={names} orientation={orientation}/>}
         </div>
     )
 }
@@ -207,11 +285,18 @@ function Chip({children, muted}: { children: ReactNode; muted?: boolean }) {
     )
 }
 
-/** The picture's face status and face-unknown people, as chips over the viewer's bottom-left. */
+const TOOL = 'flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white hover:bg-black/80 disabled:opacity-40'
+
+/** The picture's face status and face-unknown people, with the face tools, over the viewer's
+ *  bottom-left. */
 export function FaceStatus({pictureId}: { pictureId: string }) {
     const {data: faces, isPending, error} = usePictureFaces(pictureId)
     const {groups} = usePeopleGroups()
+    const drawing = useLightboxStore((s) => s.drawingFace)
+    const setDrawing = useLightboxStore((s) => s.setDrawingFace)
+    const flag = useFlagUnknownFaces()
     const names = personNames(groups)
+    const rest = faces?.faces.filter(isRestFace).length ?? 0
     let status: string | null = null
     if (isPending) status = 'Loading faces…'
     else if (error) status = apiErrorMessage(error)
@@ -220,6 +305,19 @@ export function FaceStatus({pictureId}: { pictureId: string }) {
     else if (faces && faces.faces.length === 0) status = 'No faces found'
     return (
         <div {...stop} className="pointer-events-auto absolute bottom-3 left-3 z-10 flex max-w-[60%] flex-wrap gap-1">
+            {faces?.analysed && (
+                <>
+                    <button className={cn(TOOL, drawing && 'bg-primary hover:bg-primary')} onClick={() => setDrawing(!drawing)}
+                            title="Drag a box on the picture around a face the detector missed">
+                        <SquareDashedMousePointer className="h-3.5 w-3.5"/> {drawing ? 'Drag a box…' : 'Draw a face'}
+                    </button>
+                    <button className={TOOL} disabled={!rest || flag.isPending}
+                            onClick={() => flag.mutate({pictureId}, {onError: (e) => toast.error(apiErrorMessage(e))})}
+                            title="Mark every face nobody is on as not a person">
+                        <UserX className="h-3.5 w-3.5"/> Rest not people{rest ? ` (${rest})` : ''}
+                    </button>
+                </>
+            )}
             {status && <Chip muted>{status}</Chip>}
             {faces?.face_unknown.map((p) => <Chip key={p.person_id}>{personName(names, p)} · face unknown</Chip>)}
         </div>

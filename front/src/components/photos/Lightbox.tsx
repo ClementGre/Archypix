@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import type {PictureDetail, PictureListItem, PictureVariant} from '@/lib/types'
 import {apiErrorMessage} from '@/api/client'
-import {cn, formatBytes, isAudioMime, isPlayableMedia, isTrashShortcut} from '@/lib/utils'
+import {cn, formatBytes, isAudioMime, isPlayableMedia, isTrashShortcut, isVideoMime} from '@/lib/utils'
 import {usePictureSource} from './pictureSource'
 import {MediaPlayer} from './MediaPlayer'
 import {useCopyPicture, useTrashMutations} from '@/hooks/usePictureEdit'
@@ -211,8 +211,10 @@ function LightboxImage({item, url, variant, loading, showRotate, faces, onError}
         queryFn: () => source.getDetail(item.id),
     })
     const mime = detail?.mime_type
+    // Faces mode on a video edits the analysed frame: the large thumbnail, not the player.
+    const poster = faces && isVideoMime(mime)
     // Media playback needs the original blob, so it is only offered when originals are downloadable.
-    const media = isPlayableMedia(mime) && source.canDownload
+    const media = isPlayableMedia(mime) && source.canDownload && !poster
 
     // A lower-res variant already loaded by the browser (from the grid/carousel), shown behind the
     // large/original while it downloads so the viewer never flashes empty.
@@ -259,7 +261,7 @@ function LightboxImage({item, url, variant, loading, showRotate, faces, onError}
 
     // Non-image, non-media file (e.g. a PDF): show the file icon + hint, never in an `<img>` — even
     // when original-quality gives a non-null `original` URL. The header's Download still works.
-    const nonImage = !!detail && detail.mime_type != null && !detail.mime_type.startsWith('image/')
+    const nonImage = !!detail && detail.mime_type != null && !detail.mime_type.startsWith('image/') && !poster
     // Resolved with no viewable image (a non-thumbnailable image still pending, or the above) —
     // file icon + hint. While the detail is still loading show a spinner instead of the icon flash.
     if (nonImage || (!loading && !url)) {
@@ -278,7 +280,7 @@ function LightboxImage({item, url, variant, loading, showRotate, faces, onError}
     // blurhash / reused-thumbnail placeholder.
     if (detail && url && !source.readOnly) {
         return <LightboxImageWithDraft picture={detail} url={url} variant={variant} blurhash={item.blurhash} placeholderSrc={placeholderSrc}
-                                       showRotate={showRotate} faces={faces} onError={onError}/>
+                                       showRotate={showRotate && !poster} faces={faces} onError={onError}/>
     }
     return (
         <OrientedContainImage
@@ -347,8 +349,16 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
     const [sp, setSp] = useSearchParams()
     const viewId = sp.get('view')
     const index = viewId ? items.findIndex((i) => i.id === viewId) : -1
-    const open = index !== -1
-    const current = open ? items[index] : null
+    // A picture an edit took out of the list (a face named in a pool grid) stays in view; ←/→ go on
+    // from where it sat.
+    const [kept, setKept] = useState<{ item: PictureListItem; at: number } | null>(null)
+    if (index !== -1 && (kept?.item !== items[index] || kept.at !== index)) setKept({item: items[index], at: index})
+    else if (index === -1 && kept && kept.item.id !== viewId) setKept(null)
+    const current = index !== -1 ? items[index] : kept?.item ?? null
+    const open = !!current
+    const at = index !== -1 ? index : kept?.at ?? -1
+    const prevItem = at > 0 ? items[at - 1] : undefined
+    const nextItem = items[index !== -1 ? at + 1 : at]
 
     const containerRef = useRef<HTMLDivElement>(null)
 
@@ -429,11 +439,11 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
         setView(null)
     }, [viewId, source, select, isMobile, openMobileDrawer, setView])
     const goPrev = useCallback(() => {
-        if (index > 0) setView(items[index - 1].id)
-    }, [index, items, setView])
+        if (prevItem) setView(prevItem.id)
+    }, [prevItem, setView])
     const goNext = useCallback(() => {
-        if (index >= 0 && index < items.length - 1) setView(items[index + 1].id)
-    }, [index, items, setView])
+        if (nextItem) setView(nextItem.id)
+    }, [nextItem, setView])
 
     const {trash, restore} = useTrashMutations()
     const copy = useCopyPicture()
@@ -443,11 +453,11 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
     const trashAndAdvance = useCallback(() => {
         if (!current) return
         const id = current.id
-        const nextId = index < items.length - 1 ? items[index + 1].id : index > 0 ? items[index - 1].id : null
+        const nextId = (nextItem ?? prevItem)?.id
         if (nextId) setView(nextId)
         else close()
         trash.mutate(id)
-    }, [current, index, items, setView, close, trash])
+    }, [current, nextItem, prevItem, setView, close, trash])
 
     useEffect(() => {
         if (!open || !current) return
@@ -475,13 +485,25 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
 
     // Page in more items as the viewer approaches the end of what the grid has loaded.
     useEffect(() => {
-        if (open && index >= 0 && index >= items.length - 5) loadMore?.()
-    }, [open, index, items.length, loadMore])
+        if (open && at >= 0 && at >= items.length - 5) loadMore?.()
+    }, [open, at, items.length, loadMore])
+
+    // File size lives on the detail (not the list item); reuse the cached detail query.
+    const {data: detail} = useQuery({
+        queryKey: source.detailKey(current?.id ?? ''),
+        queryFn: () => source.getDetail(current!.id),
+        enabled: !!current,
+    })
+
+    // Faces mode on a video shows its analysed frame (the large thumbnail) instead of the player.
+    const media = isPlayableMedia(detail?.mime_type) && source.canDownload
+    const video = isVideoMime(detail?.mime_type)
+    const facesHere = facesAllowed && (!media || video)
 
     // The main image variant follows the original-quality toggle: `original` for the full blob,
     // otherwise the `large` thumbnail. `urlData.url` is null for non-thumbnailable formats.
     // Read-only shares without originals must never request the `original` variant (403); cap at `large`.
-    const variant: PictureVariant = originalQuality && source.canDownload ? 'original' : 'large'
+    const variant: PictureVariant = originalQuality && source.canDownload && !(video && facesHere && facesMode) ? 'original' : 'large'
     // A veiled picture's image is never fetched (feature 38 §3.1).
     const veil = useVeil(current?.id ?? '', current?.sensitive)
     const {data: urlData, refetch: refetchUrl} = useQuery({
@@ -509,16 +531,6 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
         }
     }
 
-    // File size lives on the detail (not the list item); reuse the cached detail query.
-    const {data: detail} = useQuery({
-        queryKey: source.detailKey(current?.id ?? ''),
-        queryFn: () => source.getDetail(current!.id),
-        enabled: !!current,
-    })
-
-    // Faces mode is for still images; on a video Vidstack keeps F for full screen.
-    const media = isPlayableMedia(detail?.mime_type) && source.canDownload
-    const facesHere = facesAllowed && !media
     const showFaces = facesHere && facesMode && veil === 'visible'
     useEffect(() => {
         if (!open || !facesHere) return
@@ -526,11 +538,14 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
             if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 'f') return
             const t = e.target as HTMLElement | null
             if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-            setFacesMode(!useLightboxStore.getState().facesMode)
+            // While a video plays, Vidstack keeps F for full screen; the top-bar toggle still works.
+            const on = useLightboxStore.getState().facesMode
+            if (media && !on) return
+            setFacesMode(!on)
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [open, facesHere, setFacesMode])
+    }, [open, facesHere, media, setFacesMode])
 
     const [downloading, setDownloading] = useState(false)
     const download = async () => {
@@ -574,7 +589,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                 <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm leading-tight">{current.filename ?? 'Untitled'}</span>
                     <span className="flex flex-wrap items-center gap-x-2 text-xs leading-tight text-white/60">
-                        <span>{index + 1} / {items.length}</span>
+                        <span>{index !== -1 ? index + 1 : '–'} / {items.length}</span>
                         {meta && <span>· {meta}</span>}
                         {ownerHandle && <span className="text-white/70">· {ownerHandle}</span>}
                         {trashed && (
@@ -686,7 +701,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                         e.stopPropagation()
                         goPrev()
                     }}
-                    disabled={index <= 0}
+                    disabled={!prevItem}
                     aria-label="Previous"
                     className={cn(
                         'absolute left-2 z-20 rounded-full bg-black/40 p-2 text-white transition-opacity hover:bg-black/60 disabled:opacity-25',
@@ -716,7 +731,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                         e.stopPropagation()
                         goNext()
                     }}
-                    disabled={index >= items.length - 1}
+                    disabled={!nextItem}
                     aria-label="Next"
                     className={cn(
                         'absolute right-2 z-20 rounded-full bg-black/40 p-2 text-white transition-opacity hover:bg-black/60 disabled:opacity-25',

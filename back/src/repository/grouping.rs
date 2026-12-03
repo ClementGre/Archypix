@@ -106,6 +106,14 @@ pub fn push_pool_face(q: &mut QueryBuilder<Postgres>, model_id: Uuid) {
     .push(")");
 }
 
+/// A user-drawn face (§10.5): `[x, y, w, h]` in the raw-pixel frame, always on a person.
+#[derive(Debug, Clone)]
+pub struct DrawnFace {
+    pub id: Uuid,
+    pub person_id: Uuid,
+    pub bbox: Vec<f32>,
+}
+
 pub struct GroupingRepository;
 
 impl GroupingRepository {
@@ -579,6 +587,7 @@ impl GroupingRepository {
                       AND NOT EXISTS (SELECT 1 FROM face_pins q JOIN ml_faces g ON g.id = q.face_id
                                        WHERE q.model_id = $1 AND q.person_id = $3
                                          AND g.analysis_id = f.analysis_id)),
+               uf AS (UPDATE user_faces SET person_id = $3 WHERE person_id = $2),
                d AS (
                    INSERT INTO derived_members (model_id, picture_id, group_id, face_id, how, score, anchored)
                    SELECT model_id, picture_id, $3, face_id, how, score, anchored FROM derived_members
@@ -919,7 +928,8 @@ impl GroupingRepository {
         Ok(())
     }
 
-    /// Drop the pins of `(picture, person)` pairs (on the pictures' current faces); with `hold`,
+    /// Drop the pins and drawn faces of `(picture, person)` pairs (pins on the pictures' current
+    /// faces); with `hold`,
     /// the faces those people were placed on get a hold pin instead (§7.1 `after_removal`).
     #[tracing::instrument(skip(conn, pairs))]
     pub async fn unpin_removed(
@@ -938,6 +948,15 @@ impl GroupingRepository {
                 AND f.analysis_id = a.id AND fp.face_id = f.id",
             model_id,
             model_set,
+            &pictures,
+            &groups,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            "DELETE FROM user_faces uf USING unnest($1::uuid[], $2::uuid[]) AS t(pic, grp)
+              WHERE uf.picture_id = t.pic AND uf.person_id = t.grp",
             &pictures,
             &groups,
         )
@@ -979,12 +998,12 @@ impl GroupingRepository {
         Ok(ids.into_iter().collect())
     }
 
-    /// Flag (`true`) or unflag a face as *not a person*.
-    #[tracing::instrument(skip(ex))]
-    pub async fn set_flag<'e, E>(
+    /// Flag (`true`) or unflag faces as *not a person*.
+    #[tracing::instrument(skip(ex, face_ids))]
+    pub async fn set_flags<'e, E>(
         ex: E,
         user_id: Uuid,
-        face_id: Uuid,
+        face_ids: &[Uuid],
         flagged: bool,
     ) -> Result<(), AppError>
     where
@@ -992,23 +1011,113 @@ impl GroupingRepository {
     {
         if flagged {
             sqlx::query!(
-                "INSERT INTO face_flags (user_id, face_id) VALUES ($1, $2)
+                "INSERT INTO face_flags (user_id, face_id) SELECT $1, unnest($2::uuid[])
                  ON CONFLICT (user_id, face_id) DO UPDATE SET not_a_person = true",
                 user_id,
-                face_id
+                face_ids
             )
             .execute(ex)
             .await
         } else {
             sqlx::query!(
-                "DELETE FROM face_flags WHERE user_id = $1 AND face_id = $2",
+                "DELETE FROM face_flags WHERE user_id = $1 AND face_id = ANY($2)",
                 user_id,
-                face_id
+                face_ids
             )
             .execute(ex)
             .await
         }
         .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// The persons on the model's drawn faces, by picture (§10.5).
+    #[tracing::instrument(skip(ex))]
+    pub async fn drawn_people<'e, E>(
+        ex: E,
+        model_id: Uuid,
+    ) -> Result<HashMap<Uuid, Vec<Uuid>>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            "SELECT uf.picture_id, uf.person_id FROM user_faces uf
+               JOIN model_groups g ON g.id = uf.person_id
+              WHERE g.model_id = $1 ORDER BY uf.created_at",
+            model_id
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut out: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        for r in rows {
+            out.entry(r.picture_id).or_default().push(r.person_id);
+        }
+        Ok(out)
+    }
+
+    /// A picture's drawn faces, oldest first.
+    #[tracing::instrument(skip(ex))]
+    pub async fn drawn_faces<'e, E>(ex: E, picture_id: Uuid) -> Result<Vec<DrawnFace>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_as!(
+            DrawnFace,
+            "SELECT id, person_id, bbox FROM user_faces WHERE picture_id = $1 ORDER BY created_at",
+            picture_id
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    #[tracing::instrument(skip(ex, bbox))]
+    pub async fn insert_drawn<'e, E>(
+        ex: E,
+        picture_id: Uuid,
+        person_id: Uuid,
+        bbox: &[f32],
+    ) -> Result<Uuid, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            "INSERT INTO user_faces (picture_id, person_id, bbox) VALUES ($1, $2, $3) RETURNING id",
+            picture_id,
+            person_id,
+            bbox,
+        )
+        .fetch_one(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    #[tracing::instrument(skip(ex))]
+    pub async fn set_drawn_person<'e, E>(ex: E, id: Uuid, person_id: Uuid) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE user_faces SET person_id = $2 WHERE id = $1",
+            id,
+            person_id
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    #[tracing::instrument(skip(ex, ids))]
+    pub async fn delete_drawn<'e, E>(ex: E, ids: &[Uuid]) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!("DELETE FROM user_faces WHERE id = ANY($1)", ids)
+            .execute(ex)
+            .await
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 

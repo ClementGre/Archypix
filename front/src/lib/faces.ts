@@ -26,8 +26,15 @@ export function orientBox(bbox: number[], orientation?: number | null): [number,
     return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])]
 }
 
+/** A displayed (oriented) box back in the raw frame: each orientation is its own inverse but 6 / 8. */
+export const unorientBox = (box: number[], orientation?: number | null) =>
+    orientBox(box, orientation === 6 ? 8 : orientation === 8 ? 6 : orientation)
+
 /** A face nobody is placed on that could still be someone (the pool, plus held faces). */
 export const isUnknownFace = (f: FaceView) => !f.person && f.eligible && !f.not_a_person
+
+/** What *the rest are not people* flags: detected faces nobody is on or pinned to, unflagged. */
+export const isRestFace = (f: FaceView) => !f.drawn && !f.person && !f.pin && !f.not_a_person
 
 /** Display names of the people model's groups, by id. */
 export function personNames(groups: ModelGroup[]): Map<string, string> {

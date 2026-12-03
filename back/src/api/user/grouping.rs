@@ -9,7 +9,7 @@ use crate::services;
 use crate::services::grouping::board::{
     self, GroupEdit, GroupEdited, GroupView, ModelEdit, NewGroup, NewModel, SuggestionView,
 };
-use crate::services::grouping::faces::{self, FaceEdit, PictureFaces};
+use crate::services::grouping::faces::{self, FaceEdit, NewFace, PictureFaces};
 use crate::services::pictures::{PictureListParams, PictureListResult};
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -84,10 +84,46 @@ pub async fn edit_face(
     services::user_settings::require_faces(&state.db, user_id).await?;
     let (model_id, out) =
         faces::edit_face(&state.db, &state.text, user_id, id, face_id, body).await?;
-    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
-    state.routines.models.wake_pictures(model_id, &[id]);
-    state.routines.pipeline.trigger(user_id);
+    after_face_write(&state, user_id, Some(model_id), id).await;
     Ok(Json(out))
+}
+
+/// `POST /pictures/{id}/faces` `{bbox, person}` — draw a face the detector missed.
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default(), picture_id = %id))]
+pub async fn draw_face(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<NewFace>,
+) -> Result<Json<PictureFaces>, AppError> {
+    let user_id = auth.user_id()?;
+    services::user_settings::require_faces(&state.db, user_id).await?;
+    let (model_id, out) = faces::draw_face(&state.db, &state.text, user_id, id, body).await?;
+    after_face_write(&state, user_id, Some(model_id), id).await;
+    Ok(Json(out))
+}
+
+/// `POST /pictures/{id}/faces/not-a-person` — the faces nobody is on become *not a person*.
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default(), picture_id = %id))]
+pub async fn flag_unknown_faces(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<PictureFaces>, AppError> {
+    let user_id = auth.user_id()?;
+    services::user_settings::require_faces(&state.db, user_id).await?;
+    let (model_id, out) = faces::flag_unknown(&state.db, &state.text, user_id, id).await?;
+    after_face_write(&state, user_id, model_id, id).await;
+    Ok(Json(out))
+}
+
+/// A face write may name a person (metadata) and changes the picture's decisions.
+async fn after_face_write(state: &AppState, user_id: Uuid, model_id: Option<Uuid>, picture: Uuid) {
+    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    if let Some(model_id) = model_id {
+        state.routines.models.wake_pictures(model_id, &[picture]);
+    }
+    state.routines.pipeline.trigger(user_id);
 }
 
 #[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
@@ -183,6 +219,7 @@ pub async fn update_group(
 ) -> Result<Json<Value>, AppError> {
     let user_id = auth.user_id()?;
     let edited = board::update_group(&state.db, user_id, id, gid, body).await?;
+    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
     after_write(&state, user_id, id, edited);
     Ok(Json(json!({ "ok": true })))
 }

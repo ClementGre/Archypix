@@ -380,7 +380,7 @@ pub(super) async fn read_decided(
         false,
         |p, _| {
             let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
-            let d = loaded.decisions(&manual, rejections.get(&p.id).cloned().unwrap_or_default());
+            let d = loaded.decisions(p.id, &manual, rejections.get(&p.id).cloned().unwrap_or_default());
             for s in d.seeds {
                 if !out.seeds.iter().any(|o| o.slug == s.slug) {
                     out.seeds.push(s);
@@ -553,7 +553,7 @@ async fn solve_all(
     for_each_page(db, loaded, filter, !faces, faces, |p, by_picture| {
         let manual: Vec<TagPath> = p.manual.iter().map(TagPath::from_ltree).collect();
         let rejected = rejections.get(&p.id).cloned().unwrap_or_default();
-        let d = loaded.decisions(&manual, rejected.clone());
+        let d = loaded.decisions(p.id, &manual, rejected.clone());
         out.shadowed
             .extend(rejected.difference(&d.rejected).map(|g| (p.id, *g)));
         let input = PictureInput {

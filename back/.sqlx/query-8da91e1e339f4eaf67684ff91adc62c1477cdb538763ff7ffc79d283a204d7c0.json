@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM user_faces uf USING unnest($1::uuid[], $2::uuid[]) AS t(pic, grp)\n              WHERE uf.picture_id = t.pic AND uf.person_id = t.grp",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8da91e1e339f4eaf67684ff91adc62c1477cdb538763ff7ffc79d283a204d7c0"
+}

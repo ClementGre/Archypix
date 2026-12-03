@@ -8,7 +8,9 @@ use crate::domain::grouping::people::{
     ModelState, PeopleSettings, PersonData, Suggestion, parse_identity,
 };
 use crate::domain::grouping::timeline::{Kind, TimelineData, TimelineSettings};
-use crate::domain::grouping::{GroupingKind, GroupingModel, Groups, ModelGroup, parse_slug};
+use crate::domain::grouping::{
+    GroupingKind, GroupingModel, Groups, ModelGroup, name_label, parse_slug,
+};
 use crate::domain::routine::TagRenameInput;
 use crate::domain::tag::TagPath;
 use crate::repository::grouping::{GroupPatch, GroupingRepository, ModelPatch};
@@ -16,6 +18,7 @@ use crate::repository::pipeline::PipelineRepository;
 use crate::repository::tag::TagRepository;
 use crate::repository::tag_metadata::TagMetadataRepository;
 use crate::repository::tagging::TaggingServiceRepository;
+use crate::services::tag_metadata::set_display_name;
 use archypix_common::error::{AppError, map_sqlx_error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -413,6 +416,9 @@ pub async fn create_group(
 #[derive(Debug, Default, Deserialize)]
 pub struct GroupEdit {
     pub slug: Option<String>,
+    /// A free name: the label is derived from it (de-duplicated) and the name kept as the display
+    /// name at the primary path (§10.4). Exclusive with `slug`.
+    pub name: Option<String>,
     pub hidden: Option<bool>,
     pub prompts: Option<Vec<String>>,
     /// `null` resets to the default.
@@ -455,6 +461,26 @@ pub enum PlaceCorrection {
     Reattach,
 }
 
+/// Whether `label` cannot name a new group under `parent`: a sibling (timeline: any group), a
+/// derived level or a tree's `unmatched` bucket has it.
+pub(super) fn label_taken(
+    groups: &Groups,
+    trees: &[Tree],
+    model_id: Uuid,
+    parent: Option<Uuid>,
+    label: &str,
+) -> bool {
+    let sibling = match groups.is_timeline() {
+        true => groups.by_slug(label),
+        false => groups.child(parent, label),
+    };
+    sibling.is_some()
+        || groups.is_level(label)
+        || trees
+            .iter()
+            .any(|t| t.config.model_id == model_id && t.config.unmatched.as_deref() == Some(label))
+}
+
 /// What an edit leaves to the caller: a rename for the tag-rename cascade (a primary tree exists).
 #[derive(Debug, Default)]
 pub struct GroupEdited {
@@ -472,14 +498,33 @@ pub async fn update_group(
 ) -> Result<GroupEdited, AppError> {
     let (model, rows, groups) = owned_group(db, user_id, model_id, group_id).await?;
     let row = rows.iter().find(|g| g.id == group_id).expect("checked");
-    let slug = e
-        .slug
-        .as_deref()
-        .map(parse_slug)
-        .transpose()
-        .map_err(AppError::BadRequest)?
-        .filter(|s| *s != row.slug);
-    let data = edited_data(&model, &groups, row, &e, slug.is_some())?;
+    let trees = trees(db, user_id).await?;
+    let (slug, display) = match (&e.name, &e.slug) {
+        (Some(_), Some(_)) => {
+            return Err(AppError::BadRequest("send name or slug, not both".into()));
+        }
+        (Some(name), None) => {
+            let (label, display) = name_label(name, |l| {
+                l != row.slug && label_taken(&groups, &trees, model_id, row.parent_id, l)
+            });
+            (Some(label), Some(display))
+        }
+        (None, slug) => (
+            slug.as_deref()
+                .map(parse_slug)
+                .transpose()
+                .map_err(AppError::BadRequest)?,
+            None,
+        ),
+    };
+    let slug = slug.filter(|s| *s != row.slug);
+    let data = edited_data(
+        &model,
+        &groups,
+        row,
+        &e,
+        slug.is_some() || display.is_some(),
+    )?;
     let settings = e
         .correction
         .map(|c| corrected_settings(&model, row, c))
@@ -487,8 +532,28 @@ pub async fn update_group(
         .flatten();
 
     let mut out = GroupEdited::default();
-    let trees = trees(db, user_id).await?;
     let primary = primary_tree(&trees, model_id);
+    let path = primary.and_then(|t| t.config.group_path(&groups, group_id));
+    // A category change moves the person's path (`by_category`): its metadata follows.
+    let moved = match (&primary, e.category.is_some()) {
+        (Some(t), true) => {
+            let rows: Vec<ModelGroup> = rows
+                .iter()
+                .map(|g| match g.id == group_id {
+                    true => ModelGroup {
+                        data: data.clone(),
+                        ..g.clone()
+                    },
+                    false => g.clone(),
+                })
+                .collect();
+            let new = t
+                .config
+                .group_path(&Groups::from_rows(&model, &rows), group_id);
+            path.clone().zip(new).filter(|(a, b)| a != b)
+        }
+        _ => None,
+    };
     let mut direct_slug = slug.as_deref();
     if let (Some(slug), Some(tree)) = (slug.as_deref(), &primary) {
         if let Some(old) = tree.config.group_path(&groups, group_id) {
@@ -529,6 +594,14 @@ pub async fn update_group(
             ..Default::default()
         };
         GroupingRepository::update_model(&mut *tx, user_id, model_id, &patch).await?;
+    }
+    // Written at the current path: a rename cascade carries it to the new one.
+    if let (Some(display), Some(path)) = (display, &path) {
+        set_display_name(&mut tx, user_id, path.as_ltree(), display).await?;
+    }
+    if let Some((old, new)) = &moved {
+        TagMetadataRepository::rename_subtree(&mut *tx, user_id, old.as_ltree(), new.as_ltree())
+            .await?;
     }
     if e.hidden.is_some_and(|h| h != row.hidden) || direct_slug.is_some() || e.category.is_some() {
         let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[group_id]).await?;

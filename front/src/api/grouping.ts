@@ -89,6 +89,8 @@ export type PlaceCorrection = 'zone' | 'not_zone' | 'split_series' | 'detach' | 
 export interface GroupPatch {
     correction?: PlaceCorrection
     slug?: string
+    /** A free name: the server derives the label and keeps the name as the display name. */
+    name?: string
     hidden?: boolean
     prompts?: string[]
     threshold?: number | null
@@ -143,6 +145,18 @@ export async function getPictureFaces(pictureId: string): Promise<PictureFaces> 
 /** Returns the re-solved faces. */
 export async function editFace(pictureId: string, faceId: string, person: FaceChoice): Promise<PictureFaces> {
     const {data} = await apiClient.put<PictureFaces>(`/api/authenticated/pictures/${pictureId}/faces/${faceId}`, {person})
+    return data
+}
+
+/** Draw a face the detector missed (`bbox` in the raw frame) on a person. */
+export async function drawFace(pictureId: string, bbox: number[], person: string | { new: string }): Promise<PictureFaces> {
+    const {data} = await apiClient.post<PictureFaces>(`/api/authenticated/pictures/${pictureId}/faces`, {bbox, person})
+    return data
+}
+
+/** Every face nobody is on or pinned to becomes *not a person*. */
+export async function flagUnknownFaces(pictureId: string): Promise<PictureFaces> {
+    const {data} = await apiClient.post<PictureFaces>(`/api/authenticated/pictures/${pictureId}/faces/not-a-person`)
     return data
 }
 

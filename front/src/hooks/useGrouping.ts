@@ -5,7 +5,9 @@ import {
     deleteGroup,
     deleteModel,
     dismissSuggestion,
+    drawFace,
     editFace,
+    flagUnknownFaces,
     getMlStatus,
     getModel,
     getPictureFaces,
@@ -25,7 +27,7 @@ import {queryKeys} from '@/lib/constants'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
 import {useSettings} from '@/hooks/useSettings'
 import {BUILT_IN_DEFAULTS} from '@/lib/models'
-import type {ConceptDefaults, FaceChoice, PictureVariant} from '@/lib/types'
+import type {ConceptDefaults, FaceChoice, PictureFaces, PictureVariant} from '@/lib/types'
 
 export function useGroupingModels() {
     return useQuery({queryKey: queryKeys.groupingModels(), queryFn: listModels})
@@ -58,12 +60,11 @@ export function usePictureFaces(pictureId: string | null, enabled = true) {
     })
 }
 
-/** The response is the re-solved faces; tags and boards follow through the pipeline. */
-export function useEditFace() {
+/** A face write: the response is the re-solved faces; tags and boards follow through the pipeline. */
+function useFaceWrite<V extends { pictureId: string }>(write: (v: V) => Promise<PictureFaces>) {
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (v: { pictureId: string; faceId: string; person: FaceChoice }) =>
-            editFace(v.pictureId, v.faceId, v.person),
+        mutationFn: write,
         onSuccess: (faces, v) => {
             qc.setQueryData(queryKeys.pictureFaces(v.pictureId), faces)
             invalidatePicturesAndTags(qc)
@@ -72,6 +73,15 @@ export function useEditFace() {
         onError: (_e, v) => void qc.invalidateQueries({queryKey: queryKeys.pictureFaces(v.pictureId)}),
     })
 }
+
+export const useEditFace = () =>
+    useFaceWrite((v: { pictureId: string; faceId: string; person: FaceChoice }) => editFace(v.pictureId, v.faceId, v.person))
+
+export const useDrawFace = () =>
+    useFaceWrite((v: { pictureId: string; bbox: number[]; person: string | { new: string } }) => drawFace(v.pictureId, v.bbox, v.person))
+
+export const useFlagUnknownFaces = () =>
+    useFaceWrite((v: { pictureId: string }) => flagUnknownFaces(v.pictureId))
 
 export function useGroupingModel(id: string | null) {
     return useQuery({

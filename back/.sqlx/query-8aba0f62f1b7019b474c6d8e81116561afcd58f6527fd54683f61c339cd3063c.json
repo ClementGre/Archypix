@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM face_flags WHERE user_id = $1 AND face_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8aba0f62f1b7019b474c6d8e81116561afcd58f6527fd54683f61c339cd3063c"
+}

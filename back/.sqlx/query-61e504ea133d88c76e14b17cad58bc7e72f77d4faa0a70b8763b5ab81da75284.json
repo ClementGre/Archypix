@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH r AS (\n                   INSERT INTO rejections (model_id, picture_id, group_id, created_at)\n                   SELECT model_id, picture_id, $3, created_at FROM rejections\n                    WHERE model_id = $1 AND group_id = $2\n                   ON CONFLICT DO NOTHING),\n               rd AS (DELETE FROM rejections WHERE model_id = $1 AND group_id = $2),\n               -- One pin per person and picture: a `from` pin next to an `into` pin goes.\n               dup AS (\n                   DELETE FROM face_pins fp USING ml_faces f\n                    WHERE fp.model_id = $1 AND fp.person_id = $2 AND f.id = fp.face_id\n                      AND EXISTS (SELECT 1 FROM face_pins q JOIN ml_faces g ON g.id = q.face_id\n                                   WHERE q.model_id = $1 AND q.person_id = $3\n                                     AND g.analysis_id = f.analysis_id)),\n               pins AS (\n                   UPDATE face_pins fp SET person_id = $3 FROM ml_faces f\n                    WHERE fp.model_id = $1 AND fp.person_id = $2 AND f.id = fp.face_id\n                      AND NOT EXISTS (SELECT 1 FROM face_pins q JOIN ml_faces g ON g.id = q.face_id\n                                       WHERE q.model_id = $1 AND q.person_id = $3\n                                         AND g.analysis_id = f.analysis_id)),\n               uf AS (UPDATE user_faces SET person_id = $3 WHERE person_id = $2),\n               d AS (\n                   INSERT INTO derived_members (model_id, picture_id, group_id, face_id, how, score, anchored)\n                   SELECT model_id, picture_id, $3, face_id, how, score, anchored FROM derived_members\n                    WHERE model_id = $1 AND group_id = $2\n                   ON CONFLICT DO NOTHING)\n               DELETE FROM derived_members WHERE model_id = $1 AND group_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61e504ea133d88c76e14b17cad58bc7e72f77d4faa0a70b8763b5ab81da75284"
+}

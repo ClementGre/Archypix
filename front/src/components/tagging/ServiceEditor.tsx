@@ -12,13 +12,13 @@ import {PruneSettings} from './PruneSettings'
 import {RuleEditor} from './RuleEditor'
 import {SegmentEditor} from './SegmentEditor'
 import {MappingEditor} from './MappingEditor'
-import {GroupingEditor} from './GroupingEditor'
+import {GroupingEditor, PrimaryLocked} from './GroupingEditor'
 import {SERVICE_TYPE_COLOR, SERVICE_TYPE_LABEL} from './serviceTypes'
 import type {ConfigDraft} from './useReportDraft'
 import {useTaggingMutations} from '@/hooks/useTaggingServices'
 import {useRegisterUnsaved} from '@/stores/unsavedChanges'
 import {apiErrorMessage} from '@/api/client'
-import type {ServiceDetailResponse, ServicePatch} from '@/lib/types'
+import type {GroupingConfig, ServiceDetailResponse, ServicePatch} from '@/lib/types'
 
 /** The service-level fields edited as one draft beside the type-specific config. */
 type Settings = Required<Omit<ServicePatch, 'enabled' | 'promote_tags'>>
@@ -87,6 +87,9 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
     useRegisterUnsaved(`service:${service.id}`, dirty, save)
 
     const typeLabel = SERVICE_TYPE_LABEL[service.service_type]
+    // A primary grouping tree takes no gates (feature 40 §8); saving it primary clears them.
+    const primaryTree = service.service_type === 'grouping'
+        && !!((configDraft?.config ?? service.config) as GroupingConfig).primary
 
     return (
         <div className="flex flex-col md:h-full">
@@ -137,24 +140,26 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                     <section>
                         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Gates</h3>
                         <div className="space-y-2 rounded-lg border p-3 text-sm">
-                            <TagListField
-                                label="Requires"
-                                values={settings.requires}
-                                onChange={(requires) => set({requires})}
-                                excludePaths={settings.excludes}
-                                color="emerald"
-                                allowCreate={false}
-                                emptyHint="None"
-                            />
-                            <TagListField
-                                label="Excludes"
-                                values={settings.excludes}
-                                onChange={(excludes) => set({excludes})}
-                                excludePaths={settings.requires}
-                                color="red"
-                                allowCreate={false}
-                                emptyHint="None"
-                            />
+                            <PrimaryLocked locked={primaryTree}>
+                                <TagListField
+                                    label="Requires"
+                                    values={settings.requires}
+                                    onChange={(requires) => set({requires})}
+                                    excludePaths={settings.excludes}
+                                    color="emerald"
+                                    allowCreate={false}
+                                    emptyHint="None"
+                                />
+                                <TagListField
+                                    label="Excludes"
+                                    values={settings.excludes}
+                                    onChange={(excludes) => set({excludes})}
+                                    excludePaths={settings.requires}
+                                    color="red"
+                                    allowCreate={false}
+                                    emptyHint="None"
+                                />
+                            </PrimaryLocked>
                         </div>
                     </section>
 

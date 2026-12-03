@@ -1,5 +1,7 @@
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -85,14 +87,15 @@ impl TagPath {
 
     /// Coerce an arbitrary directory name into a valid tag label (`[A-Za-z0-9_]`). Runs of
     /// disallowed characters collapse to a single `_`; leading/trailing `_` are trimmed; an
-    /// otherwise-empty result becomes `untitled`. Case is preserved (tags are case-sensitive).
+    /// otherwise-empty result becomes `untitled`. Accents are stripped (`Élodie` → `Elodie`), as in
+    /// the frontend's `TagPath.slugify`. Case is preserved (tags are case-sensitive).
     ///
     /// Used by the WebDAV write path so a filesystem folder like Finder's "dossier sans titre"
     /// (`dossier_sans_titre`) can mint a tag when a picture is dropped into it (06_webdav.md §9).
     pub fn slugify_label(raw: &str) -> String {
         let mut out = String::with_capacity(raw.len());
         let mut prev_underscore = false;
-        for ch in raw.chars() {
+        for ch in raw.nfd().filter(|c| !is_combining_mark(*c)) {
             if ch.is_ascii_alphanumeric() || ch == '_' {
                 out.push(ch);
                 prev_underscore = ch == '_';
@@ -422,6 +425,7 @@ mod tests {
         assert_eq!(TagPath::slugify_label("a   b"), "a_b"); // runs collapse
         assert_eq!(TagPath::slugify_label("  spaced  "), "spaced"); // trimmed
         assert_eq!(TagPath::slugify_label("Already_Good"), "Already_Good");
+        assert_eq!(TagPath::slugify_label("Élodie Dupont"), "Elodie_Dupont");
         assert_eq!(TagPath::slugify_label("***"), "untitled"); // all-invalid → default
         // The result always parses as a valid tag label.
         assert!(TagPath::parse(&TagPath::slugify_label("dossier sans titre"), true).is_ok());
