@@ -104,7 +104,7 @@ impl MlRepository {
     }
 
     /// Faces of analysis `id`, indexed from 0.
-    async fn insert_faces(
+    pub async fn insert_faces(
         conn: &mut PgConnection,
         id: Uuid,
         faces: &[MlFace],
@@ -132,111 +132,138 @@ impl MlRepository {
         Ok(())
     }
 
-    /// Replace the analysis of `ml_key` in place if an admin asked to re-run it (`reanalyze`):
-    /// pins, holds, flags and hints move to the new face with IoU ≥ 0.5 in the raw frame; those
-    /// with none are dropped, and their count returned. `faces: false` (detection was off) keeps
-    /// the old faces. `None` when the stored analysis was not flagged (a concurrent job won).
-    #[tracing::instrument(skip(conn, analysis))]
-    pub async fn replace_analysis(
+    /// Lock the analysis of `ml_key` if an admin asked to re-run it (`reanalyze`).
+    #[tracing::instrument(skip(conn))]
+    pub async fn lock_reanalysis(
         conn: &mut PgConnection,
         ml_key: &str,
-        origin: MlOrigin,
-        analysis: &MlAnalysis,
-        faces: bool,
-    ) -> Result<Option<i64>, AppError> {
-        let id = sqlx::query_scalar!(
+        model_set: &str,
+    ) -> Result<Option<Uuid>, AppError> {
+        sqlx::query_scalar!(
             "SELECT id FROM ml_analyses
               WHERE ml_key = $1 AND model_set = $2 AND reanalyze FOR UPDATE",
             ml_key,
-            analysis.model_set,
+            model_set,
         )
         .fetch_optional(&mut *conn)
         .await
-        .map_err(map_sqlx_error)?;
-        let Some(id) = id else { return Ok(None) };
-        let mut dropped = 0;
-        if faces {
-            // The old faces step aside (negative indexes) until their references have moved.
-            sqlx::query!(
-                "UPDATE ml_faces SET face_index = -1 - face_index WHERE analysis_id = $1",
-                id
-            )
-            .execute(&mut *conn)
-            .await
-            .map_err(map_sqlx_error)?;
-            Self::insert_faces(conn, id, &analysis.faces).await?;
-            dropped = sqlx::query_scalar!(
-                r#"WITH m AS (
-                       SELECT DISTINCT ON (o.id) o.id AS old_face, n.id AS new_face
-                         FROM ml_faces o JOIN ml_faces n ON n.analysis_id = o.analysis_id
-                        WHERE o.analysis_id = $1 AND o.face_index < 0 AND n.face_index >= 0
-                          AND bbox_iou(o.bbox, n.bbox) >= 0.5
-                        ORDER BY o.id, bbox_iou(o.bbox, n.bbox) DESC, n.id),
-                   pins AS (
-                       INSERT INTO face_pins (model_id, face_id, person_id, state)
-                       SELECT fp.model_id, m.new_face, fp.person_id, fp.state
-                         FROM m JOIN face_pins fp ON fp.face_id = m.old_face
-                       ON CONFLICT (model_id, face_id) DO NOTHING),
-                   flags AS (
-                       INSERT INTO face_flags (user_id, face_id, not_a_person)
-                       SELECT ff.user_id, m.new_face, ff.not_a_person
-                         FROM m JOIN face_flags ff ON ff.face_id = m.old_face
-                       ON CONFLICT (user_id, face_id) DO NOTHING),
-                   hints AS (
-                       INSERT INTO ml_face_hints (picture_id, face_id, identity, name)
-                       SELECT h.picture_id, m.new_face, h.identity, h.name
-                         FROM m JOIN ml_face_hints h ON h.face_id = m.old_face
-                       ON CONFLICT (picture_id, face_id) DO NOTHING),
-                   old AS (
-                       SELECT id FROM ml_faces WHERE analysis_id = $1 AND face_index < 0
-                          AND id NOT IN (SELECT old_face FROM m))
-               SELECT (SELECT count(*) FROM face_pins WHERE face_id IN (SELECT id FROM old))
-                    + (SELECT count(*) FROM face_flags WHERE face_id IN (SELECT id FROM old))
-                      AS "dropped!""#,
-                id,
-            )
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(map_sqlx_error)?;
-            sqlx::query!(
-                "DELETE FROM ml_faces WHERE analysis_id = $1 AND face_index < 0",
-                id
-            )
-            .execute(&mut *conn)
-            .await
-            .map_err(map_sqlx_error)?;
-        }
-        sqlx::query!(
-            "UPDATE ml_analyses
-                SET embedding = $2, origin = $3, reanalyze = false,
-                    analyzed_at = now() AT TIME ZONE 'utc'
-              WHERE id = $1",
-            id,
-            HalfVector::from_f32_slice(&analysis.embedding) as HalfVector,
-            origin.as_str(),
-        )
-        .execute(&mut *conn)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(Some(dropped))
+        .map_err(map_sqlx_error)
     }
 
-    /// Flag up to `limit` analyses of `model_set` for re-analysis (admin); returns how many.
+    /// The faces of analysis `id` with their boxes.
     #[tracing::instrument(skip(ex))]
-    pub async fn request_reanalysis<'e, E>(
-        ex: E,
-        model_set: &str,
-        limit: i64,
-    ) -> Result<u64, AppError>
+    pub async fn face_boxes<'e, E>(ex: E, id: Uuid) -> Result<Vec<(Uuid, [f32; 4])>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let rows = sqlx::query!(
+            "SELECT id, bbox FROM ml_faces WHERE analysis_id = $1 ORDER BY face_index",
+            id
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.id, r.bbox.try_into().unwrap_or_default()))
+            .collect())
+    }
+
+    /// Move the pins, holds, flags and hints of each `(old, new)` face pair onto `new`, then delete
+    /// the faces `old` (unpaired ones included, cascading their references). Returns the
+    /// references dropped.
+    #[tracing::instrument(skip(conn, pairs, old), fields(pairs = pairs.len(), old = old.len()))]
+    pub async fn replace_faces(
+        conn: &mut PgConnection,
+        pairs: &[(Uuid, Uuid)],
+        old: &[Uuid],
+    ) -> Result<i64, AppError> {
+        let (from, to): (Vec<Uuid>, Vec<Uuid>) = pairs.iter().copied().unzip();
+        // The new faces are fresh, so nothing conflicts; the final count reads the pre-move state.
+        let dropped = sqlx::query_scalar!(
+            r#"WITH m AS (SELECT * FROM unnest($1::uuid[], $2::uuid[]) AS m(old_face, new_face)),
+                   pins AS (
+                       UPDATE face_pins fp SET face_id = m.new_face FROM m WHERE fp.face_id = m.old_face),
+                   flags AS (
+                       UPDATE face_flags ff SET face_id = m.new_face FROM m WHERE ff.face_id = m.old_face),
+                   hints AS (
+                       UPDATE ml_face_hints h SET face_id = m.new_face FROM m WHERE h.face_id = m.old_face),
+                   gone AS (SELECT id FROM unnest($3::uuid[]) AS g(id) WHERE id <> ALL($1))
+               SELECT (SELECT count(*) FROM face_pins WHERE face_id IN (SELECT id FROM gone))
+                    + (SELECT count(*) FROM face_flags WHERE face_id IN (SELECT id FROM gone))
+                    + (SELECT count(*) FROM ml_face_hints WHERE face_id IN (SELECT id FROM gone))
+                      AS "dropped!""#,
+            &from,
+            &to,
+            old,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!("DELETE FROM ml_faces WHERE id = ANY($1)", old)
+            .execute(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+        Ok(dropped)
+    }
+
+    /// Store a re-analysis's embedding on analysis `id` and clear its flag.
+    #[tracing::instrument(skip(ex, embedding))]
+    pub async fn set_reanalysed<'e, E>(ex: E, id: Uuid, embedding: &[f32]) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE ml_analyses
+                SET embedding = $2, reanalyze = false, analyzed_at = now() AT TIME ZONE 'utc'
+              WHERE id = $1",
+            id,
+            HalfVector::from_f32_slice(embedding) as HalfVector,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Flag for re-analysis every local analysis of `model_set` the drain can reach: a live,
+    /// analysed row carries its key and is analysable (thumbnailed, or received). Received
+    /// analyses stay the owner pull's (§14). Returns how many.
+    #[tracing::instrument(skip(ex))]
+    pub async fn request_reanalysis<'e, E>(ex: E, model_set: &str) -> Result<u64, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         let r = sqlx::query!(
-            "UPDATE ml_analyses SET reanalyze = true
-              WHERE id IN (SELECT id FROM ml_analyses
-                            WHERE model_set = $1 AND NOT reanalyze LIMIT $2)",
+            "UPDATE ml_analyses a SET reanalyze = true
+              WHERE a.model_set = $1 AND a.origin = 'local' AND NOT a.reanalyze
+                AND EXISTS (SELECT 1 FROM pictures p
+                             WHERE p.ml_key = a.ml_key AND p.deleted_at IS NULL
+                               AND p.ml_status = 'analyzed'
+                               AND (p.remote_picture_id IS NOT NULL
+                                    OR p.thumbnails_generated_at IS NOT NULL))",
             model_set,
-            limit,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(r.rows_affected())
+    }
+
+    /// Clear the flag of analyses no row can reach any more (see [`Self::request_reanalysis`]).
+    #[tracing::instrument(skip(ex))]
+    pub async fn drop_unreachable_reanalysis<'e, E>(ex: E) -> Result<u64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let r = sqlx::query!(
+            "UPDATE ml_analyses a SET reanalyze = false
+              WHERE a.reanalyze
+                AND NOT EXISTS (SELECT 1 FROM pictures p
+                                 WHERE p.ml_key = a.ml_key AND p.deleted_at IS NULL
+                                   AND p.ml_status = 'analyzed'
+                                   AND (p.remote_picture_id IS NOT NULL
+                                        OR p.thumbnails_generated_at IS NOT NULL))",
         )
         .execute(ex)
         .await
@@ -448,17 +475,23 @@ impl MlRepository {
                                                       ORDER BY c.ingested_at, c.id) AS rn
                          FROM (SELECT DISTINCT ON (p.ml_key)
                                       p.id, p.local_user_id, p.ml_key, p.orientation, p.ingested_at
-                                 FROM pictures p
-                                WHERE p.deleted_at IS NULL
-                                  AND (p.ml_status = 'pending'
-                                       AND CASE WHEN p.remote_picture_id IS NULL
-                                                THEN p.thumbnails_generated_at IS NOT NULL
-                                                ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END
-                                       OR p.ml_status = 'analyzed'
-                                          AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)
-                                          AND p.ml_key IN (SELECT a.ml_key FROM ml_analyses a
-                                                            WHERE a.reanalyze AND a.model_set = $1))
-                                  AND NOT EXISTS (
+                                 FROM (SELECT p.id, p.local_user_id, p.ml_key, p.orientation,
+                                              p.ingested_at, p.remote_picture_id
+                                         FROM pictures p
+                                        WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL
+                                          AND CASE WHEN p.remote_picture_id IS NULL
+                                                   THEN p.thumbnails_generated_at IS NOT NULL
+                                                   ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END
+                                       UNION ALL
+                                       -- Flagged keys, from the flags (none: no picture scan).
+                                       SELECT p.id, p.local_user_id, p.ml_key, p.orientation,
+                                              p.ingested_at, p.remote_picture_id
+                                         FROM ml_analyses a JOIN pictures p ON p.ml_key = a.ml_key
+                                        WHERE a.reanalyze AND a.model_set = $1
+                                          AND p.ml_status = 'analyzed' AND p.deleted_at IS NULL
+                                          AND (p.remote_picture_id IS NOT NULL
+                                               OR p.thumbnails_generated_at IS NOT NULL)) p
+                                WHERE NOT EXISTS (
                                       SELECT 1 FROM jobs j
                                        WHERE j.idempotency_key = 'ml:' || p.ml_key || ':' || $1
                                          AND j.status IN ('pending', 'processing'))

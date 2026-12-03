@@ -402,7 +402,7 @@ pub async fn reanalyze_ml(
     _auth: AuthAdmin,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let flagged = services::ml::request_reanalysis(&state.db, &state.settings).await?;
+    let flagged = services::ml::request_reanalysis(&state.db).await?;
     state.routines.ml_drain.trigger(());
     Ok(Json(serde_json::json!({ "flagged": flagged })))
 }

@@ -3,7 +3,7 @@
 use crate::registry::{self, ModelFile};
 use crate::{
     Detection, Engines, FaceDetector, FaceEmbedder, ImageEmbedder, MlError, Result, RgbImage,
-    TextEmbedder, preprocess, thresholds,
+    TextEmbedder, bbox_iou, preprocess, thresholds,
 };
 use ort::session::Session;
 use ort::value::Tensor;
@@ -142,20 +142,12 @@ impl FaceDetector for YuNet {
     }
 }
 
-fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
-    let ix = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
-    let iy = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
-    let inter = ix.max(0.0) * iy.max(0.0);
-    let union = a[2] * a[3] + b[2] * b[3] - inter;
-    if union > 0.0 { inter / union } else { 0.0 }
-}
-
 /// Greedy non-maximum suppression; the result is sorted by score, best first.
 fn nms(mut dets: Vec<Detection>, max_iou: f32) -> Vec<Detection> {
     dets.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut kept: Vec<Detection> = Vec::new();
     for d in dets {
-        if kept.iter().all(|k| iou(&k.bbox, &d.bbox) <= max_iou) {
+        if kept.iter().all(|k| bbox_iou(&k.bbox, &d.bbox) <= max_iou) {
             kept.push(d);
         }
     }

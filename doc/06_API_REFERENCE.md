@@ -492,7 +492,7 @@ interface PictureFaces {
 to it, unflags it, unpins that person from the picture's other faces and adds the person's manual tag
 under the primary root; on a one-face picture the previous person's manual tags go, as a rejection.
 `"not_a_person"` flags the face (per user) and unpins it; `null` unpins and unflags. A trashed
-picture is a `409`, so is `{"new"}` naming a category or the `unmatched` bucket. The model routine
+picture is a `409`, so is `{"new"}` naming a category or the `unmatched` bucket, and a face replaced meanwhile by an admin re-analysis. The model routine
 and the pipeline are woken for the picture.
 - `threshold` applies to the concept's active scorer; unset, it defaults to the instance's
   `ml_concept_threshold` (`0.003`) for zero-shot and `ml_probe_threshold` (`0.5`) once a probe is learned.
@@ -2815,12 +2815,15 @@ no retry: one that gains a thumbnail is re-pended by the drain. No body.
 
 ### `POST /api/admin/pictures/reanalyze-ml`
 
-Re-analyse every picture (feature 40 §5.3): every analysis of the current model set is flagged
-(`ml_analyses.reanalyze`, in `ml_drain_batch` batches), then `ml_drain` is woken. A flagged analysis
-stays in use until its replacement lands; the drain enqueues its key like a pending one. The new
-result replaces it in place, and each face pin, hold, *not a person* flag and owner hint moves to
-the new face with IoU ≥ 0.5; those with no match are dropped. A job that dies keeps the old analysis
-and clears the flag. `GET /api/admin/ml` counts the flagged ones (`reanalyzing`). No body.
+Re-analyse every picture (feature 40 §5.3): every **local** analysis of the current model set that a
+live, analysed, analysable row carries is flagged (`ml_analyses.reanalyze`, one statement), then
+`ml_drain` is woken. Received analyses are left to the owner pull. A flagged analysis stays in use
+until its replacement lands; the drain enqueues its key, and clears flags no row can reach any more.
+The new result replaces it in place: each old face is matched one-to-one to a new face (greedy by
+IoU, ≥ 0.5) and its pins, holds, *not a person* flags and owner hints move to it; the unmatched ones
+are dropped. A job that dies keeps the old analysis and clears the flag. `GET /api/admin/ml` counts
+the flagged ones (`reanalyzing`). No body. A `PUT /pictures/{id}/faces/{face_id}` racing the
+replacement of its face is a `409`.
 
 **Response `200`:** `{ flagged: number }`
 

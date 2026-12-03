@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"picture_id!\", local_user_id AS \"user_id!\", ml_key AS \"ml_key!\", orientation\n                 FROM (SELECT c.*, row_number() OVER (PARTITION BY c.local_user_id\n                                                      ORDER BY c.ingested_at, c.id) AS rn\n                         FROM (SELECT DISTINCT ON (p.ml_key)\n                                      p.id, p.local_user_id, p.ml_key, p.orientation, p.ingested_at\n                                 FROM (SELECT p.id, p.local_user_id, p.ml_key, p.orientation,\n                                              p.ingested_at, p.remote_picture_id\n                                         FROM pictures p\n                                        WHERE p.ml_status = 'pending' AND p.deleted_at IS NULL\n                                          AND CASE WHEN p.remote_picture_id IS NULL\n                                                   THEN p.thumbnails_generated_at IS NOT NULL\n                                                   ELSE p.ml_pull_since IS NOT NULL AND p.ml_retry_at IS NULL END\n                                       UNION ALL\n                                       -- Flagged keys, from the flags (none: no picture scan).\n                                       SELECT p.id, p.local_user_id, p.ml_key, p.orientation,\n                                              p.ingested_at, p.remote_picture_id\n                                         FROM ml_analyses a JOIN pictures p ON p.ml_key = a.ml_key\n                                        WHERE a.reanalyze AND a.model_set = $1\n                                          AND p.ml_status = 'analyzed' AND p.deleted_at IS NULL\n                                          AND (p.remote_picture_id IS NOT NULL\n                                               OR p.thumbnails_generated_at IS NOT NULL)) p\n                                WHERE NOT EXISTS (\n                                      SELECT 1 FROM jobs j\n                                       WHERE j.idempotency_key = 'ml:' || p.ml_key || ':' || $1\n                                         AND j.status IN ('pending', 'processing'))\n                                ORDER BY p.ml_key, p.remote_picture_id IS NOT NULL, p.ingested_at) c) r\n                ORDER BY rn, local_user_id\n                LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "picture_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "ml_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "orientation",
+        "type_info": "Int2",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3702c7322855757f39b29580055c8716e37ea0a48985df90a7c836783241c55b"
+}

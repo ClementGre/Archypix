@@ -253,15 +253,22 @@ With `ml_enabled = false` the drain does nothing.
 *Retry ML analysis* (`POST /admin/pictures/retry-ml`) sets every `failed` row back to `pending`.
 `unsupported` needs no retry: a row that gains a thumbnail is re-pended by the stale step.
 
-**Re-analyse all** (`POST /admin/pictures/reanalyze-ml`, admin) flags every analysis
-(`ml_analyses.reanalyze`). A flagged analysis stays live: readers keep using it and its rows stay
-`analyzed`, but the enqueue step takes its key through an analysable row. When the result lands,
-`record_analysis` replaces it **in place**, in the response's transaction: the embedding is
-updated, the new faces are inserted beside the old ones, every pin, hold, *not a person* flag and
-owner hint moves to the new face with IoU ≥ 0.5 in the raw frame (best match), the rest are dropped
-(counted in the log), the old faces are deleted, and every row of the key is invalidated. A job that
-dies withdraws the flag and keeps the old analysis. A job that ran with faces off keeps the old
-faces.
+**Re-analyse all** (`POST /admin/pictures/reanalyze-ml`, admin) flags (`ml_analyses.reanalyze`)
+every **local** analysis the drain can reach: a live, `analyzed` row carries its key and is
+analysable (thumbnailed, or received). Received analyses stay the owner pull's (§14). A flagged
+analysis stays live: readers keep using it and its rows stay `analyzed`, while the enqueue step
+takes its key from the flags. Each pass also clears the flags no row can reach any more, so the
+admin's `reanalyzing` count drains to 0.
+
+When the result lands, `record_analysis` replaces the analysis **in place**, in the response's
+transaction: the new faces are inserted at their indexes (the `(analysis_id, face_index)` uniqueness
+is deferred to commit), each old face is matched **one-to-one** to a new face, greedily by IoU in
+the raw frame from 0.5 (`domain::ml::match_faces`), its pins, holds, *not a person* flags and owner
+hints move to it, and the old faces are deleted with whatever had no match (counted in the log).
+The embedding is updated and every row of the key invalidated. A job that dies withdraws the flag
+and keeps the old analysis; a job run with faces off keeps the old faces. A face edited while it is
+being replaced is a `409`. This is also how an analysis recorded with faces off gains faces once
+they are back on.
 
 ### 5.4 Garbage collection
 
@@ -277,6 +284,7 @@ those faces are remapped first (§7.1, *re-analysis*), so the sweep never drops 
 ml_analyses (id uuid PK, ml_key text, model_set text, origin text CHECK (origin IN ('local','remote')),
              embedding halfvec(768), analyzed_at timestamp, UNIQUE (ml_key, model_set),
              reanalyze bool -- admin re-analysis pending (§5.3))
+            -- UNIQUE (analysis_id, face_index) is DEFERRABLE INITIALLY DEFERRED (§5.3 swap)
 ml_faces    (id uuid PK, analysis_id uuid REFERENCES ml_analyses ON DELETE CASCADE, face_index smallint,
              bbox real[4], landmarks real[10], score real, eligible bool, embedding halfvec(512))
             -- HNSW index on embedding (halfvec_cosine_ops)
@@ -854,6 +862,8 @@ filter. A `score` field is returned per item.
   - user-chosen names are never overridden;
   - conflicting hints → a `hint_conflict` board suggestion (each hint with its face count); naming
     stays the user's.
+- **Owner re-analysis** (§5.3) does not reach the readers' copies: a received analysis is pulled
+  once and never refreshed. Deferred.
 - **Trust:** remote vectors and hints are untrusted input. At worst they cause a wrong tag or a wrong
   suggestion on a received picture. Remote analyses are bounded (≤ 256 faces, the worker's geometry
   ranges, unit vectors), and a hint names a person only when **≥ 2** of its faces carry it and none
@@ -1189,7 +1199,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 **Phase 2.**
 - Faces switch: `MlAnalyzeConfig.faces` (absent → `true`), bound at claim from the instance `ml_faces_enabled` like
   the key; `archypix_ml::analyse(…, faces)` skips detection when off. An analysis recorded with faces off stays
-  faceless when the switch is turned back on (the key is `(ml_key, model_set)`): re-analysis is left open.
+  faceless when the switch is turned back on (the key is `(ml_key, model_set)`); the admin *Re-analyse all* (§5.3, after 12) now re-runs it.
 - Settings: `ml_enabled`, `ml_faces_enabled`, `ml_drain_interval_secs`, `ml_drain_batch` (step size),
   `ml_queue_cap` (live-job cap, new, 500), `ml_gc_interval_secs` (group *ML*). The rest of §17 lands with its consumer: `ml_faces_default_for_new_users` with the user
   `faces_enabled` (phase 6), `ml_models_dir` / `ml_text_idle_unload_secs` / `ml_concepts_default_list` with the

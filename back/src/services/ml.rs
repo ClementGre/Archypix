@@ -20,7 +20,7 @@ use archypix_common::settings::Settings;
 use archypix_common::transfer::MlAnalysis;
 use archypix_ml::MODEL_SET;
 use serde::Serialize;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Acquire, PgConnection, PgPool};
 use std::collections::BTreeSet;
 use tracing::info;
 use uuid::Uuid;
@@ -69,11 +69,11 @@ async fn record(
     let dropped = if MlRepository::insert_analysis(conn, ml_key, origin, analysis).await? {
         None
     } else {
-        MlRepository::replace_analysis(conn, ml_key, origin, analysis, faces).await?
+        replace(conn, ml_key, analysis, faces).await?
     };
     let replaced = dropped.is_some();
     if let Some(n @ 1..) = dropped {
-        info!(ml_key, dropped = n, "re-analysis dropped face corrections with no matching face");
+        info!(ml_key, dropped = n, "re-analysis dropped face corrections and hints with no matching face");
     }
     MlRepository::remap_face_refs(conn, MODEL_SET, Some(ml_key)).await?;
     let mut woken = users(&MlRepository::mark_analyzed(&mut *conn, ml_key, replaced).await?);
@@ -126,6 +126,7 @@ pub async fn drain(
     .await?;
     let reused = until_drained(batch, || MlRepository::reuse_pending(db, MODEL_SET, batch)).await?;
     let unsupported = until_drained(batch, || MlRepository::mark_unsupported(db, batch)).await?;
+    MlRepository::drop_unreachable_reanalysis(db).await?;
     // Local work first: a slow owner must not hold it back. Rows the pull leaves local follow.
     let mut enqueued = top_up(db, settings).await?;
     let pulled = federation::pull(db, cache, settings, fed).await?;
@@ -146,18 +147,43 @@ pub async fn drain(
     })
 }
 
-/// Admin re-analysis of everything (§5.3): flag every analysis; the drain re-runs them and each
-/// result replaces its analysis. Returns how many were flagged.
-pub async fn request_reanalysis(db: &PgPool, settings: &Settings) -> Result<u64, AppError> {
-    let batch = settings.get(keys::ML_DRAIN_BATCH);
-    let mut flagged = 0;
-    loop {
-        let n = MlRepository::request_reanalysis(db, MODEL_SET, batch).await?;
-        flagged += n;
-        if (n as i64) < batch {
-            return Ok(flagged);
-        }
+/// Admin re-analysis of everything (§5.3): flag every local analysis the drain can reach; the drain
+/// re-runs them and each result replaces its analysis. Returns how many were flagged.
+pub async fn request_reanalysis(db: &PgPool) -> Result<u64, AppError> {
+    MlRepository::request_reanalysis(db, MODEL_SET).await
+}
+
+/// Replace the flagged analysis of `ml_key` in place with `analysis` (§5.3): new faces first, then
+/// each face correction and hint moves to its one-to-one match, the rest dropped with the old
+/// faces. `faces: false` (detection was off) keeps the old faces. `None`: not flagged.
+async fn replace(
+    conn: &mut PgConnection,
+    ml_key: &str,
+    analysis: &MlAnalysis,
+    faces: bool,
+) -> Result<Option<i64>, AppError> {
+    // A savepoint inside the job's transaction; on its own, a transaction for the deferred
+    // `(analysis_id, face_index)` uniqueness.
+    let mut tx = conn.begin().await.map_err(map_sqlx_error)?;
+    let Some(id) = MlRepository::lock_reanalysis(&mut tx, ml_key, MODEL_SET).await? else {
+        return Ok(None);
+    };
+    let mut dropped = 0;
+    if faces {
+        let old = MlRepository::face_boxes(&mut *tx, id).await?;
+        MlRepository::insert_faces(&mut tx, id, &analysis.faces).await?;
+        let new: Vec<_> = MlRepository::face_boxes(&mut *tx, id)
+            .await?
+            .into_iter()
+            .filter(|(f, _)| !old.iter().any(|(o, _)| o == f))
+            .collect();
+        let pairs = ml::match_faces(&old, &new);
+        let old: Vec<Uuid> = old.into_iter().map(|(f, _)| f).collect();
+        dropped = MlRepository::replace_faces(&mut tx, &pairs, &old).await?;
     }
+    MlRepository::set_reanalysed(&mut *tx, id, &analysis.embedding).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(Some(dropped))
 }
 
 /// Admin retry: every live `failed` row back to `pending` for the next drain.

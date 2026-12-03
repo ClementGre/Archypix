@@ -130,10 +130,47 @@ pub fn validate(a: &MlAnalysis) -> Result<(), String> {
     Ok(())
 }
 
+/// Faces of a replaced analysis matched one-to-one to the new ones (§5.3): greedy by IoU, best
+/// first, from `REMATCH_MIN_IOU`. Returns `(old, new)` pairs.
+pub fn match_faces<T: Copy>(old: &[(T, [f32; 4])], new: &[(T, [f32; 4])]) -> Vec<(T, T)> {
+    let mut pairs: Vec<(f32, usize, usize)> = old
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (_, a))| {
+            new.iter()
+                .enumerate()
+                .map(move |(j, (_, b))| (archypix_ml::bbox_iou(a, b), i, j))
+        })
+        .filter(|(iou, ..)| *iou >= REMATCH_MIN_IOU)
+        .collect();
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (mut used_old, mut used_new) = (vec![false; old.len()], vec![false; new.len()]);
+    let mut out = Vec::new();
+    for (_, i, j) in pairs {
+        if !used_old[i] && !used_new[j] {
+            used_old[i] = true;
+            used_new[j] = true;
+            out.push((old[i].0, new[j].0));
+        }
+    }
+    out
+}
+
+/// IoU from which a re-analysed face is the same face (raw frame, as for pins, §7.1).
+pub const REMATCH_MIN_IOU: f32 = 0.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use archypix_common::transfer::MlFace;
+
+    #[test]
+    fn faces_match_one_to_one_best_first() {
+        let old = [(1, [0.0, 0.0, 0.2, 0.2]), (2, [0.02, 0.0, 0.2, 0.2]), (3, [0.8, 0.8, 0.1, 0.1])];
+        let new = [(10, [0.021, 0.0, 0.2, 0.2]), (11, [0.5, 0.5, 0.1, 0.1])];
+        // 2 is the closer to 10, so 1 finds nothing left; 3 has no match.
+        assert_eq!(match_faces(&old, &new), [(2, 10)]);
+    }
 
     fn analysis() -> MlAnalysis {
         MlAnalysis {

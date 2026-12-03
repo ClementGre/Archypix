@@ -479,7 +479,7 @@ async fn a_forced_re_analysis_replaces_the_analysis_and_carries_face_corrections
     }
 
     // Flagged: the analysed row is enqueued, and a dead job keeps the old analysis.
-    assert_eq!(ml::request_reanalysis(&db, &settings()).await.unwrap(), 1);
+    assert_eq!(ml::request_reanalysis(&db).await.unwrap(), 1);
     let report = drain(&db, &settings()).await.unwrap();
     assert_eq!(report.enqueued, 1);
     assert_eq!(status(&db, pic).await, "analyzed");
@@ -492,7 +492,7 @@ async fn a_forced_re_analysis_replaces_the_analysis_and_carries_face_corrections
 
     // Re-flagged, the result replaces it: the shifted face keeps its hold and flag, the vanished
     // one's flag is dropped.
-    ml::request_reanalysis(&db, &settings()).await.unwrap();
+    ml::request_reanalysis(&db).await.unwrap();
     let second = analysis_with(&[[0.11, 0.1, 0.2, 0.2], [0.3, 0.7, 0.1, 0.1]]);
     let woken = ml::record_analysis(&mut conn, &cfg(pic, "aa:1"), Some(&second))
         .await
@@ -514,4 +514,28 @@ async fn a_forced_re_analysis_replaces_the_analysis_and_carries_face_corrections
     assert_eq!(flagged, [new_face]);
     assert_eq!(count(&db, "SELECT count(*) FROM ml_faces").await, 2);
     assert_eq!(count(&db, "SELECT count(*) FROM ml_faces WHERE face_index < 0").await, 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn only_reachable_local_analyses_are_flagged_and_stranded_flags_clear(db: PgPool) {
+    let alice = common::seed_user_bare(&db).await;
+    let live = common::seed_thumbnailed_picture(&db, alice, "aa").await;
+    let trashed = common::seed_thumbnailed_picture(&db, alice, "bb").await;
+    let received = seed_received(&db, alice, "cc").await;
+    record(&db, live, "aa:1", 0).await;
+    record(&db, trashed, "bb:1", 0).await;
+    record(&db, received, "cc:1", 0).await;
+    exec(&db, "UPDATE pictures SET deleted_at = now() WHERE id = $1", trashed).await;
+    // The owner's analysis: §14's, never re-run here.
+    sqlx::query("UPDATE ml_analyses SET origin = 'remote' WHERE ml_key = 'cc:1'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    assert_eq!(ml::request_reanalysis(&db).await.unwrap(), 1);
+    // Its only row trashed, a flag is stranded: the drain clears it.
+    exec(&db, "UPDATE pictures SET deleted_at = now() WHERE id = $1", live).await;
+    let report = drain(&db, &settings()).await.unwrap();
+    assert_eq!(report.enqueued, 0);
+    assert_eq!(count(&db, "SELECT count(*) FROM ml_analyses WHERE reanalyze").await, 0);
 }

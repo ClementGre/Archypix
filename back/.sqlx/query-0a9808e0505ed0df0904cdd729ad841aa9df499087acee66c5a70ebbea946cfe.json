@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ml_analyses a SET reanalyze = false\n              WHERE a.reanalyze\n                AND NOT EXISTS (SELECT 1 FROM pictures p\n                                 WHERE p.ml_key = a.ml_key AND p.deleted_at IS NULL\n                                   AND p.ml_status = 'analyzed'\n                                   AND (p.remote_picture_id IS NOT NULL\n                                        OR p.thumbnails_generated_at IS NOT NULL))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0a9808e0505ed0df0904cdd729ad841aa9df499087acee66c5a70ebbea946cfe"
+}

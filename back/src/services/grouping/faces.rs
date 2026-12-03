@@ -255,8 +255,27 @@ pub async fn picture_faces(
 }
 
 /// `PUT /pictures/{id}/faces/{face_id}` (§10.5), in one transaction. Returns the people model id
-/// (for the caller's wakes) and the re-solved faces.
+/// (for the caller's wakes) and the re-solved faces. A face replaced meanwhile by a re-analysis
+/// (§5.3) is a `409`.
 pub async fn edit_face(
+    db: &PgPool,
+    text: &Arc<TextEncoder>,
+    user_id: Uuid,
+    picture_id: Uuid,
+    face_id: Uuid,
+    edit: FaceEdit,
+) -> Result<(Uuid, PictureFaces), AppError> {
+    apply_edit(db, text, user_id, picture_id, face_id, edit)
+        .await
+        .map_err(|e| match e {
+            AppError::DatabaseError(code, _) if code == "23503" => {
+                AppError::Conflict("the picture was re-analysed; reload its faces".into())
+            }
+            e => e,
+        })
+}
+
+async fn apply_edit(
     db: &PgPool,
     text: &Arc<TextEncoder>,
     user_id: Uuid,

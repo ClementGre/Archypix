@@ -735,7 +735,7 @@ ALTER TABLE ONLY public.ml_face_hints
     ADD CONSTRAINT ml_face_hints_pkey PRIMARY KEY (picture_id, face_id);
 
 ALTER TABLE ONLY public.ml_faces
-    ADD CONSTRAINT ml_faces_analysis_id_face_index_key UNIQUE (analysis_id, face_index);
+    ADD CONSTRAINT ml_faces_analysis_id_face_index_key UNIQUE (analysis_id, face_index) DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY public.ml_faces
     ADD CONSTRAINT ml_faces_pkey PRIMARY KEY (id);

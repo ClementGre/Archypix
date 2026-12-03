@@ -27,6 +27,15 @@ pub fn zero_shot(dot: f32) -> f32 {
     1.0 / (1.0 + (-(SIGLIP_LOGIT_SCALE * dot + SIGLIP_LOGIT_BIAS)).exp())
 }
 
+/// Intersection over union of two `[x, y, w, h]` boxes (the SQL `bbox_iou`).
+pub fn bbox_iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
+    let ix = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+    let iy = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+    let inter = ix.max(0.0) * iy.max(0.0);
+    let union = a[2] * a[3] + b[2] * b[3] - inter;
+    if union > 0.0 { inter / union } else { 0.0 }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MlError {
     /// The input bytes are not a decodable image — a verdict about the file.

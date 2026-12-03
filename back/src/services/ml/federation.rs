@@ -355,7 +355,8 @@ async fn apply(
         .take(faces)
         .collect();
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    let users = record(&mut tx, ml_key, MlOrigin::Remote, &analysis, true).await?;
+    let faces = settings.get(keys::ML_FACES_ENABLED);
+    let users = record(&mut tx, ml_key, MlOrigin::Remote, &analysis, faces).await?;
     MlRepository::insert_hints(&mut *tx, pictures, ml_key, MODEL_SET, &hints).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     out.users.extend(users);
