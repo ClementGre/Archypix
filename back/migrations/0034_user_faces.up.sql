@@ -9,3 +9,18 @@ CREATE TABLE user_faces (
 );
 CREATE INDEX idx_user_faces_picture ON user_faces (picture_id);
 CREATE INDEX idx_user_faces_person ON user_faces (person_id);
+
+-- Boxes are in the raw frame: an orientation edit keeps them, replaced pixels do not.
+CREATE FUNCTION drop_user_faces_on_new_content() RETURNS trigger
+    LANGUAGE plpgsql AS
+$$
+BEGIN
+    DELETE FROM user_faces WHERE picture_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER trg_pictures_user_faces_content
+    AFTER UPDATE OF content_hash ON pictures
+    FOR EACH ROW
+    WHEN (OLD.content_hash IS NOT NULL AND NEW.content_hash IS DISTINCT FROM OLD.content_hash)
+EXECUTE FUNCTION drop_user_faces_on_new_content();

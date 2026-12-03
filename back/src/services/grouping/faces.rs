@@ -20,7 +20,7 @@ use crate::services::tag_metadata::set_display_name;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -257,7 +257,7 @@ pub async fn picture_faces(
         FaceView {
             id: d.id,
             index: -1,
-            bbox: bbox(&d.bbox),
+            bbox: d.bbox,
             score: 1.0,
             eligible: false,
             not_a_person: false,
@@ -295,12 +295,6 @@ pub async fn picture_faces(
         faces: detected.chain(drawn).collect(),
         face_unknown,
     })
-}
-
-fn bbox(v: &[f32]) -> [f32; 4] {
-    let mut b = [0.0; 4];
-    b.iter_mut().zip(v).for_each(|(o, x)| *o = *x);
-    b
 }
 
 /// `PUT /pictures/{id}/faces/{face_id}` (§10.5) on a detected or a drawn face, in one
@@ -499,6 +493,9 @@ async fn apply_edit(
 /// A face replaced meanwhile by a re-analysis (§5.3) is a `409`.
 fn reanalysed(e: AppError) -> AppError {
     match e {
+        AppError::DatabaseError(code, m) if code == "23503" && m.contains("person_id_fkey") => {
+            AppError::Conflict("the person was deleted meanwhile; reload".into())
+        }
         AppError::DatabaseError(code, _) if code == "23503" => {
             AppError::Conflict("the picture was re-analysed; reload its faces".into())
         }
@@ -516,13 +513,27 @@ async fn create_person(
     name: &str,
 ) -> Result<Uuid, AppError> {
     let model_id = loaded.model.id;
-    let (label, display) = name_label(name, |l| {
-        label_taken(loaded.groups(), trees, model_id, None, l)
-    });
-    let id =
-        GroupingRepository::create_group(&mut *tx, model_id, &label, None, &serde_json::json!({}))
-            .await?
-            .id;
+    // A concurrent create may take the label first: retry past it, in a savepoint.
+    let mut lost: Vec<String> = Vec::new();
+    let (id, display) = loop {
+        let (label, display) = name_label(name, |l| {
+            lost.iter().any(|x| x == l) || label_taken(loaded.groups(), trees, model_id, None, l)
+        })
+        .map_err(AppError::BadRequest)?;
+        let mut sp = tx.begin().await.map_err(map_sqlx_error)?;
+        let data = serde_json::json!({});
+        match GroupingRepository::create_group(&mut *sp, model_id, &label, None, &data).await {
+            Ok(g) => {
+                sp.commit().await.map_err(map_sqlx_error)?;
+                break (g.id, display);
+            }
+            Err(AppError::Conflict(_)) if lost.len() < 5 => {
+                sp.rollback().await.map_err(map_sqlx_error)?;
+                lost.push(label);
+            }
+            Err(e) => return Err(e),
+        }
+    };
     if let (Some(display), Some(cfg)) = (display, primary_tree(trees, model_id)) {
         let (_, _, groups) = model_groups(&mut *tx, model_id).await?;
         if let Some(path) = cfg.config.group_path(&groups, id) {

@@ -60,17 +60,32 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
     const settingsDirty = JSON.stringify(settings) !== serverKey
     const dirty = settingsDirty || !!configDraft?.dirty
     const pending = update.isPending || replaceConfig.isPending
+    // A primary grouping tree takes no gates (feature 40 §8); the server refuses them.
+    const primaryTree = service.service_type === 'grouping'
+        && !!((configDraft?.config ?? service.config) as GroupingConfig).primary
+    const gated = settings.requires.length + settings.excludes.length > 0
 
     const save = async (): Promise<boolean> => {
-        try {
-            if (settingsDirty) {
-                const changed = Object.fromEntries(
-                    Object.entries(settings).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(server[k as keyof Settings])),
-                ) as ServicePatch
-                if (changed.name !== undefined) changed.name = changed.name.trim()
-                await update.mutateAsync({id: service.id, body: changed})
-            }
+        const patch = async () => {
+            if (!settingsDirty) return
+            const changed = Object.fromEntries(
+                Object.entries(settings).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(server[k as keyof Settings])),
+            ) as ServicePatch
+            if (changed.name !== undefined) changed.name = changed.name.trim()
+            await update.mutateAsync({id: service.id, body: changed})
+        }
+        const put = async () => {
             if (configDraft?.dirty) await replaceConfig.mutateAsync({id: service.id, config: configDraft.config})
+        }
+        try {
+            // A primary tree takes no gates: they go before it becomes primary, come back after it stops.
+            if (primaryTree) {
+                await patch()
+                await put()
+            } else {
+                await put()
+                await patch()
+            }
             toast.success('Service saved')
             return true
         } catch (err) {
@@ -87,9 +102,6 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
     useRegisterUnsaved(`service:${service.id}`, dirty, save)
 
     const typeLabel = SERVICE_TYPE_LABEL[service.service_type]
-    // A primary grouping tree takes no gates (feature 40 §8); saving it primary clears them.
-    const primaryTree = service.service_type === 'grouping'
-        && !!((configDraft?.config ?? service.config) as GroupingConfig).primary
 
     return (
         <div className="flex flex-col md:h-full">
@@ -140,7 +152,10 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                     <section>
                         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Gates</h3>
                         <div className="space-y-2 rounded-lg border p-3 text-sm">
-                            <PrimaryLocked locked={primaryTree}>
+                            <PrimaryLocked locked={primaryTree && !gated}>
+                                {primaryTree && gated && (
+                                    <p className="text-[11px] text-destructive">A primary tree takes no gates: remove them, or move them to the model's scope.</p>
+                                )}
                                 <TagListField
                                     label="Requires"
                                     values={settings.requires}

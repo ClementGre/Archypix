@@ -134,6 +134,15 @@ BEGIN
     RETURN NEW;
 END $$;
 
+CREATE FUNCTION public.drop_user_faces_on_new_content() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM user_faces WHERE picture_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
 CREATE FUNCTION public.faces_default() RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
@@ -971,6 +980,8 @@ CREATE UNIQUE INDEX uq_picture_tag_source ON public.tags USING btree (picture_id
 CREATE UNIQUE INDEX uq_received_picture ON public.pictures USING btree (local_user_id, remote_picture_id) WHERE (remote_picture_id IS NOT NULL);
 
 CREATE TRIGGER create_user_settings AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.create_user_settings();
+
+CREATE TRIGGER trg_pictures_user_faces_content AFTER UPDATE OF content_hash ON public.pictures FOR EACH ROW WHEN (((old.content_hash IS NOT NULL) AND (new.content_hash IS DISTINCT FROM old.content_hash))) EXECUTE FUNCTION public.drop_user_faces_on_new_content();
 
 CREATE TRIGGER trg_user_storage_pictures_del BEFORE DELETE ON public.pictures FOR EACH ROW EXECUTE FUNCTION public.user_storage_pictures();
 

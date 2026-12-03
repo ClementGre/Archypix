@@ -209,10 +209,24 @@ fn check_prune(service_type: ServiceType, prune: Option<bool>) -> Result<(), App
     Ok(())
 }
 
-/// Whether a stored config is a primary grouping tree, which takes no tree gates (feature 40 §8).
-fn is_primary(service_type: ServiceType, config: &serde_json::Value) -> bool {
-    service_type == ServiceType::Grouping
-        && serde_json::from_value::<GroupingConfig>(config.clone()).is_ok_and(|c| c.is_primary())
+/// A primary grouping tree takes no tree gates (feature 40 §8): dropping them would tag pictures
+/// they kept out, so they are refused and belong in the model's scope gates.
+fn check_primary_gates(
+    service_type: ServiceType,
+    config: &serde_json::Value,
+    requires: &[String],
+    excludes: &[String],
+) -> Result<(), AppError> {
+    let primary = service_type == ServiceType::Grouping
+        && serde_json::from_value::<GroupingConfig>(config.clone()).is_ok_and(|c| c.is_primary());
+    if primary && !(requires.is_empty() && excludes.is_empty()) {
+        return Err(AppError::BadRequest(
+            "a primary grouping tree takes no gates (every group must be represented): \
+             move them to the model's scope gates"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// A grouping tree's changes reach its model's decisions: wake the model routine.
@@ -261,7 +275,7 @@ pub async fn create_service(
     Json(payload): Json<CreateServiceRequest>,
 ) -> Result<Json<ServiceDetailResponse>, AppError> {
     let user_id = auth.user_id()?;
-    let mut fields = payload.fields.validated().map_err(AppError::BadRequest)?;
+    let fields = payload.fields.validated().map_err(AppError::BadRequest)?;
     check_prune(
         payload.service_type,
         Some(fields.prune_shadowed_manual_tags),
@@ -271,10 +285,12 @@ pub async fn create_service(
         .config
         .unwrap_or_else(|| default_config(payload.service_type));
     let config = validate_config(&state, user_id, None, payload.service_type, &raw).await?;
-    if is_primary(payload.service_type, &config) {
-        fields.requires.clear();
-        fields.excludes.clear();
-    }
+    check_primary_gates(
+        payload.service_type,
+        &config,
+        &fields.requires,
+        &fields.excludes,
+    )?;
 
     let service = TaggingServiceRepository::create(
         &state.db,
@@ -341,14 +357,12 @@ pub async fn update_service(
         .await?
         .ok_or(AppError::NotFound)?;
     check_prune(current.service_type, patch.prune_shadowed_manual_tags)?;
-    let gated = |g: &Option<Vec<String>>| g.as_ref().is_some_and(|g| !g.is_empty());
-    if is_primary(current.service_type, &current.config)
-        && (gated(&patch.requires) || gated(&patch.excludes))
-    {
-        return Err(AppError::BadRequest(
-            "a primary grouping tree takes no gates: every group must be represented".into(),
-        ));
-    }
+    check_primary_gates(
+        current.service_type,
+        &current.config,
+        patch.requires.as_deref().unwrap_or_default(),
+        patch.excludes.as_deref().unwrap_or_default(),
+    )?;
     let service = services::tagging::update_service(
         &state.db,
         state.cache.as_ref(),
@@ -395,26 +409,9 @@ pub async fn replace_config(
         &payload.config,
     )
     .await?;
-    // Becoming primary clears the tree gates too (feature 40 §8).
-    if is_primary(svc.service_type, &config) {
-        TaggingServiceRepository::replace_gating_and_config(
-            &state.db,
-            service_id,
-            &[],
-            &[],
-            &config,
-        )
+    check_primary_gates(svc.service_type, &config, &svc.requires, &svc.excludes)?;
+    TaggingServiceRepository::set_config(&state.db, user_id, service_id, svc.service_type, &config)
         .await?;
-    } else {
-        TaggingServiceRepository::set_config(
-            &state.db,
-            user_id,
-            service_id,
-            svc.service_type,
-            &config,
-        )
-        .await?;
-    }
     TaggingServiceRepository::touch_invalidated(&state.db, service_id).await?;
     state.routines.pipeline.trigger(user_id);
     wake_model(&state, svc.service_type, &svc.config);

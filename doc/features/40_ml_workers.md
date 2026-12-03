@@ -514,10 +514,12 @@ A service of type `grouping` projects one model into one tag tree. It computes n
 - **Derived levels** (`year`, `country`, `region`, `category`) are renamed only through
   `tag_metadata.display_name`. Renaming the level tag is refused (409).
 - **A primary is never filtered:** every group must be represented, else a manual tag would keep a
-  group the tree drops. Its tree gates, `select`, `faces_per_picture`, `min_group_size` and
-  `unnamed: false` are cleared on save (also when an existing tree becomes primary; migration 0035
-  cleared the existing ones). Filtered views are non-primary trees. Hiding a group on the board
-  still applies.
+  group the tree drops. Its `select` (but `subtree`, which is layout: it roots the paths),
+  `faces_per_picture`, `min_group_size` and `unnamed: false` are cleared on save, also when an
+  existing tree becomes primary. Tree gates are **refused** (`400`: dropping them would tag pictures
+  they kept out); they belong in the model's scope gates. Migration 0035 cleared the existing
+  primaries and ANDed their gates into their model's scope. Filtered views are non-primary trees.
+  Hiding a group on the board still applies.
 - **Read-only trees:** their grouping tags are not removable (no ×, WebDAV 409). Manual tags under
   their roots are allowed and ignored by the model.
 - **No primary:** the model still learns and its page works. Face edits write pins only, and no
@@ -1460,7 +1462,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   `OrientedContainImage`'s new `overlay` (display frame, zoomed with the image), mapped through the draft orientation.
   Ineligible faces are drawn faint so they can still be pinned. *New person* sends the typed name's tag label, or a free
   `Someone_N` when that label is unusable or taken, then sets the typed name as the path's display name (without a primary
-  tree, only the label, with a toast). Strokes and labels keep their screen size under zoom (`--zoom`).
+  tree, only the label, with a toast). *Superseded after 0.2.0: the server derives the label and writes the name (§10.4).* Strokes and labels keep their screen size under zoom (`--zoom`).
   The face menu portals into the fullscreen element when there is one.
 - **`ModelPicker`** offers *People* (get-or-create) when the model does not exist; the rule builder and board read the existing
   model only (`usePeopleGroups`), so browsing never creates it. Rule descriptions name people from the board.
@@ -1510,7 +1512,9 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   the slug (`slugify_label`) **directly** (no tag-rename cascade: it has no manual tags); a name with
   other letters keeps the free `Person_N` label and is written as its `tag_metadata.display_name` at
   the primary path (the phase-7 fallback; skipped without a primary tree or with an existing row; the
-  routine has no cache handle, so the tag tree cache refreshes on its TTL). An identity hint also
+  routine has no cache handle, so the tag tree cache refreshes on its TTL). *After 0.2.0: any name
+  with letters left once accents are stripped becomes the slug, the name its display name; only a
+  name with none (`李`) keeps the free label.* An identity hint also
   links `identity` unless another person already carries it; a name hint never does. Skipped when
   the slug is taken or a category label. Conflicting hints do nothing (suggestions still have no API,
   see phase 7).
@@ -1713,20 +1717,27 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 **After 0.2.0 (user feedback).**
 - **Merge into** is a searchable list (`GroupPicker`, also the face menu's person list, the tree editor's group choices and the rule person leaves) instead of a
   select that overflowed.
-- **Names end to end** (§10.4): the server derives labels from typed names (`TagPath::slugify_label`
-  now strips accents like the frontend) and writes the display name in the same transaction; the board
-  rename sends `name`; hint naming slugifies too (`Élodie` → `Elodie` + display name) and moves the
-  person's metadata with its path; a category change moves it as well. The slug leaked where the
+- **Names end to end** (§10.4): the server derives labels from typed names (`name_label`: accents
+  stripped for names only, so `slugify_label` and segmentation paths are unchanged; the name must be
+  a valid display name, the label is capped at 100 characters; a concurrent create retries the next
+  suffix) and writes the display name in the same transaction; the board rename sends `name` (not
+  with a category change in the same edit) and offers a merge when the name matches a sibling;
+  hint naming slugifies too (`Élodie` → `Elodie` + display name, refused on a taken, level or bucket
+  label) and moves the person's metadata with its path; a category change moves it as well. A row
+  already at the new path is stale and gives way (`move_metadata`); the tag-rename cascade keeps its
+  target-wins rule for real merges. The slug leaked where the
   frontend wrote the display name in a second request (the board never refetched) and where a rename
   replaced only the label.
 - **Primary trees are never filtered** (§8): fields disabled in the editor with a note, cleared server
-  side, migration 0035 for existing primaries.
+  side (gates refused), migration 0035 for existing primaries. The service editor sends the gates
+  before the config when the tree is (becoming) primary, after it otherwise.
 - **Videos in faces mode** show the analysed frame (the large thumbnail) instead of the player; F
   stays Vidstack's full screen while the player shows.
 - **The viewer stays open** when an edit takes the picture out of its list (a pool grid emptied by
   naming its last face); ←/→ go on from where it sat.
-- **Face tools:** *Rest not people* and *Draw a face* (§10.5; `user_faces`, migration 0034), and the
-  auto-named person prompt. Not checked in a browser.
+- **Face tools:** *Rest not people* and *Draw a face* (§10.5; `user_faces`, migration 0034: dropped
+  when the picture's pixels change, deduplicated on a merge), and the auto-named person prompt (with
+  a merge offered when the new name takes an existing person's label). Not checked in a browser.
 
 ---
 

@@ -68,10 +68,12 @@ export function GroupPicker({groups, onPick, selected, heading, placeholder = 'S
 }
 
 /** The picker behind a select-like button. `multiple` keeps it open to toggle several groups. */
-export function GroupPickerButton({label, placeholder, multiple, className, ...picker}: Parameters<typeof GroupPicker>[0] & {
+export function GroupPickerButton({label, placeholder, multiple, className, children, ...picker}: Omit<Parameters<typeof GroupPicker>[0], 'children'> & {
     label: ReactNode
     multiple?: boolean
     className?: string
+    /** Extra command groups, handed the popover's `close`. */
+    children?: (close: () => void) => ReactNode
 }) {
     const [open, setOpen] = useState(false)
     return (
@@ -86,7 +88,9 @@ export function GroupPickerButton({label, placeholder, multiple, className, ...p
                 <GroupPicker {...picker} placeholder={placeholder} onPick={(g) => {
                     picker.onPick(g)
                     if (!multiple) setOpen(false)
-                }}/>
+                }}>
+                    {children?.(() => setOpen(false))}
+                </GroupPicker>
             </PopoverContent>
         </Popover>
     )

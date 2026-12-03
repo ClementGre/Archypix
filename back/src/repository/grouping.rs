@@ -111,7 +111,7 @@ pub fn push_pool_face(q: &mut QueryBuilder<Postgres>, model_id: Uuid) {
 pub struct DrawnFace {
     pub id: Uuid,
     pub person_id: Uuid,
-    pub bbox: Vec<f32>,
+    pub bbox: [f32; 4],
 }
 
 pub struct GroupingRepository;
@@ -587,7 +587,21 @@ impl GroupingRepository {
                       AND NOT EXISTS (SELECT 1 FROM face_pins q JOIN ml_faces g ON g.id = q.face_id
                                        WHERE q.model_id = $1 AND q.person_id = $3
                                          AND g.analysis_id = f.analysis_id)),
-               uf AS (UPDATE user_faces SET person_id = $3 WHERE person_id = $2),
+               -- A drawn face of `from` goes where `into` already has a drawn or pinned face.
+               uf_dup AS (
+                   SELECT u.id FROM user_faces u
+                    WHERE u.person_id = $2
+                      AND (EXISTS (SELECT 1 FROM user_faces v
+                                    WHERE v.person_id = $3 AND v.picture_id = u.picture_id)
+                        OR EXISTS (SELECT 1 FROM face_pins q
+                                     JOIN ml_faces g ON g.id = q.face_id
+                                     JOIN ml_analyses a ON a.id = g.analysis_id
+                                     JOIN pictures p ON p.ml_key = a.ml_key
+                                    WHERE q.model_id = $1 AND q.person_id IN ($2, $3)
+                                      AND p.id = u.picture_id))),
+               ufd AS (DELETE FROM user_faces WHERE id IN (SELECT id FROM uf_dup)),
+               uf AS (UPDATE user_faces SET person_id = $3
+                       WHERE person_id = $2 AND id NOT IN (SELECT id FROM uf_dup)),
                d AS (
                    INSERT INTO derived_members (model_id, picture_id, group_id, face_id, how, score, anchored)
                    SELECT model_id, picture_id, $3, face_id, how, score, anchored FROM derived_members
@@ -1062,14 +1076,21 @@ impl GroupingRepository {
     where
         E: Executor<'e, Database = Postgres>,
     {
-        sqlx::query_as!(
-            DrawnFace,
+        let rows = sqlx::query!(
             "SELECT id, person_id, bbox FROM user_faces WHERE picture_id = $1 ORDER BY created_at",
             picture_id
         )
         .fetch_all(ex)
         .await
-        .map_err(map_sqlx_error)
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| DrawnFace {
+                id: r.id,
+                person_id: r.person_id,
+                bbox: r.bbox.try_into().unwrap_or_default(),
+            })
+            .collect())
     }
 
     #[tracing::instrument(skip(ex, bbox))]

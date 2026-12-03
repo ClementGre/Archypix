@@ -18,7 +18,7 @@ use crate::repository::pipeline::PipelineRepository;
 use crate::repository::tag::TagRepository;
 use crate::repository::tag_metadata::TagMetadataRepository;
 use crate::repository::tagging::TaggingServiceRepository;
-use crate::services::tag_metadata::set_display_name;
+use crate::services::tag_metadata::{move_metadata, set_display_name};
 use archypix_common::error::{AppError, map_sqlx_error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -499,14 +499,20 @@ pub async fn update_group(
     let (model, rows, groups) = owned_group(db, user_id, model_id, group_id).await?;
     let row = rows.iter().find(|g| g.id == group_id).expect("checked");
     let trees = trees(db, user_id).await?;
+    let bad = |m: &str| Err(AppError::BadRequest(m.into()));
+    if e.name.is_some() && e.slug.is_some() {
+        return bad("send name or slug, not both");
+    }
+    // Both move the path: one at a time, so it is computed once.
+    if (e.name.is_some() || e.slug.is_some()) && e.category.is_some() {
+        return bad("rename and change the category in separate edits");
+    }
     let (slug, display) = match (&e.name, &e.slug) {
-        (Some(_), Some(_)) => {
-            return Err(AppError::BadRequest("send name or slug, not both".into()));
-        }
-        (Some(name), None) => {
+        (Some(name), _) => {
             let (label, display) = name_label(name, |l| {
                 l != row.slug && label_taken(&groups, &trees, model_id, row.parent_id, l)
-            });
+            })
+            .map_err(AppError::BadRequest)?;
             (Some(label), Some(display))
         }
         (None, slug) => (
@@ -562,13 +568,10 @@ pub async fn update_group(
                 .pop()
                 .unwrap_or_else(|| tree.config.root_path())
                 .join([slug]);
-            let taken = match model.kind {
-                GroupingKind::Timeline => groups.by_slug(slug),
-                _ => groups.child(row.parent_id, slug),
-            };
-            if taken.is_some() {
+            if label_taken(&groups, &trees, model_id, row.parent_id, slug) {
                 return Err(AppError::Conflict(
-                    "a sibling already has this slug — merge instead".into(),
+                    "a sibling, a level or the unmatched bucket has this slug — merge instead"
+                        .into(),
                 ));
             }
             validate_rename(db, user_id, &old, &new).await?;
@@ -595,13 +598,16 @@ pub async fn update_group(
         };
         GroupingRepository::update_model(&mut *tx, user_id, model_id, &patch).await?;
     }
-    // Written at the current path: a rename cascade carries it to the new one.
+    // Written at the current path: a rename cascade carries it to the new one, where a row left by
+    // a former group is stale (the cascade would keep it over ours).
     if let (Some(display), Some(path)) = (display, &path) {
         set_display_name(&mut tx, user_id, path.as_ltree(), display).await?;
+        if let Some(rn) = &out.rename {
+            TagMetadataRepository::delete_many(&mut *tx, user_id, &[rn.new_tag.clone()]).await?;
+        }
     }
     if let Some((old, new)) = &moved {
-        TagMetadataRepository::rename_subtree(&mut *tx, user_id, old.as_ltree(), new.as_ltree())
-            .await?;
+        move_metadata(&mut tx, user_id, old.as_ltree(), new.as_ltree()).await?;
     }
     if e.hidden.is_some_and(|h| h != row.hidden) || direct_slug.is_some() || e.category.is_some() {
         let members = GroupingRepository::member_pictures(&mut *tx, model_id, &[group_id]).await?;

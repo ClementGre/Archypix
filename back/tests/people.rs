@@ -794,6 +794,47 @@ async fn drawn_faces_place_their_person(db: PgPool) {
     let view = faces::picture_faces(&db, &text(), k.user, p).await.unwrap();
     assert!(view.faces.iter().all(|x| !x.drawn));
     assert_eq!(view.faces[0].person.as_ref().unwrap().person_id, bob);
+
+    // Merged into a person pinned on the picture, a drawn face goes rather than doubling them.
+    let (q, g) = pic(&db, &k, "b", &[near(ALICE, STRONG, 101)]).await;
+    edit(&db, &k, q, g[0], Some(PersonChoice::Id(alice))).await;
+    let face = faces::NewFace {
+        bbox: [0.5, 0.5, 0.2, 0.2],
+        person: PersonChoice::New {
+            new: "Carol".into(),
+        },
+    };
+    faces::draw_face(&db, &text(), k.user, q, face)
+        .await
+        .unwrap();
+    let carol = group(&db, k.model, "Carol").await.unwrap();
+    let out = board::merge_group(&db, k.user, k.model, carol, alice)
+        .await
+        .unwrap();
+    let rn = out.rename.unwrap();
+    rename(&db, k.user, &rn.old_tag, &rn.new_tag).await.unwrap();
+    let view = faces::picture_faces(&db, &text(), k.user, q).await.unwrap();
+    assert!(view.faces.iter().all(|x| !x.drawn));
+}
+
+/// A rename moves the path, as a category change does: not both in one edit.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn rename_and_category_are_separate_edits(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let p = person(&db, &k, "Alice", None).await;
+    let edit = board::GroupEdit {
+        name: Some("Zoé".into()),
+        category: Some(None),
+        ..Default::default()
+    };
+    let res = board::update_group(&db, k.user, k.model, p, edit).await;
+    assert!(matches!(res, Err(AppError::BadRequest(_))));
+    let edit = board::GroupEdit {
+        name: Some(" ".into()),
+        ..Default::default()
+    };
+    let res = board::update_group(&db, k.user, k.model, p, edit).await;
+    assert!(matches!(res, Err(AppError::BadRequest(_))), "an empty name");
 }
 
 /// *Not a person* for every face nobody is on or pinned to, in one go.

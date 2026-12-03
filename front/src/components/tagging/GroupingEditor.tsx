@@ -272,7 +272,10 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
     const primary = draft.primary ?? false
     // Becoming primary drops the filters (the server clears them, and the tree gates, too).
     const setBasics = (patch: Partial<GroupingConfig>) => set(patch.primary
-        ? {...patch, select: undefined, faces_per_picture: undefined, min_group_size: undefined, unnamed: undefined}
+        ? {
+            ...patch, faces_per_picture: undefined, min_group_size: undefined, unnamed: undefined,
+            select: draft.select?.subtree ? {subtree: draft.select.subtree} : undefined,
+        }
         : patch)
 
     return (
@@ -350,24 +353,29 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
 
             <div className="space-y-2 rounded-lg border p-3">
                 <h4 className="text-xs font-medium text-muted-foreground">Selection</h4>
+                {/* The subtree roots the tree's paths (layout), so a primary keeps it. */}
+                {!people && !timeline && (
+                    <div className="space-y-1">
+                        <Label className="text-xs text-muted-foreground">Concept subtree</Label>
+                        <GroupPickerButton groups={groups} selected={select.subtree} className="w-full text-xs"
+                                           onPick={(g) => setSelect({subtree: g.id})} placeholder="Search concepts…"
+                                           label={subtree ? groupName(subtree) : 'The whole concept tree'}>
+                            {(close) => (
+                                <CommandGroup>
+                                    <CommandItem value={WHOLE} onSelect={() => {
+                                        setSelect({subtree: undefined})
+                                        close()
+                                    }}>The whole concept tree</CommandItem>
+                                </CommandGroup>
+                            )}
+                        </GroupPickerButton>
+                    </div>
+                )}
                 <PrimaryLocked locked={primary}>
                     {people ? (
                         <NameSetField label="Only these categories" names={peopleCategories(model).all} values={select.categories ?? []}
                                       onChange={(categories) => setSelect({categories})}/>
-                    ) : timeline ? (
-                        <TimelineSelect select={select} onChange={setSelect}/>
-                    ) : (
-                        <div className="space-y-1">
-                            <Label className="text-xs text-muted-foreground">Concept subtree</Label>
-                            <GroupPickerButton groups={groups} selected={select.subtree} className="w-full text-xs"
-                                               onPick={(g) => setSelect({subtree: g.id})} placeholder="Search concepts…"
-                                               label={subtree ? groupName(subtree) : 'The whole concept tree'}>
-                                <CommandGroup>
-                                    <CommandItem value={WHOLE} onSelect={() => setSelect({subtree: undefined})}>The whole concept tree</CommandItem>
-                                </CommandGroup>
-                            </GroupPickerButton>
-                        </div>
-                    )}
+                    ) : timeline && <TimelineSelect select={select} onChange={setSelect}/>}
                     <div className="grid gap-2 sm:grid-cols-2">
                         <GroupSetField label="Only these groups" groups={groups} values={select.include ?? []}
                                        onChange={(include) => setSelect({include})}/>

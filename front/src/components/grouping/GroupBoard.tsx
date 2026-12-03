@@ -398,6 +398,12 @@ function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
     const done = {onSuccess: onClose, onError}
     // A non-Latin name slugifies to `untitled`: the label is editable for that case.
     const slug = dialog?.kind === 'new' && label !== null ? TagPath.slugify(label) : TagPath.slugify(text)
+    // Renaming to another group's name (or label) is most likely a merge.
+    const typed = text.trim().toLowerCase()
+    const twin = dialog?.kind === 'rename' && typed
+        ? groups.find((g) => g.id !== dialog.group.id && g.parent_id === dialog.group.parent_id
+            && g.data.kind === dialog.group.data.kind && (groupName(g).toLowerCase() === typed || g.slug === slug))
+        : undefined
 
     const submit = () => {
         if (!dialog) return
@@ -458,7 +464,23 @@ function BoardDialogs({modelId, kind, groups, dialog, onClose, onRemoved}: {
                                     <Input id="group-label" value={label ?? TagPath.slugify(text)} onChange={(e) => setLabel(e.target.value)}
                                            className="h-8 font-mono text-xs"/>
                                 </>
-                            ) : text.trim() && <p className="font-mono text-[11px] text-muted-foreground">Tag label: {slug}</p>}
+                            ) : twin && dialog?.kind === 'rename' && (
+                                <div className="flex items-center gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
+                                    <span className="flex-1"><b>{groupName(twin)}</b> already exists: renaming keeps both.</span>
+                                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => {
+                                        const ids = descendantIds(groups, dialog.group.id)
+                                        mergeGroup.mutate({modelId, groupId: dialog.group.id, into: twin.id}, {
+                                            onSuccess: () => {
+                                                onRemoved(ids, twin.id)
+                                                onClose()
+                                            },
+                                            onError,
+                                        })
+                                    }}>
+                                        <GitMerge className="mr-1 h-3.5 w-3.5"/> Merge into it
+                                    </Button>
+                                </div>
+                            )}
                             {dialog?.kind === 'rename' && dialog.group.path && (
                                 <p className="text-xs text-muted-foreground">
                                     Renames the tag everywhere and shows the name as typed. To join another {copy.group}, merge instead.

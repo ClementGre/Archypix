@@ -488,7 +488,7 @@ Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`
 `useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
 `ModelPicker` offers *People* (get-or-create) when the people model does not exist yet; `GroupingEditor` adds the people options
 (unnamed, by category, faces per picture, categories selection; on a primary tree the filtering fields and the service gates are
-disabled by `PrimaryLocked`, and turning *primary* on clears them), and `PredicateBuilder` the *Person* / *People count* leaves and the
+disabled by `PrimaryLocked` and turning *primary* on clears them, the subtree kept; gates already set stay editable with a warning, and `ServiceEditor` sends them before the config when the tree is primary, after it otherwise), and `PredicateBuilder` the *Person* / *People count* leaves and the
 *Faces* / *Unknown faces* fields. **Timeline** models (§7.3) reuse the same board in two sections (`timelineSections`): *Zones* by
 size, then *Trips and events* (series with their events, lone events) newest first; a row's second line is its place and span
 (`timelineSummary`), with *conflict*, *out of series* and *made from your tags* marks. The `…` menu adds the place corrections

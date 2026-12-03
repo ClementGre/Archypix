@@ -432,7 +432,7 @@ interface Group {
 | `DELETE /grouping-models/{id}?promote_tags=` | — | `{ deleted: true }`; its trees are deleted (tags promoted or removed), then its state |
 | `GET /grouping-models/{id}/groups` | — | `Group[]` (live groups, parents first) |
 | `POST /grouping-models/{id}/groups` | `{ slug, parent_id?, prompts?, threshold?, exclusive? }` | the group; `409` on a taken sibling slug |
-| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug? \| name?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug?, hidden?, category? (null: default), identity? (null unlinks), share_name? }`; timeline: `{ slug?, hidden?, correction? }` | `{ ok: true }`; `400` on another kind's fields |
+| `PATCH /grouping-models/{id}/groups/{gid}` | `{ slug? \| name?, hidden?, prompts?, threshold? (null resets), exclusive? }`; people: `{ slug? \| name?, hidden?, category? (null: default), identity? (null unlinks), share_name? }`; timeline: `{ slug? \| name?, hidden?, correction? }` | `{ ok: true }`; `400` on another kind's fields |
 | `POST /grouping-models/{id}/groups/{gid}/merge` | `{ into }` | `{ ok: true }` |
 | `DELETE /grouping-models/{id}/groups/{gid}` | — | `{ deleted: true }` |
 | `GET /grouping-models/{id}/pictures` | `group?`, `state?` (`members` default \| `unmatched` \| `face_unknown` \| `pool`), + every `GET /pictures` list param | `PictureListResult` |
@@ -450,8 +450,9 @@ interface Group {
 - `name` (exclusive with `slug`) is free text: the label is derived from it (accents stripped, other
   characters `_`, `Someone` when nothing is left, `_2`, `_3`… past a sibling, level or bucket) and the
   name becomes the `display_name` at the group's primary path (cleared when it equals the label);
-  without a primary tree only the label changes. A people category change moves the person's path
-  metadata with it.
+  without a primary tree only the label changes. A name that is no valid display name (empty, over
+  128 characters) is a `400`, so is `name` or `slug` together with `category`. A people category
+  change moves the person's path metadata with it.
 - A board delete also removes the group's manual tags under the primary root (else they would re-seed
   it) and deletes its subtree.
 - `state=unmatched` lists in-scope live pictures with no cached member; `face_unknown` those with a
@@ -1572,8 +1573,10 @@ interface GroupingConfig {
 ```
 
 A people primary tree created without `unmatched` gets `"Unknown"`. A primary tree takes no
-filtering: `select`, `faces_per_picture`, `min_group_size` and `unnamed: false` are cleared on save,
-and so are its gates (on `PUT …/config`; a `PATCH` setting gates on a primary is a `400`). Kind options on a tree of
+filtering: `select` (but `select.subtree`, which roots its paths), `faces_per_picture`,
+`min_group_size` and `unnamed: false` are cleared on save. It takes no gates either: a create or
+`PUT …/config` making a gated tree primary, or a `PATCH` setting gates on a primary, is a `400`
+(move them to the model's scope gates). Kind options on a tree of
 another kind (people, `select.subtree`, timeline) are a `400`. Timeline levels: the series level only
 for an event in a series, no year for a zone, an unknown place skips its levels; derived levels
 (years, countries, regions) are renamed only via `display_name` (`409`).

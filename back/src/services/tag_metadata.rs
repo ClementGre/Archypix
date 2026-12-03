@@ -340,6 +340,22 @@ pub async fn set_display_name(
     Ok(())
 }
 
+/// Move a path's metadata (subtree) to `new`, which no tag owns yet: a row already there is stale
+/// and gives way, unlike the rename cascade's merge rule.
+pub async fn move_metadata(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    old: &str,
+    new: &str,
+) -> Result<(), AppError> {
+    if old == new {
+        return Ok(());
+    }
+    TagMetadataRepository::delete_many(&mut *conn, user_id, &[new.to_string()]).await?;
+    TagMetadataRepository::rename_subtree(&mut *conn, user_id, old, new).await?;
+    Ok(())
+}
+
 /// *Reset metadata* (§6): drop the rows, keep the tags.
 #[tracing::instrument(skip(db, cache, paths), fields(user_id = %user_id, count = paths.len()))]
 pub async fn delete(

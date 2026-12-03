@@ -8,13 +8,14 @@ use crate::domain::grouping::people::{
     self, HintWho, MAX_PROTOTYPES, MergeCandidate, ModelState, PersonData, Pin, Prototype,
     Suggestion,
 };
-use crate::domain::grouping::{How, ModelGroup, dot, name_label};
+use crate::domain::grouping::{How, ModelGroup, dot, name_slug};
+use crate::domain::tag_metadata::validate_display_name;
 use crate::repository::grouping::{GroupPatch, GroupingRepository};
 use crate::repository::ml::MlRepository;
 use crate::repository::pipeline::PipelineRepository;
 use crate::repository::tag_metadata::TagMetadataRepository;
 use crate::services::grouping::board;
-use crate::services::tag_metadata::set_display_name;
+use crate::services::tag_metadata::{move_metadata, set_display_name};
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use archypix_ml::thresholds;
@@ -340,34 +341,49 @@ async fn name_from_hints(
         .map(|g| g.slug.clone())
         .collect();
     let user_id = loaded.model.user_id;
+    let trees = super::trees(db, user_id).await?;
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     for g in unnamed {
         let Some(who) = hints.get(&g.id).and_then(|h| people::naming_hint(h)) else {
             continue;
         };
         let Some(text) = who.text() else { continue };
-        // A taken label is likely the same person: left to a merge, not a `_2`.
-        let (slug, display) = name_label(text, |_| false);
-        if taken.contains(&slug) || loaded.groups().is_level(&slug) {
-            continue;
-        }
-        let display = display.filter(|_| matches!(who, HintWho::Name(_)));
-        if let Some(old) = paths.get(&g.id) {
-            let path = old
-                .rsplit_once('.')
-                .map_or(slug.clone(), |(p, _)| format!("{p}.{slug}"));
-            if *old != path {
-                TagMetadataRepository::rename_subtree(&mut *tx, user_id, old, &path).await?;
+        // A taken label is likely the same person: left to a merge, not a `_2`. No label at all
+        // (`李`): the free label stays, with the name as display name.
+        let slug = match name_slug(text) {
+            Some(s)
+                if taken.contains(&s)
+                    || board::label_taken(loaded.groups(), &trees, model_id, None, &s) =>
+            {
+                continue;
             }
-            let named = TagMetadataRepository::find_many(&mut *tx, user_id, &[path.clone()])
-                .await?
-                .iter()
-                .any(|m| m.display_name.is_some());
-            if display.is_some() && !named {
-                set_display_name(&mut tx, user_id, &path, display).await?;
+            s => s,
+        };
+        let display = validate_display_name(text)
+            .ok()
+            .filter(|d| matches!(who, HintWho::Name(_)) && slug.as_deref() != Some(d.as_str()));
+        match (paths.get(&g.id), &slug) {
+            (Some(old), _) => {
+                let path = match &slug {
+                    Some(s) => old
+                        .rsplit_once('.')
+                        .map_or(s.clone(), |(p, _)| format!("{p}.{s}")),
+                    None => old.clone(),
+                };
+                move_metadata(&mut tx, user_id, old, &path).await?;
+                let named = TagMetadataRepository::find_many(&mut *tx, user_id, &[path.clone()])
+                    .await?
+                    .iter()
+                    .any(|m| m.display_name.is_some());
+                if display.is_some() && !named {
+                    set_display_name(&mut tx, user_id, &path, display).await?;
+                } else if slug.is_none() {
+                    continue;
+                }
             }
+            (None, None) => continue,
+            (None, Some(_)) => {}
         }
-        let slug = Some(slug);
         let mut data = PersonData::from_group(g);
         data.unnamed = false;
         if let HintWho::Identity(i) = &who

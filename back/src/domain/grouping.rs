@@ -6,7 +6,10 @@ pub mod people;
 pub mod timeline;
 
 use crate::domain::tag::{Tag, TagPath, TagSource};
+use crate::domain::tag_metadata::validate_display_name;
 use chrono::NaiveDateTime;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -150,20 +153,33 @@ pub fn parse_slug(raw: &str) -> Result<String, String> {
     TagPath::parse(slug, false).map(|p| p.as_ltree().to_string())
 }
 
-/// The label of a group named `name` (§10.4): the slugified name, suffixed `_2`, `_3`… while
-/// `taken`, with `name` as its display name when the label differs.
-pub fn name_label(name: &str, taken: impl Fn(&str) -> bool) -> (String, Option<String>) {
-    let name = name.trim();
-    let base = match TagPath::slugify_label(name) {
-        s if s == "untitled" && !name.eq_ignore_ascii_case("untitled") => "Someone".to_string(),
-        s => s,
-    };
+/// The label a name slugifies to, accents stripped (`Élodie` → `Elodie`); `None` when nothing is
+/// left. Capped well under the ltree label limit.
+pub fn name_slug(name: &str) -> Option<String> {
+    let plain: String = name.nfd().filter(|c| !is_combining_mark(*c)).collect();
+    let slug = TagPath::slugify_label(&plain);
+    let slug: String = slug.chars().take(MAX_NAME_LABEL).collect();
+    let slug = slug.trim_end_matches('_');
+    (slug != "untitled" || name.trim().eq_ignore_ascii_case("untitled")).then(|| slug.to_string())
+}
+
+const MAX_NAME_LABEL: usize = 100;
+
+/// The label of a group named `name` (§10.4): its [`name_slug`] (else `Someone`), suffixed `_2`,
+/// `_3`… while `taken`, with `name` as its display name when the label differs. `Err` on a name
+/// that is no valid display name.
+pub fn name_label(
+    name: &str,
+    taken: impl Fn(&str) -> bool,
+) -> Result<(String, Option<String>), String> {
+    let name = validate_display_name(name)?;
+    let base = name_slug(&name).unwrap_or_else(|| "Someone".into());
     let label = std::iter::once(base.clone())
         .chain((2..).map(|n| format!("{base}_{n}")))
         .find(|l| !taken(l))
         .expect("an unbounded sequence");
-    let display = (label != name).then(|| name.to_string());
-    (label, display)
+    let display = (label != name).then_some(name);
+    Ok((label, display))
 }
 
 // ── The group tree ───────────────────────────────────────────────────────────────
@@ -654,12 +670,16 @@ impl GroupingConfig {
         self.primary.unwrap_or(false)
     }
 
-    /// A primary shows every group (§8): its filtering options are cleared.
+    /// A primary shows every group (§8): its filtering options are cleared. `select.subtree` is
+    /// layout (it roots the paths), so it stays.
     pub fn without_filters(self) -> Self {
         Self {
             unnamed: true,
             min_group_size: default_min_group_size(),
-            select: Select::default(),
+            select: Select {
+                subtree: self.select.subtree,
+                ..Select::default()
+            },
             faces_per_picture: None,
             ..self
         }
@@ -1185,17 +1205,37 @@ mod tests {
     }
 
     #[test]
+    fn a_primary_keeps_its_subtree_but_no_filter() {
+        let sub = Uuid::new_v4();
+        let mut c = cfg("Kinds");
+        c.select = Select {
+            subtree: Some(sub),
+            include: vec![Uuid::new_v4()],
+            ..Default::default()
+        };
+        c.min_group_size = 3;
+        let c = c.without_filters();
+        assert_eq!(c.select.subtree, Some(sub), "layout, not a filter");
+        assert!(c.select.include.is_empty() && c.min_group_size == 1);
+    }
+
+    #[test]
     fn name_labels_slugify_dedup_and_keep_the_name() {
         let none = |_: &str| false;
-        assert_eq!(name_label("Alice", none), ("Alice".into(), None));
+        let ok = |n: &str| name_label(n, none).unwrap();
+        assert_eq!(ok("Alice"), ("Alice".into(), None));
         assert_eq!(
-            name_label(" Élodie Dupont ", none),
+            ok(" Élodie Dupont "),
             ("Elodie_Dupont".into(), Some("Élodie Dupont".into()))
         );
-        assert_eq!(name_label("李", none), ("Someone".into(), Some("李".into())));
+        assert_eq!(ok("李"), ("Someone".into(), Some("李".into())));
+        assert_eq!(name_slug("李"), None);
+        assert!(name_label("  ", none).is_err());
+        assert!(name_label(&"a".repeat(500), none).is_err());
+        assert_eq!(name_slug(&"abc ".repeat(40)).unwrap().len(), 99, "capped, no trailing _");
         let taken = |l: &str| l == "Alice" || l == "Alice_2";
         assert_eq!(
-            name_label("Alice", taken),
+            name_label("Alice", taken).unwrap(),
             ("Alice_3".into(), Some("Alice".into()))
         );
     }

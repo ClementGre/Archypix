@@ -14,7 +14,7 @@ import {useLightboxStore} from '@/stores/lightbox'
 import {apiErrorMessage} from '@/api/client'
 import {isRestFace, isUnknownFace, orientBox, personName, personNames, unorientBox} from '@/lib/faces'
 import {groupName} from '@/lib/models'
-import {cn} from '@/lib/utils'
+import {cn, TagPath} from '@/lib/utils'
 import type {FaceChoice, FaceView, ModelGroup, PictureFaces} from '@/lib/types'
 
 /** Stops a click reaching the Lightbox backdrop (closes it) or the zoom area (pans); portals bubble
@@ -28,19 +28,28 @@ const stop = {
 type Person = string | { new: string }
 
 /** Choosing someone else for a face on an auto-named person: rename / merge it, or this face only. */
-function AutoNamedChoice({from, person, target, busy, onWhole, onFace}: {
+function AutoNamedChoice({from, person, target, clash, busy, onWhole, onMerge, onFace}: {
     from: ModelGroup
     person: Person
     target: ModelGroup | undefined
+    /** A person whose label the new name would take: merging into them is offered too. */
+    clash: ModelGroup | undefined
     busy: boolean
     onWhole: () => void
+    onMerge: (into: string) => void
     onFace: () => void
 }) {
     const to = typeof person === 'string' ? (target ? groupName(target) : '…') : person.new
     return (
         <div className="space-y-2 p-3 text-xs">
             <p><i>{groupName(from)}</i> was found by the model ({from.member_count} picture{from.member_count === 1 ? '' : 's'}).</p>
-            <Button size="sm" className="h-8 w-full justify-start text-xs" autoFocus disabled={busy} onClick={onWhole}>
+            {clash && (
+                <Button size="sm" className="h-8 w-full justify-start text-xs" autoFocus disabled={busy} onClick={() => onMerge(clash.id)}>
+                    Merge <i className="mx-1">{groupName(from)}</i> into {groupName(clash)}
+                </Button>
+            )}
+            <Button size="sm" variant={clash ? 'outline' : 'default'} className="h-8 w-full justify-start text-xs" autoFocus={!clash}
+                    disabled={busy} onClick={onWhole}>
                 {typeof person === 'string' ? <>Merge <i className="mx-1">{groupName(from)}</i> into {to}</> : <>Rename <i className="mx-1">{groupName(from)}</i> to {to}</>}
             </Button>
             <Button size="sm" variant="outline" className="h-8 w-full justify-start text-xs" disabled={busy} onClick={onFace}>
@@ -84,17 +93,20 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
         if (auto && person !== auto.id) setPending(person)
         else write(person)
     }
+    const merge = (into: string) => auto && model
+        && mergeGroup.mutate({modelId: model.id, groupId: auto.id, into}, {onSuccess: onDone, onError})
     const whole = () => {
         if (!pending || !auto || !model) return
-        const done = {onSuccess: onDone, onError}
-        if (typeof pending === 'string') mergeGroup.mutate({modelId: model.id, groupId: auto.id, into: pending}, done)
-        else updateGroup.mutate({modelId: model.id, groupId: auto.id, body: {name: pending.new}}, done)
+        if (typeof pending === 'string') merge(pending)
+        else updateGroup.mutate({modelId: model.id, groupId: auto.id, body: {name: pending.new}}, {onSuccess: onDone, onError})
     }
 
     if (pending && auto) {
-        return <AutoNamedChoice from={auto} person={pending} target={groups.find((g) => g.id === pending)}
+        const clash = typeof pending === 'string' ? undefined
+            : groups.find((g) => g.id !== auto.id && !g.parent_id && g.slug === TagPath.slugify(pending.new))
+        return <AutoNamedChoice from={auto} person={pending} target={groups.find((g) => g.id === pending)} clash={clash}
                                 busy={mergeGroup.isPending || updateGroup.isPending || edit.isPending}
-                                onWhole={whole} onFace={() => write(pending)}/>
+                                onWhole={whole} onMerge={merge} onFace={() => write(pending)}/>
     }
     // Tagged here but on no face: the likeliest picks first.
     const hinted = new Set(faces.face_unknown.map((p) => p.person_id))
