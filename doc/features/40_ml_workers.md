@@ -1617,7 +1617,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   year for a zone, an unknown place skips its levels; `leaf: series` still tags zones and events
   outside a series. `abroad_only` compares with the country of the zone holding the most members
   (no zone: nothing is abroad); `min_days` applies to events and series.
-- **Corrections:** `PATCH …/groups/{gid}` `{correction: zone | not_zone | split_series | detach}`;
+- **Corrections:** `PATCH …/groups/{gid}` `{correction: zone | not_zone | split_series | detach}` (phase 12 adds `reattach`);
   the first three append the group's place to the model settings' `zones` / `not_zones` /
   `no_series` (undo by editing those lists), `detach` sets the event's `detached`. T3
   (`series_removal`): `event` detaches the pictures' events, `series` appends the series place to
@@ -1631,8 +1631,10 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 **Phase 12.**
 - **One board, two sections:** zones, then trips (series with their events, lone events). Corrections
   are `…` menu items; the three place lists are edited, and undone, with the model settings on the
-  same page, each entry named after the group whose place lies within 2 km (else its coordinates).
-- **Detach has no undo:** the API only sets `detached`; the board shows the mark. Open.
+  same page, each entry named after the group at that point, else the nearest within 2 km, else its
+  coordinates.
+- **Reattach:** a new `correction: reattach` (backend) undoes `detach`; the board offers *put back in
+  its series* on a detached event.
 - **Model settings** (thresholds, name templates, `series_removal`) are editable on the page, beyond
   the §16 row. A timeline primary tree made from *New model* gets `layout: [year]`.
 - **Merges stay within a kind** (event → event, zone → zone) in the board's merge dialog.

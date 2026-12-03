@@ -451,6 +451,8 @@ pub enum PlaceCorrection {
     SplitSeries,
     /// An event leaves its series.
     Detach,
+    /// A detached event may join a series again.
+    Reattach,
 }
 
 /// What an edit leaves to the caller: a rename for the tag-rename cascade (a primary tree exists).
@@ -558,11 +560,16 @@ fn edited_data(
     }
     if timeline {
         let mut data = TimelineData::read(&row.data).ok_or(AppError::NotFound)?;
-        if e.correction == Some(PlaceCorrection::Detach) {
-            if data.kind != Kind::Event {
+        match e.correction {
+            Some(PlaceCorrection::Detach) if data.kind != Kind::Event => {
                 return bad("only an event leaves its series");
             }
-            data.detached = true;
+            Some(PlaceCorrection::Detach) => data.detached = true,
+            Some(PlaceCorrection::Reattach) if !data.detached => {
+                return bad("only a detached event can be put back");
+            }
+            Some(PlaceCorrection::Reattach) => data.detached = false,
+            _ => {}
         }
         return Ok(serde_json::to_value(data).expect("timeline data serializes"));
     }
@@ -614,7 +621,7 @@ fn corrected_settings(
     let data = TimelineData::read(&row.data).ok_or(AppError::NotFound)?;
     let mut s = TimelineSettings::read(&model.settings);
     let list = match (c, data.kind) {
-        (PlaceCorrection::Detach, _) => return Ok(None),
+        (PlaceCorrection::Detach | PlaceCorrection::Reattach, _) => return Ok(None),
         (PlaceCorrection::Zone, Kind::Event | Kind::Series) => &mut s.zones,
         (PlaceCorrection::NotZone, Kind::Zone) => &mut s.not_zones,
         (PlaceCorrection::SplitSeries, Kind::Series) => &mut s.no_series,

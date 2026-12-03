@@ -41,7 +41,7 @@ export const KIND_COPY: Record<ModelKind, {
         empty: "No zones or events yet. They appear once dated pictures are in scope, or tag pictures under the primary tree's root.",
         lists: [['unmatched', 'Pictures in no group', 'Every dated picture in scope is in a zone or an event.']],
         merge: 'Its pictures join the target, which keeps its name.',
-        remove: 'The group (a series: with its events), its rejections and your manual tags under its path are deleted. The model may find it again from the pictures: to stop it tagging, hide it instead.',
+        remove: 'The group, its events if a series, and your manual tags under it are deleted. The model may find it again; to stop it tagging, hide it instead.',
     },
 }
 
@@ -69,8 +69,10 @@ export function timelineSummary(g: ModelGroup): string {
     return [d.place?.label ?? 'No place', when].filter(Boolean).join(' · ')
 }
 
-/** The group whose place lies nearest a corrected point (within 2 km), to name a settings entry. */
+/** The group at a corrected point (the correction copied its place), else the nearest within 2 km. */
 export function groupAt(groups: ModelGroup[], [lat, lng]: [number, number]): ModelGroup | null {
+    const exact = groups.find((g) => g.data.place?.lat === lat && g.data.place.lng === lng)
+    if (exact) return exact
     let best: ModelGroup | null = null
     let bestD = 2000
     for (const g of groups) {

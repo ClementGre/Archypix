@@ -361,6 +361,32 @@ async fn t3_series_removal(db: PgPool) {
         grouping_tags(&db, b).await,
         ["Recurring.Vannes_2024_05", "Trips.2024.Vannes_2024_05"]
     );
+
+    // Board `reattach` undoes it: the series forms again; only a detached event takes it.
+    let reattach = || board::GroupEdit {
+        correction: Some(serde_json::from_value(json!("reattach")).unwrap()),
+        ..Default::default()
+    };
+    let (sept, may) = (g["Vannes_2024_09"].0, g["Vannes_2024_05"].0);
+    assert!(
+        board::update_group(&db, lib.user, lib.model, may, reattach())
+            .await
+            .is_err()
+    );
+    board::update_group(&db, lib.user, lib.model, sept, reattach())
+        .await
+        .unwrap();
+    settle(&db, &lib).await;
+    let g = groups(&db, lib.model).await;
+    assert!(!g["Vannes_2024_09"].1.detached);
+    assert_eq!(
+        grouping_tags(&db, b).await,
+        ["Recurring.Vannes", "Trips.2024.Vannes.Vannes_2024_05"]
+    );
+    assert_eq!(
+        grouping_tags(&db, c).await,
+        ["Recurring.Vannes", "Trips.2024.Vannes.Vannes_2024_09"]
+    );
 }
 
 /// Groups stick to the previous run: a renamed event keeps its name and takes a new picture.

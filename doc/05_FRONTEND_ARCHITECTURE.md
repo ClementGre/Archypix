@@ -485,7 +485,7 @@ Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`
 *Faces* / *Unknown faces* fields. **Timeline** models (§7.3) reuse the same board in two sections (`timelineSections`): *Zones* by
 size, then *Trips and events* (series with their events, lone events) newest first; a row's second line is its place and span
 (`timelineSummary`), with *conflict*, *out of series* and *made from your tags* marks. The `…` menu adds the place corrections
-(*this place is a zone*, *not a zone*, *split this series*, *take out of its series*: `PATCH …/groups/{gid}` `{correction}`), merges stay
+(*this place is a zone*, *not a zone*, *split this series*, *take out of* / *put back in its series*: `PATCH …/groups/{gid}` `{correction}`), merges stay
 within a kind, and `TimelineGroupInfo` shows the picked group's place hierarchy, span and flags. `TimelineSettingsFields` (with the
 scope gates) edits the thresholds, name templates, series-tag removal and the *Place corrections* lists — removing an entry undoes it.
 `GeoNamesCredit` (CC BY 4.0) sits under the board and the group facts. `NewModelDialog` switches between concepts and timeline (a

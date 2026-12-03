@@ -12,6 +12,7 @@ import {
     Hand,
     House,
     ImageIcon,
+    Link2,
     MapPinOff,
     MoreHorizontal,
     Pencil,
@@ -291,6 +292,7 @@ function placeCorrections(g: ModelGroup): [PlaceCorrection, string, typeof House
     if (place && kind === 'zone') out.push(['not_zone', 'Not a zone', MapPinOff])
     if (place && kind === 'series') out.push(['split_series', 'Split this series', Split])
     if (kind === 'event' && g.parent_id && !detached) out.push(['detach', 'Take out of its series', Unlink])
+    if (detached) out.push(['reattach', 'Put back in its series', Link2])
     return out
 }
 
@@ -351,7 +353,7 @@ function GroupActions({modelId, group, kind, onDialog}: {
                             {modelId, groupId: group.id, body: {correction}},
                             {
                                 onSuccess: () => toast.success(label, {
-                                    description: correction === 'detach'
+                                    description: correction === 'detach' || correction === 'reattach'
                                         ? 'The model re-runs shortly.'
                                         : 'The model re-runs shortly. Undo it under Place corrections.',
                                 }),

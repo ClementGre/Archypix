@@ -82,7 +82,7 @@ export async function createGroup(modelId: string, body: NewGroupBody): Promise<
 }
 
 /** Timeline board corrections (§7.3): the first three append the group's place to a settings list. */
-export type PlaceCorrection = 'zone' | 'not_zone' | 'split_series' | 'detach'
+export type PlaceCorrection = 'zone' | 'not_zone' | 'split_series' | 'detach' | 'reattach'
 
 /** `threshold: null` resets it to the active scorer's default; people: `category` / `identity` null
  *  reset to the default category / unlink. */

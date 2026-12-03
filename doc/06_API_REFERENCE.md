@@ -462,7 +462,7 @@ interface Group {
   corrections; edit them here to undo one.
 - Timeline `correction`: `"zone"` (an event or series place is a zone: appended to `zones`),
   `"not_zone"` (a zone: `not_zones`), `"split_series"` (a series: `no_series`), `"detach"` (an
-  event leaves its series); `400` on another kind or a group without a place. Timeline slugs are
+  event leaves its series), `"reattach"` (a detached event may join one again; `400` otherwise); `400` on another kind or a group without a place. Timeline slugs are
   unique in the model; the routine owns series membership, so a rename never moves an event.
 - Removing a series-level tag of a primary timeline tree follows `series_removal`: `picture` rejects
   the picture from the series and its event, `event` detaches the picture's event, `series` appends
