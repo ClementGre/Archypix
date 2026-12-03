@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT tag_path::text as \"tag_path!\", display_name, description, cover_picture_id,\n                      cover_focus, color, date_from, date_to, show_when_empty, sort_index,\n                      children_order as \"children_order!: TagOrder\", children_order_desc,\n                      view_mode as \"view_mode!: TagViewMode\",\n                      subtag_placement as \"subtag_placement?: TagSubtagPlacement\",\n                      grouping, webdav_dir_name, sensitive\n               FROM tag_metadata\n               WHERE user_id = $1\n                 AND ($2::text[] IS NULL OR tag_path = ANY($2::text[]::ltree[]))",
+  "query": "SELECT tag_path::text as \"tag_path!\", display_name, description, cover_picture_id,\n                      cover_focus, color, date_from, date_to, show_when_empty, sort_index,\n                      children_order as \"children_order!: TagOrder\", children_order_desc,\n                      view_mode as \"view_mode!: TagViewMode\",\n                      subtag_placement as \"subtag_placement?: TagSubtagPlacement\",\n                      grouping, webdav_dir_name, sensitive, children_collapsed,\n                      children_shape as \"children_shape!: TagTileShape\", children_thumbnails\n               FROM tag_metadata\n               WHERE user_id = $1\n                 AND ($2::text[] IS NULL OR tag_path = ANY($2::text[]::ltree[]))",
   "describe": {
     "columns": [
       {
@@ -120,7 +120,8 @@
                 "date_from",
                 "date_to",
                 "path",
-                "display_name"
+                "display_name",
+                "count"
               ]
             }
           }
@@ -218,6 +219,50 @@
             "name": "sensitive"
           }
         }
+      },
+      {
+        "ordinal": 17,
+        "name": "children_collapsed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tag_metadata",
+            "name": "children_collapsed"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "children_shape!: TagTileShape",
+        "type_info": {
+          "Custom": {
+            "name": "tag_tile_shape",
+            "kind": {
+              "Enum": [
+                "landscape",
+                "portrait",
+                "round"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tag_metadata",
+            "name": "children_shape"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "children_thumbnails",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tag_metadata",
+            "name": "children_thumbnails"
+          }
+        }
       }
     ],
     "parameters": {
@@ -243,8 +288,11 @@
       true,
       false,
       true,
+      false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "4d1faff11d6479c3aa373a4895253925d0b59cbd401d0a0c95ac53ba2be8070a"
+  "hash": "4736f14e4dde734394049a74a487d72701079dc5f98a95667c74193baacd580a"
 }

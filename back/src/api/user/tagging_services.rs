@@ -229,6 +229,27 @@ fn check_primary_gates(
     Ok(())
 }
 
+/// A people tree created or moved to a new root seeds that root's view defaults (feature 40 §19).
+async fn seed_root_view(
+    state: &AppState,
+    user_id: Uuid,
+    svc_type: ServiceType,
+    old: Option<&serde_json::Value>,
+    new: &serde_json::Value,
+) -> Result<(), AppError> {
+    if svc_type != ServiceType::Grouping {
+        return Ok(());
+    }
+    let parse = |v: &serde_json::Value| serde_json::from_value::<GroupingConfig>(v.clone()).ok();
+    let Some(cfg) = parse(new) else {
+        return Ok(());
+    };
+    if old.and_then(parse).is_some_and(|o| o.root == cfg.root) {
+        return Ok(());
+    }
+    services::grouping::seed_root_view(&state.db, state.cache.as_ref(), user_id, &cfg).await
+}
+
 /// A grouping tree's changes reach its model's decisions: wake the model routine.
 fn wake_model(state: &AppState, svc_type: ServiceType, config: &serde_json::Value) {
     if svc_type == ServiceType::Grouping {
@@ -303,6 +324,7 @@ pub async fn create_service(
     // New service: last_invalidated_at = NOW() by default, so all existing pictures are dirty.
     state.routines.pipeline.trigger(user_id);
     wake_model(&state, service.service_type, &service.config);
+    seed_root_view(&state, user_id, service.service_type, None, &service.config).await?;
 
     let active_shares = active_share_set(&state, user_id).await?;
     Ok(Json(service_to_detail(service, &active_shares)))
@@ -416,6 +438,7 @@ pub async fn replace_config(
     state.routines.pipeline.trigger(user_id);
     wake_model(&state, svc.service_type, &svc.config);
     wake_model(&state, svc.service_type, &config);
+    seed_root_view(&state, user_id, svc.service_type, Some(&svc.config), &config).await?;
 
     let svc = TaggingServiceRepository::get_by_owner_and_id(&state.db, user_id, service_id)
         .await?

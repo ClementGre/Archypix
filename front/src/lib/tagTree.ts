@@ -9,10 +9,13 @@
 // without a query. The server never sorts tags.
 
 import {TagPath} from '@/lib/utils'
-import type {TagCounts, TagCover, TagListItem, TagMeta, TagOrder} from '@/lib/types'
+import type {TagCounts, TagCover, TagListItem, TagMeta, TagOrder, TagTileShape} from '@/lib/types'
 
 /** Gap between consecutive `sort_index` slots — sparse, so a drag usually writes one row (§7). */
 export const SORT_STEP = 100
+
+/** A child tile's width / height per its parent's `children_shape` (round: the circle plus its label). */
+export const TILE_WIDTH: Record<TagTileShape, number> = {landscape: 1.4, portrait: 0.75, round: 0.8}
 
 export interface TagNode {
     /** Wire (ltree) path; `''` is the root view (§3.3). */
@@ -26,6 +29,8 @@ export interface TagNode {
     cover: TagCover | null
     live: TagCounts
     trashed?: TagCounts
+    /** An auto-named people group (feature 40): sorts last whatever the order. */
+    unnamed: boolean
     children: TagNode[]
 }
 
@@ -108,6 +113,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
             meta: null,
             cover: null,
             live: {...zero},
+            unnamed: false,
             children: [],
         }
         byPath.set(path, node)
@@ -129,6 +135,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
         node.trashed = item.trashed
         node.meta = item.meta
         node.cover = item.cover ?? null
+        node.unnamed = !!item.unnamed
         node.name = display(item.path, item.meta)
     }
 
@@ -154,7 +161,34 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
 }
 
 /**
- * Sort one sibling set under a parent's `children_order` and its direction (§7).
+ * Sort by `value` (absent: by name), the name breaking ties. A missing value, and before it anything
+ * `last`, stays last in **both** directions: reversing must not promote what has nothing to sort by.
+ */
+export function sortRanked<T>(
+    items: T[],
+    {value, name, last, desc = false}: {
+        value?: (t: T) => string | number | null | undefined
+        name: (t: T) => string
+        last?: (t: T) => boolean
+        desc?: boolean
+    },
+): T[] {
+    const sign = desc ? -1 : 1
+    const byName = (a: T, b: T) => sign * name(a).localeCompare(name(b))
+    return [...items].sort((a, b) => {
+        const lastA = !!last?.(a)
+        if (lastA !== !!last?.(b)) return lastA ? 1 : -1
+        if (!value) return byName(a, b)
+        const av = value(a)
+        const bv = value(b)
+        if (av == null || bv == null) return (av == null ? 1 : 0) - (bv == null ? 1 : 0) || byName(a, b)
+        return av === bv ? byName(a, b) : sign * (av < bv ? -1 : 1)
+    })
+}
+
+/**
+ * Sort one sibling set under a parent's `children_order` and its direction (§7). Auto-named people
+ * sort last whatever the order.
  *
  * Manual order is `sort_index` ascending with unset last, tie-broken by the display name, so
  * **manual and alphabetical coincide until the first drag** — reordering needs no mode switch and
@@ -166,29 +200,20 @@ export function sortSiblings(
     trash: TrashView,
     desc = false,
 ): TagNode[] {
-    const sign = desc ? -1 : 1
-    const byName = (a: TagNode, b: TagNode) => sign * a.name.localeCompare(b.name)
-    /** A tag with nothing to sort by stays last in **both** directions. */
-    const byValue =
-        (value: (n: TagNode) => string | number | null | undefined) =>
-        (a: TagNode, b: TagNode) => {
-            const av = value(a)
-            const bv = value(b)
-            if (av == null || bv == null) return (av == null ? 1 : 0) - (bv == null ? 1 : 0) || byName(a, b)
-            return av === bv ? byName(a, b) : sign * (av < bv ? -1 : 1)
-        }
-    const out = [...nodes]
+    const base = {name: (n: TagNode) => n.name, last: (n: TagNode) => n.unnamed, desc}
     switch (order) {
         case 'path':
-            return out.sort((a, b) => sign * a.path.localeCompare(b.path))
+            return sortRanked(nodes, {...base, name: (n) => n.path})
         case 'display_name':
-            return out.sort(byName)
+            return sortRanked(nodes, base)
         case 'date_from':
         case 'date_to':
-            return out.sort(byValue((n) => effectiveDate(n, order, trash)))
+            return sortRanked(nodes, {...base, value: (n) => effectiveDate(n, order, trash)})
+        case 'count':
+            return sortRanked(nodes, {...base, value: (n) => countsFor(n, trash).count})
         case 'manual':
         default:
-            return out.sort(byValue((n) => n.meta?.sort_index))
+            return sortRanked(nodes, {...base, value: (n) => n.meta?.sort_index})
     }
 }
 

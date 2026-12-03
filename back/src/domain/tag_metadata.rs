@@ -24,6 +24,19 @@ pub enum TagOrder {
     DateTo,
     Path,
     DisplayName,
+    /// Picture count (ancestor-inclusive).
+    Count,
+}
+
+/// How a tag's children render as tiles (main view) and sidebar thumbnails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "tag_tile_shape", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum TagTileShape {
+    #[default]
+    Landscape,
+    Portrait,
+    Round,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, sqlx::Type)]
@@ -147,6 +160,14 @@ pub struct TagMetadata {
     /// Veils every picture at or under this tag in the web viewer (feature 38). Never on the root.
     #[serde(default)]
     pub sensitive: bool,
+    /// Children blocks start collapsed in the recursive view (feature 35 §5).
+    #[serde(default)]
+    pub children_collapsed: bool,
+    #[serde(default)]
+    pub children_shape: TagTileShape,
+    /// Children rows show a cover thumbnail in the tag sidebar.
+    #[serde(default)]
+    pub children_thumbnails: bool,
 }
 
 impl TagMetadata {
@@ -162,6 +183,30 @@ impl TagMetadata {
     pub fn is_all_default(&self) -> bool {
         let d = Self::new(self.tag_path.clone());
         *self == d
+    }
+
+    /// A people tree root's view (feature 40 §19): each field set only while still at its default.
+    pub fn fill_people_defaults(&mut self) {
+        if self.grouping.is_empty() {
+            self.grouping = Grouping(
+                [
+                    GroupingField::CapturedAt,
+                    GroupingField::IngestedAt,
+                    GroupingField::UpdatedAt,
+                ]
+                .into_iter()
+                .map(|f| (f, GroupingKind::None))
+                .collect(),
+            );
+        }
+        if self.children_order == TagOrder::Manual && !self.children_order_desc {
+            self.children_order = TagOrder::Count;
+            self.children_order_desc = true;
+        }
+        if self.children_shape == TagTileShape::Landscape {
+            self.children_shape = TagTileShape::Portrait;
+        }
+        self.children_collapsed = true;
     }
 
     /// The subset that leaves the instance (§10.1).
@@ -249,6 +294,9 @@ pub struct TagMetadataPatch {
     #[serde(default, deserialize_with = "present_field")]
     pub webdav_dir_name: Option<Option<String>>,
     pub sensitive: Option<bool>,
+    pub children_collapsed: Option<bool>,
+    pub children_shape: Option<TagTileShape>,
+    pub children_thumbnails: Option<bool>,
 }
 
 /// serde helper: a present field (value or `null`) deserializes to `Some(...)`, an absent one to
@@ -324,6 +372,15 @@ impl TagMetadataPatch {
                 return Err("the root view cannot be sensitive".to_string());
             }
             base.sensitive = v;
+        }
+        if let Some(v) = self.children_collapsed {
+            base.children_collapsed = v;
+        }
+        if let Some(v) = self.children_shape {
+            base.children_shape = v;
+        }
+        if let Some(v) = self.children_thumbnails {
+            base.children_thumbnails = v;
         }
         if let (Some(from), Some(to)) = (base.date_from, base.date_to) {
             if from > to {
@@ -501,6 +558,23 @@ mod tests {
             .apply(TagMetadata::new("Medical".into()))
             .unwrap();
         assert!(tag.sensitive && !tag.is_all_default());
+    }
+
+    #[test]
+    fn people_defaults_keep_customised_fields() {
+        let mut m = TagMetadata {
+            children_order: TagOrder::DisplayName,
+            ..TagMetadata::new("People".into())
+        };
+        m.fill_people_defaults();
+        assert_eq!(m.children_order, TagOrder::DisplayName);
+        assert_eq!(m.children_shape, TagTileShape::Portrait);
+        assert!(m.children_collapsed);
+        assert_eq!(
+            m.grouping.0.get(&GroupingField::CapturedAt),
+            Some(&GroupingKind::None)
+        );
+        assert!(m.grouping.validate().is_ok());
     }
 
     // ── validators (§3.2) ─────────────────────────────────────────────────────

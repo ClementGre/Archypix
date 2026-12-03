@@ -14,19 +14,22 @@ use crate::domain::geo::{Gazetteer, Place};
 use crate::domain::grouping::timeline::{self as timeline_model, TimelineSettings};
 use crate::services::ml::geo;
 use crate::domain::grouping::{
-    Decisions, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup, differs,
-    dot,
+    Decisions, GroupNode, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup,
+    differs, dot,
 };
 use crate::domain::pipeline::PeopleFacts;
 use crate::domain::tag::TagPath;
+use crate::domain::tag_metadata::TagMetadata;
 use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_decision};
+use crate::infra::redis::Cache;
 use crate::repository::grouping::GroupingRepository;
 use crate::repository::ml::MlRepository;
 use crate::repository::picture::PictureRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use crate::repository::user_settings::UserSettingsRepository;
 use crate::services::ml::text::TextEncoder;
-use archypix_common::error::AppError;
+use crate::services::tag_metadata;
+use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use sqlx::{Executor, PgConnection, PgPool, Postgres};
 use std::collections::{HashMap, HashSet};
@@ -293,19 +296,25 @@ async fn groups_by_path(
     Ok(out)
 }
 
-/// Derived group covers by tag path (ltree), for the tag payload's fallback.
-pub async fn group_covers(
+/// What the tag payload reads from a group at its path: the derived cover and the people
+/// auto-naming flag.
+pub struct GroupAtPath {
+    pub cover: Option<(Uuid, Option<Vec<f32>>)>,
+    pub unnamed: bool,
+}
+
+/// The groups by tag path (ltree), for the tag payload's cover fallback and `unnamed` flag.
+pub async fn groups_at_paths(
     conn: &mut PgConnection,
     user_id: Uuid,
-) -> Result<HashMap<String, (Uuid, Option<Vec<f32>>)>, AppError> {
+) -> Result<HashMap<String, GroupAtPath>, AppError> {
     Ok(groups_by_path(conn, user_id)
         .await?
         .into_iter()
-        .filter_map(|(path, _, g)| {
-            Some((
-                path.as_ltree().to_string(),
-                (g.cover_picture_id?, g.cover_focus),
-            ))
+        .map(|(path, _, g)| {
+            let unnamed = GroupNode::from(&g).unnamed;
+            let cover = g.cover_picture_id.map(|id| (id, g.cover_focus));
+            (path.as_ltree().to_string(), GroupAtPath { cover, unnamed })
         })
         .collect())
 }
@@ -330,6 +339,27 @@ pub async fn face_focus(
 
 /// The `unmatched` bucket a new people primary gets by default (§8).
 pub const PEOPLE_UNMATCHED: &str = "Unknown";
+
+/// A people tree's root takes the people view defaults (§19) when the tree is created or moves to a
+/// new root; fields the user already set are kept.
+pub async fn seed_root_view(
+    db: &PgPool,
+    cache: &dyn Cache,
+    user_id: Uuid,
+    cfg: &GroupingConfig,
+) -> Result<(), AppError> {
+    let people = GroupingRepository::get_model(db, cfg.model_id)
+        .await?
+        .is_some_and(|m| m.kind == GroupingKind::People);
+    if !people {
+        return Ok(());
+    }
+    let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
+    let root = cfg.root_path().as_ltree().to_string();
+    tag_metadata::modify(&mut conn, user_id, &root, TagMetadata::fill_people_defaults).await?;
+    tag_metadata::bust_cache(cache, user_id).await;
+    Ok(())
+}
 
 /// Validate a `grouping` config on save (§8): ownership, primary, overlaps, groups, kind options.
 /// A primary's filtering options are cleared. `service_id` is the tree itself (`None` on create).

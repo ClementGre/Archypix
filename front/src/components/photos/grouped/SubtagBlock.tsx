@@ -1,18 +1,35 @@
-// The collapsed subtag card (feature 35 §5): a photo-sized tile in the flex flow carrying the
-// cover, display name, count and date range. The cover is the served one (explicit → group → most
-// recent, feature 40 §12); a tag with none at all falls back to a tinted plate.
+// The collapsed subtag card (feature 35 §5): a tile carrying the cover, display name, count and date
+// range, shaped by the parent's `children_shape`. The cover is the served one (explicit → group →
+// most recent, feature 40 §12); a tag with none at all falls back to a tinted plate.
 
 import {type DragEvent, useState} from 'react'
 import {ArrowUpRight, ChevronRight, Hash} from 'lucide-react'
-import {countsFor, effectiveDate, type TagNode, type TrashView} from '@/lib/tagTree'
+import {countsFor, effectiveDate, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
 import {cn, formatRange, TagPath} from '@/lib/utils'
 import {useTagDragStore} from '@/stores/tagDrag'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
+import type {TagTileShape} from '@/lib/types'
+
+/** A tag's cover in a shape: a landscape tile fits the whole picture, the others crop around the focus. */
+export function ShapedCover({node, shape, fit, className}: {
+    node: TagNode
+    shape: TagTileShape
+    fit?: boolean
+    className?: string
+}) {
+    if (!node.cover) return null
+    return (
+        <OrientedCoverImage pictureId={node.cover.picture_id} focus={node.cover.focus} alt={node.name} fit={fit}
+                            aspect={shape === 'portrait' ? TILE_WIDTH.portrait : 1}
+                            className={cn(shape === 'round' && 'rounded-full', className)}/>
+    )
+}
 
 
 export function SubtagBlock({
                                 node,
+                                shape,
                                 trash,
                                 rowHeight,
                                 onToggle,
@@ -22,6 +39,7 @@ export function SubtagBlock({
                                 hideCount,
                             }: {
     node: TagNode
+    shape: TagTileShape
     trash: TrashView
     rowHeight: number
     onToggle: () => void
@@ -37,13 +55,14 @@ export function SubtagBlock({
     // `SharedToMe.*` is structural — photos can never be dropped onto it (34 §9).
     const droppable = dragging && !TagPath.isProtected(node.path)
     const accent = node.meta?.color ?? undefined
+    const round = shape === 'round'
 
     return (
         <li
             className="group/block relative"
             // Width comes from the grid track, so a short last row keeps the same tile size as a full
             // one — unlike photos, a tag has no aspect ratio, so blocks should read as a row of equals.
-            style={{height: rowHeight}}
+            style={round ? undefined : {height: rowHeight}}
             onDragOver={(e: DragEvent) => {
                 if (!dragging) return
                 e.preventDefault()
@@ -64,19 +83,27 @@ export function SubtagBlock({
                         onClick={onToggle}
                         aria-expanded={false}
                         className={cn(
-                            'relative flex h-full w-full flex-col justify-end overflow-hidden rounded-[3px] border bg-muted/60 p-2 text-left',
-                            'hover:border-primary/60',
+                            'relative flex h-full w-full flex-col overflow-hidden text-left',
+                            round ? 'items-center gap-1' : 'justify-end rounded-[3px] border bg-muted/60 p-2 hover:border-primary/60',
                             over && 'ring-2 ring-primary ring-inset',
                             dragging && !droppable && 'cursor-not-allowed opacity-50',
                         )}
-                        style={accent ? {borderColor: `${accent}80`} : undefined}
+                        style={accent && !round ? {borderColor: `${accent}80`} : undefined}
                     >
-                        {node.cover && (
-                            <OrientedCoverImage pictureId={node.cover.picture_id} focus={node.cover.focus} alt={node.name}
-                                                className="absolute inset-0 h-full w-full"/>
+                        {round ? (
+                            <span className="relative block aspect-square w-full shrink-0 overflow-hidden rounded-full border bg-muted/60 hover:border-primary/60"
+                                  style={accent ? {borderColor: `${accent}80`} : undefined}>
+                                <ShapedCover node={node} shape={shape} className="absolute inset-0 h-full w-full"/>
+                            </span>
+                        ) : (
+                            <>
+                                <ShapedCover node={node} shape={shape} fit={shape === 'landscape'}
+                                             className="absolute inset-0 h-full w-full"/>
+                                <span className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"/>
+                            </>
                         )}
-                        <span className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"/>
-                        <span className="relative flex min-w-0 items-center gap-1 text-xs font-medium text-white">
+                        <span className={cn('relative flex w-full min-w-0 items-center gap-1 text-xs font-medium',
+                            round ? 'justify-center' : 'text-white')}>
                             {accent ? (
                                 <span className="h-2 w-2 shrink-0 rounded-full"
                                       style={{backgroundColor: accent}} aria-hidden/>
@@ -84,9 +111,9 @@ export function SubtagBlock({
                                 <Hash className="h-3 w-3 shrink-0 opacity-70"/>
                             )}
                             <span className="truncate">{node.name}</span>
-                            <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0"/>
+                            {!round && <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0"/>}
                         </span>
-                        <span className="relative truncate text-[10px] text-white/75">
+                        <span className={cn('relative max-w-full truncate text-[10px]', round ? 'text-muted-foreground' : 'text-white/75')}>
                             {range}
                             {range && !hideCount && ' · '}
                             {!hideCount && `${counts.count}`}

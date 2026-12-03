@@ -21,10 +21,10 @@ import {
     sectionize,
 } from '@/lib/grouping'
 import {partitionUndated, placingDate, resolvePlacement, resolveViewMode} from '@/lib/timeline'
-import {countsFor, effectiveDate, type TagNode, type TrashView} from '@/lib/tagTree'
+import {countsFor, effectiveDate, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
 import {useTimelineExpansion} from '@/stores/timelineExpansion'
 import {useUIStore} from '@/stores/ui'
-import type {PictureFilters, PictureListItem, TagViewMode} from '@/lib/types'
+import type {PictureFilters, PictureListItem, TagTileShape, TagViewMode} from '@/lib/types'
 import {useRegisterSection} from './GroupedGridContext'
 import {PhotoCards, useFixTargetDetail, useGridVariant} from './PhotoCards'
 import {OpenTagButton, SubtagBlock} from './SubtagBlock'
@@ -126,9 +126,16 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         [children, params.order, trash],
     )
 
+    // No direct photos: nothing to interleave with, so children keep the sidebar's order and
+    // (unless `children_collapsed`) expand by default; the visibility gate keeps that cheap (§5).
+    // Root counts are meaningless (34 §16), so the root never auto-expands.
+    const noDirect = !!node && countsFor(node, trash).exact_count === 0
+    const autoExpand = noDirect && !meta?.children_collapsed
+    const shape = meta?.children_shape ?? 'landscape'
+
     // Under `in_sections` a child sits in the section its sort-leading endpoint falls into; a child
     // dated where T has no photos of its own still needs a section, hence the merge.
-    const inSections = placement === 'in_sections' && isGrouped(grouping) && dated.length > 0
+    const inSections = placement === 'in_sections' && isGrouped(grouping) && dated.length > 0 && !noDirect
     const bucketKeyOf = (child: TagNode) =>
         dateBucketFor(placingDate(child, params.order, trash), grouping, bucketCtx)
 
@@ -141,11 +148,8 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         return mergeSections(photoSections, buckets, params.order)
     }, [items, params.sort, params.order, grouping, bucketCtx, inSections, dated, trash])
 
-    // Nothing to interleave with ⇒ children expand by default; the visibility gate keeps that cheap
-    // (§5). Root counts are meaningless (34 §16), so the root never auto-expands.
-    const autoExpand = !!node && countsFor(node, trash).exact_count === 0
-
-    const topBlocks = inSections ? undated : [...dated, ...undated]
+    // Placed once at the top, the blocks keep `children_order` as resolved for the sidebar.
+    const topBlocks = inSections ? undated : children
     const inner: StreamContext = ctx
 
     // Pages in at the end of the last section holding loaded photos, not the stream's end: block-only
@@ -164,7 +168,7 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         <>
             {topBlocks.length > 0 && (
                 <Blocks blocks={topBlocks} order={[...order, TOP_BLOCKS]} autoExpand={autoExpand}
-                        stickyTop={stickyTop} ctx={inner}/>
+                        shape={shape} stickyTop={stickyTop} ctx={inner}/>
             )}
             {lastLoaded < 0 && sentinel}
             {sections.flatMap((section, i) => [
@@ -184,6 +188,7 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
                     // come from the whole subtree, so "sibling" is undefined (34 §9).
                     sourceTag={mode === 'all' ? null : path || null}
                     autoExpand={autoExpand}
+                    shape={shape}
                     ctx={inner}
                 />,
                 i === lastLoaded && sentinel,
@@ -270,12 +275,15 @@ function Blocks({
                     blocks,
                     order,
                     autoExpand,
+                    shape,
                     stickyTop,
                     ctx,
                 }: {
     blocks: TagNode[]
     order: number[]
     autoExpand: boolean
+    /** The parent's `children_shape`. */
+    shape: TagTileShape
     stickyTop: number
     ctx: StreamContext
 }) {
@@ -292,11 +300,12 @@ function Blocks({
         <>
             {collapsed.length > 0 && (
                 <ul className="m-0 grid list-none gap-1.5 p-0 select-none"
-                    style={{gridTemplateColumns: `repeat(auto-fill, minmax(${rowHeight * 1.4}px, 1fr))`}}>
+                    style={{gridTemplateColumns: `repeat(auto-fill, minmax(${rowHeight * TILE_WIDTH[shape]}px, 1fr))`}}>
                     {collapsed.map((child) => (
                         <SubtagBlock
                             key={child.path}
                             node={child}
+                            shape={shape}
                             trash={ctx.trash}
                             rowHeight={rowHeight}
                             hideCount={ctx.hideCounts}
@@ -400,6 +409,7 @@ function GroupSection({
                           hasNextPage,
                           sourceTag,
                           autoExpand,
+                          shape,
                           ctx,
                       }: {
     section: Section<PictureListItem>
@@ -415,6 +425,7 @@ function GroupSection({
     hasNextPage: boolean
     sourceTag: string | null
     autoExpand: boolean
+    shape: TagTileShape
     ctx: StreamContext
 }) {
     useRegisterSection(sectionKey, {
@@ -438,7 +449,7 @@ function GroupSection({
                 </h4>
             )}
             {blocks.length > 0 && (
-                <Blocks blocks={blocks} order={[...order, 0]} autoExpand={autoExpand}
+                <Blocks blocks={blocks} order={[...order, 0]} autoExpand={autoExpand} shape={shape}
                         stickyTop={stickyTop + (showHeader ? HEADER_H : 0)} ctx={ctx}/>
             )}
             <ul className="m-0 flex list-none flex-wrap content-start gap-1.5 p-0 select-none">

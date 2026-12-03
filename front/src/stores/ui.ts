@@ -13,7 +13,11 @@ interface Persisted {
   rowHeight: number
   /** Show tag provenance (sources) instead of a plain tag list in the details panel. */
   tagProvenance: boolean
+  /** The people board's order (feature 40 §16). */
+  peopleSort: PeopleSort
 }
+
+export type PeopleSort = 'count' | 'name' | 'created'
 
 const DEFAULTS: Persisted = {
   leftSidebarOpen: true,
@@ -22,6 +26,7 @@ const DEFAULTS: Persisted = {
   rightSidebarWidth: 288,
   rowHeight: 200,
   tagProvenance: false,
+  peopleSort: 'count',
 }
 
 export const ROW_HEIGHT_MIN = 60
@@ -57,6 +62,7 @@ interface UIState extends Persisted {
   setRightWidth: (width: number) => void
   setRowHeight: (rowHeight: number) => void
   toggleTagProvenance: () => void
+  setPeopleSort: (sort: PeopleSort) => void
   toggleMobileDrawer: (side: 'left' | 'right') => void
   openMobileDrawer: (side: 'left' | 'right') => void
   closeMobileDrawer: () => void
@@ -72,6 +78,7 @@ function save(state: Persisted) {
         rightSidebarWidth: state.rightSidebarWidth,
         rowHeight: state.rowHeight,
         tagProvenance: state.tagProvenance,
+        peopleSort: state.peopleSort,
       }),
   )
 }
@@ -114,6 +121,10 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   toggleTagProvenance: () => {
     set({tagProvenance: !get().tagProvenance})
+    save(get())
+  },
+  setPeopleSort: (peopleSort) => {
+    set({peopleSort})
     save(get())
   },
 }))

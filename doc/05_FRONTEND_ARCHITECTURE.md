@@ -405,8 +405,10 @@ shared tag — all computed client-side by prefix from the already-fetched share
 "Share with someone else…". The row's trailing slot carries the **picture count**, which the `…` trigger *replaces* on hover (and permanently on
 touch, where there is no hover) so neither costs the other any width. Each row has a
 **`…` menu** with toggle actions **Include / Exclude** (writing the `inc`/`exc` params), plus **New subtag…**, a **Sort subtags by**
-submenu (Custom order / Display name / Tag name / Start date / End date, writing `children_order`, then Ascending / Descending writing
-`children_order_desc`, with *Reorder manually…* at its foot; the tree's own root trigger names the field beside an up/down arrow),
+submenu (Custom order / Display name / Tag name / Start date / End date / Number of pictures, writing `children_order`, then Ascending / Descending writing
+`children_order_desc`, with *Reorder manually…* at its foot; the tree's own root trigger names the field beside an up/down arrow), a **Subtag
+display** submenu (`SubtagDisplayMenu`, also in the root trigger and the **View** menu: tile shape, *Collapsed by default*, *Thumbnails in
+sidebar* — feature 34 §3.5; a thumbnail replaces the row's `#` at the text line's height),
 **Share this tag…** (opens a pre-filled `CreateShareDialog`), **New public share link…** and **Edit tag…**; **⌘/Ctrl-click** quick-toggles a
 tag in the include set to build "X and Y" fast. There is no per-row exact toggle — *Direct only* in the grid's **View** dropdown replaced it
 (feature 35 §4). The tree only **highlights** rows by state — emerald (included) or struck-through red (excluded, `⦸` icon); a tag's colour
@@ -472,7 +474,8 @@ timezone, as the backend requires).
 path, member count, a *learned* mark and a hidden mark, plus a `…` menu — new sub-concept, rename (a free `name`: the server
 derives the label, a tag rename under a primary tree, and keeps the name as display name), merge into (any group outside its
 subtree, picked in a searchable `GroupPicker`; every group or person choice — tree selection, concept subtree, rule *Person* / *People count* leaves — uses it, behind `GroupPickerButton` outside the board), hide / show, *use selected photo as cover* (writes the path's `tag_metadata` cover)
-and delete (confirmed). For people it lists persons by category (named before unnamed `Person_N`), without *new*: people come from
+and delete (confirmed). For people it lists persons by category, ordered by pictures / name / date added (`ui.peopleSort`, through
+`lib/tagTree.ts:sortRanked`, the tree's comparator) with unnamed `Person_N` last, without *new*: people come from
 tags and faces. A row click, or a trailing list row (*Pictures in no concept*; people: *Tagged, face unknown*, *Faces nobody is on*,
 *Pictures with no one*), picks what the members grid shows; a picked person toggles members / face unknown. People also show
 *Suggestions* (`useModelSuggestions`): two people that may be the same (*Merge…* opens the merge dialog, smaller into larger) and
@@ -687,7 +690,9 @@ visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its
   own `auto-fill` **grid** rather than the photos' justified flex rows: a tag has no aspect ratio, so every tile takes one track and a short last
   row keeps the size of a full one. Covers use `OrientedFillImage`, which fills the smallest containing square for 90°/270° thumbnails — the tile
   has no display ratio to transpose against. A corner **↗** makes the tag the view root (browsing *into* it) as opposed to expanding it in place.
-  Children auto-expand when their parent has no direct photos.
+  Children auto-expand when their parent has no direct photos (unless it sets `children_collapsed`), and then keep the tree's
+  `children_order`. Tiles take the parent's `children_shape` (`ShapedCover`): landscape fits the whole cover, portrait crops around its
+  focus, round is a circle with the label under it.
 - **Expanding removes the tile from the row** and renders the same card full-width, with the child's stream inside it — rather than leaving the tile
   in place and splicing its content underneath, which read as two loosely related things.
 - **Sticky headers stack.** Section headers and expanded-block headers are one fixed height, and each level of the recursion is handed the

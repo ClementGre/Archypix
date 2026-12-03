@@ -178,7 +178,9 @@ export interface PictureTagsWithSources {
 
 // Tag metadata (feature 34). Purely decorative — nothing in the engine reads it.
 
-export type TagOrder = 'manual' | 'date_from' | 'date_to' | 'path' | 'display_name'
+export type TagOrder = 'manual' | 'date_from' | 'date_to' | 'path' | 'display_name' | 'count'
+/** How a tag's children render as tiles and sidebar thumbnails. */
+export type TagTileShape = 'landscape' | 'portrait' | 'round'
 export type TagViewMode = 'direct' | 'subtag' | 'all'
 export type TagSubtagPlacement = 'top' | 'in_sections'
 
@@ -218,6 +220,11 @@ export interface TagMeta {
     webdav_dir_name: string | null
     /** Veils every picture at or under this tag in the web viewer (feature 38). Never on the root. */
     sensitive: boolean
+    /** Children blocks start collapsed in the recursive view (feature 35 §5). */
+    children_collapsed: boolean
+    children_shape: TagTileShape
+    /** Children rows show a cover thumbnail in the tag sidebar. */
+    children_thumbnails: boolean
 }
 
 /** Live-or-trashed counts and derived date range for one tag path (§4). */
@@ -240,6 +247,8 @@ export interface TagListItem extends TagCounts {
     meta: TagMeta | null
     /** Resolved cover (feature 40 §12): explicit → group → most recent direct picture. */
     cover?: TagCover
+    /** An auto-named people group (feature 40): always sorted last. */
+    unnamed?: true
 }
 
 export interface TagCover {

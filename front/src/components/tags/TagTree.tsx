@@ -41,8 +41,10 @@ import {PublicShareDialog} from '@/components/shares/PublicShareDialog'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {apiErrorMessage} from '@/api/client'
 import {queryKeys} from '@/lib/constants'
-import {collidingNames, countsFor, initialOrderWrites, reorderWrites, type TagNode, type TrashView} from '@/lib/tagTree'
-import type {TagOrder} from '@/lib/types'
+import {collidingNames, countsFor, initialOrderWrites, reorderWrites, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
+import type {TagMeta, TagOrder} from '@/lib/types'
+import {SubtagDisplayChoices, SubtagDisplaySubmenu} from '@/components/tags/SubtagDisplayMenu'
+import {ShapedCover} from '@/components/photos/grouped/SubtagBlock'
 import {flushTagMetaFor} from '@/lib/tagMetaQueue'
 import {areSiblings, useTagDragStore} from '@/stores/tagDrag'
 import {cn, TagPath} from '@/lib/utils'
@@ -62,6 +64,7 @@ const ORDERS: { value: TagOrder; label: string }[] = [
     {value: 'path', label: 'Tag name'},
     {value: 'date_from', label: 'Start date'},
     {value: 'date_to', label: 'End date'},
+    {value: 'count', label: 'Number of pictures'},
 ]
 
 function ancestorsOf(path: string | null): Set<string> {
@@ -186,6 +189,7 @@ function TagMenu({count, state, actions, node}: { count: number, state: TagState
                 </DropdownMenuItem>
                 <OrderSubmenu path={node.path} current={node.meta?.children_order ?? 'manual'}
                               desc={node.meta?.children_order_desc ?? false} actions={actions}/>
+                <SubtagDisplaySubmenu path={node.path} meta={node.meta}/>
                 <DropdownMenuItem onClick={() => actions.share(node.path)}>
                     <Share2 className="mr-2 h-3.5 w-3.5"/>
                     Share this tag…
@@ -205,6 +209,7 @@ function TagMenu({count, state, actions, node}: { count: number, state: TagState
 
 function TreeRow({
                      node,
+                     parentMeta,
                      siblings,
                      index,
                      depth,
@@ -220,6 +225,8 @@ function TreeRow({
                      trash,
                  }: {
     node: TagNode
+    /** Decides this row's thumbnail (`children_thumbnails`, `children_shape`). */
+    parentMeta: TagMeta | null | undefined
     siblings: TagNode[]
     index: number
     depth: number
@@ -251,6 +258,7 @@ function TreeRow({
     // A coloured row keeps its own colour when selected — deeper tint, solid accent, bolder text —
     // rather than swapping to the primary accent, which reads as a different tag.
     const tint = st.excluded ? null : color
+    const thumb = parentMeta?.children_thumbnails ? parentMeta.children_shape : null
 
     return (
         <div>
@@ -324,6 +332,13 @@ function TreeRow({
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                     {st.excluded ? (
                         <Ban className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="excluded"/>
+                    ) : thumb ? (
+                        // `h-4` fits inside the text line, so a thumbnail never makes the row taller.
+                        <span className={cn('relative h-4 shrink-0 overflow-hidden bg-muted',
+                            thumb === 'round' ? 'rounded-full' : 'rounded-[2px]')}
+                              style={{width: 16 * (thumb === 'round' ? 1 : TILE_WIDTH[thumb])}}>
+                            <ShapedCover node={node} shape={thumb} className="absolute inset-0 h-full w-full"/>
+                        </span>
                     ) : (
                         <Hash
                             className={cn('h-3.5 w-3.5 shrink-0', color ? 'opacity-100' : 'opacity-60')}
@@ -370,6 +385,7 @@ function TreeRow({
                         <TreeRow
                             key={child.path}
                             node={child}
+                            parentMeta={node.meta}
                             siblings={node.children}
                             index={i}
                             depth={depth + 1}
@@ -501,7 +517,10 @@ export function TagTree() {
         newChild: (path) => setNewTagParent(path),
         setOrder: (path, order) => {
             const key = path ?? ''
-            write({tag_path: key, children_order: order})
+            const prev = metaByPath.get(key)?.children_order ?? 'manual'
+            // Most pictures first is the natural read of a count; leaving it goes back to ascending.
+            const flip = order === 'count' ? {children_order_desc: true} : prev === 'count' ? {children_order_desc: false} : {}
+            write({tag_path: key, children_order: order, ...flip})
             if (order !== 'manual' && reorderUnder === key) setReorderUnder(null)
         },
         setOrderDesc: (path, desc) => {
@@ -596,6 +615,8 @@ export function TagTree() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-44">
                             <OrderChoices path={null} current={rootOrder} desc={rootDesc} actions={actions}/>
+                            <DropdownMenuSeparator/>
+                            <SubtagDisplayChoices path="" meta={rootMeta}/>
                         </DropdownMenuContent>
                     </DropdownMenu>
                 )}
@@ -631,6 +652,7 @@ export function TagTree() {
                     <TreeRow
                         key={node.path}
                         node={node}
+                        parentMeta={rootMeta}
                         siblings={tree}
                         index={i}
                         depth={0}

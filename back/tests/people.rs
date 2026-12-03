@@ -1542,3 +1542,56 @@ async fn face_count_trees_and_person_ids(db: PgPool) {
         "the merged id names Alice"
     );
 }
+
+/// A people root takes the view defaults (§19) without overwriting a field the user set; an
+/// auto-named person is flagged on the tag payload.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn people_root_view_defaults_and_unnamed_flag(db: PgPool) {
+    use archypix_back::domain::tag_metadata::{TagOrder, TagTileShape};
+    use archypix_back::repository::tag_metadata::TagMetadataRepository;
+    use archypix_back::services::tag_metadata;
+    let k = setup(&db, json!({})).await;
+    let cache = common::InMemoryCache::new();
+    let patch = json!({"tag_path": "People", "children_order": "display_name"});
+    tag_metadata::upsert(
+        &db,
+        &cache,
+        k.user,
+        vec![serde_json::from_value(patch).unwrap()],
+    )
+    .await
+    .unwrap();
+    let cfg = TaggingServiceRepository::list_by_owner(&db, k.user)
+        .await
+        .unwrap()[0]
+        .grouping_config()
+        .unwrap();
+    grouping::seed_root_view(&db, &cache, k.user, &cfg)
+        .await
+        .unwrap();
+    let m = TagMetadataRepository::find_many(&db, k.user, &["People".to_string()])
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(m.children_order, TagOrder::DisplayName, "customised: kept");
+    assert_eq!(m.children_shape, TagTileShape::Portrait);
+    assert!(m.children_collapsed);
+
+    person(&db, &k, "Alice", Some(ALICE)).await;
+    person_data(&db, &k, "Person_1", Some(BOB), true).await;
+    pic(
+        &db,
+        &k,
+        "a",
+        &[near(ALICE, STRONG, 100), near(BOB, STRONG, 101)],
+    )
+    .await;
+    common::run_pipeline(&db, k.user).await;
+    let items = tag_metadata::list_tree(&db, &cache, k.user, false)
+        .await
+        .unwrap();
+    let unnamed = |p: &str| items.iter().find(|i| i.path == p).map(|i| i.unnamed);
+    assert_eq!(unnamed("People.Alice"), Some(false));
+    assert_eq!(unnamed("People.Person_1"), Some(true));
+}

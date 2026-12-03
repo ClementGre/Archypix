@@ -1,4 +1,6 @@
-use crate::domain::tag_metadata::{TagMetadata, TagOrder, TagSubtagPlacement, TagViewMode};
+use crate::domain::tag_metadata::{
+    TagMetadata, TagOrder, TagSubtagPlacement, TagTileShape, TagViewMode,
+};
 use archypix_common::error::{AppError, map_sqlx_error};
 use sqlx::{Executor, Postgres};
 use uuid::Uuid;
@@ -23,6 +25,9 @@ struct Row {
     grouping: serde_json::Value,
     webdav_dir_name: Option<String>,
     sensitive: bool,
+    children_collapsed: bool,
+    children_shape: TagTileShape,
+    children_thumbnails: bool,
 }
 
 impl From<Row> for TagMetadata {
@@ -48,6 +53,9 @@ impl From<Row> for TagMetadata {
             grouping: serde_json::from_value(r.grouping).unwrap_or_default(),
             webdav_dir_name: r.webdav_dir_name,
             sensitive: r.sensitive,
+            children_collapsed: r.children_collapsed,
+            children_shape: r.children_shape,
+            children_thumbnails: r.children_thumbnails,
         }
     }
 }
@@ -96,7 +104,8 @@ impl TagMetadataRepository {
                       children_order as "children_order!: TagOrder", children_order_desc,
                       view_mode as "view_mode!: TagViewMode",
                       subtag_placement as "subtag_placement?: TagSubtagPlacement",
-                      grouping, webdav_dir_name, sensitive
+                      grouping, webdav_dir_name, sensitive, children_collapsed,
+                      children_shape as "children_shape!: TagTileShape", children_thumbnails
                FROM tag_metadata
                WHERE user_id = $1
                  AND ($2::text[] IS NULL OR tag_path = ANY($2::text[]::ltree[]))"#,
@@ -160,26 +169,31 @@ impl TagMetadataRepository {
         let webdav_dir_name: Vec<Option<String>> =
             rows.iter().map(|r| r.webdav_dir_name.clone()).collect();
         let sensitive: Vec<bool> = rows.iter().map(|r| r.sensitive).collect();
+        let collapsed: Vec<bool> = rows.iter().map(|r| r.children_collapsed).collect();
+        let shape: Vec<TagTileShape> = rows.iter().map(|r| r.children_shape).collect();
+        let thumbnails: Vec<bool> = rows.iter().map(|r| r.children_thumbnails).collect();
 
         let res = sqlx::query!(
             r#"INSERT INTO tag_metadata
                    (user_id, tag_path, display_name, description, cover_picture_id, cover_focus,
                     color, date_from, date_to, show_when_empty, sort_index, children_order,
                     children_order_desc, view_mode, subtag_placement, grouping, webdav_dir_name,
-                    sensitive, updated_at)
+                    sensitive, children_collapsed, children_shape, children_thumbnails, updated_at)
                SELECT $1, t.path::ltree, t.display_name, t.description, t.cover, t.focus::real[],
                       t.color,
                       t.date_from, t.date_to, t.show_when_empty, t.sort_index,
                       t.children_order, t.children_order_desc, t.view_mode, t.subtag_placement,
-                      t.grouping, t.webdav_dir_name, t.sensitive, now() AT TIME ZONE 'utc'
+                      t.grouping, t.webdav_dir_name, t.sensitive, t.collapsed, t.shape,
+                      t.thumbnails, now() AT TIME ZONE 'utc'
                FROM unnest($2::text[], $3::text[], $4::text[], $5::uuid[], $6::text[],
                            $7::timestamp[], $8::timestamp[], $9::bool[], $10::int[],
                            $11::tag_order[], $12::bool[], $13::tag_view_mode[],
                            $14::tag_subtag_placement[], $15::jsonb[], $16::text[], $17::bool[],
-                           $18::text[])
+                           $18::text[], $19::bool[], $20::tag_tile_shape[], $21::bool[])
                     AS t(path, display_name, description, cover, color, date_from, date_to,
                          show_when_empty, sort_index, children_order, children_order_desc,
-                         view_mode, subtag_placement, grouping, webdav_dir_name, sensitive, focus)
+                         view_mode, subtag_placement, grouping, webdav_dir_name, sensitive, focus,
+                         collapsed, shape, thumbnails)
                ON CONFLICT (user_id, tag_path) DO UPDATE SET
                    display_name        = EXCLUDED.display_name,
                    description         = EXCLUDED.description,
@@ -197,6 +211,9 @@ impl TagMetadataRepository {
                    grouping            = EXCLUDED.grouping,
                    webdav_dir_name     = EXCLUDED.webdav_dir_name,
                    sensitive           = EXCLUDED.sensitive,
+                   children_collapsed  = EXCLUDED.children_collapsed,
+                   children_shape      = EXCLUDED.children_shape,
+                   children_thumbnails = EXCLUDED.children_thumbnails,
                    updated_at          = EXCLUDED.updated_at"#,
             user_id,
             &paths,
@@ -216,6 +233,9 @@ impl TagMetadataRepository {
             &webdav_dir_name as &[Option<String>],
             &sensitive,
             &focus as &[Option<String>],
+            &collapsed,
+            &shape as &[TagTileShape],
+            &thumbnails,
         )
         .execute(ex)
         .await

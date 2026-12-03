@@ -1298,6 +1298,7 @@ at app start and on a 5-minute interval.
             focus: number[] | null;  // [x, y, w, h] normalised, raw-pixel frame
             source: "explicit" | "group" | "recent";
         };
+        unnamed?: true;            // an auto-named people group's path (feature 40); sorted last
     }>;
 }
 ```
@@ -1310,7 +1311,7 @@ are local (never shared) and may be received pictures.
 `TagMeta` mirrors the `tag_metadata` columns: `tag_path`, `display_name`, `description`,
 `cover_picture_id`, `cover_focus`, `color`, `date_from`, `date_to`, `show_when_empty`, `sort_index`,
 `children_order`, `children_order_desc`, `view_mode`, `subtag_placement`, `grouping`,
-`webdav_dir_name`, `sensitive`.
+`webdav_dir_name`, `sensitive`, `children_collapsed`, `children_shape`, `children_thumbnails`.
 
 Ancestors are expanded server-side. Tags with no live pictures appear iff they carry
 `show_when_empty = true` or have trashed pictures — the client hides the latter unless the trash
@@ -1409,13 +1410,18 @@ carry dots, so they travel in the body rather than a URL segment.
         date_to?: string | null;
         show_when_empty?: boolean;
         sort_index?: number | null;     // a drag is an ordinary write — there is no reorder endpoint
-        children_order?: "manual" | "date_from" | "date_to" | "path" | "display_name";
+        children_order?: "manual" | "date_from" | "date_to" | "path" | "display_name" | "count";
         children_order_desc?: boolean;  // direction for the above (feature 34 §7)
         view_mode?: "direct" | "subtag" | "all";
         subtag_placement?: "top" | "in_sections" | null;
         grouping?: Record<GroupingField, GroupingKind>;  // keys and kinds are validated per field
         webdav_dir_name?: string | null; // no "/", no control chars, ≤255
         sensitive?: boolean;            // veil the subtree in the web viewer (feature 38); 400 on the root
+        // How the children show (feature 34 §3.5): subtag blocks never auto-expand, tile shape in
+        // the recursive view, cover thumbnails on the sidebar rows (same shape).
+        children_collapsed?: boolean;
+        children_shape?: "landscape" | "portrait" | "round";
+        children_thumbnails?: boolean;
     }>;
 }
 ```
@@ -1686,7 +1692,10 @@ node / band index.
 
 New service starts enabled at `position = max(existing)+1`.
 
-**Side-effects:** Pipeline is woken — all pictures are dirty against the new service.
+**Side-effects:** Pipeline is woken — all pictures are dirty against the new service. A people
+`grouping` tree seeds its root's `tag_metadata` view defaults (feature 40 §19: no grouping, children
+by count, portrait tiles, collapsed), keeping any field already set; so does a `PUT …/config` that
+moves the root.
 
 ---
 

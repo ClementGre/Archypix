@@ -136,6 +136,9 @@ function applyPatch(items: TagListItem[], patch: TagMetaPatch): TagListItem[] {
         grouping: {},
         webdav_dir_name: null,
         sensitive: false,
+        children_collapsed: false,
+        children_shape: 'landscape',
+        children_thumbnails: false,
     }
     const found = items.find((i) => i.path === tag_path)
     const merged: TagMeta = {...(found?.meta ?? base), ...fields, tag_path}

@@ -87,7 +87,8 @@ CREATE TYPE public.tag_order AS ENUM (
     'date_from',
     'date_to',
     'path',
-    'display_name'
+    'display_name',
+    'count'
 );
 
 CREATE TYPE public.tag_source AS ENUM (
@@ -102,6 +103,12 @@ CREATE TYPE public.tag_source AS ENUM (
 CREATE TYPE public.tag_subtag_placement AS ENUM (
     'top',
     'in_sections'
+);
+
+CREATE TYPE public.tag_tile_shape AS ENUM (
+    'landscape',
+    'portrait',
+    'round'
 );
 
 CREATE TYPE public.tag_view_mode AS ENUM (
@@ -636,6 +643,9 @@ CREATE TABLE public.tag_metadata (
     children_order_desc boolean DEFAULT false NOT NULL,
     sensitive boolean DEFAULT false NOT NULL,
     cover_focus real[],
+    children_collapsed boolean DEFAULT false NOT NULL,
+    children_shape public.tag_tile_shape DEFAULT 'landscape'::public.tag_tile_shape NOT NULL,
+    children_thumbnails boolean DEFAULT false NOT NULL,
     CONSTRAINT tag_metadata_cover_focus_check CHECK (((cover_focus IS NULL) OR (cardinality(cover_focus) = 4)))
 );
 

@@ -5,6 +5,7 @@
 
 import {useMemo, useState} from 'react'
 import {
+    ArrowDownUp,
     ChevronRight,
     Eye,
     EyeOff,
@@ -33,6 +34,8 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -51,6 +54,8 @@ import {GroupPicker} from '@/components/grouping/GroupPicker'
 import {useDismissSuggestion, useGroupingMutations, useModelSuggestions} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
+import {type PeopleSort, useUIStore} from '@/stores/ui'
+import {sortRanked} from '@/lib/tagTree'
 import {apiErrorMessage} from '@/api/client'
 import type {PlaceCorrection} from '@/api/grouping'
 import {
@@ -94,10 +99,22 @@ function useGroupCovers(groups: ModelGroup[]): Map<string, TagCover> {
     }, [items, groups])
 }
 
-/** People by category, named before unnamed; a single (default) category shows no header. */
-function peopleSections(model: GroupingModel, tree: GroupTreeNode[]): [string | null, GroupTreeNode[]][] {
+const PEOPLE_SORTS: { value: PeopleSort; label: string }[] = [
+    {value: 'count', label: 'Number of pictures'},
+    {value: 'name', label: 'Name (A–Z)'},
+    {value: 'created', label: 'Date added'},
+]
+
+/** People by category in the chosen order, unnamed last (the tag tree's comparator, 34 §7); a single
+ *  (default) category shows no header. */
+function peopleSections(model: GroupingModel, tree: GroupTreeNode[], sort: PeopleSort): [string | null, GroupTreeNode[]][] {
     const {all} = peopleCategories(model)
-    const sorted = [...tree].sort((a, b) => Number(!!a.group.data.unnamed) - Number(!!b.group.data.unnamed))
+    const sorted = sortRanked(tree, {
+        name: (n) => groupName(n.group),
+        last: (n) => !!n.group.data.unnamed,
+        value: sort === 'count' ? (n) => n.group.member_count : sort === 'created' ? (n) => n.group.created_at : undefined,
+        desc: sort !== 'name',
+    })
     if (all.length === 1) return [[null, sorted]]
     return all
         .map((c): [string, GroupTreeNode[]] => [c, sorted.filter((n) => categoryOf(model, n.group) === c)])
@@ -116,8 +133,10 @@ export function GroupBoard({model, groups, pick, onPick}: {
     const timeline = kind === 'timeline'
     const copy = kindCopy(kind)
     const tree = useMemo(() => buildGroupTree(groups), [groups])
+    const peopleSort = useUIStore((s) => s.peopleSort)
+    const setPeopleSort = useUIStore((s) => s.setPeopleSort)
     const sections: [string | null, GroupTreeNode[]][] =
-        people ? peopleSections(model, tree) : timeline ? timelineSections(tree) : [[null, tree]]
+        people ? peopleSections(model, tree, peopleSort) : timeline ? timelineSections(tree) : [[null, tree]]
     const covers = useGroupCovers(groups)
     const [dialog, setDialog] = useState<BoardDialog | null>(null)
     const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -186,6 +205,23 @@ export function GroupBoard({model, groups, pick, onPick}: {
         <div className="space-y-1">
             <div className="flex items-center justify-between">
                 <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{copy.groups}</h3>
+                {people && (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs text-muted-foreground">
+                                <ArrowDownUp className="h-3.5 w-3.5"/>
+                                {PEOPLE_SORTS.find((o) => o.value === peopleSort)?.label}
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                            <DropdownMenuRadioGroup value={peopleSort} onValueChange={(v) => setPeopleSort(v as PeopleSort)}>
+                                {PEOPLE_SORTS.map((o) => (
+                                    <DropdownMenuRadioItem key={o.value} value={o.value}>{o.label}</DropdownMenuRadioItem>
+                                ))}
+                            </DropdownMenuRadioGroup>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                )}
                 {kind === 'concepts' && (
                     <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => setDialog({kind: 'new', parent: null})}>
                         <Plus className="h-3.5 w-3.5"/> New concept

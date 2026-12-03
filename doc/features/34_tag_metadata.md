@@ -79,7 +79,8 @@ later, but its value is narrow (own photos imported late) and it is not part of 
 ## 3. Schema
 
 ```sql
-CREATE TYPE tag_order            AS ENUM ('manual','date_from','date_to','path','display_name');
+CREATE TYPE tag_order            AS ENUM ('manual','date_from','date_to','path','display_name','count');
+CREATE TYPE tag_tile_shape       AS ENUM ('landscape','portrait','round');
 CREATE TYPE tag_view_mode        AS ENUM ('direct','subtag','all');
 CREATE TYPE tag_subtag_placement AS ENUM ('top','in_sections');
 
@@ -101,6 +102,9 @@ CREATE TABLE public.tag_metadata (
     subtag_placement tag_subtag_placement,                -- NULL ⇒ derived (§3.4)
     grouping         jsonb         NOT NULL DEFAULT '{}'::jsonb, -- §3.1, feature 35 §4
     webdav_dir_name  varchar(255),                        -- §8
+    children_collapsed  boolean        NOT NULL DEFAULT false,      -- §3.5
+    children_shape      tag_tile_shape NOT NULL DEFAULT 'landscape',
+    children_thumbnails boolean        NOT NULL DEFAULT false,
     created_at       timestamp     NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     updated_at       timestamp     NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     PRIMARY KEY (user_id, tag_path)
@@ -203,6 +207,20 @@ NULL means derived, and the derived default is deliberately not uniform:
 The root's children are namespaces (`Era`, `Clients`, `Screenshots`) whose date ranges span
 everything, so scattering them through months would be noise; a nested tag's children are events,
 where chronological placement is the point. Grouping itself still defaults to `month` in both cases.
+
+### 3.5 Children display
+
+Like `children_order`, three fields on a tag describe how **its children** show:
+
+- `children_shape` — the subtag tiles of the recursive view: `landscape` (the cover fitted whole,
+  letterboxed), `portrait` (cropped around `cover_focus` when there is one, so a face stays in) or
+  `round` (a circle with the name under it).
+- `children_thumbnails` — the children's sidebar rows show a cover thumbnail in that shape (cropped,
+  sized inside the text line so a row never grows).
+- `children_collapsed` — the children's blocks never auto-expand (feature 35 §5).
+
+They are set from the tree's `…` menu (*Subtag display*), its root order menu, and the gallery's
+**View** menu. A people grouping tree seeds its root with them (feature 40 §19).
 
 ## 4. Derived dates and the cache
 
@@ -366,6 +384,10 @@ intents; mixing them makes the modal a place people revoke things by accident.
 
 `children_order` on a tag decides how **its children** sort and `children_order_desc` which way
 round; `sort_index` is a child's own slot. Root ordering is the pair on the root row (§3.3).
+
+`count` sorts by picture count (ancestor-inclusive, in the active trash view); choosing it also sets
+descending, and leaving it goes back to ascending. An **auto-named person** (`GET /tags` flags its
+path `unnamed`, feature 40) sorts last under every order and direction.
 
 **Direction is a column, not five more enum variants.** It applies to every field including `manual`
 (a reversed custom order), and it is the one part of ordering a user reaches for constantly — newest
@@ -667,6 +689,8 @@ not imply the user wants their mounted folder renamed.
     build only — the frontend has no test runner.
 13. [x] Feature 40 phase 4: `cover_focus` (migration `0028`, patch, share propagation, face-focus
     fill on set-as-thumbnail) and the `GET /tags` `cover` resolution (§2, revisited).
+14. [x] Migration `0036`: the `count` order with unnamed people last (§7), and the §3.5 children
+    display fields with their menus; a people tree seeds its root with them (feature 40 §19).
 
 ## 16. Deviations taken while implementing
 

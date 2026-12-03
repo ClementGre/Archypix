@@ -41,6 +41,9 @@ pub struct TagListItem {
     /// cover the client takes from its first child.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<TagCover>,
+    /// The path is an auto-named people group (feature 40): the client sorts it last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,6 +131,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
             trashed: (!a.trashed.is_zero()).then_some(a.trashed),
             sources: None,
             cover: None,
+            unnamed: false,
             meta: meta.remove(&a.path),
         })
         .collect();
@@ -154,6 +158,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
                     trashed: None,
                     sources: None,
                     cover: None,
+                    unnamed: false,
                     meta: meta_row,
                 });
             }
@@ -168,22 +173,28 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
         trashed: None,
         sources: None,
         cover: None,
+        unnamed: false,
         meta: meta.remove(""),
     });
     items.sort_by(|a, b| a.path.cmp(&b.path));
-    resolve_covers(db, user_id, &mut items).await?;
+    resolve_groups(db, user_id, &mut items).await?;
     Ok(items)
 }
 
-/// Cover resolution (feature 40 §12): explicit → the group's derived cover → most recent capture.
-async fn resolve_covers(
+/// Cover resolution (feature 40 §12): explicit → the group's derived cover → most recent capture;
+/// plus the `unnamed` flag of a group path.
+async fn resolve_groups(
     db: &PgPool,
     user_id: Uuid,
     items: &mut [TagListItem],
 ) -> Result<(), AppError> {
     let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
-    let mut groups = crate::services::grouping::group_covers(&mut conn, user_id).await?;
-    let mut covered: Vec<String> = groups.keys().cloned().collect();
+    let mut groups = crate::services::grouping::groups_at_paths(&mut conn, user_id).await?;
+    let mut covered: Vec<String> = groups
+        .iter()
+        .filter(|(_, g)| g.cover.is_some())
+        .map(|(p, _)| p.clone())
+        .collect();
     covered.extend(
         items
             .iter()
@@ -208,11 +219,15 @@ async fn resolve_covers(
             })
         });
         let path = &item.path;
-        let group = groups.remove(path).map(|(picture_id, focus)| TagCover {
-            picture_id,
-            focus,
-            source: CoverSource::Group,
-        });
+        let at = groups.remove(path);
+        item.unnamed = at.as_ref().is_some_and(|g| g.unnamed);
+        let group = at
+            .and_then(|g| g.cover)
+            .map(|(picture_id, focus)| TagCover {
+                picture_id,
+                focus,
+                source: CoverSource::Group,
+            });
         let latest = recent.remove(path).map(|picture_id| TagCover {
             picture_id,
             focus: None,
@@ -327,11 +342,22 @@ pub async fn set_display_name(
         .map(validate_display_name)
         .transpose()
         .map_err(AppError::BadRequest)?;
+    modify(conn, user_id, path, |row| row.display_name = name).await
+}
+
+/// Read-modify-write one path's row inside the caller's transaction; an all-default result is
+/// deleted. The caller busts the cache once committed.
+pub async fn modify(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    path: &str,
+    f: impl FnOnce(&mut TagMetadata),
+) -> Result<(), AppError> {
     let mut row = TagMetadataRepository::find_many(&mut *conn, user_id, &[path.to_string()])
         .await?
         .pop()
         .unwrap_or_else(|| TagMetadata::new(path.to_string()));
-    row.display_name = name;
+    f(&mut row);
     if row.is_all_default() {
         TagMetadataRepository::delete_many(&mut *conn, user_id, &[row.tag_path]).await?;
     } else {

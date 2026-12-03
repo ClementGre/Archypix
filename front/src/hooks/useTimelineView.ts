@@ -8,11 +8,13 @@ import {useSettings} from '@/hooks/useSettings'
 import {useTagTree, useWriteTagMeta} from '@/hooks/useTags'
 import {type BucketContext, type GroupingKind, NO_GROUPING, resolveGrouping, withGrouping} from '@/lib/grouping'
 import {resolvePlacement, resolveViewMode, tagArmFor} from '@/lib/timeline'
-import type {PictureFilter, TagSubtagPlacement, TagViewMode} from '@/lib/types'
+import type {PictureFilter, TagMeta, TagSubtagPlacement, TagViewMode} from '@/lib/types'
 
 export interface TimelineView {
     /** The tag whose subtree structures the view; `''` is the root (34 §3.3). */
     root: string
+    /** The root's `tag_metadata` row. */
+    meta: TagMeta | null
     mode: TagViewMode
     grouping: GroupingKind
     placement: TagSubtagPlacement
@@ -87,6 +89,7 @@ export function useTimelineView(): TimelineView {
 
     return {
         root,
+        meta,
         mode,
         grouping,
         placement,

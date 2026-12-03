@@ -13,8 +13,10 @@ import {
     DropdownMenuLabel,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {SubtagDisplayChoices} from '@/components/tags/SubtagDisplayMenu'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {useTimelineView} from '@/hooks/useTimelineView'
 import {cn} from '@/lib/utils'
@@ -32,7 +34,7 @@ const MODES: { value: TagViewMode; label: string; hint: (root: boolean) => strin
 
 export function ViewMenu() {
     const {params} = useGalleryParams()
-    const {mode, pinned, setMode} = useTimelineView()
+    const {root, meta, mode, pinned, setMode} = useTimelineView()
     // Hierarchies have their own directory structure and the two must not compete (§10.9).
     if (params.hierarchy) return null
 
@@ -69,6 +71,12 @@ export function ViewMenu() {
                         )
                     })}
                 </DropdownMenuRadioGroup>
+                {mode === 'subtag' && (
+                    <>
+                        <DropdownMenuSeparator/>
+                        <SubtagDisplayChoices path={root} meta={meta}/>
+                    </>
+                )}
             </DropdownMenuContent>
         </DropdownMenu>
     )

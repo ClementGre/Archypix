@@ -6,7 +6,7 @@ import {getPicture, getPictureUrl} from '@/api/pictures'
 import {queryKeys} from '@/lib/constants'
 import {cn} from '@/lib/utils'
 import type {PictureVariant} from '@/lib/types'
-import {OrientedFillImage, orientationTransform} from './OrientedImage'
+import {OrientedContainImage, OrientedFillImage, orientationTransform} from './OrientedImage'
 import {VeilFill} from './SensitiveVeil'
 import {useVeil} from '@/hooks/useSensitive'
 
@@ -16,11 +16,12 @@ const VARIANT_EDGE: [PictureVariant, number][] = [['small', 150], ['medium', 500
 const FOCUS_MIN_PX = 96
 
 /** The focus widened to a square (rotation-invariant, so it covers any box once oriented), in raw
- *  pixels relative to the long edge, clamped inside the picture. */
-function focusSquare(focus: number[], width: number, height: number) {
+ *  pixels relative to the long edge, clamped inside the picture. A box narrower than it is tall
+ *  (`aspect` < 1) shows only the square's middle, so the square widens to keep the focus in. */
+function focusSquare(focus: number[], width: number, height: number, aspect = 1) {
     const [x, y, w, h] = focus
     const long = Math.max(width, height)
-    const side = Math.min(Math.max(w * width, h * height) * 1.3, width, height)
+    const side = Math.min(Math.max(w * width, h * height) * 1.3 / Math.min(aspect, 1), width, height)
     const cx = (x + w / 2) * width
     const cy = (y + h / 2) * height
     const left = Math.min(Math.max(cx - side / 2, 0), width - side)
@@ -34,12 +35,16 @@ function variantFor(ratio: number | null): PictureVariant {
 }
 
 /** Both queries are ordinary cached ones. A sensitive cover waits for its detail and is never
- *  presigned while veiled (feature 38); a `focus` crops to that box inside the orientation. */
-export function OrientedCoverImage({pictureId, focus, alt = '', className}: {
+ *  presigned while veiled (feature 38); a `focus` crops to that box inside the orientation, unless
+ *  `fit` shows the whole picture. */
+export function OrientedCoverImage({pictureId, focus, alt = '', className, fit, aspect}: {
     pictureId: string
     focus?: number[] | null
     alt?: string
     className?: string
+    fit?: boolean
+    /** The box's width / height, when narrower than tall (see `focusSquare`). */
+    aspect?: number
 }) {
     const {data: detail} = useQuery({
         queryKey: queryKeys.picture(pictureId),
@@ -47,8 +52,8 @@ export function OrientedCoverImage({pictureId, focus, alt = '', className}: {
         staleTime: 5 * 60_000,
     })
     const veil = useVeil(pictureId, detail?.sensitive)
-    const square = focus?.length === 4 && detail?.width && detail.height
-        ? focusSquare(focus, detail.width, detail.height)
+    const square = !fit && focus?.length === 4 && detail?.width && detail.height
+        ? focusSquare(focus, detail.width, detail.height, aspect)
         : null
     const variant = variantFor(square?.ratio ?? null)
     const {data: url} = useQuery({
@@ -67,6 +72,14 @@ export function OrientedCoverImage({pictureId, focus, alt = '', className}: {
         )
     }
     if (!url?.url) return null
+    if (fit) {
+        return (
+            <span className={cn('relative block overflow-hidden', className)}>
+                <OrientedContainImage src={url.url} alt={alt} orientation={detail?.orientation}
+                                      width={detail?.width} height={detail?.height}/>
+            </span>
+        )
+    }
     if (!square || !detail?.width || !detail.height) {
         return (
             <span className={cn('relative block overflow-hidden', className)}>
