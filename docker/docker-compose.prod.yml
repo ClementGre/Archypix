@@ -134,6 +134,7 @@ services:
       BACK_DOMAIN: back1.archypix.com,back2.archypix.com
       GLOBAL_DOMAIN: archypix.com
       WORKER_JWT_SECRET: ${WORKER_JWT_SECRET}
+      MAX_CONCURRENT_ML_JOBS: 3
     depends_on:
       - backend1
       - backend2
