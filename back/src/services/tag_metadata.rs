@@ -9,7 +9,7 @@ use crate::domain::tag_metadata::{
     SharedTagMeta, TagMetadata, TagMetadataPatch, validate_display_name, validate_metadata_path,
 };
 use crate::infra::redis::{Cache, RedisKey, cache_get_json, cache_set_json_ex};
-use crate::repository::picture::PictureRepository;
+use crate::repository::picture::{PictureDisplay, PictureRepository};
 use crate::repository::tag::{TagCounts, TagRepository};
 use crate::repository::tag_metadata::TagMetadataRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -52,6 +52,32 @@ pub struct TagCover {
     /// `[x, y, w, h]` normalised, raw-pixel frame.
     pub focus: Option<Vec<f32>>,
     pub source: CoverSource,
+    /// The picture's display fields, so a cover draws without a picture query (34 §3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blurhash: Option<String>,
+    #[serde(default)]
+    pub sensitive: bool,
+}
+
+impl TagCover {
+    fn new(picture_id: Uuid, focus: Option<Vec<f32>>, source: CoverSource) -> Self {
+        Self {
+            picture_id,
+            focus,
+            source,
+            width: None,
+            height: None,
+            orientation: None,
+            blurhash: None,
+            sensitive: false,
+        }
+    }
 }
 
 /// Where a cover comes from, in resolution order.
@@ -212,28 +238,50 @@ async fn resolve_groups(
             .collect();
     for item in items.iter_mut().filter(|i| !i.path.is_empty()) {
         let explicit = item.meta.as_ref().and_then(|m| {
-            Some(TagCover {
-                picture_id: m.cover_picture_id?,
-                focus: m.cover_focus.clone(),
-                source: CoverSource::Explicit,
-            })
+            Some(TagCover::new(
+                m.cover_picture_id?,
+                m.cover_focus.clone(),
+                CoverSource::Explicit,
+            ))
         });
         let path = &item.path;
         let at = groups.remove(path);
-        item.unnamed = at.as_ref().is_some_and(|g| g.unnamed);
+        // A display name is a name: only the person's metadata row says so, not its group data.
+        let named = item.meta.as_ref().is_some_and(|m| m.display_name.is_some());
+        item.unnamed = !named && at.as_ref().is_some_and(|g| g.unnamed);
         let group = at
             .and_then(|g| g.cover)
-            .map(|(picture_id, focus)| TagCover {
-                picture_id,
-                focus,
-                source: CoverSource::Group,
-            });
-        let latest = recent.remove(path).map(|picture_id| TagCover {
-            picture_id,
-            focus: None,
-            source: CoverSource::Recent,
-        });
+            .map(|(picture_id, focus)| TagCover::new(picture_id, focus, CoverSource::Group));
+        let latest = recent
+            .remove(path)
+            .map(|picture_id| TagCover::new(picture_id, None, CoverSource::Recent));
         item.cover = explicit.or(group).or(latest);
+    }
+    attach_cover_display(&mut conn, items).await
+}
+
+/// What the client needs to draw a cover without a per-cover picture query (feature 34 §3.5).
+async fn attach_cover_display(
+    conn: &mut PgConnection,
+    items: &mut [TagListItem],
+) -> Result<(), AppError> {
+    let ids: Vec<Uuid> = items
+        .iter()
+        .filter_map(|i| Some(i.cover.as_ref()?.picture_id))
+        .collect();
+    let shown: HashMap<Uuid, PictureDisplay> = PictureRepository::display_info(&mut *conn, &ids)
+        .await?
+        .into_iter()
+        .map(|d| (d.id, d))
+        .collect();
+    for cover in items.iter_mut().filter_map(|i| i.cover.as_mut()) {
+        if let Some(d) = shown.get(&cover.picture_id) {
+            cover.width = d.width;
+            cover.height = d.height;
+            cover.orientation = d.orientation;
+            cover.blurhash = d.blurhash.clone();
+            cover.sensitive = d.sensitive;
+        }
     }
     Ok(())
 }
@@ -283,6 +331,7 @@ pub async fn upsert(
     }
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    TagMetadataRepository::lock_paths(&mut *tx, user_id, &paths).await?;
     let mut stored: HashMap<String, TagMetadata> =
         TagMetadataRepository::find_many(&mut *tx, user_id, &paths)
             .await?
@@ -345,14 +394,15 @@ pub async fn set_display_name(
     modify(conn, user_id, path, |row| row.display_name = name).await
 }
 
-/// Read-modify-write one path's row inside the caller's transaction; an all-default result is
-/// deleted. The caller busts the cache once committed.
+/// Read-modify-write one path's row inside the caller's transaction (locked against a concurrent
+/// flush, §4.1); an all-default result is deleted. The caller busts the cache once committed.
 pub async fn modify(
     conn: &mut PgConnection,
     user_id: Uuid,
     path: &str,
     f: impl FnOnce(&mut TagMetadata),
 ) -> Result<(), AppError> {
+    TagMetadataRepository::lock_paths(&mut *conn, user_id, &[path.to_string()]).await?;
     let mut row = TagMetadataRepository::find_many(&mut *conn, user_id, &[path.to_string()])
         .await?
         .pop()

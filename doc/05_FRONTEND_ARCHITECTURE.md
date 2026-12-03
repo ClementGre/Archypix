@@ -691,8 +691,9 @@ visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its
   row keeps the size of a full one. Covers use `OrientedFillImage`, which fills the smallest containing square for 90°/270° thumbnails — the tile
   has no display ratio to transpose against. A corner **↗** makes the tag the view root (browsing *into* it) as opposed to expanding it in place.
   Children auto-expand when their parent has no direct photos (unless it sets `children_collapsed`), and then keep the tree's
-  `children_order`. Tiles take the parent's `children_shape` (`ShapedCover`): landscape fits the whole cover, portrait crops around its
-  focus, round is a circle with the label under it.
+  `children_order` at the top. Tiles take the parent's `children_shape` (`CoverThumb:ShapedCover`): landscape fits the whole cover,
+  portrait crops around its focus (the crop square widened by the measured box aspect), round is a circle with the label under it.
+  `OrientedCoverImage` uses the payload's cover display fields when present (no picture query) and loads only near the viewport.
 - **Expanding removes the tile from the row** and renders the same card full-width, with the child's stream inside it — rather than leaving the tile
   in place and splicing its content underneath, which read as two loosely related things.
 - **Sticky headers stack.** Section headers and expanded-block headers are one fixed height, and each level of the recursion is handed the

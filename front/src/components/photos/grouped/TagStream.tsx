@@ -126,16 +126,16 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         [children, params.order, trash],
     )
 
-    // No direct photos: nothing to interleave with, so children keep the sidebar's order and
-    // (unless `children_collapsed`) expand by default; the visibility gate keeps that cheap (§5).
-    // Root counts are meaningless (34 §16), so the root never auto-expands.
+    // No direct photos: nothing to interleave with, so children expand by default (unless
+    // `children_collapsed`); the visibility gate keeps that cheap (§5). Root counts are meaningless
+    // (34 §16), so the root never auto-expands.
     const noDirect = !!node && countsFor(node, trash).exact_count === 0
     const autoExpand = noDirect && !meta?.children_collapsed
     const shape = meta?.children_shape ?? 'landscape'
 
     // Under `in_sections` a child sits in the section its sort-leading endpoint falls into; a child
     // dated where T has no photos of its own still needs a section, hence the merge.
-    const inSections = placement === 'in_sections' && isGrouped(grouping) && dated.length > 0 && !noDirect
+    const inSections = placement === 'in_sections' && isGrouped(grouping) && dated.length > 0
     const bucketKeyOf = (child: TagNode) =>
         dateBucketFor(placingDate(child, params.order, trash), grouping, bucketCtx)
 
@@ -148,8 +148,8 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         return mergeSections(photoSections, buckets, params.order)
     }, [items, params.sort, params.order, grouping, bucketCtx, inSections, dated, trash])
 
-    // Placed once at the top, the blocks keep `children_order` as resolved for the sidebar.
-    const topBlocks = inSections ? undated : children
+    // With no direct photos the top blocks are the whole stream: they keep the sidebar's order (§13).
+    const topBlocks = inSections ? undated : noDirect ? children : [...dated, ...undated]
     const inner: StreamContext = ctx
 
     // Pages in at the end of the last section holding loaded photos, not the stream's end: block-only

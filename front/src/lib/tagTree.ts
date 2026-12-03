@@ -161,8 +161,8 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
 }
 
 /**
- * Sort by `value` (absent: by name), the name breaking ties. A missing value, and before it anything
- * `last`, stays last in **both** directions: reversing must not promote what has nothing to sort by.
+ * Sort by `value` (absent: by name), the name breaking ties A–Z. Anything `last`, then a missing
+ * value, stays last in **both** directions: reversing must not promote what has nothing to sort by.
  */
 export function sortRanked<T>(
     items: T[],
@@ -174,11 +174,12 @@ export function sortRanked<T>(
     },
 ): T[] {
     const sign = desc ? -1 : 1
-    const byName = (a: T, b: T) => sign * name(a).localeCompare(name(b))
+    // The tie-break reads A–Z in both directions; only a name *order* reverses.
+    const byName = (a: T, b: T) => name(a).localeCompare(name(b))
     return [...items].sort((a, b) => {
         const lastA = !!last?.(a)
         if (lastA !== !!last?.(b)) return lastA ? 1 : -1
-        if (!value) return byName(a, b)
+        if (!value) return sign * byName(a, b)
         const av = value(a)
         const bv = value(b)
         if (av == null || bv == null) return (av == null ? 1 : 0) - (bv == null ? 1 : 0) || byName(a, b)

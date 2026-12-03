@@ -185,8 +185,10 @@ impl TagMetadata {
         *self == d
     }
 
-    /// A people tree root's view (feature 40 §19): each field set only while still at its default.
+    /// A people tree level's view (feature 40 §19): each field set only while still at its default;
+    /// `children_collapsed` only on a fresh row, where `false` cannot have been a choice.
     pub fn fill_people_defaults(&mut self) {
+        let fresh = self.is_all_default();
         if self.grouping.is_empty() {
             self.grouping = Grouping(
                 [
@@ -206,7 +208,7 @@ impl TagMetadata {
         if self.children_shape == TagTileShape::Landscape {
             self.children_shape = TagTileShape::Portrait;
         }
-        self.children_collapsed = true;
+        self.children_collapsed |= fresh;
     }
 
     /// The subset that leaves the instance (§10.1).
@@ -569,12 +571,17 @@ mod tests {
         m.fill_people_defaults();
         assert_eq!(m.children_order, TagOrder::DisplayName);
         assert_eq!(m.children_shape, TagTileShape::Portrait);
-        assert!(m.children_collapsed);
+        assert!(!m.children_collapsed, "an existing row keeps its choice");
         assert_eq!(
             m.grouping.0.get(&GroupingField::CapturedAt),
             Some(&GroupingKind::None)
         );
         assert!(m.grouping.validate().is_ok());
+
+        let mut fresh = TagMetadata::new("People".into());
+        fresh.fill_people_defaults();
+        assert!(fresh.children_collapsed && fresh.children_order_desc);
+        assert_eq!(fresh.children_order, TagOrder::Count);
     }
 
     // ── validators (§3.2) ─────────────────────────────────────────────────────

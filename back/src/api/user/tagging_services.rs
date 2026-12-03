@@ -9,7 +9,7 @@ use crate::repository::share::IncomingShareRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use crate::services;
 use crate::state::AppState;
-use archypix_common::error::AppError;
+use archypix_common::error::{AppError, map_sqlx_error};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::NaiveDateTime;
@@ -229,25 +229,22 @@ fn check_primary_gates(
     Ok(())
 }
 
-/// A people tree created or moved to a new root seeds that root's view defaults (feature 40 §19).
-async fn seed_root_view(
-    state: &AppState,
+/// A people tree's new levels take the view defaults (feature 40 §19), in the save's transaction.
+async fn seed_tree_view(
+    conn: &mut sqlx::PgConnection,
     user_id: Uuid,
     svc_type: ServiceType,
     old: Option<&serde_json::Value>,
     new: &serde_json::Value,
-) -> Result<(), AppError> {
-    if svc_type != ServiceType::Grouping {
-        return Ok(());
-    }
+) -> Result<bool, AppError> {
     let parse = |v: &serde_json::Value| serde_json::from_value::<GroupingConfig>(v.clone()).ok();
-    let Some(cfg) = parse(new) else {
-        return Ok(());
-    };
-    if old.and_then(parse).is_some_and(|o| o.root == cfg.root) {
-        return Ok(());
+    match (svc_type, parse(new)) {
+        (ServiceType::Grouping, Some(cfg)) => {
+            let old = old.and_then(parse);
+            services::grouping::seed_tree_view(conn, user_id, old.as_ref(), &cfg).await
+        }
+        _ => Ok(false),
     }
-    services::grouping::seed_root_view(&state.db, state.cache.as_ref(), user_id, &cfg).await
 }
 
 /// A grouping tree's changes reach its model's decisions: wake the model routine.
@@ -313,18 +310,25 @@ pub async fn create_service(
         &fields.excludes,
     )?;
 
-    let service = TaggingServiceRepository::create(
-        &state.db,
+    let mut tx = state.db.begin().await.map_err(map_sqlx_error)?;
+    let service =
+        TaggingServiceRepository::create(&mut *tx, user_id, payload.service_type, &fields, &config)
+            .await?;
+    let seeded = seed_tree_view(
+        &mut tx,
         user_id,
-        payload.service_type,
-        &fields,
-        &config,
+        service.service_type,
+        None,
+        &service.config,
     )
     .await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    if seeded {
+        services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    }
     // New service: last_invalidated_at = NOW() by default, so all existing pictures are dirty.
     state.routines.pipeline.trigger(user_id);
     wake_model(&state, service.service_type, &service.config);
-    seed_root_view(&state, user_id, service.service_type, None, &service.config).await?;
 
     let active_shares = active_share_set(&state, user_id).await?;
     Ok(Json(service_to_detail(service, &active_shares)))
@@ -432,13 +436,25 @@ pub async fn replace_config(
     )
     .await?;
     check_primary_gates(svc.service_type, &config, &svc.requires, &svc.excludes)?;
-    TaggingServiceRepository::set_config(&state.db, user_id, service_id, svc.service_type, &config)
+    let mut tx = state.db.begin().await.map_err(map_sqlx_error)?;
+    TaggingServiceRepository::set_config(&mut *tx, user_id, service_id, svc.service_type, &config)
         .await?;
-    TaggingServiceRepository::touch_invalidated(&state.db, service_id).await?;
+    TaggingServiceRepository::touch_invalidated(&mut *tx, service_id).await?;
+    let seeded = seed_tree_view(
+        &mut tx,
+        user_id,
+        svc.service_type,
+        Some(&svc.config),
+        &config,
+    )
+    .await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    if seeded {
+        services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    }
     state.routines.pipeline.trigger(user_id);
     wake_model(&state, svc.service_type, &svc.config);
     wake_model(&state, svc.service_type, &config);
-    seed_root_view(&state, user_id, svc.service_type, Some(&svc.config), &config).await?;
 
     let svc = TaggingServiceRepository::get_by_owner_and_id(&state.db, user_id, service_id)
         .await?

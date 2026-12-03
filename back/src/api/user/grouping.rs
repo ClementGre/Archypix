@@ -159,7 +159,12 @@ pub async fn update(
     Json(body): Json<ModelEdit>,
 ) -> Result<Json<GroupingModel>, AppError> {
     let user_id = auth.user_id()?;
+    let settings = body.settings.is_some();
     let model = board::update_model(&state.db, user_id, id, body).await?;
+    if settings {
+        // A new category level may have been seeded with view defaults.
+        services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    }
     after_write(&state, user_id, id, GroupEdited::default());
     Ok(Json(model))
 }

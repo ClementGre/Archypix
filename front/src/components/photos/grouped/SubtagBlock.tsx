@@ -4,27 +4,12 @@
 
 import {type DragEvent, useState} from 'react'
 import {ArrowUpRight, ChevronRight, Hash} from 'lucide-react'
-import {countsFor, effectiveDate, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
+import {countsFor, effectiveDate, type TagNode, type TrashView} from '@/lib/tagTree'
 import {cn, formatRange, TagPath} from '@/lib/utils'
 import {useTagDragStore} from '@/stores/tagDrag'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
-import {OrientedCoverImage} from '@/components/photos/CoverThumb'
+import {ShapedCover} from '@/components/photos/CoverThumb'
 import type {TagTileShape} from '@/lib/types'
-
-/** A tag's cover in a shape: a landscape tile fits the whole picture, the others crop around the focus. */
-export function ShapedCover({node, shape, fit, className}: {
-    node: TagNode
-    shape: TagTileShape
-    fit?: boolean
-    className?: string
-}) {
-    if (!node.cover) return null
-    return (
-        <OrientedCoverImage pictureId={node.cover.picture_id} focus={node.cover.focus} alt={node.name} fit={fit}
-                            aspect={shape === 'portrait' ? TILE_WIDTH.portrait : 1}
-                            className={cn(shape === 'round' && 'rounded-full', className)}/>
-    )
-}
 
 
 export function SubtagBlock({

@@ -21,7 +21,6 @@ use crate::domain::pipeline::PeopleFacts;
 use crate::domain::tag::TagPath;
 use crate::domain::tag_metadata::TagMetadata;
 use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_decision};
-use crate::infra::redis::Cache;
 use crate::repository::grouping::GroupingRepository;
 use crate::repository::ml::MlRepository;
 use crate::repository::picture::PictureRepository;
@@ -29,7 +28,7 @@ use crate::repository::tagging::TaggingServiceRepository;
 use crate::repository::user_settings::UserSettingsRepository;
 use crate::services::ml::text::TextEncoder;
 use crate::services::tag_metadata;
-use archypix_common::error::{AppError, map_sqlx_error};
+use archypix_common::error::AppError;
 use archypix_ml::MODEL_SET;
 use sqlx::{Executor, PgConnection, PgPool, Postgres};
 use std::collections::{HashMap, HashSet};
@@ -340,25 +339,67 @@ pub async fn face_focus(
 /// The `unmatched` bucket a new people primary gets by default (§8).
 pub const PEOPLE_UNMATCHED: &str = "Unknown";
 
-/// A people tree's root takes the people view defaults (§19) when the tree is created or moves to a
-/// new root; fields the user already set are kept.
-pub async fn seed_root_view(
-    db: &PgPool,
-    cache: &dyn Cache,
-    user_id: Uuid,
-    cfg: &GroupingConfig,
-) -> Result<(), AppError> {
-    let people = GroupingRepository::get_model(db, cfg.model_id)
-        .await?
-        .is_some_and(|m| m.kind == GroupingKind::People);
-    if !people {
-        return Ok(());
+/// The tag levels a tree gives the people view defaults (§19): a people tree's root, and with
+/// `by_category` its category levels (the person tiles' parents).
+pub fn people_view_paths(model: &GroupingModel, cfg: &GroupingConfig) -> Vec<String> {
+    if model.kind != GroupingKind::People || model.id != cfg.model_id {
+        return vec![];
     }
-    let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
-    let root = cfg.root_path().as_ltree().to_string();
-    tag_metadata::modify(&mut conn, user_id, &root, TagMetadata::fill_people_defaults).await?;
-    tag_metadata::bust_cache(cache, user_id).await;
-    Ok(())
+    let root = cfg.root_path();
+    let levels = if cfg.by_category {
+        PeopleSettings::read(&model.settings).labels()
+    } else {
+        vec![]
+    };
+    std::iter::once(root.as_ltree().to_string())
+        .chain(
+            levels
+                .iter()
+                .map(|l| root.join([l.as_str()]).as_ltree().to_string()),
+        )
+        .collect()
+}
+
+/// Give the people view defaults to the levels in `after` not already in `before`, keeping fields
+/// the user set. In the caller's transaction; returns whether anything was seeded (bust the cache).
+pub async fn seed_view_defaults(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    before: &[String],
+    after: &[String],
+) -> Result<bool, AppError> {
+    let mut seeded = false;
+    for path in after.iter().filter(|p| !before.contains(p)) {
+        tag_metadata::modify(&mut *conn, user_id, path, TagMetadata::fill_people_defaults).await?;
+        seeded = true;
+    }
+    Ok(seeded)
+}
+
+/// [`seed_view_defaults`] for a tree saved from `old` (`None`: created) to `new`: a new root, model,
+/// or `by_category` turned on.
+pub async fn seed_tree_view(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    old: Option<&GroupingConfig>,
+    new: &GroupingConfig,
+) -> Result<bool, AppError> {
+    let before = match old {
+        Some(o) => tree_view_paths(&mut *conn, o).await?,
+        None => vec![],
+    };
+    let after = tree_view_paths(&mut *conn, new).await?;
+    seed_view_defaults(conn, user_id, &before, &after).await
+}
+
+async fn tree_view_paths(
+    conn: &mut PgConnection,
+    cfg: &GroupingConfig,
+) -> Result<Vec<String>, AppError> {
+    Ok(GroupingRepository::get_model(&mut *conn, cfg.model_id)
+        .await?
+        .map(|m| people_view_paths(&m, cfg))
+        .unwrap_or_default())
 }
 
 /// Validate a `grouping` config on save (§8): ownership, primary, overlaps, groups, kind options.

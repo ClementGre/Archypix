@@ -87,6 +87,28 @@ impl TagMetadataRepository {
         Self::list(ex, user_id, Some(paths)).await
     }
 
+    /// Serialise read-merge-write cycles on these paths until the transaction ends. An advisory
+    /// lock rather than `FOR UPDATE`, so a row not written yet is covered too.
+    pub async fn lock_paths<'e, E>(ex: E, user_id: Uuid, paths: &[String]) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        let mut sorted = paths.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        // Non-macro: `pg_advisory_xact_lock` returns `void`, which the checked macros cannot type.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ' ' || p, 0))
+             FROM (SELECT p FROM unnest($2::text[]) AS p ORDER BY p) s",
+        )
+        .bind(user_id)
+        .bind(&sorted)
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     /// `paths = None` reads the whole user; `Some` narrows to those paths.
     #[tracing::instrument(skip(ex, paths), fields(user_id = %user_id))]
     async fn list<'e, E>(

@@ -284,6 +284,17 @@ const SENSITIVE_EXISTS: &str = "EXISTS (SELECT 1 FROM tags t JOIN tag_metadata m
      ON m.user_id = p.local_user_id AND m.sensitive AND nlevel(m.tag_path) > 0 \
      AND t.tag_path <@ m.tag_path WHERE t.picture_id = p.id)";
 
+/// What drawing a picture's thumbnail needs, beyond its URL.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct PictureDisplay {
+    pub id: Uuid,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub orientation: Option<i16>,
+    pub blurhash: Option<String>,
+    pub sensitive: bool,
+}
+
 /// One row of an EXIF recheck worklist, carrying its keyset-cursor position.
 #[derive(Debug, sqlx::FromRow)]
 pub struct RecheckTarget {

@@ -188,16 +188,20 @@ pub async fn update_model(
         settings: settings.as_ref(),
     };
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
-    let model = GroupingRepository::update_model(&mut *tx, user_id, model_id, &patch)
+    let updated = GroupingRepository::update_model(&mut *tx, user_id, model_id, &patch)
         .await?
         .ok_or(AppError::NotFound)?;
     if rescoped || settings.is_some() {
         for t in &trees {
             TaggingServiceRepository::touch_invalidated(&mut *tx, t.service.id).await?;
+            // A new category level takes the people view defaults (§19).
+            let before = super::people_view_paths(&model, &t.config);
+            let after = super::people_view_paths(&updated, &t.config);
+            super::seed_view_defaults(&mut tx, user_id, &before, &after).await?;
         }
     }
     tx.commit().await.map_err(map_sqlx_error)?;
-    Ok(model)
+    Ok(updated)
 }
 
 /// Delete a model and its trees, promoting or removing their tags (§7).

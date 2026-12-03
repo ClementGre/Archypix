@@ -1297,8 +1297,11 @@ at app start and on a 5-minute interval.
             picture_id: string;
             focus: number[] | null;  // [x, y, w, h] normalised, raw-pixel frame
             source: "explicit" | "group" | "recent";
+            // The picture's display fields (feature 34 §3.5), so a cover draws without a picture query.
+            width?: number; height?: number; orientation?: number; blurhash?: string;
+            sensitive: boolean;
         };
-        unnamed?: true;            // an auto-named people group's path (feature 40); sorted last
+        unnamed?: true;            // an auto-named person's path with no display_name (feature 40); sorted last
     }>;
 }
 ```
@@ -1692,10 +1695,12 @@ node / band index.
 
 New service starts enabled at `position = max(existing)+1`.
 
-**Side-effects:** Pipeline is woken — all pictures are dirty against the new service. A people
-`grouping` tree seeds its root's `tag_metadata` view defaults (feature 40 §19: no grouping, children
-by count, portrait tiles, collapsed), keeping any field already set; so does a `PUT …/config` that
-moves the root.
+**Side-effects:** Pipeline is woken — all pictures are dirty against the new service. In the same
+transaction, a people `grouping` tree gives its root and, with `by_category`, each category level the
+`tag_metadata` view defaults (feature 40 §19: no grouping, children by count descending, portrait
+tiles, and collapsed when the row is new), keeping every field already set. A `PUT …/config` does
+the same for the levels it adds (a new root or model, `by_category` turned on), and a people
+model's `PATCH` for a new category.
 
 ---
 

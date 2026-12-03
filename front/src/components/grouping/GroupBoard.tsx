@@ -111,7 +111,8 @@ function peopleSections(model: GroupingModel, tree: GroupTreeNode[], sort: Peopl
     const {all} = peopleCategories(model)
     const sorted = sortRanked(tree, {
         name: (n) => groupName(n.group),
-        last: (n) => !!n.group.data.unnamed,
+        // As the tag payload's `unnamed`: a display name names a person.
+        last: (n) => !!n.group.data.unnamed && !n.group.display_name,
         value: sort === 'count' ? (n) => n.group.member_count : sort === 'created' ? (n) => n.group.created_at : undefined,
         desc: sort !== 'name',
     })

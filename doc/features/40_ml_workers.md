@@ -1738,12 +1738,14 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 - **Face tools:** *Rest not people* and *Draw a face* (§10.5; `user_faces`, migration 0034: dropped
   when the picture's pixels change, deduplicated on a merge), and the auto-named person prompt (with
   a merge offered when the new name takes an existing person's label). Not checked in a browser.
-- **Browsing people:** `GET /tags` flags an auto-named person's path `unnamed`, and it sorts last
-  under every tag order (34 §7), which gained `count`. Creating a people tree, or moving its root,
-  seeds the root's `tag_metadata` (34 §3.5) with no grouping, children by count (descending),
-  portrait tiles and collapsed blocks, keeping fields already set; only the root (a `by_category`
-  tree's category tags keep the defaults). The board sorts people by pictures, name or date added
-  (remembered locally), unnamed last, with the same comparator. Not checked in a browser.
+- **Browsing people:** `GET /tags` flags an auto-named person's path `unnamed` (unless it carries a
+  display name), and it sorts last under every tag order (34 §7), which gained `count`. A people
+  tree's root and, with `by_category`, its category levels get `tag_metadata` view defaults (34
+  §3.5): no grouping, children by count (descending), portrait tiles, collapsed blocks — each only
+  while at its default, collapsed only on a new row. Seeded in the save's transaction on create, on
+  a config adding levels (root, model, `by_category`), on a new model category, and by migration
+  0036 for existing trees. The board sorts people by pictures, name or date added (remembered
+  locally), unnamed last, with the same comparator. Not checked in a browser.
 
 ---
 

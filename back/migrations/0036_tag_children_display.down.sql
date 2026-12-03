@@ -6,7 +6,8 @@ ALTER TABLE tag_metadata
 DROP TYPE tag_tile_shape;
 
 -- An enum value cannot be dropped: rebuild the type without `count`.
-UPDATE tag_metadata SET children_order = 'manual' WHERE children_order = 'count';
+UPDATE tag_metadata SET children_order = 'manual', children_order_desc = false
+WHERE children_order = 'count';
 ALTER TYPE tag_order RENAME TO tag_order_old;
 CREATE TYPE tag_order AS ENUM ('manual', 'date_from', 'date_to', 'path', 'display_name');
 ALTER TABLE tag_metadata

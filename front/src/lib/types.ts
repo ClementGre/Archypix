@@ -256,6 +256,12 @@ export interface TagCover {
     /** `[x, y, w, h]` normalised, raw-pixel frame. */
     focus: number[] | null
     source: 'explicit' | 'group' | 'recent'
+    /** The picture's display fields (34 §3.5); absent on a cover just set by the client. */
+    width?: number | null
+    height?: number | null
+    orientation?: number | null
+    blurhash?: string | null
+    sensitive?: boolean
 }
 
 /** A partial upsert item — absent fields are left unchanged, explicit `null` clears them (§4.1). */

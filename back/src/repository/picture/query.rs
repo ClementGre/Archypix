@@ -86,6 +86,28 @@ impl PictureRepository {
         Ok(rows.into_iter().collect())
     }
 
+    /// [`PictureDisplay`] of each of `ids` that exists; `sensitive` for its holder (feature 38 §5).
+    #[tracing::instrument(skip(ex, ids), fields(count = ids.len()))]
+    pub async fn display_info<'e, E>(ex: E, ids: &[Uuid]) -> Result<Vec<PictureDisplay>, AppError>
+    where
+        E: sqlx::Executor<'e, Database = Postgres>,
+    {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut q = sqlx::QueryBuilder::<Postgres>::new(
+            "SELECT p.id, p.width, p.height, p.orientation, p.blurhash, ",
+        );
+        q.push(SENSITIVE_EXISTS)
+            .push(" AS sensitive FROM pictures p WHERE p.id = ANY(")
+            .push_bind(ids)
+            .push("::uuid[])");
+        q.build_query_as()
+            .fetch_all(ex)
+            .await
+            .map_err(map_sqlx_error)
+    }
+
     /// Count pictures matching `filter` (no pagination). Used by the hierarchy `tree` endpoint's
     /// per-directory `picture_count` / empty-directory pruning.
     #[tracing::instrument(skip(db, filter), fields(user_id = %local_user_id))]

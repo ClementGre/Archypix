@@ -1543,55 +1543,106 @@ async fn face_count_trees_and_person_ids(db: PgPool) {
     );
 }
 
-/// A people root takes the view defaults (§19) without overwriting a field the user set; an
-/// auto-named person is flagged on the tag payload.
+/// A people tree's root and category levels take the view defaults (§19) without overwriting a
+/// field the user set, once; an auto-named person is flagged on the tag payload until it gets a
+/// display name, and covers carry their display fields.
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn people_root_view_defaults_and_unnamed_flag(db: PgPool) {
-    use archypix_back::domain::tag_metadata::{TagOrder, TagTileShape};
+async fn people_view_defaults_and_unnamed_flag(db: PgPool) {
+    use archypix_back::domain::tag_metadata::{TagMetadata, TagOrder, TagTileShape};
     use archypix_back::repository::tag_metadata::TagMetadataRepository;
     use archypix_back::services::tag_metadata;
-    let k = setup(&db, json!({})).await;
+    let k = setup(&db, json!({"by_category": true})).await;
     let cache = common::InMemoryCache::new();
-    let patch = json!({"tag_path": "People", "children_order": "display_name"});
-    tag_metadata::upsert(
-        &db,
-        &cache,
-        k.user,
-        vec![serde_json::from_value(patch).unwrap()],
-    )
-    .await
-    .unwrap();
+    let write = |patch: Value| {
+        let cache = &cache;
+        let db = &db;
+        async move {
+            tag_metadata::upsert(
+                db,
+                cache,
+                k.user,
+                vec![serde_json::from_value(patch).unwrap()],
+            )
+            .await
+            .unwrap();
+        }
+    };
+    write(json!({"tag_path": "People", "children_order": "display_name"})).await;
     let cfg = TaggingServiceRepository::list_by_owner(&db, k.user)
         .await
         .unwrap()[0]
         .grouping_config()
         .unwrap();
-    grouping::seed_root_view(&db, &cache, k.user, &cfg)
-        .await
-        .unwrap();
-    let m = TagMetadataRepository::find_many(&db, k.user, &["People".to_string()])
-        .await
-        .unwrap()
-        .pop()
-        .unwrap();
-    assert_eq!(m.children_order, TagOrder::DisplayName, "customised: kept");
-    assert_eq!(m.children_shape, TagTileShape::Portrait);
-    assert!(m.children_collapsed);
+    let mut tx = db.begin().await.unwrap();
+    assert!(
+        grouping::seed_tree_view(&mut tx, k.user, None, &cfg)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !grouping::seed_tree_view(&mut tx, k.user, Some(&cfg), &cfg)
+            .await
+            .unwrap(),
+        "an unchanged tree seeds nothing"
+    );
+    tx.commit().await.unwrap();
+    let row = |path: &'static str| {
+        let db = &db;
+        async move {
+            TagMetadataRepository::find_many(db, k.user, &[path.to_string()])
+                .await
+                .unwrap()
+                .pop()
+                .unwrap_or_else(|| TagMetadata::new(path.into()))
+        }
+    };
+    let root = row("People").await;
+    assert_eq!(
+        root.children_order,
+        TagOrder::DisplayName,
+        "customised: kept"
+    );
+    assert_eq!(root.children_shape, TagTileShape::Portrait);
+    assert!(!root.children_collapsed, "an existing row keeps its choice");
+    let level = row("People.Others").await;
+    assert_eq!(level.children_order, TagOrder::Count);
+    assert!(level.children_collapsed && level.children_order_desc);
 
     person(&db, &k, "Alice", Some(ALICE)).await;
     person_data(&db, &k, "Person_1", Some(BOB), true).await;
-    pic(
+    let (p, _) = pic(
         &db,
         &k,
         "a",
         &[near(ALICE, STRONG, 100), near(BOB, STRONG, 101)],
     )
     .await;
-    common::run_pipeline(&db, k.user).await;
-    let items = tag_metadata::list_tree(&db, &cache, k.user, false)
+    sqlx::query("UPDATE pictures SET width = 640, height = 480 WHERE id = $1")
+        .bind(p)
+        .execute(&db)
         .await
         .unwrap();
-    let unnamed = |p: &str| items.iter().find(|i| i.path == p).map(|i| i.unnamed);
-    assert_eq!(unnamed("People.Alice"), Some(false));
-    assert_eq!(unnamed("People.Person_1"), Some(true));
+    common::run_pipeline(&db, k.user).await;
+    let unnamed = |path: &'static str| {
+        let (db, cache) = (&db, &cache);
+        async move {
+            let items = tag_metadata::list_tree(db, cache, k.user, false)
+                .await
+                .unwrap();
+            let item = items.into_iter().find(|i| i.path == path).unwrap();
+            assert_eq!(
+                item.cover.and_then(|c| c.width),
+                Some(640),
+                "{path}: cover display"
+            );
+            item.unnamed
+        }
+    };
+    assert!(!unnamed("People.Others.Alice").await);
+    assert!(unnamed("People.Others.Person_1").await);
+    write(json!({"tag_path": "People.Others.Person_1", "display_name": "Bob"})).await;
+    assert!(
+        !unnamed("People.Others.Person_1").await,
+        "a display name names it"
+    );
 }

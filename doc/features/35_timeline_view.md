@@ -156,8 +156,8 @@ the eye looks for it, and in July when reading forwards.
 date (no photos, no override) flush at the end of the stream.
 
 **Auto-expansion.** When `exact_count === 0` there is nothing to interleave with, so children expand
-by default — unless the tag sets `children_collapsed` (34 §3.5) — and sit at the top in
-`children_order`, whatever `subtag_placement` says. Each expanded section's query is gated behind an `IntersectionObserver` — the same pattern
+by default — unless the tag sets `children_collapsed` (34 §3.5). Placed at the top, they keep
+`children_order` as is; under `in_sections` they still land in block-only sections. Each expanded section's query is gated behind an `IntersectionObserver` — the same pattern
 as the existing pagination sentinel in `PhotoGrid` — so a tag with fifty children does not fire fifty
 requests. That makes expand-all safe without a count threshold. Sections that scroll far out of view
 release their pages back to the query cache and keep only their registration (§8), so a long
@@ -361,8 +361,8 @@ and accepting degraded interpolation — is a possible later feature, deliberate
 9. [x] Tests: `build_flat_predicate`'s single-valued `exact` (and that `untagged` still rejects a tag
    arm) as unit tests in `services/pictures.rs`. The rendering rules are frontend-only and the
    frontend has no test runner (34 §15.12), so they are covered by the build.
-10. [x] `children_collapsed` (34 §3.5) disables auto-expansion; tiles take `children_shape`; blocks
-    keep `children_order` at the top (§13).
+10. [x] `children_collapsed` (34 §3.5) disables auto-expansion; tiles take `children_shape`; a tag
+    with no direct photos keeps `children_order` at the top (§13).
 
 ## 13. Deviations taken while implementing
 
@@ -412,8 +412,8 @@ and accepting degraded interpolation — is a possible later feature, deliberate
   reorder mode. A *Sort subtags by* submenu (custom / display name / tag name / start date / end
   date, plus ascending/descending — 34 §16) now writes it directly — the stored values existed,
   nothing surfaced them.
-- **Children keep the sidebar order.** Blocks placed once at the top no longer push undated children
-  after dated ones, and a tag with no direct photos ignores `in_sections` (there are no sections to
-  place into), so its tiles follow `children_order` exactly as the tree does.
+- **Children keep the sidebar order when they are the whole stream.** Under `top`, a tag with no
+  direct photos no longer pushes its undated children after the dated ones (§10.4 still applies when
+  there are photos to end with), so its tiles follow `children_order` exactly as the tree does.
 - **The cover picker shipped here** rather than staying deferred (34 §16.1): subtag blocks are the
   first thing that renders a cover, so "clear only" would have been visible as a missing feature.

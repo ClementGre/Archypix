@@ -44,7 +44,7 @@ import {queryKeys} from '@/lib/constants'
 import {collidingNames, countsFor, initialOrderWrites, reorderWrites, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
 import type {TagMeta, TagOrder} from '@/lib/types'
 import {SubtagDisplayChoices, SubtagDisplaySubmenu} from '@/components/tags/SubtagDisplayMenu'
-import {ShapedCover} from '@/components/photos/grouped/SubtagBlock'
+import {ShapedCover} from '@/components/photos/CoverThumb'
 import {flushTagMetaFor} from '@/lib/tagMetaQueue'
 import {areSiblings, useTagDragStore} from '@/stores/tagDrag'
 import {cn, TagPath} from '@/lib/utils'
@@ -330,15 +330,18 @@ function TreeRow({
                     <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', isOpen && 'rotate-90', reordering && 'opacity-20')}/>
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {st.excluded ? (
-                        <Ban className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="excluded"/>
-                    ) : thumb ? (
-                        // `h-4` fits inside the text line, so a thumbnail never makes the row taller.
-                        <span className={cn('relative h-4 shrink-0 overflow-hidden bg-muted',
-                            thumb === 'round' ? 'rounded-full' : 'rounded-[2px]')}
+                    {thumb ? (
+                        // `h-4` fits inside the text line, so a thumbnail never makes the row taller;
+                        // an excluded row keeps the slot, so labels stay aligned.
+                        <span className={cn('relative flex h-4 shrink-0 items-center justify-center overflow-hidden',
+                            !st.excluded && 'bg-muted', thumb === 'round' ? 'rounded-full' : 'rounded-[2px]')}
                               style={{width: 16 * (thumb === 'round' ? 1 : TILE_WIDTH[thumb])}}>
-                            <ShapedCover node={node} shape={thumb} className="absolute inset-0 h-full w-full"/>
+                            {st.excluded
+                                ? <Ban className="h-3.5 w-3.5 opacity-70" aria-label="excluded"/>
+                                : <ShapedCover node={node} shape={thumb} thumb className="absolute inset-0 h-full w-full"/>}
                         </span>
+                    ) : st.excluded ? (
+                        <Ban className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="excluded"/>
                     ) : (
                         <Hash
                             className={cn('h-3.5 w-3.5 shrink-0', color ? 'opacity-100' : 'opacity-60')}
@@ -361,7 +364,8 @@ function TreeRow({
                     <span className="flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
                         <button
                             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                            disabled={index === 0}
+                            // Auto-named people sort last whatever the order (34 §7).
+                            disabled={index === 0 || node.unnamed}
                             onClick={() => actions.move(siblings, index, -1)}
                             aria-label="Move up"
                         >
@@ -369,7 +373,7 @@ function TreeRow({
                         </button>
                         <button
                             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                            disabled={index === siblings.length - 1}
+                            disabled={index === siblings.length - 1 || node.unnamed || siblings[index + 1].unnamed}
                             onClick={() => actions.move(siblings, index, 1)}
                             aria-label="Move down"
                         >
@@ -519,7 +523,8 @@ export function TagTree() {
             const key = path ?? ''
             const prev = metaByPath.get(key)?.children_order ?? 'manual'
             // Most pictures first is the natural read of a count; leaving it goes back to ascending.
-            const flip = order === 'count' ? {children_order_desc: true} : prev === 'count' ? {children_order_desc: false} : {}
+            const flip = order === prev ? {} : order === 'count' ? {children_order_desc: true}
+                : prev === 'count' ? {children_order_desc: false} : {}
             write({tag_path: key, children_order: order, ...flip})
             if (order !== 'manual' && reorderUnder === key) setReorderUnder(null)
         },

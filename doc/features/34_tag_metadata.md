@@ -215,8 +215,11 @@ Like `children_order`, three fields on a tag describe how **its children** show:
 - `children_shape` — the subtag tiles of the recursive view: `landscape` (the cover fitted whole,
   letterboxed), `portrait` (cropped around `cover_focus` when there is one, so a face stays in) or
   `round` (a circle with the name under it).
-- `children_thumbnails` — the children's sidebar rows show a cover thumbnail in that shape (cropped,
-  sized inside the text line so a row never grows).
+- `children_thumbnails` — the children's sidebar rows show a cover thumbnail in that shape, always
+  cropped (a landscape one too: fitted into 22×16 px a picture is a sliver), sized inside the text
+  line so a row never grows. `GET /tags` serves each cover's display fields (size, orientation,
+  blurhash, `sensitive`), so a row costs no picture query; the image loads once near the viewport,
+  in the smallest variant.
 - `children_collapsed` — the children's blocks never auto-expand (feature 35 §5).
 
 They are set from the tree's `…` menu (*Subtag display*), its root order menu, and the gallery's
@@ -285,7 +288,10 @@ View preferences and ordering change far more often than they need persisting �
 grouping five times in half a minute must not produce five round trips. All `tag_metadata` writes go
 through one queue, keyed by `tag_path`, that **coalesces per tag** (last value wins per field) and
 flushes on a **60 s trailing debounce**. A flush sends the whole coalesced batch as one
-`PUT /tags/meta` (§11 takes an array), so touching ten tags is still one request.
+`PUT /tags/meta` (§11 takes an array), so touching ten tags is still one request. Server-side, every
+read-merge-write of a row (a flush, a display-name write, a people default seed) takes a per-path
+advisory lock for its transaction, so two never interleave and drop each other's fields — a row not
+written yet included, which `FOR UPDATE` would miss.
 
 Immediate flush regardless of the timer on:
 
@@ -385,9 +391,13 @@ intents; mixing them makes the modal a place people revoke things by accident.
 `children_order` on a tag decides how **its children** sort and `children_order_desc` which way
 round; `sort_index` is a child's own slot. Root ordering is the pair on the root row (§3.3).
 
-`count` sorts by picture count (ancestor-inclusive, in the active trash view); choosing it also sets
-descending, and leaving it goes back to ascending. An **auto-named person** (`GET /tags` flags its
-path `unnamed`, feature 40) sorts last under every order and direction.
+`count` sorts by picture count (ancestor-inclusive, in the active trash view); switching to it sets
+descending, and switching away goes back to ascending. An **auto-named person** (`GET /tags` flags
+its path `unnamed` while it has no display name, feature 40) sorts last under every order and
+direction.
+
+Ties break by name A–Z in both directions; only the *Display name* order itself reverses. In reorder
+mode an unnamed person cannot be moved, nor a named one moved below it.
 
 **Direction is a column, not five more enum variants.** It applies to every field including `manual`
 (a reversed custom order), and it is the one part of ordering a user reaches for constantly — newest
