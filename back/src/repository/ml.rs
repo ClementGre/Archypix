@@ -403,8 +403,8 @@ impl MlRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// Up to `limit` live `failed` or `unsupported` rows back to `pending`, their owner pull asked
-    /// afresh (admin retry). A row still without a thumbnail goes back to `unsupported`.
+    /// Up to `limit` live `failed` rows back to `pending`, their owner pull asked afresh (admin
+    /// retry). `unsupported` needs none: a row that gains a thumbnail is re-pended by the drain.
     #[tracing::instrument(skip(ex))]
     pub async fn retry_failed<'e, E>(ex: E, limit: i64) -> Result<Flipped, AppError>
     where
@@ -416,7 +416,7 @@ impl MlRepository {
                    UPDATE pictures SET ml_status = 'pending', ml_pull_since = NULL, ml_retry_at = NULL
                     WHERE id IN (
                         SELECT id FROM pictures
-                         WHERE deleted_at IS NULL AND ml_status IN ('failed', 'unsupported')
+                         WHERE deleted_at IS NULL AND ml_status = 'failed'
                          LIMIT $1)
                    RETURNING local_user_id)
                SELECT local_user_id AS "user_id!", count(*) AS "n!" FROM u GROUP BY 1"#,

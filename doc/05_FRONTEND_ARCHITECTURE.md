@@ -95,6 +95,7 @@ The **register page** keeps the account/instance editor (and the health warning)
 | `/tagging/:id`                       | `TaggingPage`       | required             | same page, with that service open in the editor pane                                                                                                      |
 | `/models`                            | `ModelsPage`        | required             | grouping models (feature 40) with their trees' roots, the ML progress line, **New model**                                                                 |
 | `/models/:id`                        | `ModelPage`         | required             | the model page (concepts, people, timeline): settings + scope gates, trees, the group board; `?group=` / `?state=` (`unmatched`, people: `face_unknown`, `pool`) picks the members grid |
+| `/search`                            | `SearchRedirect`    | required             | old links: redirects to `/`, keeping `q` / `sim` (search is a gallery filter)                                                                            |
 | `/people`                            | `PeopleRedirect`    | required             | old links: redirects to the people model's `/models/:id` (query kept), else `/models`                                                                   |
 | `/shares`                            | `SharesPage`        | required             | placeholder (share UI lives in the gallery panel)                                                                                                         |
 | `/settings`                          | `SettingsPage`      | required             | **Profile** page — account (profile + versioning + retention + seasons + sensitive display mode, one explicit Save; the tab-only show-all button is never saved), storage, invites + invitation graph (via user menu, labelled "Profile") |
@@ -247,7 +248,7 @@ look (`Button` outline `sm`, `text-xs font-normal`): **muted/grayed at their def
 than a value, then **coloured** (primary, or destructive for Trashed) and showing the active value once a non-default is picked. Proximity sorts are
 set from `SelectionPanel`'s overflow (`⋯`) menu **Find nearby in time / place** (`time_near`/`geo_near` + `near_*`, clearing tag/hierarchy **and**
 presence filters); under `geo_near` each `PhotoCard` shows a `distance_m` badge, under `time_near` a client-computed time-delta badge.
-**Search** (`SearchFilter`, feature 40 §13) is the first header filter (not while browsing a hierarchy): a *Search* button
+**Search** (`SearchFilter`, feature 40 §13) is the first header filter (not while browsing a hierarchy, unless a search is on): a *Search* button
 that expands into a query box (`q`), or the "more like this" reference chip (`sim`), each clearable. While searching, the
 stream is `PhotoGrid`'s `SearchStream` (a `FlatStream` over `usePictures`, the reference itself dropped); `ViewMenu` and
 `SortMenu` hide, the other filters apply, and each card shows its `score` badge as a percentage (`lib/models.ts:formatScore`:
@@ -588,7 +589,7 @@ excludes; `drop` is a name + assign-tags inbox editor, created with `trashedDupl
 tagging-service gates and keep-list.
 
 **`admin/`** (backend `/admin` + shared) — `OverviewTab` (stats, health, consistency, **ML analysis** card from `/admin/ml`)/`UsersTab`/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
-recheck sweep, one `scope` select, feature 33 §8 / 36 §5, and **ML analysis** — *Retry* failed / unsupported pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
+recheck sweep, one `scope` select, feature 33 §8 / 36 §5, and **ML analysis** — *Retry failed* pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
 metadata-driven runtime-config editor — a filter box, then groups `FieldMeta[]` by `group`, renders a control per `kind` (bool→Switch, enum→Select,
 numbers→**`NumberInput` with per-kind min/max/step** — u16 0–65535 etc., list→comma-string), a `FieldInfoPopover` (i) with the copyable env name /
 type /

@@ -250,8 +250,8 @@ batches (`ml_drain_batch`, 500):
 With `ml_enabled = false` the drain does nothing.
 
 `failed` rows are not retried by the drain (a received one is, by its owner pull's backoff). The admin
-*Retry ML analysis* (`POST /admin/pictures/retry-ml`) sets every `failed` and `unsupported` row back
-to `pending`; a row still without a thumbnail returns to `unsupported` on the next pass.
+*Retry ML analysis* (`POST /admin/pictures/retry-ml`) sets every `failed` row back to `pending`.
+`unsupported` needs no retry: a row that gains a thumbnail is re-pended by the stale step.
 
 **Re-analyse all** (`POST /admin/pictures/reanalyze-ml`, admin) flags every analysis
 (`ml_analyses.reanalyze`). A flagged analysis stays live: readers keep using it and its rows stay
@@ -869,7 +869,7 @@ All under `/api/authenticated` unless noted; documented in 06 by the phase that 
 |:---------|:------|
 | `GET /ml/status` — the user's `ml_status` counts (progress indicator) | 2 |
 | `GET /admin/ml` — backlog, oldest pending age, analyses / faces counts, storage | 2 |
-| `POST /admin/pictures/retry-ml` — `failed` / `unsupported` rows back to `pending` | after 12 |
+| `POST /admin/pictures/retry-ml` — `failed` rows back to `pending` | after 12 |
 | `POST /admin/pictures/reanalyze-ml` — re-run every analysis, face corrections carried over; `/admin/ml` counts `reanalyzing` | after 12 |
 | `GET/POST /grouping-models`, `GET/PATCH/DELETE /grouping-models/{id}` (name, scope, settings) | 3 |
 | `GET /grouping-models/people` — get-or-create the people model | 6 |
@@ -1667,7 +1667,7 @@ and new test passes, and for front phases `npm run build` passes with lint clean
 
 **After phase 12 (user feedback).**
 - **Search is a gallery filter**, not a page: the header's *Search* button expands into the query
-  box, and "more like this" shows there as the reference chip. `/search` is gone.
+  box, and "more like this" shows there as the reference chip. `/search` redirects to `/`.
 - **No People page:** the people model is a model like the others, at `/models/{id}`; *New model*
   offers it (get-or-create) while the faces are on and it does not exist. `/people` redirects.
 - **Score display:** zero-shot scores and thresholds show as `p / (p + 0.01·(1−p)/0.99)`, i.e. 50 %

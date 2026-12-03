@@ -160,7 +160,7 @@ pub async fn request_reanalysis(db: &PgPool, settings: &Settings) -> Result<u64,
     }
 }
 
-/// Admin retry: every live `failed` / `unsupported` row back to `pending` for the next drain.
+/// Admin retry: every live `failed` row back to `pending` for the next drain.
 /// Returns how many.
 pub async fn retry_failed(db: &PgPool, settings: &Settings) -> Result<i64, AppError> {
     let batch = settings.get(keys::ML_DRAIN_BATCH);

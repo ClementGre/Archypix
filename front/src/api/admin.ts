@@ -161,7 +161,7 @@ export async function recheckExif(client: AxiosInstance, scope: RecheckScope): P
     return data
 }
 
-/** Set every `failed` / `unsupported` picture back to pending ML analysis (feature 40 §5.3). */
+/** Set every `failed` picture back to pending ML analysis (feature 40 §5.3). */
 export async function retryMl(client: AxiosInstance): Promise<{ reset: number }> {
     const {data} = await client.post('/api/admin/pictures/retry-ml')
     return data

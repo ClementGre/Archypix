@@ -352,8 +352,8 @@ export default function ModelPage() {
 /** Old `/people` links: the people model's page, else the model list. */
 export function PeopleRedirect() {
     const {search} = useLocation()
-    const {data} = useGroupingModels()
-    if (!data) return null
-    const people = data.models.find((m) => m.kind === 'people')
+    const {data, error} = useGroupingModels()
+    if (!data && !error) return null
+    const people = data?.models.find((m) => m.kind === 'people')
     return <Navigate to={people ? `/models/${people.id}${search}` : '/models'} replace/>
 }

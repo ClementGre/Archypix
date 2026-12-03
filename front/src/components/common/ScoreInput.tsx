@@ -23,8 +23,9 @@ export function ScoreInput({value, scale, onChange, placeholder, className}: {
         setText(shown(value, scale))
     }
     const edit = (t: string) => {
-        const v = t === '' ? null : percentToScore(Math.min(100, Math.max(0, Number(t))), scale)
-        setText(t)
+        const pct = Math.min(100, Math.max(0, Number(t)))
+        const v = t === '' ? null : percentToScore(pct, scale)
+        setText(t === '' || pct === Number(t) ? t : String(pct))
         setSynced([v, scale])
         onChange(v)
     }

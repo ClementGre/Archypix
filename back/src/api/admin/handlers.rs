@@ -383,7 +383,7 @@ pub async fn recheck_exif(
 
 // ── ML analysis retry / re-analysis (feature 40 §5.3) ─────────────────────────
 
-/// `POST /api/admin/pictures/retry-ml` — `failed` / `unsupported` rows back to `pending`, then a
+/// `POST /api/admin/pictures/retry-ml` — `failed` rows back to `pending`, then a
 /// drain pass enqueues them.
 #[tracing::instrument(skip(_auth, state), fields(user = %_auth.claims.sub))]
 pub async fn retry_ml(

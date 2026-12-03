@@ -337,8 +337,9 @@ function MlAnalysisPanel() {
             <div>
                 <h3 className="text-sm font-medium">ML analysis</h3>
                 <p className="text-xs text-muted-foreground">
-                    “Retry” sets failed and unsupported pictures back to pending; the ML drain re-enqueues
-                    <code> ml_analyze</code> for them. Pictures still without a thumbnail return to unsupported.
+                    “Retry failed” sets failed pictures back to pending; the ML drain re-enqueues
+                    <code> ml_analyze</code> for them. Unsupported pictures are picked up on their own once they get a
+                    thumbnail (regenerate thumbnails above).
                     “Re-analyse all” re-runs every analysis: each stays in use until its replacement lands, and face
                     corrections move to the matching new face.
                 </p>
@@ -346,7 +347,7 @@ function MlAnalysisPanel() {
             <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" className="gap-1.5" disabled={busy} onClick={() => retry.mutate()}>
                     {retry.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Sparkles className="h-3.5 w-3.5"/>}
-                    Retry failed / unsupported
+                    Retry failed
                 </Button>
                 <ConfirmDialog
                     trigger={

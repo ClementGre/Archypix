@@ -1587,7 +1587,7 @@ type RulePredicate =
 ```
 
 `concept_score` matches when the picture's SigLIP 2 zero-shot score on `prompt` (trimmed, 1–200
-chars, any language) is ≥ `min` (∈ [0, 1], default `0.01`); a picture without an analysis never
+chars, any language) is ≥ `min` (∈ [0, 1], default `0.003`); a picture without an analysis never
 matches. Creating or updating a rule embeds its prompts: `503` when the text encoder is unavailable.
 Should one still be missing at evaluation, that service keeps its current tags and reports it in
 `last_error_msg` until it runs again.
@@ -2804,10 +2804,10 @@ scope, and rows with a `gen_thumbnail` job already in flight are skipped. Each s
 
 ### `POST /api/admin/pictures/retry-ml`
 
-Retry ML analysis (feature 40 §5.3): every live picture whose `ml_status` is `failed` or
-`unsupported` goes back to `pending` (the owner pull of a received one is asked afresh), in bounded
-batches (`ml_drain_batch`), then the `ml_drain` routine is woken to enqueue the `ml_analyze` jobs.
-An owned picture still without a thumbnail returns to `unsupported` on that pass. No body.
+Retry ML analysis (feature 40 §5.3): every live picture whose `ml_status` is `failed` goes back to
+`pending` (the owner pull of a received one is asked afresh), in bounded batches (`ml_drain_batch`),
+then the `ml_drain` routine is woken to enqueue the `ml_analyze` jobs. `unsupported` pictures need
+no retry: one that gains a thumbnail is re-pended by the drain. No body.
 
 **Response `200`:** `{ reset: number }`
 

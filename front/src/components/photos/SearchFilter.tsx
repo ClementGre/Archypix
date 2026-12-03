@@ -35,8 +35,7 @@ export function SearchFilter() {
             </Button>
         )
     }
-    // Keyed on the URL text so back/forward resets the box.
-    return <QueryInput key={params.semantic ?? ''} initial={params.semantic ?? ''} onSubmit={search}
+    return <QueryInput initial={params.semantic ?? ''} onSubmit={search}
                        onClose={() => {
                            setOpen(false)
                            if (params.semantic) search(null)
@@ -48,7 +47,19 @@ function QueryInput({initial, onSubmit, onClose}: {
     onSubmit: (text: string | null) => void
     onClose: () => void
 }) {
+    // Follows the URL text (back/forward), without remounting: the box keeps its focus.
     const [text, setText] = useState(initial)
+    const [synced, setSynced] = useState(initial)
+    if (initial !== synced) {
+        setSynced(initial)
+        setText(initial)
+    }
+    // Escape drops the edit; with no search running it also folds the box.
+    const escape = (input: HTMLInputElement) => {
+        if (!initial) return onClose()
+        setText(initial)
+        input.blur()
+    }
     const submit = (e: FormEvent) => {
         e.preventDefault()
         const t = text.trim()
@@ -58,7 +69,7 @@ function QueryInput({initial, onSubmit, onClose}: {
         <form onSubmit={submit} className="relative w-64 max-w-full">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"/>
             <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoFocus={!initial}
-                   onKeyDown={(e) => e.key === 'Escape' && onClose()}
+                   onKeyDown={(e) => e.key === 'Escape' && escape(e.currentTarget)}
                    onBlur={() => !text.trim() && !initial && onClose()}
                    placeholder="A dog on a beach, une facture…"
                    className={cn('h-8 pl-8 pr-8 text-xs', initial && 'border-primary/50')}/>

@@ -1,5 +1,5 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {BrowserRouter, Navigate, Route, Routes} from 'react-router-dom'
+import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom'
 import {Toaster} from '@/components/ui/sonner'
 import {TooltipProvider} from '@/components/ui/tooltip'
 import {ProtectedRoute} from '@/components/layout/ProtectedRoute'
@@ -27,6 +27,11 @@ const queryClient = new QueryClient({
     },
 })
 
+/** Old `/search` links: search is a gallery filter now (`q` / `sim` carry over). */
+function SearchRedirect() {
+    return <Navigate to={{pathname: '/', search: useLocation().search}} replace/>
+}
+
 export default function App() {
     return (
         <QueryClientProvider client={queryClient}>
@@ -44,6 +49,7 @@ export default function App() {
                     <Route element={<ProtectedRoute/>}>
                         <Route element={<AppShell/>}>
                             <Route path="/" element={<GalleryPage/>}/>
+                            <Route path="/search" element={<SearchRedirect/>}/>
                             <Route path="/tags" element={<TagsPage/>}/>
                             <Route path="/tagging" element={<TaggingPage/>}/>
                             <Route path="/tagging/:id" element={<TaggingPage/>}/>

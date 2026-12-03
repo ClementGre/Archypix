@@ -87,8 +87,13 @@ function SearchStream({filters}: { filters: PictureFilters }) {
             : q.data,
         [q.data, filters.similarTo],
     )
-    return <FlatStream sectionKey="search" query={{...q, data}} empty="No analysed picture matches these filters."
-                       errorTitle="Search failed" describeError={searchError} dimmed={q.isPlaceholderData}/>
+    return (
+        <>
+            <p className="mb-2 text-xs text-muted-foreground">Ranked by resemblance; only analysed pictures are searched.</p>
+            <FlatStream sectionKey="search" query={{...q, data}} empty="No analysed picture matches these filters."
+                        errorTitle="Search failed" describeError={searchError} dimmed={q.isPlaceholderData}/>
+        </>
+    )
 }
 
 function searchError(e: unknown): string {
@@ -287,7 +292,7 @@ export function PhotoGrid() {
                         {isBrowsing ? <HierarchyBreadcrumb/> : <TagFilterBar/>}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                        {!isBrowsing && <SearchFilter/>}
+                        {(!isBrowsing || searching) && <SearchFilter/>}
                         <DateFilter/>
                         <IssuesFilter/>
                         <ScopeToggle/>

@@ -259,7 +259,7 @@ async fn a_dead_job_fails_only_its_eligible_rows_and_failed_rows_recover(db: PgP
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn the_admin_retry_re_enqueues_failed_rows_and_rechecks_unsupported_ones(db: PgPool) {
+async fn the_admin_retry_re_enqueues_failed_rows_only(db: PgPool) {
     let alice = common::seed_user_bare(&db).await;
     let failed = common::seed_thumbnailed_picture(&db, alice, "aa").await;
     let unsupported = common::seed_picture(&db, alice).await;
@@ -274,9 +274,9 @@ async fn the_admin_retry_re_enqueues_failed_rows_and_rechecks_unsupported_ones(d
             .unwrap();
     }
 
-    assert_eq!(ml::retry_failed(&db, &settings()).await.unwrap(), 2);
+    assert_eq!(ml::retry_failed(&db, &settings()).await.unwrap(), 1);
     let report = drain(&db, &settings()).await.unwrap();
-    assert_eq!((report.unsupported, report.enqueued), (1, 1));
+    assert_eq!(report.enqueued, 1);
     assert_eq!(ml_jobs(&db).await, [(alice, failed, "aa:1".to_string())]);
     assert_eq!(status(&db, unsupported).await, "unsupported");
     assert_eq!(status(&db, analysed).await, "analyzed");

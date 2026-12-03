@@ -12,7 +12,7 @@ import {ChipListInput} from '@/components/common/ChipListInput'
 import {ScoreInput} from '@/components/common/ScoreInput'
 import {useConceptDefaults, useGroupingMutations} from '@/hooks/useGrouping'
 import {apiErrorMessage} from '@/api/client'
-import {conceptScale, defaultThreshold, effectiveThreshold, formatScore, staleThreshold} from '@/lib/models'
+import {conceptScale, effectiveThreshold, formatScore, staleThreshold} from '@/lib/models'
 import {withPendingChip} from '@/lib/utils'
 import type {ModelGroup} from '@/lib/types'
 
@@ -42,8 +42,11 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
     const dirty = JSON.stringify(draft) !== serverKey || !!prompt.trim()
     const learned = group.data.learned
     const defaults = useConceptDefaults()
-    const defaultCut = defaultThreshold(group, defaults)
-    const scale = conceptScale(group)
+    // A draft keeps the scale it was started on: the probe may train while it is edited.
+    const liveScale = conceptScale(group)
+    const [scale, setScale] = useState(liveScale)
+    if (!dirty && scale !== liveScale) setScale(liveScale)
+    const defaultCut = scale === 'linear' ? defaults.probe : defaults.concept
 
     const withPending = (d: Draft): Draft => ({...d, prompts: withPendingChip(d.prompts, prompt)})
     // The prompt still being typed is saved too.
@@ -95,7 +98,7 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
                                 onChange={(threshold) => setDraft({...draft, threshold})}/>
                     <span className="text-xs text-muted-foreground">
                         {draft.threshold == null
-                            ? `Default for the ${learned ? 'learned' : 'prompt'} scorer`
+                            ? `Default for the ${scale === 'linear' ? 'learned' : 'prompt'} scorer`
                             : `Default ${formatScore(defaultCut, scale)}`}
                     </span>
                     {draft.threshold != null && (
@@ -105,7 +108,14 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
                         </Button>
                     )}
                 </div>
-                {staleThreshold(group, defaults) && draft.threshold != null && (
+                {scale !== liveScale && (
+                    <p className="flex items-start gap-1 text-[11px] text-amber-500">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0"/>
+                        The concept {learned ? 'learned' : 'went back to its prompts'} while you edited: this threshold is
+                        on the {scale === 'linear' ? 'learned' : 'prompt'} scale, but will apply to the {learned ? 'learned' : 'prompt'} scorer.
+                    </p>
+                )}
+                {scale === liveScale && staleThreshold(group, defaults) && draft.threshold != null && (
                     <p className="flex items-start gap-1 text-[11px] text-amber-500">
                         <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0"/>
                         This threshold ({formatScore(effectiveThreshold(group, defaults), scale)}) suits prompt scoring. Now
