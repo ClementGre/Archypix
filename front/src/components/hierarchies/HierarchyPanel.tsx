@@ -92,7 +92,7 @@ export function HierarchyPanel() {
                         <FolderTree className="h-6 w-6"/>
                         <p className="font-medium text-foreground">No {TERMS.hierarchies.toLowerCase()} yet</p>
                         <p>Create one to browse your tags as folders and sync them over WebDAV, or add the ready-made
-                            Library from Profile → Starter setup.</p>
+                            Library from Settings → Organisation.</p>
                     </div>
                 )}
                 {hierarchies?.map((h) => (

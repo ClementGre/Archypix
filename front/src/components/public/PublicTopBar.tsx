@@ -1,7 +1,7 @@
 import {useMemo, useState} from 'react'
 import {Link, useNavigate} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
-import {BookmarkPlus, Check, Copy, LogIn, LogOut, Moon, Network, PanelRight, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
+import {BookmarkPlus, Check, Copy, LogIn, LogOut, Moon, Network, PanelRight, Settings, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
 import {toast} from 'sonner'
 import {logout} from '@/api/auth'
 import {saveCopyFromPublic, subscribeToPublic} from '@/api/publicShares'
@@ -215,8 +215,8 @@ export function PublicTopBar() {
                                 Go to my gallery
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => navigate('/settings')}>
-                                <UserIcon className="mr-2 h-4 w-4"/>
-                                Profile
+                                <Settings className="mr-2 h-4 w-4"/>
+                                Settings
                             </DropdownMenuItem>
                             {user.is_admin && (
                                 <>

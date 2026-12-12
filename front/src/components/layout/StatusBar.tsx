@@ -36,7 +36,7 @@ export function StatusBar() {
             className="sticky bottom-0 z-10 box-content flex h-7 shrink-0 items-center gap-3 border-t border-border bg-sidebar px-3 pb-[env(safe-area-inset-bottom)] text-[11px] text-muted-foreground">
             {/* Storage usage (feature 22): segmented bar (originals/versions/trashed). Quota total only shown when set. */}
             <button
-                onClick={() => navigate('/settings')}
+                onClick={() => navigate('/settings?tab=storage')}
                 className="flex items-center gap-1.5 transition-colors hover:text-foreground"
                 title={storageTitle}
             >

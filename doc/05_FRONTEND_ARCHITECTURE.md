@@ -104,7 +104,7 @@ The **register page** keeps the account/instance editor (and the health warning)
 | `/search`                            | `SearchRedirect`    | required             | old links: redirects to `/`, keeping `q` / `sim` (search is a gallery filter)                                                                            |
 | `/people`                            | `PeopleRedirect`    | required             | old links: redirects to the people model's `/models/:id` (query kept), else `/models`                                                                   |
 | `/shares`                            | `SharesPage`        | required             | placeholder (share UI lives in the gallery panel)                                                                                                         |
-| `/settings`                          | `SettingsPage`      | required             | **Profile** page — account (profile + versioning + retention + seasons + sensitive display mode, one explicit Save; the tab-only show-all button is never saved), storage, invites + invitation graph (via user menu, labelled "Profile") |
+| `/settings`                          | `SettingsPage`      | required             | **Settings** — tabs in a `bg-sidebar` pane (wrapped above the content below md; `?tab=`, `components/settings/`), each tab plain sections, no cards: **Account** (profile), **Display** (sensitive mode + seasons, advanced mode), **Organisation** (faces, starter setup), **Storage** (usage, versioning + trash retention), **Invites** (+ invitation graph). Form cards keep a draft per card (`useSettingsDraft`) with their own Save; switches apply at once; the tab-only show-all button is never saved |
 | `/admin`                             | `AdminPage`         | admin only           | tabs: Overview / Users / Jobs / Shares / **Settings** / **Routines** / **Rate limiting** / **Invites** (+ Fleet link, cache-clear refresh)                |
 | `/admin/resolver`                    | `ResolverAdminPage` | **resolver session** | fleet dashboard — operator-token login, not `ProtectedRoute` (feature 24)                                                                                 |
 | `/s/:global_domain/:username/:token` | `PublicSharePage`   | **public**           | link-gated public share (feature 27): resolves the owner backend from the URL, renders the gallery/lightbox/detail; no login required                     |
@@ -231,7 +231,7 @@ user menu, left tabs, tag tree, grid header, `SidePanel`'s `panel-left` / `panel
 **`onboarding/`** (feature 41) — `WelcomeDialog` (mounted in `AppShell`, open while `onboarded_at` is null: the seeded pieces with
 switches, faces + hemisphere, `GetPhotosIn`; closing applies the choices, waits on `refreshAfterStarter` behind a progress bar, stamps
 `onboarded`, then may start the tour), `Tour` (coach marks over `[data-tour]` anchors, opening the side panel a step needs; a missing anchor
-centres the card), `StarterPieceList` + `pieces.ts` (the pieces' labels, shared with Profile → *Starter setup*), `GetPhotosIn` (Upload /
+centres the card), `StarterPieceList` + `pieces.ts` (the pieces' labels, shared with Settings → *Organisation*), `GetPhotosIn` (Upload /
 Sync my phone — the Library's `WebdavDialog` / Install the app), `EmptyLibrary` (above the gallery root while nothing is stored).
 `common/Advanced` folds engine-level settings in simple mode (automation gates and pruning, smart-group scope and tuning) and renders them
 as-is in advanced mode. User-facing names of internal concepts live in `lib/terms.ts` (`TERMS`), per-kind labels beside their colours
@@ -522,7 +522,7 @@ timeline's primary tree nests by year), `GroupingEditor` adds the timeline level
 kinds / minimum days / abroad-only selection, and `PredicateBuilder` the *Country* / *Region* / *City* (`place_*`) Location fields.
 **`faces/`**: `FaceOverlay` + `FaceStatus` (above) and `FacesSection`, the details panel's **Faces**
 section (faces on; *Edit faces* also with no face detected, to draw one): face crops (`OrientedCoverImage` focused on the box) linking to the people model page (`?group=`), face-unknown chips,
-the count of faces nobody is on, and *Edit faces* (opens the Lightbox in faces mode). The *faces* switch is the Profile page's **Faces**
+the count of faces nobody is on, and *Edit faces* (opens the Lightbox in faces mode). The *faces* switch is the Settings page's **Faces**
 card (applied at once; off is confirmed, as it deletes the people model).
 
 **`shares/`** — both lists split shares into **Closed (revoked + tombstoned, collapsed by default) / Pending / Active** foldable `Section`s (so the
@@ -627,7 +627,7 @@ default / example / description, env-locked fields read-only with a badge, a pro
 polls while open), `SettingsTab`, **`RateLimitsTab`** (feature 28 §9.3 "Rate limiting" tab — a recent-rejections
 bar timeline per category (`login`/`register`/`public_upload`/`federation`/`presign`) with an `attack_suspected`
 banner from `GET /api/admin/rate-limits`, then the `RATE_LIMITS`-group frequency limits via the shared
-`SettingsPanel`; works through the fleet proxy like every other tab), `InvitesTab`, and **`InvitesManager`** (shared by `/admin` + the Profile page +
+`SettingsPanel`; works through the fleet proxy like every other tab), `InvitesTab`, and **`InvitesManager`** (shared by `/admin` + the Settings page +
 the resolver dashboard — mint form
 adapts to the registration mode (open ⇒ a single **tracking** referral link `max_uses:null`, else allowed-uses/unlimited + expiry, resolver adds an
 instance-pin picker), short grouped codes (`ABC-DEF-GHI`), copyable `/register?invite=` links, revoke; a `groupByCreator` mode groups the list under
@@ -860,7 +860,7 @@ visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its
   Owned trash is purged after `trash_retention_days`; received trash is local-only. **The trash is a filter over the main gallery, not a separate
   page** (there is no `/trash` route): the grid-header `TrashToggle` selects **Photos** (`trash=exclude`, default) / **All** (`include`) / **Trash**
   (`only`), the backend does the filtering (`GET /pictures?trash=…` — no client-side `deleted_at` filtering), and trashed items render dimmed with a
-  purge/owner-deletion badge inline in the same grid + `SelectionPanel` (single or batch **Restore** there). The Profile storage card's "Open trash"
+  purge/owner-deletion badge inline in the same grid + `SelectionPanel` (single or batch **Restore** there). The Settings Storage tab's "Open trash"
   button deep-links to `/?trash=only`.
 - **Orientation rendering:** thumbnails/originals are raw pixels (EXIF orientation not baked in). `OrientedImage` rotates — and, for 2/4/5/7,
   mirrors (`scaleX(-1)` before the rotation, feature 37 §4) — at display time using

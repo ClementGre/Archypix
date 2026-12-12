@@ -36,7 +36,7 @@ existing domain types and validated by the same code as the CRUD endpoints. It i
   resolver-forwarded register (`api/resolver/handlers.rs`) and admin-created users alike, and a user
   who only ever syncs over WebDAV or the demo instance (v1.0 step 2) still gets an organized library;
 - **on demand** by `POST /api/authenticated/me/starter` `{add, remove}`, for existing accounts and for
-  re-adding a piece the user deleted (*Profile → Starter setup*) or dropping one from the Welcome dialog.
+  re-adding a piece the user deleted (*Settings → Organisation*) or dropping one from the Welcome dialog.
 
 Rejected: running it as a template from the front (N non-atomic calls, invisible to WebDAV-only and
 admin-created users, a second copy of config shapes the backend already validates).
@@ -120,8 +120,8 @@ After the first login of an account whose `user_settings.onboarded_at` is null, 
 - *Get your photos in*: **Upload**, **Install the app** (§5.5, when installable), **Sync my phone**
   (opens the Library's WebDAV panel with the Android recipe, 39 §8.1).
 
-*Done* or *Skip* sets `onboarded_at`; the dialog never returns on another device. *Profile → Starter
-setup* reopens the same pieces list later.
+*Done* or *Skip* sets `onboarded_at`; the dialog never returns on another device. *Settings → Organisation*
+reopens the same pieces list later.
 
 **Applying, then the tour.** *Done* (or **Show me around**) applies the choices — deletes the pieces
 switched off, patches the settings — then shows a **progress bar** in the dialog while it refetches
@@ -157,12 +157,12 @@ screen. No dependency.
   *Sync my phone* / *Install the app* — since the seeded roots already render as empty tag blocks.
 - **Smart-group board still empty:** its empty line adds how many pictures still wait for analysis
   (`/ml/status`).
-- **Folder hierarchies list empty:** a pointer to the Library in *Profile → Starter setup*.
+- **Folder hierarchies list empty:** a pointer to the Library in *Settings → Organisation*.
 
 ### 3.4 Progressive disclosure
 
 One per-user switch, **Advanced mode** (`user_settings.advanced_ui`, default false; on for accounts
-that existed before this feature so nobody loses a screen), toggled in the user menu and Profile.
+that existed before this feature so nobody loses a screen), toggled in the user menu and Settings → Display.
 Every page stays reachable — *Automations* and *Smart groups* are in the nav either way, since the
 tour points at them — but simple mode folds the engine-level sections:
 
@@ -367,7 +367,7 @@ same item opens a one-line *Share → Add to Home Screen* hint. Never a banner o
 - **The tour centres its card** when a step's anchor is not on screen (e.g. the *Tags* tab not open,
   a hidden panel) instead of skipping the step; on mobile, nav steps hold the user menu open on its
   entry.
-- **Empty folder-hierarchies list** points to *Profile → Starter setup* for the Library rather than
+- **Empty folder-hierarchies list** points to *Settings → Organisation* for the Library rather than
   embedding the preset picker.
 - **Touch targets:** enlarged for the grid header only (`pointer-coarse`); the tag-tree row actions
   are unchanged.

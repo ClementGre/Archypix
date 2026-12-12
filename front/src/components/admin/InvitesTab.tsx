@@ -43,9 +43,9 @@ function ResolverModeNotice() {
                             </Button>
                         )}
                         <Button variant="outline" size="sm" className="h-8 gap-1.5"
-                                onClick={() => navigate('/settings')}>
+                                onClick={() => navigate('/settings?tab=invites')}>
                             <UserCircle className="h-3.5 w-3.5"/>
-                            Your invites (Profile)
+                            Your invites (Settings)
                         </Button>
                     </div>
                 </div>
