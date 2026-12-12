@@ -212,9 +212,9 @@ where chronological placement is the point. Grouping itself still defaults to `m
 
 Like `children_order`, three fields on a tag describe how **its children** show:
 
-- `children_shape` — the subtag tiles of the recursive view: `landscape` (the cover fitted whole,
-  letterboxed), `portrait` (cropped around `cover_focus` when there is one, so a face stays in) or
-  `round` (a circle with the name under it).
+- `children_shape` — the subtag tiles of the recursive view: `landscape`, `portrait` or `round` (a
+  circle with the name under it). The cover always fills the tile, cropped around `cover_focus` when
+  there is one so the whole zone (a face) stays in.
 - `children_thumbnails` — the children's sidebar rows show a cover thumbnail in that shape, always
   cropped (a landscape one too: fitted into 22×16 px a picture is a sliver), sized inside the text
   line so a row never grows. `GET /tags` serves each cover's display fields (size, orientation,

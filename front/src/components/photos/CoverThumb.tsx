@@ -8,7 +8,7 @@ import {queryKeys} from '@/lib/constants'
 import {cn} from '@/lib/utils'
 import type {PictureDetail, PictureVariant, TagTileShape} from '@/lib/types'
 import type {TagNode} from '@/lib/tagTree'
-import {OrientedContainImage, OrientedFillImage, orientationTransform} from './OrientedImage'
+import {OrientedFillImage, orientationTransform} from './OrientedImage'
 import {VeilFill} from './SensitiveVeil'
 import {useVeil} from '@/hooks/useSensitive'
 import {useInView} from '@/hooks/useInView'
@@ -58,13 +58,12 @@ function useAspect(ref: React.RefObject<HTMLElement | null>, enabled: boolean): 
 
 /** Both queries are ordinary cached ones, and wait until the box nears the viewport. A sensitive
  *  cover waits for its detail and is never presigned while veiled (feature 38); a `focus` crops to
- *  that box inside the orientation, unless `fit` shows the whole picture. */
-export function OrientedCoverImage({pictureId, focus, alt = '', className, fit, known, thumb}: {
+ *  that box inside the orientation, else the whole picture covers the box. */
+export function OrientedCoverImage({pictureId, focus, alt = '', className, known, thumb}: {
     pictureId: string
     focus?: number[] | null
     alt?: string
     className?: string
-    fit?: boolean
     /** Served with the cover: no picture query. */
     known?: CoverDetail
     /** A thumbnail-size box: the smallest variant always does. */
@@ -80,7 +79,7 @@ export function OrientedCoverImage({pictureId, focus, alt = '', className, fit, 
     })
     const detail: CoverDetail | undefined = known ?? fetched
     const veil = useVeil(pictureId, detail?.sensitive)
-    const focused = !fit && focus?.length === 4
+    const focused = focus?.length === 4
     const aspect = useAspect(ref, focused)
     const square = focused && detail?.width && detail.height
         ? focusSquare(focus, detail.width, detail.height, aspect)
@@ -102,14 +101,6 @@ export function OrientedCoverImage({pictureId, focus, alt = '', className, fit, 
         )
     }
     if (!url?.url) return <span ref={ref} className={cn('relative block', className)}/>
-    if (fit) {
-        return (
-            <span ref={ref} className={cn('relative block overflow-hidden', className)}>
-                <OrientedContainImage src={url.url} alt={alt} orientation={detail?.orientation}
-                                      width={detail?.width} height={detail?.height}/>
-            </span>
-        )
-    }
     if (!square || !detail?.width || !detail.height) {
         return (
             <span ref={ref} className={cn('relative block overflow-hidden', className)}>
@@ -141,12 +132,10 @@ export function OrientedCoverImage({pictureId, focus, alt = '', className, fit, 
     )
 }
 
-/** A tag's cover in its parent's `children_shape` (34 §3.5): a landscape tile fits the whole
- *  picture, every other box crops around the focus. */
-export function ShapedCover({node, shape, fit, thumb, className}: {
+/** A tag's cover in its parent's `children_shape` (34 §3.5), cropped around the focus. */
+export function ShapedCover({node, shape, thumb, className}: {
     node: TagNode
     shape: TagTileShape
-    fit?: boolean
     thumb?: boolean
     className?: string
 }) {
@@ -158,7 +147,7 @@ export function ShapedCover({node, shape, fit, thumb, className}: {
         blurhash: c.blurhash ?? null, sensitive: c.sensitive ?? false,
     } : undefined
     return (
-        <OrientedCoverImage pictureId={c.picture_id} focus={c.focus} alt={node.name} fit={fit} thumb={thumb}
+        <OrientedCoverImage pictureId={c.picture_id} focus={c.focus} alt={node.name} thumb={thumb}
                             known={known} className={cn(shape === 'round' && 'rounded-full', className)}/>
     )
 }

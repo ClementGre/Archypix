@@ -82,8 +82,7 @@ export function SubtagBlock({
                             </span>
                         ) : (
                             <>
-                                <ShapedCover node={node} shape={shape} fit={shape === 'landscape'}
-                                             className="absolute inset-0 h-full w-full"/>
+                                <ShapedCover node={node} shape={shape} className="absolute inset-0 h-full w-full"/>
                                 <span className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"/>
                             </>
                         )}
