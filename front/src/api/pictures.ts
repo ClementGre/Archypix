@@ -111,29 +111,37 @@ export async function getPictureUrl(
 }
 
 /**
- * Download a picture's **original** file. Resolves the presigned URL, then fetches
- * the bytes and saves them under the picture's filename. Falls back to opening the
- * URL in a new tab if the cross-origin fetch is blocked (e.g. S3 CORS), since the
- * `download` attribute is ignored for cross-origin links.
+ * Save a (cross-origin) presigned URL under `filename`: `download` is ignored cross-origin, so the
+ * bytes go through a blob. Opens the URL in a new tab only if the fetch itself is refused (S3 CORS).
  */
+export async function saveUrlAs(url: string, filename: string | null | undefined): Promise<void> {
+    let blob: Blob
+    try {
+        // Presigns are cached, so an <img> may already hold this URL without CORS headers: Firefox
+        // would serve that entry and fail the CORS check.
+        const res = await fetch(url, {cache: 'no-store'})
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        blob = await res.blob()
+    } catch {
+        window.open(url, '_blank', 'noopener')
+        return
+    }
+    const objectUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = objectUrl
+    a.download = filename || 'photo'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    // Firefox drops the download if the blob URL is revoked synchronously.
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+}
+
+/** Download a picture's **original** file under its filename. */
 export async function downloadOriginal(id: string, filename?: string | null): Promise<void> {
     const {url} = await getPictureUrl(id, 'original')
     if (!url) throw new Error('No download URL available')
-    try {
-        const res = await fetch(url)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const blob = await res.blob()
-        const objectUrl = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = objectUrl
-        a.download = filename || 'photo'
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        URL.revokeObjectURL(objectUrl)
-    } catch {
-        window.open(url, '_blank', 'noopener')
-    }
+    await saveUrlAs(url, filename)
 }
 
 export async function editPicture(

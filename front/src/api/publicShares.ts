@@ -2,6 +2,7 @@ import {APP_BASE} from '@/lib/constants'
 import axios from 'axios'
 import {apiClient} from '@/api/client'
 import {resolveConnection} from '@/api/resolve'
+import {saveUrlAs} from '@/api/pictures'
 import type {PictureListResponse, PictureVariant} from '@/lib/types'
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -171,22 +172,7 @@ export async function downloadPublicOriginal(
 ): Promise<void> {
     const url = await getPublicPictureUrl(backendUrl, token, pictureId, 'original', sessionJwt)
     if (!url) throw new Error('No download URL available')
-    try {
-        const res = await fetch(url)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const blob = await res.blob()
-        const objectUrl = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = objectUrl
-        a.download = filename || 'photo'
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        URL.revokeObjectURL(objectUrl)
-    } catch {
-        // Cross-origin fetch blocked (S3 CORS) — open the URL; downloads under the S3 key.
-        window.open(url, '_blank')
-    }
+    await saveUrlAs(url, filename)
 }
 
 export async function getPublicPictureDetail(

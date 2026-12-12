@@ -820,12 +820,10 @@ visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its
   width) — but reuses a higher variant already loaded (via `stores/imageCache.ts`) rather than a fresh `medium` presign; the **Lightbox** uses `large`
   (or `original` when the original-quality toggle is on). Presigned URLs are cached in Query (`['pictures','url',id,variant]`, ~10 min `staleTime`);
   additionally `stores/imageCache.ts` tracks which variant URLs the browser has **loaded** so the carousel/lightbox/sidebar can reuse them instantly.
-  `downloadOriginal(id, filename)` (`api/pictures.ts`) fetches the `original` and saves it under the original filename via a blob + `download`
-  attribute
-  (this only sets the name when the cross-origin fetch succeeds; it falls back to opening the presigned URL, which downloads under the S3 key — the
-  only
-  way to force the filename in that case is the backend adding `response-content-disposition` at presign time). Wired to the download buttons in the
-  Lightbox header and the sidebar.
+  `downloadOriginal(id, filename)` (and the public-share `downloadPublicOriginal`) go through `saveUrlAs` (`api/pictures.ts`): a `cache: 'no-store'`
+  fetch (the cached presign may already sit in the HTTP cache from a non-CORS `<img>` load, which Firefox would reuse and fail the CORS check on),
+  then a blob + `download` attribute. Only if S3 refuses the CORS fetch does it open the presigned URL, which saves under the S3 key. Wired to the
+  download buttons in the Lightbox header, the sidebar and the public detail panel.
 - **Protected tags:** `TagPicker` hides `SharedToMe.*` unless `allowProtected` is set. It is **off** for manual tagging (SelectionPanel) and
   share-mappings; **on** only for `CreateShareDialog` (sharing) and `RequiresExcludesEditor` (service gates). Protected tags can never be *created*.
 - **Tag removal is manual-only:** `batchEditTags` `remove_tags` only drops `manual` rows. In the provenance table the ✕ appears only on tags with a
