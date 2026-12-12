@@ -947,7 +947,7 @@ visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its
   `env.js`/manifest/icons network-first. **Nothing cross-origin, nor `/api/`, `/archypix-resolver/`, `/webdav/`, is intercepted** —
   presigned picture URLs expire and API responses are per-user, so the browser HTTP cache alone handles them and logout leaves no user data.
   A new worker takes over at once and the page offers *Reload* in a toast. It also receives the Web Share Target `POST share`: the files
-  are parked in the `archypix-share-inbox` cache and the gallery takes them out by the `received` key (`takeSharedFiles`).
+  are parked in the `archypix-share-inbox` cache and the gallery takes them out by the `received` key (`takeSharedFiles`); entries never picked up are purged after 10 min on the next app load.
 - **Lightbox swipes (feature 41 §5.6):** `hooks/useSwipe.ts` on the image area — touch only: left/right page, down closes. A zoomed
   `ZoomableArea` stops the pointer events itself, so a pan never swipes.
 

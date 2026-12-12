@@ -12,6 +12,9 @@ EOF
 
 # The path the app is served under (feature 41 §5.1), normalized to /…/: assets, the manifest and the
 # service worker are relative, so <base href> is the only place it is written.
+case "${APP_BASE_PATH:-}" in
+    *[!A-Za-z0-9/_.-]*) echo "APP_BASE_PATH may only contain letters, digits, / _ . -" >&2; exit 1 ;;
+esac
 BASE="/${APP_BASE_PATH:-}/"
 BASE=$(printf '%s' "$BASE" | sed 's#//*#/#g')
 sed -i "s#<base href=\"[^\"]*\"#<base href=\"$BASE\"#" "$HTML/index.html"

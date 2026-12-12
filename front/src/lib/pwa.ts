@@ -25,6 +25,7 @@ export function initPwa(): void {
         notify()
     })
     if (!('serviceWorker' in navigator) || import.meta.env.DEV) return
+    void purgeStaleShares()
     void navigator.serviceWorker.register(new URL('sw.js', APP_BASE), {scope: APP_BASE.pathname}).then((reg) => {
         // A new version took over an already-controlled page: offer the reload rather than forcing it.
         const hadController = !!navigator.serviceWorker.controller
@@ -72,10 +73,24 @@ export async function install(): Promise<void> {
     }
 }
 
+const SHARE_INBOX = 'archypix-share-inbox'
+const SHARE_TTL_MS = 10 * 60_000
+
+/** Drops shared files never picked up (e.g. an abandoned sign-in), so none linger on a shared device. */
+async function purgeStaleShares(): Promise<void> {
+    if (!('caches' in window) || !(await caches.has(SHARE_INBOX))) return
+    const inbox = await caches.open(SHARE_INBOX)
+    const now = Date.now()
+    await Promise.all((await inbox.keys()).map(async (r) => {
+        const at = Number((await inbox.match(r))?.headers.get('X-Received-At') ?? 0)
+        if (now - at > SHARE_TTL_MS) await inbox.delete(r)
+    }))
+}
+
 /** The files a Web Share Target POST parked under `key` (feature 41 §5.4), taken out of the inbox. */
 export async function takeSharedFiles(key: string): Promise<File[]> {
     if (!('caches' in window)) return []
-    const inbox = await caches.open('archypix-share-inbox')
+    const inbox = await caches.open(SHARE_INBOX)
     const prefix = new URL(`share-inbox/${key}/`, APP_BASE).href
     const requests = (await inbox.keys()).filter((r) => r.url.startsWith(prefix))
     const files = await Promise.all(requests.map(async (r) => {

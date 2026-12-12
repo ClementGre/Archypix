@@ -271,7 +271,7 @@ Feasible on Chromium-based Android (installed PWA); not supported by iOS Safari,
 - Manifest: `share_target { action: "share", method: "POST", enctype: "multipart/form-data",
   params: { files: [{ name: "media", accept: ["image/*", "video/*"] }] } }`.
 - The SW intercepts that POST, puts the files in a `share-inbox` cache under a random key, and
-  redirects (303) to `./?received=<key>`.
+  redirects (303) to `./?received=<key>`. Entries never picked up (an abandoned sign-in) are purged after 10 min on the next app load.
 - `GalleryPage` reads `received`, takes the files out of the cache, deletes the entry, drops the param,
   and opens the existing upload dialog with them (`stores/upload.ts` `openDialog(files)`). Not logged
   in: the param survives the login redirect.

@@ -64,7 +64,11 @@ async function receiveShare(req) {
     const inbox = await caches.open(INBOX)
     await Promise.all(files.map((f, i) => inbox.put(
         at(`share-inbox/${key}/${i}`),
-        new Response(f, {headers: {'Content-Type': f.type, 'X-Filename': encodeURIComponent(f.name)}}),
+        new Response(f, {headers: {
+            'Content-Type': f.type,
+            'X-Filename': encodeURIComponent(f.name),
+            'X-Received-At': String(Date.now()),
+        }}),
     )))
     return Response.redirect(at(`./?received=${key}`), 303)
 }

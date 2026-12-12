@@ -90,7 +90,7 @@
     that backend's `/api/public/shares/{token}` endpoints. The `token` is a 256-bit unguessable secret;
     pages are `noindex`.
   - **Path prefix and PWA** (feature 41 §5): the build is relative; the container's entrypoint writes
-    `APP_BASE_PATH` (default `/`) into `<base href>` and its nginx config, which serves both the prefix
+    `APP_BASE_PATH` (default `/`; letters, digits and `/_.-` only, else it refuses to start) into `<base href>` and its nginx config, which serves both the prefix
     and the root (so a proxy may strip it or not). The manifest and service worker use only relative
     URLs, so a prefix or domain change needs no rebuild; the service worker caches the app shell only,
     never API, resolver or presigned-picture responses.
