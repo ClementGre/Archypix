@@ -292,7 +292,7 @@ export default function ModelPage() {
 
     return (
         <div className="flex md:h-full">
-            <div className={`${pick ? 'hidden lg:block' : 'block'} w-full shrink-0 space-y-5 border-r p-4 md:overflow-y-auto lg:w-96`}>
+            <div className={`${pick ? 'hidden lg:block' : 'block'} w-full shrink-0 space-y-5 border-r bg-sidebar p-4 md:overflow-y-auto lg:w-96`}>
                 <Link to="/models" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
                     <ArrowLeft className="h-3.5 w-3.5"/> Models
                 </Link>

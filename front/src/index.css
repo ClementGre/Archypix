@@ -6,32 +6,34 @@
 @custom-variant dark (&:where(html:not(.light) *));
 
 @theme {
-    /* ── Neutral palette: zinc ─────────────────────────────────────────────── */
-    --color-background: var(--color-zinc-950);
-    --color-foreground: var(--color-zinc-50);
-    --color-card: var(--color-zinc-900);
-    --color-card-foreground: var(--color-zinc-50);
-    --color-popover: var(--color-zinc-900);
-    --color-popover-foreground: var(--color-zinc-50);
-    --color-muted: var(--color-zinc-800);
-    --color-muted-foreground: var(--color-zinc-400);
-    --color-border: var(--color-zinc-800);
-    --color-input: var(--color-zinc-800);
+    /* ── Neutrals: tinted toward the emerald hue (165). Surface ladder:
+       background (photo area, popups) < sidebar (app chrome, list panes) < card < muted. ── */
+    --color-background: oklch(0.14 0.005 165);
+    --color-sidebar: oklch(0.175 0.009 165);
+    --color-foreground: oklch(0.98 0.003 165);
+    --color-card: oklch(0.205 0.011 165);
+    --color-card-foreground: var(--color-foreground);
+    --color-popover: var(--color-background);
+    --color-popover-foreground: var(--color-foreground);
+    --color-muted: oklch(0.25 0.012 165);
+    --color-muted-foreground: oklch(0.71 0.014 165);
+    --color-border: oklch(0.27 0.012 165);
+    --color-input: var(--color-border);
     --color-ring: var(--color-emerald-500);
 
     /* ── Primary accent: emerald ──────────────────────────────────────────── */
     --color-primary: var(--color-emerald-500);
-    --color-primary-foreground: var(--color-zinc-950);
-    --color-secondary: var(--color-zinc-800);
-    --color-secondary-foreground: var(--color-zinc-50);
-    --color-accent: var(--color-zinc-800);
-    --color-accent-foreground: var(--color-zinc-50);
+    --color-primary-foreground: var(--color-background);
+    --color-secondary: var(--color-muted);
+    --color-secondary-foreground: var(--color-foreground);
+    --color-accent: oklch(0.25 0.004 165);
+    --color-accent-foreground: var(--color-foreground);
     --color-destructive: oklch(0.577 0.245 27.325);
-    --color-destructive-foreground: var(--color-zinc-50);
+    --color-destructive-foreground: var(--color-foreground);
 
     /* Checkerboard squares (transparency backdrop behind images). */
-    --checker-1: var(--color-zinc-800);
-    --checker-2: var(--color-zinc-900);
+    --checker-1: var(--color-muted);
+    --checker-2: var(--color-card);
 
     /* App bar height: below md the document scrolls, so the grid's sticky headers pin under it. */
     --spacing-topbar: 3rem;
@@ -45,26 +47,17 @@
 
 /* Light mode overrides (activated via .light class on <html>) */
 .light {
-    --color-background: var(--color-zinc-50);
-    --color-foreground: var(--color-zinc-950);
+    --color-background: oklch(0.985 0.004 165);
+    --color-sidebar: oklch(0.965 0.007 165);
+    --color-foreground: oklch(0.16 0.008 165);
     --color-card: #ffffff;
-    --color-card-foreground: var(--color-zinc-950);
-    --color-popover: #ffffff;
-    --color-popover-foreground: var(--color-zinc-950);
-    --color-muted: var(--color-zinc-100);
-    --color-muted-foreground: var(--color-zinc-500);
-    --color-border: var(--color-zinc-200);
-    --color-input: var(--color-zinc-200);
-    --color-ring: var(--color-emerald-500);
+    --color-popover: var(--color-card);
+    --color-accent: oklch(0.95 0.003 165);
+    --color-muted: oklch(0.945 0.008 165);
+    --color-muted-foreground: oklch(0.55 0.015 165);
+    --color-border: oklch(0.91 0.01 165);
     --color-primary: var(--color-emerald-600);
     --color-primary-foreground: #ffffff;
-    --color-secondary: var(--color-zinc-100);
-    --color-secondary-foreground: var(--color-zinc-900);
-    --color-accent: var(--color-zinc-100);
-    --color-accent-foreground: var(--color-zinc-900);
-
-    --checker-1: var(--color-zinc-200);
-    --checker-2: var(--color-zinc-50);
 }
 
 @layer base {

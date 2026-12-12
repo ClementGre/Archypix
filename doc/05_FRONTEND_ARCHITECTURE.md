@@ -27,7 +27,7 @@ see [06_API_REFERENCE.md](06_API_REFERENCE.md); for product semantics, [01_GENER
 |---------------|-----------------------------------------------------------------------------------------|
 | UI / language | React 19 + TypeScript (strict: `noUnusedLocals/Parameters`, `verbatimModuleSyntax`)     |
 | Bundler       | Vite (`@` → `src` alias in `vite.config.ts` + `tsconfig.app.json`)                      |
-| Styling       | Tailwind CSS v4 — CSS-first `@theme` in `src/index.css` (zinc neutral, emerald primary) |
+| Styling       | Tailwind CSS v4 — CSS-first `@theme` in `src/index.css` (emerald-tinted neutrals, emerald primary) |
 | Components    | shadcn/ui in `src/components/ui/` (Radix primitives, copied source)                     |
 | Server state  | TanStack Query v5                                                                       |
 | Client state  | Zustand                                                                                 |
@@ -40,7 +40,7 @@ see [06_API_REFERENCE.md](06_API_REFERENCE.md); for product semantics, [01_GENER
 
 Commands: `npm run dev` (Vite :5173), `npm run build` (`tsc -b && vite build`). Node 24 / npm. **Theme:** dark is the base `@theme`; light mode is the
 `.light` class on `<html>` (toggled by `stores/theme.ts`). The `dark:` utility variant is redefined in `index.css` (`@custom-variant dark`) to follow
-that `.light` class rather than the browser's `prefers-color-scheme`, so `dark:` means "in-app dark mode" (applies when `<html>` is not `.light`). The
+that `.light` class rather than the browser's `prefers-color-scheme`, so `dark:` means "in-app dark mode" (applies when `<html>` is not `.light`). Surfaces go `background` (photo area; popups in dark) < `sidebar` (app chrome, list panes) < `card` < `muted`. The
 repo runs a code formatter — match surrounding style; don't fight it.
 
 ---

@@ -23,9 +23,10 @@ export function LeftPanel() {
             onValueChange={(v) => update({panel: v as LeftPanelTab})}
             className="flex h-full min-h-0 flex-col gap-0"
         >
-                <TabsList className="grid w-full grid-cols-4 rounded-none border-b border-border bg-transparent p-1" data-tour="left-tabs">
+                <TabsList className="grid w-full grid-cols-4 rounded-none border-b border-border bg-transparent px-1 pb-0 pt-1" data-tour="left-tabs">
                     {TABS.map(({value, label, icon: Icon}) => (
-                        <TabsTrigger key={value} value={value} title={label} aria-label={label} className="px-0">
+                        <TabsTrigger key={value} value={value} title={label} aria-label={label}
+                                     className="relative h-full rounded-b-none px-0 data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-primary after:opacity-0 after:transition-opacity data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:after:opacity-100">
                             <Icon className="h-4 w-4"/>
                         </TabsTrigger>
                     ))}

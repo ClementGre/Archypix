@@ -62,7 +62,7 @@ export default function TaggingPage() {
     return (
         <div className="flex md:h-full">
             {/* Panes scroll on md+ only: below md the document scrolls, which sticky headers rely on. */}
-            <div className={`${selected ? 'hidden lg:flex' : 'flex'} w-full shrink-0 flex-col border-r md:overflow-y-auto lg:w-96`}>
+            <div className={`${selected ? 'hidden lg:flex' : 'flex'} w-full shrink-0 flex-col border-r bg-sidebar md:overflow-y-auto lg:w-96`}>
                 <div className="flex items-center justify-between gap-2 border-b p-4">
                     <div>
                         <h1 className="text-base font-semibold">{TERMS.automations}</h1>

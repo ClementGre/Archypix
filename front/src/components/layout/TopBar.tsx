@@ -121,7 +121,7 @@ export function TopBar() {
     }
 
     return (
-        <header className="sticky top-0 z-10 flex h-topbar shrink-0 items-center gap-1 border-b border-border bg-background px-2 sm:px-3">
+        <header className="sticky top-0 z-10 flex h-topbar shrink-0 items-center gap-1 border-b border-border bg-sidebar px-2 sm:px-3">
             {isGallery && (
                 <Button
                     variant="ghost"
@@ -231,7 +231,9 @@ export function TopBar() {
                             <span className="hidden text-sm font-medium lg:inline">{user?.display_name ?? user?.username}</span>
                         </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-56">
+                    {/* Hangs from the header: the offsets land it on the bottom border and the right edge (cancels px-2/sm:px-3). */}
+                    <DropdownMenuContent align="end" sideOffset={7.5} collisionPadding={0}
+                                         className="w-56 translate-x-2 rounded-t-none rounded-br-none border-r-0 sm:translate-x-3">
                         <DropdownMenuLabel className="flex flex-col gap-0.5">
                             <span>{user?.display_name}</span>
                             <span className="text-xs font-normal text-muted-foreground">
@@ -278,6 +280,7 @@ export function TopBar() {
                         )}
                         {user?.is_admin && (
                             <>
+                                <DropdownMenuSeparator/>
                                 <DropdownMenuItem onClick={() => go('/admin')}>
                                     <Shield className="mr-2 h-4 w-4"/>
                                     Admin

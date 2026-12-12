@@ -67,7 +67,7 @@ export function SidePanel({side, width, onResize, open, onClose, children}: Side
                 <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} aria-hidden/>
                 <aside
                     className={cn(
-                        'fixed bottom-0 top-0 z-50 flex max-w-[85vw] flex-col overflow-hidden bg-card',
+                        'fixed bottom-0 top-0 z-50 flex max-w-[85vw] flex-col overflow-hidden bg-sidebar',
                         borderClass,
                         side === 'left' ? 'left-0' : 'right-0',
                     )}
@@ -95,7 +95,7 @@ export function SidePanel({side, width, onResize, open, onClose, children}: Side
 
     return (
         <aside
-            className={cn('relative flex shrink-0 flex-col overflow-hidden bg-card', borderClass)}
+            className={cn('relative flex shrink-0 flex-col overflow-hidden bg-sidebar', borderClass)}
             style={{width, minWidth: SIDEBAR_MIN, maxWidth: SIDEBAR_MAX}}
             data-tour={`panel-${side}`}
         >

@@ -52,7 +52,7 @@ export function ServiceRow({
             style={style}
             onClick={onSelect}
             className={`flex cursor-pointer items-center gap-2 rounded-md border px-2 py-2 text-sm transition-colors ${
-                selected ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+                selected ? 'border-primary bg-primary/5' : 'bg-card hover:bg-muted/50'
             }`}
         >
             {dragHandle}
