@@ -1,6 +1,7 @@
 use crate::api::middleware::auth_user::AuthUser;
 use crate::domain::user_settings::{UserSettings, UserSettingsPatch};
 use crate::services;
+use crate::services::starter::{PieceState, StarterEdit};
 use crate::state::AppState;
 use archypix_common::error::AppError;
 use axum::extract::State;
@@ -30,4 +31,23 @@ pub async fn update_settings(
         state.routines.pipeline.trigger(user_id);
     }
     Ok(Json(settings))
+}
+
+/// `GET /me/starter` — the starter pieces (feature 41 §2): present, and addable.
+#[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn get_starter(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<PieceState>>, AppError> {
+    Ok(Json(services::starter::states(&state, auth.user_id()?).await?))
+}
+
+/// `POST /me/starter` `{add, remove}` — add the missing pieces, remove others.
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn edit_starter(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<StarterEdit>,
+) -> Result<Json<Vec<PieceState>>, AppError> {
+    Ok(Json(services::starter::apply(&state, auth.user_id()?, &body).await?))
 }

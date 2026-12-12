@@ -48,3 +48,10 @@ export function useUpdateProfile() {
         },
     })
 }
+
+/** Advanced mode (feature 41 §3.4): the user's setting, and its setter. Simple until settings load. */
+export function useAdvancedUi(): [boolean, (on: boolean) => void] {
+    const {data} = useSettings()
+    const update = useUpdateSettings()
+    return [data?.advanced_ui ?? false, (on) => update.mutate({advanced_ui: on})]
+}

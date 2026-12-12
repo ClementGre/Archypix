@@ -74,6 +74,7 @@ pub async fn register(
         invited_by.as_deref(),
     )
     .await?;
+    services::starter::seed_new_user(&state, user.id).await;
     Ok(Json(UserResponse {
         id: user.id,
         username: user.username,

@@ -195,10 +195,10 @@ export const SAFE_DELETE_OPTIONS: { value: SafeDeleteMode; label: string }[] = [
 ]
 
 export const KIND_LABEL: Record<NodeKind, string> = {
-    mirror: 'Mirror',
-    query: 'Query',
-    static: 'Static',
-    drop: 'Drop',
+    mirror: 'From tags',
+    query: 'Filtered folder',
+    static: 'Static folder',
+    drop: 'Inbox',
 }
 
 export const KIND_COLOR: Record<NodeKind, string> = {

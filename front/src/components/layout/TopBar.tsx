@@ -1,7 +1,27 @@
 import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom'
+import {TERMS} from '@/lib/terms'
 import {useQueryClient} from '@tanstack/react-query'
-import {Boxes, Images, LogOut, Moon, Network, PanelLeft, PanelRight, RefreshCw, Shield, Sun, Upload, User as UserIcon, Wand2,} from 'lucide-react'
+import {
+    ArrowLeft,
+    Boxes,
+    Compass,
+    Download,
+    Images,
+    LogOut,
+    Moon,
+    Network,
+    PanelLeft,
+    PanelRight,
+    RefreshCw,
+    Shield,
+    SlidersHorizontal,
+    Sun,
+    Upload,
+    User as UserIcon,
+    Wand2,
+} from 'lucide-react'
 import {Button} from '@/components/ui/button'
+import {Switch} from '@/components/ui/switch'
 import {Avatar, AvatarFallback} from '@/components/ui/avatar'
 import {
     DropdownMenu,
@@ -22,6 +42,9 @@ import {isGalleryPath} from '@/hooks/useGalleryParams'
 import {logout} from '@/api/auth'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {cn} from '@/lib/utils'
+import {install, useInstallMode} from '@/lib/pwa'
+import {useTourStore} from '@/stores/tour'
+import {useAdvancedUi} from '@/hooks/useSettings'
 
 interface NavItem {
     to: string
@@ -29,12 +52,14 @@ interface NavItem {
     icon: typeof Images
     end?: boolean
     adminOnly?: boolean
+    /** `data-tour` anchor (feature 41 §3.2). */
+    tour?: string
 }
 
 const NAV: NavItem[] = [
     {to: '/', label: 'Gallery', icon: Images, end: true},
-    {to: '/tagging', label: 'Tagging services', icon: Wand2},
-    {to: '/models', label: 'Models', icon: Boxes},
+    {to: '/tagging', label: TERMS.automations, icon: Wand2, tour: 'nav-automations'},
+    {to: '/models', label: TERMS.smartGroups, icon: Boxes, tour: 'nav-smart-groups'},
 ]
 
 function initials(name: string): string {
@@ -75,6 +100,9 @@ export function TopBar() {
         )
 
     const items = NAV.filter((n) => !n.adminOnly || user?.is_admin)
+    const [advanced, setAdvanced] = useAdvancedUi()
+    const installMode = useInstallMode()
+    const startTour = useTourStore((s) => s.start)
 
     // On mobile the toggles drive the overlay drawers; on desktop the docked panels.
     const onToggleLeft = () => (isMobile ? toggleMobileDrawer('left') : toggleLeft())
@@ -103,15 +131,24 @@ export function TopBar() {
                 </Button>
             )}
 
+            {/* An installed app has no browser back button. */}
+            {!isGallery && isMobile && (
+                <Button variant="ghost" size="icon" aria-label="Back" className="shrink-0"
+                        onClick={() => (window.history.length > 1 ? navigate(-1) : go('/'))}>
+                    <ArrowLeft className="h-4 w-4"/>
+                </Button>
+            )}
+
             <Link to="/" aria-label="Archypix home" className="shrink-0" onClick={guardLink('/')}>
                 <Logo/>
             </Link>
 
             {/* Primary nav — collapses into the user menu on mobile. */}
             <nav className="ml-1 hidden items-center gap-0.5 md:flex">
-                {items.map(({to, label, icon: Icon, end}) => (
+                {items.map(({to, label, icon: Icon, end, tour}) => (
                     <NavLink
                         key={to}
+                        data-tour={tour}
                         to={to}
                         end={end}
                         onClick={guardLink(to)}
@@ -151,6 +188,7 @@ export function TopBar() {
                         variant="ghost"
                         size="sm"
                         onClick={() => openUpload()}
+                        data-tour="upload"
                         className="gap-1.5 text-muted-foreground hover:text-foreground"
                     >
                         <Upload className="h-4 w-4"/>
@@ -180,7 +218,7 @@ export function TopBar() {
 
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" className="h-8 gap-2 px-1.5 sm:px-2">
+                        <Button variant="ghost" className="h-8 gap-2 px-1.5 sm:px-2" data-tour="user-menu">
                             <Avatar className="h-7 w-7">
                                 <AvatarFallback className="bg-primary/15 text-xs text-primary">
                                     {user ? initials(user.display_name || user.username) : <UserIcon className="h-4 w-4"/>}
@@ -219,6 +257,21 @@ export function TopBar() {
                             <UserIcon className="mr-2 h-4 w-4"/>
                             Profile
                         </DropdownMenuItem>
+                        <DropdownMenuItem onClick={startTour}>
+                            <Compass className="mr-2 h-4 w-4"/>
+                            Take the tour
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={(e) => e.preventDefault()} onClick={() => setAdvanced(!advanced)}>
+                            <SlidersHorizontal className="mr-2 h-4 w-4"/>
+                            Advanced mode
+                            <Switch checked={advanced} className="pointer-events-none ml-auto scale-75" tabIndex={-1}/>
+                        </DropdownMenuItem>
+                        {installMode && (
+                            <DropdownMenuItem onClick={() => void install()}>
+                                <Download className="mr-2 h-4 w-4"/>
+                                Install app
+                            </DropdownMenuItem>
+                        )}
                         {user?.is_admin && (
                             <>
                                 <DropdownMenuItem onClick={() => go('/admin')}>

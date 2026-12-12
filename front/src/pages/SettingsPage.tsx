@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react'
 import {useNavigate} from 'react-router-dom'
-import {Eye, HardDrive, Loader2, ScanFace, Ticket, Trash2, UserCog, Users} from 'lucide-react'
+import {Eye, HardDrive, Loader2, ScanFace, SlidersHorizontal, Sparkles, Ticket, Trash2, UserCog, Users} from 'lucide-react'
 import {toast} from 'sonner'
 import {useQueryClient} from '@tanstack/react-query'
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card'
@@ -25,11 +25,14 @@ import {InvitesManager} from '@/components/admin/InvitesManager'
 import {ShowAllMenu} from '@/components/photos/SensitiveVeil'
 import {useAuthStore} from '@/stores/auth'
 import {apiErrorMessage} from '@/api/client'
-import {useSettings, useStorage, useUpdateProfile, useUpdateSettings} from '@/hooks/useSettings'
+import {useAdvancedUi, useSettings, useStorage, useUpdateProfile, useUpdateSettings} from '@/hooks/useSettings'
+import {useEditStarter, useStarter} from '@/hooks/useStarter'
+import {StarterPieceList} from '@/components/onboarding/StarterPieces'
+import {PIECES} from '@/components/onboarding/pieces'
 import {useInvitations, useInviteMutations, useInvites, useRegistrationInfo} from '@/hooks/useInvites'
 import {cn, formatBytes} from '@/lib/utils'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
-import type {Hemisphere, SensitiveDisplayMode, VersioningMode} from '@/lib/types'
+import type {Hemisphere, SensitiveDisplayMode, StarterPiece, VersioningMode} from '@/lib/types'
 
 // ---------- Account (profile + library) — one form, explicit Save ----------
 
@@ -245,6 +248,53 @@ function AccountCard() {
 
 // ---------- Faces (feature 40 §17) — applied at once: turning it off deletes data ----------
 
+/** Add a starter piece the account lacks (feature 41 §2); removing one goes through its own page. */
+function StarterCard() {
+    const {data: states} = useStarter()
+    const edit = useEditStarter()
+    const add = (id: StarterPiece) =>
+        edit.mutate({add: [id]}, {
+            onSuccess: () => toast.success(`${PIECES[id].label} added`),
+            onError: (e) => toast.error(apiErrorMessage(e)),
+        })
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle className="flex items-center gap-2"><Sparkles className="h-4 w-4"/>Starter setup</CardTitle>
+            </CardHeader>
+            <CardContent>
+                {states ? (
+                    <StarterPieceList states={states} control={(s) => s.present
+                        ? <span className="text-xs text-muted-foreground">Set up</span>
+                        : <Button size="sm" variant="outline" disabled={!s.available || edit.isPending}
+                                  title={s.available ? undefined : 'Its tags are already in use, or faces are off'}
+                                  onClick={() => add(s.id)}>Add</Button>}/>
+                ) : <Skeleton className="h-24 w-full"/>}
+            </CardContent>
+        </Card>
+    )
+}
+
+function AdvancedCard() {
+    const [advanced, setAdvanced] = useAdvancedUi()
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4"/>Advanced mode</CardTitle>
+            </CardHeader>
+            <CardContent>
+                <div className="flex items-start justify-between gap-4">
+                    <p className="text-xs text-muted-foreground">
+                        Shows the engine-level settings everywhere: what automations and smart groups apply to,
+                        manual-tag pruning, model tuning. Off, they stay one click away under “Advanced”.
+                    </p>
+                    <Switch checked={advanced} onCheckedChange={setAdvanced} aria-label="Advanced mode"/>
+                </div>
+            </CardContent>
+        </Card>
+    )
+}
+
 function FacesCard() {
     const qc = useQueryClient()
     const {data: settings} = useSettings()
@@ -454,6 +504,8 @@ export default function SettingsPage() {
                 <h1 className="text-xl font-semibold">Profile</h1>
                 <AccountCard/>
                 <FacesCard/>
+                <StarterCard/>
+                <AdvancedCard/>
                 <StorageCard/>
                 <InvitesCard/>
             </div>

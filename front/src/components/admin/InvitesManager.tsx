@@ -1,3 +1,4 @@
+import {APP_BASE} from '@/lib/constants'
 import {useState} from 'react'
 import {Check, Copy, Link2, Loader2, Plus, Ticket, Trash2, UserRound} from 'lucide-react'
 import {toast} from 'sonner'
@@ -15,7 +16,7 @@ import type {Invite, RegistrationMode} from '@/lib/types'
 
 /** The frontend URL an invitee opens (this app's own origin, where the register page lives). */
 export function inviteLink(code: string): string {
-    return `${window.location.origin}/register?invite=${encodeURIComponent(code)}`
+    return `${new URL('register', APP_BASE)}?invite=${encodeURIComponent(code)}`
 }
 
 /** Display a 9-char code grouped for readability: `abcdefghi` → `ABC-DEF-GHI`. */

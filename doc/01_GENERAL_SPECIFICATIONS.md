@@ -321,6 +321,23 @@ TaggingService conflict checks (§4.3). Deletion marks them `deleted\_at` locall
 If a write would contradict an active TaggingService rule (e.g. moving a picture out of a segment-assigned tag while the segment still covers its
 capture date), the server returns
 `409 Conflict` with a human-readable reason identifying the conflicting service and rule.
+
+### 4.4 Starter setup
+
+A new account is not empty: at creation it gets a **starter pack** of ordinary services, models and one
+hierarchy, built through the same paths as the user's own, so it can edit or delete any of them:
+
+- a `Years` calendar (one band `{year}`, an `Undated` catch-all);
+- one timeline model with three trees: the primary `Timeline` (events by year, and zones), and the
+  read-only views `Trips` (events) and `Places` (zones);
+- a `People` tree (when faces are on) and a `Kinds` concepts model from the instance starter list;
+- `Videos` and `Portraits` rules, created **disabled**;
+- a `Library` hierarchy for WebDAV sync where every picture is listed once (Kinds › Trips › Years,
+  each excluding the ones before), with a `Camera` drop node.
+
+The pieces are idempotent by tag root (a root that already holds pictures is left alone), chosen by
+the `starter_pack` instance setting, and can be added later from the profile. See
+[`doc/features/41_onboarding_and_pwa.md`](features/41_onboarding_and_pwa.md) §2.
 --- 
 
 ## 5. Federation

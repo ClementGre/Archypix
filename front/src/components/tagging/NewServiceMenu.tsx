@@ -19,15 +19,15 @@ export function NewServiceMenu({onCreate, isPending}: NewServiceMenuProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => onCreate('rule')}>
-                    Rule service
-                    <span className="ml-2 text-xs text-muted-foreground">predicate → tag</span>
+                    Rule
+                    <span className="ml-2 text-xs text-muted-foreground">condition → tag</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreate('segmentation')}>
-                    Segmentation service
+                    Calendar
                     <span className="ml-2 text-xs text-muted-foreground">date ranges → tag</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreate('grouping')}>
-                    Grouping tree
+                    Smart group view
                     <span className="ml-2 text-xs text-muted-foreground">model → tags</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onCreate('shared_tag_mapping')}>

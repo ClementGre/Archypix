@@ -14,6 +14,8 @@ function apply(theme: Theme) {
     const root = document.documentElement
     root.classList.toggle('light', theme === 'light')
     root.classList.remove('dark') // base theme is dark; the static class is redundant
+    // The installed app's status bar follows (zinc-950 / zinc-50, the two backgrounds).
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#fafafa' : '#09090b')
     localStorage.setItem(LS_KEY, theme)
 }
 

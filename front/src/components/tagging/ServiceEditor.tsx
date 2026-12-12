@@ -1,4 +1,6 @@
 import {useCallback, useState} from 'react'
+import {TERMS} from '@/lib/terms'
+import {Advanced} from '@/components/common/Advanced'
 import {AlertTriangle, ArrowLeft, Loader2, Save, Undo2} from 'lucide-react'
 import axios from 'axios'
 import {toast} from 'sonner'
@@ -148,16 +150,26 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                             </span>
                         </p>
                     )}
-                    {/* Gates */}
+                    {/* Type-specific config */}
+                    <section key={resetKey}>
+                        {service.service_type === 'rule' && <RuleEditor rules={service.rules} onDraft={onDraft}/>}
+                        {service.service_type === 'segmentation' && <SegmentEditor service={service} onDraft={onDraft}/>}
+                        {service.service_type === 'shared_tag_mapping' && <MappingEditor service={service} onDraft={onDraft}/>}
+                        {service.service_type === 'grouping' && <GroupingEditor service={service} onDraft={onDraft}/>}
+                    </section>
+
+                    <Separator/>
+
+                    <Advanced label={`${TERMS.appliesTo}, manual tags`} className="space-y-5">
                     <section>
-                        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Gates</h3>
+                        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{TERMS.appliesTo}</h3>
                         <div className="space-y-2 rounded-lg border p-3 text-sm">
                             <PrimaryLocked locked={primaryTree && !gated}>
                                 {primaryTree && gated && (
-                                    <p className="text-[11px] text-destructive">A primary tree takes no gates: remove them, or move them to the model's scope.</p>
+                                    <p className="text-[11px] text-destructive">A main view takes no conditions: remove them, or move them to the smart group's scope.</p>
                                 )}
                                 <TagListField
-                                    label="Requires"
+                                    label={TERMS.onlyWhenTagged}
                                     values={settings.requires}
                                     onChange={(requires) => set({requires})}
                                     excludePaths={settings.excludes}
@@ -166,7 +178,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                                     emptyHint="None"
                                 />
                                 <TagListField
-                                    label="Excludes"
+                                    label={TERMS.notWhenTagged}
                                     values={settings.excludes}
                                     onChange={(excludes) => set({excludes})}
                                     excludePaths={settings.requires}
@@ -189,16 +201,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                             />
                         </div>
                     </section>}
-
-                    <Separator/>
-
-                    {/* Type-specific config */}
-                    <section key={resetKey}>
-                        {service.service_type === 'rule' && <RuleEditor rules={service.rules} onDraft={onDraft}/>}
-                        {service.service_type === 'segmentation' && <SegmentEditor service={service} onDraft={onDraft}/>}
-                        {service.service_type === 'shared_tag_mapping' && <MappingEditor service={service} onDraft={onDraft}/>}
-                        {service.service_type === 'grouping' && <GroupingEditor service={service} onDraft={onDraft}/>}
-                    </section>
+                    </Advanced>
                 </div>
             </div>
         </div>

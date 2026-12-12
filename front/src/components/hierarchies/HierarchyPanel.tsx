@@ -1,4 +1,5 @@
 import {ChevronLeft, FolderTree, HardDrive, Loader2, Pencil, Plus} from 'lucide-react'
+import {TERMS} from '@/lib/terms'
 import {Button} from '@/components/ui/button'
 import {useHierarchies} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
@@ -67,7 +68,7 @@ export function HierarchyPanel() {
     return (
         <div className="flex h-full flex-col">
             <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                <span className="text-sm font-medium">Hierarchies</span>
+                <span className="text-sm font-medium">{TERMS.hierarchies}</span>
                 <CreateHierarchyDialog
                     onCreated={(id) => update({hierarchy: id, hpath: '', hedit: id, panel: 'hierarchies'})}
                     trigger={
@@ -89,8 +90,9 @@ export function HierarchyPanel() {
                 {!isPending && !isError && hierarchies && hierarchies.length === 0 && (
                     <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
                         <FolderTree className="h-6 w-6"/>
-                        <p className="font-medium text-foreground">No hierarchies yet</p>
-                        <p>Create one to browse your tags as a folder tree.</p>
+                        <p className="font-medium text-foreground">No {TERMS.hierarchies.toLowerCase()} yet</p>
+                        <p>Create one to browse your tags as folders and sync them over WebDAV, or add the ready-made
+                            Library from Profile → Starter setup.</p>
                     </div>
                 )}
                 {hierarchies?.map((h) => (

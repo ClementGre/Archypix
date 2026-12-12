@@ -50,6 +50,9 @@ Dev values are read from `front/.env` (see [.env.example](.env.example)). All va
 | `VITE_REGISTRATION_MODE` | `auto`          | `auto` (try resolver, fall back to standalone), `resolver`, or `standalone`.                        |
 | `VITE_REGISTRATION_URL`  | *(empty)*       | Explicit registration endpoint override; when set, used verbatim.                                   |
 
+The container also reads `APP_BASE_PATH` (default `/`) at startup: the path the app is served under (e.g. `/app/`). The entrypoint
+writes it into `<base href>` and the nginx config; the build itself is relative, so one image serves any prefix.
+
 ## Local development against the dev stack
 
 The repo ships a federation stack in [`docker/docker-compose.dev.yml`](../docker/docker-compose.dev.yml), fronted by Traefik on port 80:

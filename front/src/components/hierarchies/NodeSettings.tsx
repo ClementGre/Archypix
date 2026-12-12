@@ -1,4 +1,5 @@
 import type {ReactNode} from 'react'
+import {TERMS} from '@/lib/terms'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -116,7 +117,7 @@ function AdvancedSection<T extends HierarchyNode>({
             <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Advanced</h3>
             <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Write-back</Label>
+                    <Label className="text-xs text-muted-foreground">{TERMS.editable}</Label>
                     <Select
                         value={wbValue}
                         disabled={!inh.master}
@@ -141,7 +142,7 @@ function AdvancedSection<T extends HierarchyNode>({
             </div>
             <Hint>
                 {!inh.master
-                    ? 'Write-back is off for the whole hierarchy. Every folder here is read-only.'
+                    ? 'Editing is off for the whole hierarchy. Every folder here is read-only.'
                     : isStatic
                         ? 'A static folder is never written into. These values are the default for its sub-folders.'
                         : 'Both apply to this folder and its sub-folders.'}
@@ -380,7 +381,7 @@ function DropFields({node, onChange, inh}: { node: DropNode; onChange: (n: Hiera
             />
             <Hint>
                 Every upload gets these tags. The folder lists only the last few minutes of uploads, so sync apps can
-                check them. It is always writable, even when write-back is off.
+                check them. It is always writable, even when editing is off.
             </Hint>
             <TrashedDuplicateSelect node={node} inh={inh} writable onChange={(v) => set({trashedDuplicate: v})}/>
         </div>

@@ -2,12 +2,12 @@ import type {TagSource} from '@/lib/types'
 
 /** Short provenance label per tag source. */
 export const SOURCE_LABEL: Record<TagSource, string> = {
-    manual: 'manual',
+    manual: 'you',
     rule: 'rule',
-    segment: 'segment',
-    share_mapping: 'mapping',
-    incoming_share: 'share',
-    grouping: 'grouping',
+    segment: 'calendar',
+    share_mapping: 'share filing',
+    incoming_share: 'shared',
+    grouping: 'smart group',
 }
 
 /** Per-source accent colour for the small provenance tags. */

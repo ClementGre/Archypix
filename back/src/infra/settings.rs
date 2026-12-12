@@ -209,6 +209,7 @@ pub mod keys {
     pub const ML_PROBE_THRESHOLD: SettingKey<f64> = SettingKey::new("ml_probe_threshold");
 
     // ── Registration ──
+    pub const STARTER_PACK: SettingKey<Vec<String>> = SettingKey::new("starter_pack");
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
         SettingKey::new("registration_mode");
 }
@@ -412,6 +413,8 @@ pub fn registry() -> Vec<SettingSpec> {
         // ── Registration ──
         SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open")
             .doc("Who may register — **standalone mode only** (behind a resolver the resolver's own registration_mode is authoritative): open (anyone), invite (any user mints invites), admin_invite (only admins mint).", "open"),
+        SettingSpec::new(STARTER_PACK, group::REGISTRATION).default("years,timeline,people,kinds,videos,portraits,library")
+            .doc("Starter pieces seeded into a new account (feature 41 §2): years, timeline, people, kinds, videos, portraits, library. Empty seeds nothing.", "years,library"),
     ]
 }
 

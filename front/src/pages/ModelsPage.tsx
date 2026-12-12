@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {TERMS} from '@/lib/terms'
 import {Link, useNavigate} from 'react-router-dom'
 import {Boxes, Plus} from 'lucide-react'
 import {Badge} from '@/components/ui/badge'
@@ -25,7 +26,7 @@ export default function ModelsPage() {
         <div className="mx-auto max-w-3xl space-y-4 p-5">
             <div className="flex items-center justify-between gap-2">
                 <div>
-                    <h1 className="text-base font-semibold">Models</h1>
+                    <h1 className="text-base font-semibold">{TERMS.smartGroups}</h1>
                     <p className="text-xs text-muted-foreground">Group your pictures by what they show, projected as tags.</p>
                 </div>
                 <Button size="sm" onClick={() => setOpen(true)}>

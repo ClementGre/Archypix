@@ -72,6 +72,7 @@ export function SidePanel({side, width, onResize, open, onClose, children}: Side
                         side === 'left' ? 'left-0' : 'right-0',
                     )}
                     style={{width}}
+                    data-tour={`panel-${side}`}
                 >
                     {children}
                 </aside>
@@ -96,6 +97,7 @@ export function SidePanel({side, width, onResize, open, onClose, children}: Side
         <aside
             className={cn('relative flex shrink-0 flex-col overflow-hidden bg-card', borderClass)}
             style={{width, minWidth: SIDEBAR_MIN, maxWidth: SIDEBAR_MAX}}
+            data-tour={`panel-${side}`}
         >
             {children}
             {handle}

@@ -1,5 +1,6 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom'
+import {ROUTER_BASENAME} from '@/lib/constants'
 import {Toaster} from '@/components/ui/sonner'
 import {TooltipProvider} from '@/components/ui/tooltip'
 import {ProtectedRoute} from '@/components/layout/ProtectedRoute'
@@ -36,7 +37,7 @@ export default function App() {
     return (
         <QueryClientProvider client={queryClient}>
             <TooltipProvider delayDuration={200}>
-                <BrowserRouter>
+                <BrowserRouter basename={ROUTER_BASENAME}>
                     <Routes>
                     <Route path="/login" element={<LoginPage/>}/>
                     <Route path="/register" element={<RegisterPage/>}/>

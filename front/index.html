@@ -2,13 +2,21 @@
 <html class="dark" lang="en">
 <head>
     <meta charset="UTF-8"/>
-    <link href="/favicon.svg" rel="icon" type="image/svg+xml"/>
-    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <!-- The app root: rewritten from APP_BASE_PATH by docker-entrypoint.sh (feature 41 §5.1). -->
+    <base href="/"/>
+    <link href="favicon.svg" rel="icon" type="image/svg+xml"/>
+    <link href="manifest.webmanifest" rel="manifest"/>
+    <link href="icons/apple-touch-icon-180.png" rel="apple-touch-icon"/>
+    <meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"/>
+    <meta content="#09090b" name="theme-color"/>
+    <meta content="yes" name="mobile-web-app-capable"/>
+    <meta content="default" name="apple-mobile-web-app-status-bar-style"/>
+    <meta content="Archypix" name="apple-mobile-web-app-title"/>
     <title>Archypix</title>
 </head>
 <body>
 <div id="root"></div>
-<script src="/env.js"></script>
+<script src="env.js"></script>
 <script src="/src/main.tsx" type="module"></script>
 </body>
 </html>

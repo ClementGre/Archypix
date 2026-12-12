@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                      trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                      sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                      faces_enabled, created_at, updated_at\n               FROM user_settings\n               WHERE user_id = $1",
+  "query": "SELECT user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                      trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                      sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                      faces_enabled, onboarded_at, advanced_ui, created_at, updated_at\n               FROM user_settings\n               WHERE user_id = $1",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,28 @@
       },
       {
         "ordinal": 6,
+        "name": "onboarded_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarded_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "advanced_ui",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "advanced_ui"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamp",
         "origin": {
@@ -114,7 +136,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "updated_at",
         "type_info": "Timestamp",
         "origin": {
@@ -137,9 +159,11 @@
       false,
       false,
       false,
+      true,
+      false,
       false,
       false
     ]
   },
-  "hash": "d808c39fa5c6aae695aaa9daa47bebb1c3585748cf67d8af646a2f4fdfc36a11"
+  "hash": "f781e17c9313cb074e47f4f780b0e77a824f5f1086c1f8c326d92158d076e052"
 }

@@ -2,6 +2,8 @@
 // and the selected group's concept / person editor or timeline facts over its members grid.
 
 import {useEffect, useState} from 'react'
+import {Advanced} from '@/components/common/Advanced'
+import {TERMS} from '@/lib/terms'
 import {Link, Navigate, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom'
 import {ArrowLeft, ArrowUpRight, Loader2, Plus, Save, Trash2} from 'lucide-react'
 import {toast} from 'sonner'
@@ -117,7 +119,7 @@ function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGro
             {
                 onSuccess: () => {
                     setCategory('')
-                    toast.success('Model saved')
+                    toast.success('Smart group saved')
                 },
                 onError: (e) => toast.error(apiErrorMessage(e)),
             },
@@ -134,21 +136,23 @@ function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGro
                 </Button>
                 <DeleteModel model={model}/>
             </div>
-            <div className="space-y-2 rounded-lg border p-3 text-sm">
-                <p className="text-xs text-muted-foreground">Scope: what the model learns from and may tag at all.</p>
-                <TagListField label={<>Requires <SettingInfo help="requires"/></>} values={draft.requires} onChange={(requires) => setDraft({...draft, requires})}
-                              excludePaths={draft.excludes} color="emerald" allowCreate={false} emptyHint="None"/>
-                <TagListField label={<>Excludes <SettingInfo help="excludes"/></>} values={draft.excludes} onChange={(excludes) => setDraft({...draft, excludes})}
-                              excludePaths={draft.requires} color="red" allowCreate={false} emptyHint="None"/>
-            </div>
             {people && (
                 <PeopleSettingsFields settings={peopleDraft} onChange={(settings) => setDraft({...draft, settings: {...settings}})}
                                       pending={category} onPending={setCategory}/>
             )}
+            <Advanced label="Scope and tuning" className="space-y-2">
+            <div className="space-y-2 rounded-lg border p-3 text-sm">
+                <p className="text-xs text-muted-foreground">Scope: what the smart group learns from and may tag at all.</p>
+                <TagListField label={<>{TERMS.onlyWhenTagged} <SettingInfo help="requires"/></>} values={draft.requires} onChange={(requires) => setDraft({...draft, requires})}
+                              excludePaths={draft.excludes} color="emerald" allowCreate={false} emptyHint="None"/>
+                <TagListField label={<>{TERMS.notWhenTagged} <SettingInfo help="excludes"/></>} values={draft.excludes} onChange={(excludes) => setDraft({...draft, excludes})}
+                              excludePaths={draft.requires} color="red" allowCreate={false} emptyHint="None"/>
+            </div>
             {model.kind === 'timeline' && (
                 <TimelineSettingsFields settings={draft.settings as TimelineSettings} groups={groups}
                                         onChange={(settings) => setDraft({...draft, settings: {...settings}})}/>
             )}
+            </Advanced>
         </section>
     )
 }
@@ -207,7 +211,7 @@ function ModelTrees({modelId, trees}: { modelId: string; trees: GroupingServiceD
             </div>
             {trees.length === 0 && (
                 <p className="text-xs text-muted-foreground">
-                    No tree yet: the model learns, but tags nothing. A primary tree makes your tags its decisions.
+                    No tree yet: the model learns, but tags nothing. A main view makes your tags its decisions.
                 </p>
             )}
             {trees.map((t) => (

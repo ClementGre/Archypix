@@ -16,6 +16,8 @@ see [06_API_REFERENCE.md](06_API_REFERENCE.md); for product semantics, [01_GENER
 - **MVP-quality UX** — real loading/empty/error states, dark-first theme, responsive three-pane workspace. Side panels are
   resizable (drag handle, width persisted) on desktop and collapse to overlay drawers on mobile (`< md`); a thin footer status bar
   carries storage/services/view/selection stats and the thumbnail-size slider.
+- **Installable (PWA, feature 41 §5)** — a relative build under a runtime `<base href>`, a manifest and a shell-only service
+  worker, all prefix-independent; the app can be served under any path (`APP_BASE_PATH`) without rebuilding.
 
 ---
 
@@ -67,6 +69,10 @@ There is **no `VITE_API_BASE_URL`**. Flow:
    `/archypix-resolver` prefix, so the frontend never has to know the topology. `domain` defaults to the
    global domain but the register page lets the user target a custom instance (same handle control as login).
 
+**Path prefix (feature 41 §5.1):** `lib/constants.ts` → `APP_BASE` = `new URL('.', document.baseURI)` (the container rewrites
+`<base href>` from `APP_BASE_PATH`; `import.meta.env.BASE_URL` is `./` in the relative build) and `ROUTER_BASENAME` for `BrowserRouter`.
+Every app-absolute URL the front builds (invite links, public share links, the service worker) derives from `APP_BASE`.
+
 **Env** (`.env`, all `VITE_`-prefixed, documented in `.env.example`): `VITE_GLOBAL_DOMAIN`, `VITE_USE_HTTPS`. Resolved in
 `lib/constants.ts` (`GLOBAL_DOMAIN`, `USE_HTTPS`, `SCHEME`, `originFor(domain)`). Cross-instance picture fetching relies on dev `CORS_ORIGINS=*`.
 
@@ -89,7 +95,7 @@ The **register page** keeps the account/instance editor (and the health warning)
 |--------------------------------------|---------------------|----------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `/login`                             | `LoginPage`         | public               | resolver login + instance switcher                                                                                                                        |
 | `/register`                          | `RegisterPage`      | public               | instance switcher (stays editable when registration is closed) + live health/CORS ping, then auto-logs in                                                 |
-| `/`                                  | `GalleryPage`       | required             | the main three-pane workspace                                                                                                                             |
+| `/`                                  | `GalleryPage`       | required             | the main three-pane workspace; `?received=<key>` opens the upload dialog with the files a Web Share Target parked (feature 41 §5.4)                                                                                                                        |
 | `/tags`                              | `TagsPage`          | required             | placeholder (tag tree lives in the gallery panel)                                                                                                         |
 | `/tagging`                           | `TaggingPage`       | required             | tagging-services editor                                                                                                                                   |
 | `/tagging/:id`                       | `TaggingPage`       | required             | same page, with that service open in the editor pane                                                                                                      |
@@ -132,6 +138,7 @@ session exists.
 
 | `unsavedChanges.ts` | the editors' unsaved-changes guard (feature 39 review): `owner` (`hierarchy:<id>` / `service:<id>`), `save`, `pending` + `register`/`guard`/`settle`. An editor registers through `useRegisterUnsaved(owner, dirty, save)` (which also warns on tab close); a navigation that would close it calls `guard(go)`, held until `UnsavedChangesDialog` (mounted in `AppShell`) gets Save / Discard / Cancel. | none (session only) |
 | `treeExpansion.ts` | open rows per sidebar tree (`tags`, `hierarchy:<id>`) + `toggle`/`expand`; `useExpanded(tree)`. Survives leaving the gallery and coming back. | `sessionStorage` `archypix_tree_expansion` |
+| `tour.ts` | the guided tour's `step` (feature 41 §3.2) + `start`/`go`/`stop`; `components/onboarding/Tour` renders it. | none (session only) |
 
 `hooks/usePersistentBool.ts` persists individual booleans (used for foldable detail-section collapse under `archypix_ui_section_<id>`).
 
@@ -188,7 +195,7 @@ One file per domain under `src/api/` (typed axios wrappers using `apiClient`), w
 | tagging       | `tagging.ts` — service + rule/segment/mapping CRUD, `reorderServices`                                                                                                                                                                                                                                                                                                                    | `useTaggingServices` — `useTaggingServices, useTaggingService, useTaggingMutations`                                                                                                                                                                                                      |
 | grouping      | `grouping.ts` (feature 40) — models / groups CRUD, `mergeGroup`, `listModelPictures` (`group`, `state`), `getMlStatus`, `getPeopleModel`, `getPictureFaces` / `editFace`, `listSuggestions` / `dismissSuggestion`                                                                                                                                                                                                                 | `useGrouping` — `useGroupingModels, useGroupingModel, useModelGroups` (polls 15 s: counts trail the routine), `useModelPictures` (infinite), `useMlStatus, useGroupingMutations`, `useFacesEnabled`, `usePeopleGroups` (the existing model's groups), `usePictureFaces`, `useEditFace`, `useModelSuggestions` / `useDismissSuggestion`; `['grouping']` keys are refreshed with every tag invalidation                    |
 | hierarchies   | `hierarchies.ts` — CRUD + `getHierarchyTree`, `browseHierarchy`, `getWebdav`/`regenerateWebdavToken`/`setWebdavUseRedirect`                                                                                                                                                                                                                                                              | `useHierarchies` — `useHierarchies, useHierarchy, useHierarchyTree, useHierarchyBrowse, useHierarchyMutations, useWebdav, useWebdavMutations`                                                                                                                                            |
-| settings      | `settings.ts` — `getSettings, updateSettings` (versioning + `trash_retention_days`)`, updateProfile`                                                                                                                                                                                                                                                                                     | `useSettings` — `useSettings, useUpdateSettings, useUpdateProfile`                                                                                                                                                                                                                       |
+| settings      | `settings.ts` — `getSettings, updateSettings` (versioning, retention, hemisphere, sensitive mode, faces, **`onboarded` / `advanced_ui`**, feature 41), `updateProfile`, **`getStarter, editStarter`** (`/me/starter`) | `useSettings` — `useSettings, useUpdateSettings, useUpdateProfile, useAdvancedUi`; `useStarter` — `useStarter, useEditStarter, refreshAfterStarter` (refetches what a starter edit changes, reporting steps for a progress bar) |
 | admin         | `admin.ts` — instance/stats/users/jobs/shares + **runtime config** `getAdminSettings/patchAdminSetting/resetAdminSetting`, `getAdminRoutines/triggerAdminRoutine`                                                                                                                                                                                                                        | `useAdmin` — `…, useAdminSettings/useAdminSettingMutations, useAdminRoutines/useTriggerRoutine`                                                                                                                                                                                          |
 | invites       | `invites.ts` — `listInvites/mintInvite/revokeInvite, getInvitations` + public `previewInvite/getRegistrationInfo` (feature 23 §6; backend forwards to the resolver in resolver mode)                                                                                                                                                                                                     | `useInvites` — `useInvites, useInvitations, useInviteMutations, useRegistrationInfo`                                                                                                                                                                                                     |
 | resolver      | `resolverAdmin.ts` (feature 24; `resolverClient` base is the chosen resolver's `api_url`, feature 25) — `login/refresh, getOverview/getBackends/setCapacity, getSettings/patchSetting/resetSetting, listInvites/mintInvite/revokeInvite, getConfigMatrix/patchConfigMatrix, proxy(backDomain,…)`                                                                                         | `useResolverAdmin` — `useResolverSession, useResolverOverview, useResolverBackends, useResolver{Settings,Invite,Capacity}Mutations, useConfigMatrix/useConfigMatrixPatch`                                                                                                                |
@@ -217,6 +224,18 @@ workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on m
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,
 `PagePlaceholder`.
+The user menu also carries **Take the tour**, the **Advanced mode** switch and **Install app** (when installable); on mobile a back
+arrow replaces the browser's on non-gallery routes (an installed app has none). Tour anchors are `data-tour` attributes (nav links, upload,
+user menu, left tabs, tag tree, grid header, `SidePanel`'s `panel-left` / `panel-right`).
+
+**`onboarding/`** (feature 41) — `WelcomeDialog` (mounted in `AppShell`, open while `onboarded_at` is null: the seeded pieces with
+switches, faces + hemisphere, `GetPhotosIn`; closing applies the choices, waits on `refreshAfterStarter` behind a progress bar, stamps
+`onboarded`, then may start the tour), `Tour` (coach marks over `[data-tour]` anchors, opening the side panel a step needs; a missing anchor
+centres the card), `StarterPieceList` + `pieces.ts` (the pieces' labels, shared with Profile → *Starter setup*), `GetPhotosIn` (Upload /
+Sync my phone — the Library's `WebdavDialog` / Install the app), `EmptyLibrary` (above the gallery root while nothing is stored).
+`common/Advanced` folds engine-level settings in simple mode (automation gates and pruning, smart-group scope and tuning) and renders them
+as-is in advanced mode. User-facing names of internal concepts live in `lib/terms.ts` (`TERMS`), per-kind labels beside their colours
+(`SOURCE_LABEL`, `KIND_LABEL`, `SERVICE_TYPE_LABEL`).
 
 **`photos/`** — `PhotoGrid` (justified flex grid + infinite scroll + selection + renders the Lightbox), `PhotoCard` (`flex-basis`/`flex-grow` from the
 picture's **display** aspect ratio + `aspect-ratio` on the cell → uniform row height, no crop; sits on a **`.bg-checkerboard`** backdrop (see §9) and
@@ -923,6 +942,14 @@ visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its
   (network-errored) items carry a per-row **Retry** and the completion summary offers **Retry N failed**; a retry resets those slots to `pending` (the
   error count drops to 0 and the retry buttons hide while it reruns) so it reads like a fresh restart of only the failed files. Pictures **and tags**
   queries are invalidated when uploads settle, then **again ~1.5 s later** (uploaded pictures may pick up pipeline tags that land asynchronously).
+- **Service worker (feature 41 §5.2):** `public/sw.js`, registered by `lib/pwa.ts` at `new URL('sw.js', APP_BASE)` (production only),
+  derives every path from its scope. Navigations are network-first with the cached shell as fallback, hashed `assets/` cache-first,
+  `env.js`/manifest/icons network-first. **Nothing cross-origin, nor `/api/`, `/archypix-resolver/`, `/webdav/`, is intercepted** —
+  presigned picture URLs expire and API responses are per-user, so the browser HTTP cache alone handles them and logout leaves no user data.
+  A new worker takes over at once and the page offers *Reload* in a toast. It also receives the Web Share Target `POST share`: the files
+  are parked in the `archypix-share-inbox` cache and the gallery takes them out by the `received` key (`takeSharedFiles`).
+- **Lightbox swipes (feature 41 §5.6):** `hooks/useSwipe.ts` on the image area — touch only: left/right page, down closes. A zoomed
+  `ZoomableArea` stops the pointer events itself, so a pan never swipes.
 
 ---
 

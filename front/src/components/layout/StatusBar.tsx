@@ -1,4 +1,5 @@
 import {useLocation, useNavigate} from 'react-router-dom'
+import {TERMS} from '@/lib/terms'
 import {HardDrive, Images, Wand2} from 'lucide-react'
 import {isGalleryPath, useGalleryParams} from '@/hooks/useGalleryParams'
 import {useSelectionCount} from '@/hooks/useAggregate'
@@ -32,7 +33,7 @@ export function StatusBar() {
 
     return (
         <footer
-            className="sticky bottom-0 z-10 flex h-7 shrink-0 items-center gap-3 border-t border-border bg-card px-3 text-[11px] text-muted-foreground">
+            className="sticky bottom-0 z-10 box-content flex h-7 shrink-0 items-center gap-3 border-t border-border bg-card px-3 pb-[env(safe-area-inset-bottom)] text-[11px] text-muted-foreground">
             {/* Storage usage (feature 22): segmented bar (originals/versions/trashed). Quota total only shown when set. */}
             <button
                 onClick={() => navigate('/settings')}
@@ -57,7 +58,7 @@ export function StatusBar() {
             <button
                 onClick={() => navigate('/tagging')}
                 className="hidden items-center gap-1 transition-colors hover:text-foreground sm:flex"
-                title="Tagging services"
+                title={TERMS.automations}
             >
                 <Wand2 className="h-3 w-3"/>
                 <span className="tabular-nums">{services?.length ?? 0}</span> services

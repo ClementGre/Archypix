@@ -55,6 +55,7 @@ pub fn authenticated_routes() -> Router<AppState> {
     Router::new()
         .route("/users/me", patch(users::update_me))
         .route("/me/storage", get(users::get_storage))
+        .route("/me/starter", get(settings::get_starter).post(settings::edit_starter))
         .route("/ml/status", get(ml::status))
         .route("/grouping-models", get(grouping::list).post(grouping::create))
         .route("/grouping-models/people", get(grouping::people))

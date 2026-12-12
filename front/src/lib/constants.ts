@@ -8,6 +8,13 @@ function readEnv(key: 'VITE_GLOBAL_DOMAIN' | 'VITE_USE_HTTPS'): string | undefin
     return window.__ENV__?.[key] || import.meta.env[key]
 }
 
+/** The app's root URL, under whatever path prefix `<base href>` declares (feature 41 §5.1).
+ *  `document.baseURI`, not `import.meta.env.BASE_URL`, which is `./` in the relative build. */
+export const APP_BASE = new URL('.', document.baseURI)
+
+/** `APP_BASE`'s path for the router: `/app` under a prefix, `/` at the root. */
+export const ROUTER_BASENAME = APP_BASE.pathname.replace(/\/$/, '') || '/'
+
 /** Default global/identity domain — the part after ':' in @user:domain handles. */
 export const GLOBAL_DOMAIN = readEnv('VITE_GLOBAL_DOMAIN') || 'archypix.test'
 

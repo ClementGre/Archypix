@@ -702,7 +702,9 @@ CREATE TABLE public.user_settings (
     updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
     hemisphere public.hemisphere DEFAULT 'north'::public.hemisphere NOT NULL,
     sensitive_display_mode public.sensitive_display_mode DEFAULT 'blurred'::public.sensitive_display_mode NOT NULL,
-    faces_enabled boolean DEFAULT true NOT NULL
+    faces_enabled boolean DEFAULT true NOT NULL,
+    onboarded_at timestamp without time zone,
+    advanced_ui boolean DEFAULT false NOT NULL
 );
 
 CREATE TABLE public.user_storage (

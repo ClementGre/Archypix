@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {TERMS} from '@/lib/terms'
 import {toast} from 'sonner'
 import {Braces, Loader2, Save, Settings2, Trash2, Undo2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
@@ -63,7 +64,7 @@ export function HierarchyEditor({id}: { id: string }) {
         if (!draft) return false
         try {
             await update.mutateAsync({id, body: {name: draft.name.trim(), enabled: draft.enabled, config: draft.config}})
-            toast.success('Hierarchy saved')
+            toast.success(`${TERMS.hierarchy} saved`)
             return true
         } catch (e) {
             toast.error(apiErrorMessage(e))
@@ -75,7 +76,7 @@ export function HierarchyEditor({id}: { id: string }) {
     const del = () =>
         remove.mutate(id, {
             onSuccess: () => {
-                toast.success('Hierarchy deleted')
+                toast.success(`${TERMS.hierarchy} deleted`)
                 useUnsavedChanges.getState().register(null, null)
                 updateParams({hedit: null, hierarchy: null, hpath: ''})
             },
@@ -166,7 +167,7 @@ export function HierarchyEditor({id}: { id: string }) {
                                 Hierarchy settings
                             </button>
                             <section className="space-y-1">
-                                <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Nodes</h2>
+                                <h2 className="px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Folders</h2>
                                 <NodeTree
                                     nodes={nodes}
                                     selectedId={selected?.id ?? null}
@@ -246,7 +247,7 @@ export function HierarchyEditor({id}: { id: string }) {
                                                 onCheckedChange={(v) => setConfig({writeBack: v})}
                                             />
                                             <span>
-                                                Allow write-back
+                                                Editable: changes in its folders update tags
                                                 <span className="ml-1 text-xs text-muted-foreground">
                                                     (off makes the whole hierarchy read-only)
                                                 </span>

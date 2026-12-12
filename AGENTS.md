@@ -122,3 +122,6 @@ What each one is, since that is not derivable from its headings. Use the grep ab
 - **40_ml_workers** — ML analysis & grouping models: `archypix-ml` (ort), content-keyed analyses,
   people / concepts / timeline models projected by `grouping` trees (one primary = the decisions),
   derived solvers, corrections, faces mode, covers, semantic search, federation. 12 phases (§19).
+- **41_onboarding_and_pwa** — backend-seeded starter pack (`services::starter`, duplicate-free Library),
+  Welcome dialog + guided tour, Advanced mode, UI terminology (`lib/terms.ts`), runtime path prefix
+  (`APP_BASE_PATH` → `<base href>`), manifest + shell-only service worker, Web Share Target.

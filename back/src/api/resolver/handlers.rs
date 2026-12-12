@@ -37,5 +37,6 @@ pub async fn create_user(
         payload.invited_by.as_deref(),
     )
     .await?;
+    services::starter::seed_new_user(&state, user.id).await;
     Ok(Json(UserResponse::from(user)))
 }

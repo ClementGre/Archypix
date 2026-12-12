@@ -111,7 +111,7 @@ export function WriteBackEditor({
         <div className="space-y-2 rounded-md border border-border/60 p-3">
             <div className="flex items-center justify-between">
                 <div>
-                    <p className="text-sm font-medium">Write-back op-list</p>
+                    <p className="text-sm font-medium">Tag changes</p>
                     <p className="text-xs text-muted-foreground">
                         {untagged
                             ? 'Free-form tag ops applied on WebDAV writes into this untagged folder.'
@@ -126,7 +126,7 @@ export function WriteBackEditor({
 
             {enabled && !effectiveEnabled && (
                 <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                    Write-back is off for this folder (see Advanced). These ops are inactive and the folder is
+                    Editing is off for this folder (see Advanced). These ops are inactive and the folder is
                     read-only.
                 </p>
             )}

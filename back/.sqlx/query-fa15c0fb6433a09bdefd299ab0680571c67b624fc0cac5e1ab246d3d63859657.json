@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO user_settings\n                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode,\n                    faces_enabled)\n               VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),\n                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),\n                       COALESCE($6, faces_default()))\n               ON CONFLICT (user_id) DO UPDATE SET\n                   versioning_mode = COALESCE($2, user_settings.versioning_mode),\n                   trash_retention_days = COALESCE($3, user_settings.trash_retention_days),\n                   hemisphere = COALESCE($4, user_settings.hemisphere),\n                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode),\n                   faces_enabled = COALESCE($6, user_settings.faces_enabled)\n               RETURNING user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                         trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                         sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                         faces_enabled, created_at, updated_at",
+  "query": "INSERT INTO user_settings\n                   (user_id, versioning_mode, trash_retention_days, hemisphere, sensitive_display_mode,\n                    faces_enabled, onboarded_at, advanced_ui)\n               VALUES ($1, COALESCE($2, 'none'::versioning_mode), COALESCE($3, 30),\n                       COALESCE($4, 'north'::hemisphere), COALESCE($5, 'blurred'::sensitive_display_mode),\n                       COALESCE($6, faces_default()),\n                       CASE WHEN $7::bool THEN now() AT TIME ZONE 'utc' END, COALESCE($8, false))\n               ON CONFLICT (user_id) DO UPDATE SET\n                   versioning_mode = COALESCE($2, user_settings.versioning_mode),\n                   trash_retention_days = COALESCE($3, user_settings.trash_retention_days),\n                   hemisphere = COALESCE($4, user_settings.hemisphere),\n                   sensitive_display_mode = COALESCE($5, user_settings.sensitive_display_mode),\n                   faces_enabled = COALESCE($6, user_settings.faces_enabled),\n                   onboarded_at = CASE $7::bool\n                       WHEN true THEN COALESCE(user_settings.onboarded_at, now() AT TIME ZONE 'utc')\n                       WHEN false THEN NULL\n                       ELSE user_settings.onboarded_at END,\n                   advanced_ui = COALESCE($8, user_settings.advanced_ui)\n               RETURNING user_id, versioning_mode as \"versioning_mode: VersioningMode\",\n                         trash_retention_days, hemisphere as \"hemisphere: Hemisphere\",\n                         sensitive_display_mode as \"sensitive_display_mode: SensitiveDisplayMode\",\n                         faces_enabled, onboarded_at, advanced_ui, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,28 @@
       },
       {
         "ordinal": 6,
+        "name": "onboarded_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "onboarded_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "advanced_ui",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "advanced_ui"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamp",
         "origin": {
@@ -114,7 +136,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "updated_at",
         "type_info": "Timestamp",
         "origin": {
@@ -165,6 +187,8 @@
             }
           }
         },
+        "Bool",
+        "Bool",
         "Bool"
       ]
     },
@@ -175,9 +199,11 @@
       false,
       false,
       false,
+      true,
+      false,
       false,
       false
     ]
   },
-  "hash": "3a3021f47573a67b49b1f5904b9e9a858095019c645aa952d628af3d59ade936"
+  "hash": "fa15c0fb6433a09bdefd299ab0680571c67b624fc0cac5e1ab246d3d63859657"
 }

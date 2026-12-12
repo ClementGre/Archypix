@@ -165,6 +165,9 @@ must be at least 8 characters and the email must be syntactically valid (`400` o
 route
 is not the one the frontend hits. A redeemed invite's minter becomes the new user's `invited_by` (the invitation graph, §6 `/me/invitations`).
 
+**Starter pack (feature 41 §2).** Every account creation (this route, the resolver-forwarded one, admin creation) seeds the pieces of the
+`starter_pack` runtime setting, as `POST /me/starter` would; a seeding failure is logged and never fails the registration.
+
 **Auth:** None
 
 **Request:**
@@ -312,6 +315,8 @@ Get the current user's settings.
   hemisphere: "north" | "south";  // season-grouping convention (feature 34 §3); the viewer's, not the photo's
   sensitive_display_mode: "visible" | "blurred" | "redacted" | "hidden"; // feature 38 §3 (default "blurred")
   faces_enabled: boolean;  // feature 40 §17; ml_faces_default_for_new_users when the user is created
+  onboarded_at: string | null;  // feature 41 §3.1: when the Welcome dialog was closed; null on a fresh account
+  advanced_ui: boolean;  // feature 41 §3.4: advanced mode (existing accounts were migrated to true)
     created_at: string;
     updated_at: string;
 }
@@ -332,10 +337,42 @@ Update settings. Every field is optional; an omitted field keeps its current val
   hemisphere ? : "north" | "south";
   sensitive_display_mode ? : "visible" | "blurred" | "redacted" | "hidden";
   faces_enabled ? : boolean;  // false deletes the people model and the face flags (manual tags stay)
+  onboarded ? : boolean;  // true stamps onboarded_at (once), false clears it
+  advanced_ui ? : boolean;
 }
 ```
 
 **Response `200`:** Same shape as GET settings.
+
+---
+
+#### `GET /api/authenticated/me/starter`
+
+The starter pack (feature 41 §2): every piece, whether the account has it, and whether it can be added.
+A piece is found by its tag roots (the Library by its name); it is `available` when absent, none of its
+roots holds a picture (trash included), and, for `people`, faces are on.
+
+**Response `200`:**
+
+```ts
+Array<{
+  id: "years" | "timeline" | "people" | "kinds" | "videos" | "portraits" | "library";
+  present: boolean;
+  available: boolean;
+}>
+```
+
+---
+
+#### `POST /api/authenticated/me/starter`
+
+Remove pieces (their services, models and hierarchy, tags dropped not promoted, and their roots'
+metadata), then add the missing available ones among `add`; an unavailable or present piece is skipped.
+A new account gets the instance's `starter_pack` pieces the same way at registration.
+
+**Request:** `{ add?: StarterPiece[]; remove?: StarterPiece[] }`
+
+**Response `200`:** the pieces, as `GET`.
 
 ---
 

@@ -1,5 +1,14 @@
 import {apiClient} from '@/api/client'
-import type {Hemisphere, SensitiveDisplayMode, StorageInfo, UserProfile, UserSettings, VersioningMode} from '@/lib/types'
+import type {
+    Hemisphere,
+    SensitiveDisplayMode,
+    StarterPiece,
+    StarterPieceState,
+    StorageInfo,
+    UserProfile,
+    UserSettings,
+    VersioningMode,
+} from '@/lib/types'
 
 export async function getSettings(): Promise<UserSettings> {
     const {data} = await apiClient.get<UserSettings>('/api/authenticated/settings')
@@ -18,6 +27,8 @@ export async function updateSettings(body: {
     hemisphere?: Hemisphere
     sensitive_display_mode?: SensitiveDisplayMode
     faces_enabled?: boolean
+    onboarded?: boolean
+    advanced_ui?: boolean
 }): Promise<UserSettings> {
     const {data} = await apiClient.patch<UserSettings>('/api/authenticated/settings', body)
     return data
@@ -25,5 +36,16 @@ export async function updateSettings(body: {
 
 export async function updateProfile(body: { display_name?: string; email?: string }): Promise<UserProfile> {
     const {data} = await apiClient.patch<UserProfile>('/api/authenticated/users/me', body)
+    return data
+}
+
+/** The starter pieces (feature 41 §2): present, and addable. */
+export async function getStarter(): Promise<StarterPieceState[]> {
+    const {data} = await apiClient.get<StarterPieceState[]>('/api/authenticated/me/starter')
+    return data
+}
+
+export async function editStarter(body: { add?: StarterPiece[]; remove?: StarterPiece[] }): Promise<StarterPieceState[]> {
+    const {data} = await apiClient.post<StarterPieceState[]>('/api/authenticated/me/starter', body)
     return data
 }

@@ -21,7 +21,9 @@ export default function LoginPage() {
     const navigate = useNavigate()
     const location = useLocation()
     const queryClient = useQueryClient()
-    const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? '/'
+    // The query survives too (e.g. `?received=` from the share sheet, feature 41 §5.4).
+    const back = (location.state as { from?: { pathname: string; search?: string } } | null)?.from
+    const from = back ? back.pathname + (back.search ?? '') : '/'
 
     const [editingInstance, setEditingInstance] = useState(false)
 

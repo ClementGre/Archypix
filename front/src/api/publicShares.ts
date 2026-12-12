@@ -1,3 +1,4 @@
+import {APP_BASE} from '@/lib/constants'
 import axios from 'axios'
 import {apiClient} from '@/api/client'
 import {resolveConnection} from '@/api/resolve'
@@ -311,5 +312,5 @@ export async function trashContributions(id: string, contributor?: string | null
 
 /** Build the shareable public URL for a link (opened by any correctly-CORS'd frontend). */
 export function publicShareUrl(globalDomain: string, username: string, token: string): string {
-    return `${window.location.origin}/s/${encodeURIComponent(globalDomain)}/${encodeURIComponent(username)}/${encodeURIComponent(token)}`
+    return `${new URL('s/', APP_BASE)}${encodeURIComponent(globalDomain)}/${encodeURIComponent(username)}/${encodeURIComponent(token)}`
 }

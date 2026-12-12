@@ -15,6 +15,10 @@ pub struct UserSettings {
     /// Faces and the people model (feature 40 §17); set from `ml_faces_default_for_new_users` when
     /// the user is created.
     pub faces_enabled: bool,
+    /// When the first-run Welcome dialog was closed; `None` on a fresh account (feature 41 §3.1).
+    pub onboarded_at: Option<NaiveDateTime>,
+    /// Advanced mode: the web UI unfolds the engine-level sections (feature 41 §3.4).
+    pub advanced_ui: bool,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }
@@ -34,6 +38,11 @@ pub struct UserSettingsPatch {
     /// Off deletes the people model and the user's face flags (feature 40 §17).
     #[serde(default)]
     pub faces_enabled: Option<bool>,
+    /// `true` stamps `onboarded_at` (once), `false` clears it.
+    #[serde(default)]
+    pub onboarded: Option<bool>,
+    #[serde(default)]
+    pub advanced_ui: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, sqlx::Type)]

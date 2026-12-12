@@ -1,4 +1,5 @@
 import {Fragment, useCallback, useEffect, useMemo, useState} from 'react'
+import {TERMS} from '@/lib/terms'
 import axios from 'axios'
 import {ChevronRight, FolderOpen} from 'lucide-react'
 import {useHierarchies, useHierarchyBrowse} from '@/hooks/useHierarchies'
@@ -21,6 +22,7 @@ import {GroupedGridProvider, useGroupedGrid} from './grouped/GroupedGridContext'
 import {FlatStream, GridLightbox} from './grouped/FlatStream'
 import {useGridVariant} from './grouped/PhotoCards'
 import {TagStream} from './grouped/TagStream'
+import {EmptyLibrary} from '@/components/onboarding/EmptyLibrary'
 import {TrashToggle} from './TrashToggle'
 import {IssuesFilter} from './IssuesFilter'
 import {ScopeToggle} from './ScopeToggle'
@@ -37,7 +39,7 @@ import {toast} from 'sonner'
 function HierarchyBreadcrumb() {
     const {params, update} = useGalleryParams()
     const {data: hierarchies} = useHierarchies()
-    const name = hierarchies?.find((h) => h.id === params.hierarchy)?.name ?? 'Hierarchy'
+    const name = hierarchies?.find((h) => h.id === params.hierarchy)?.name ?? TERMS.hierarchy
     const segments = params.hpath ? params.hpath.split('/') : []
 
     return (
@@ -260,6 +262,8 @@ export function PhotoGrid() {
                 ) : isBrowsing ? (
                     <HierarchyStream filters={filters}/>
                 ) : (
+                    <>
+                    {!view.root && <EmptyLibrary/>}
                     <TagStream
                         path={view.root}
                         node={rootNode}
@@ -274,6 +278,7 @@ export function PhotoGrid() {
                         modeOverride={view.mode}
                         groupingOverride={view.grouping}
                     />
+                    </>
                 )}
             </div>
             <GridPlumbing collapsedGroups={collapsedGroups}/>
@@ -291,7 +296,7 @@ export function PhotoGrid() {
                     <div className="mr-auto min-w-0 max-w-full">
                         {isBrowsing ? <HierarchyBreadcrumb/> : <TagFilterBar/>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 pointer-coarse:[&_button]:min-h-10" data-tour="grid-header">
                         {(!isBrowsing || searching) && <SearchFilter/>}
                         <DateFilter/>
                         <IssuesFilter/>

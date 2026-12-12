@@ -2,9 +2,9 @@ import type {ServiceType} from '@/lib/types'
 
 export const SERVICE_TYPE_LABEL: Record<ServiceType, string> = {
     rule: 'Rule',
-    segmentation: 'Segmentation',
-    shared_tag_mapping: 'Mapping',
-    grouping: 'Grouping',
+    segmentation: 'Calendar',
+    shared_tag_mapping: 'Share filing',
+    grouping: 'Smart group view',
 }
 
 export const SERVICE_TYPE_COLOR: Record<ServiceType, string> = {

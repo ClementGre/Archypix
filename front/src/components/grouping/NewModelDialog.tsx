@@ -28,13 +28,13 @@ const KINDS: Record<Creatable, { label: string; name: string; about: string; tre
     concepts: {
         label: 'Concepts',
         name: 'Kinds',
-        about: 'Concepts sort pictures by what they show. Each starts from its text prompts and learns from the pictures you tag under the primary tree.',
+        about: 'Concepts sort pictures by what they show. Each starts from its text prompts and learns from the pictures you tag under its main view.',
         tree: {},
     },
     timeline: {
         label: 'Timeline',
         name: 'Trips',
-        about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The primary tree nests events by year: Trips / 2024 / Rome_2024_05.',
+        about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The main view nests events by year: Trips / 2024 / Rome_2024_05.',
         tree: {layout: ['year']},
     },
     people: {
@@ -122,7 +122,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
         <Dialog open={open} onOpenChange={close}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>New model</DialogTitle>
+                    <DialogTitle>New smart group</DialogTitle>
                     <DialogDescription>{KINDS[kind].about}</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3">
@@ -139,7 +139,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                         <Label htmlFor="model-name">Name</Label>
                         <Input id="model-name" value={name} onChange={(e) => setName(e.target.value)} className="h-8"/>
                     </div>
-                    <TagPathField label="Primary tree root (empty for none)" value={root} onChange={setRoot}>
+                    <TagPathField label="Main view root (empty for none)" value={root} onChange={setRoot}>
                         {overlap && <p className="text-[11px] text-destructive">Another grouping tree already uses this root or overlaps it.</p>}
                     </TagPathField>
                     {starters.length > 0 && (

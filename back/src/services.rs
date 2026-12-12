@@ -9,6 +9,7 @@ pub mod ml;
 pub mod pictures;
 pub mod selection;
 pub mod shares;
+pub mod starter;
 pub mod storage;
 pub mod tag_metadata;
 pub mod tagging;

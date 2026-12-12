@@ -1,5 +1,6 @@
 import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
+import {useSwipe} from '@/hooks/useSwipe'
 import {useSearchParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
 import {toast} from 'sonner'
@@ -444,6 +445,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
     const goNext = useCallback(() => {
         if (nextItem) setView(nextItem.id)
     }, [nextItem, setView])
+    const swipe = useSwipe({onLeft: goNext, onRight: goPrev, onDown: close})
 
     const {trash, restore} = useTrashMutations()
     const copy = useCopyPicture()
@@ -694,8 +696,8 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                 </button>
             </div>
 
-            {/* Image area (fills; the top bar overlays it, the carousel sits below it). */}
-            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+            {/* Image area (fills; the top bar overlays it, the carousel sits below it). Swipes page or close. */}
+            <div className="relative flex min-h-0 flex-1 touch-pinch-zoom items-center justify-center overflow-hidden p-4" {...swipe}>
                 <button
                     onClick={(e) => {
                         e.stopPropagation()

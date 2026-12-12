@@ -904,8 +904,22 @@ export interface UserSettings {
     sensitive_display_mode: SensitiveDisplayMode
     /** Feature 40 §17: off deletes the people model and the face flags. */
     faces_enabled: boolean
+    /** Feature 41 §3.1: when the Welcome dialog was closed; null on a fresh account. */
+    onboarded_at: string | null
+    /** Feature 41 §3.4: advanced mode unfolds the engine-level sections. */
+    advanced_ui: boolean
     created_at: string
     updated_at: string
+}
+
+/** A starter-pack piece (feature 41 §2). */
+export type StarterPiece = 'years' | 'timeline' | 'people' | 'kinds' | 'videos' | 'portraits' | 'library'
+
+export interface StarterPieceState {
+    id: StarterPiece
+    present: boolean
+    /** Addable now: faces on for people, and none of its roots holds pictures. */
+    available: boolean
 }
 
 export interface UserProfile {

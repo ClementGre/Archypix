@@ -1,4 +1,5 @@
-import {useCallback, useRef, useState} from 'react'
+import {useCallback, useEffect, useRef, useState} from 'react'
+import {useSearchParams} from 'react-router-dom'
 import {CloudUpload} from 'lucide-react'
 import {LeftPanel} from '@/components/layout/LeftPanel'
 import {SidePanel} from '@/components/layout/SidePanel'
@@ -10,6 +11,7 @@ import {useUploadStore} from '@/stores/upload'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {cn} from '@/lib/utils'
+import {takeSharedFiles} from '@/lib/pwa'
 import {filesFromDataTransfer} from '@/lib/uploadFiles'
 
 /**
@@ -31,6 +33,18 @@ export default function GalleryPage() {
     const openUpload = useUploadStore((s) => s.openDialog)
     const {params} = useGalleryParams()
     const editingHierarchy = params.hedit
+
+    // Photos sent from the system share sheet (Web Share Target, feature 41 §5.4).
+    const [search, setSearch] = useSearchParams()
+    const received = search.get('received')
+    useEffect(() => {
+        if (!received) return
+        setSearch((s) => {
+            s.delete('received')
+            return s
+        }, {replace: true})
+        void takeSharedFiles(received).then((files) => files.length && openUpload(files))
+    }, [received, setSearch, openUpload])
 
     // Desktop docks the panels (persisted toggle); mobile shows them as one-at-a-time
     // overlay drawers driven by the session-only `mobileDrawer` state.

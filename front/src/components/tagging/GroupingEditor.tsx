@@ -1,4 +1,5 @@
 import {type ReactNode, useState} from 'react'
+import {TERMS} from '@/lib/terms'
 import {Link} from 'react-router-dom'
 import {ArrowUpRight, ChevronDown, Plus, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
@@ -44,7 +45,7 @@ export function GroupingBasics({config, onChange}: {
             <label className="flex items-start gap-2 text-sm">
                 <Checkbox checked={config.primary ?? false} onCheckedChange={(v) => onChange({primary: v === true})} className="mt-0.5"/>
                 <span>
-                    Primary tree
+                    {TERMS.mainView}
                     <span className="block text-xs text-muted-foreground">
                         The model's editable tree: your tags under its root teach the model, removing one of its
                         tags rejects it. Other trees are read-only views. At most one per model.
@@ -59,7 +60,7 @@ export function GroupingBasics({config, onChange}: {
 export function PrimaryLocked({locked, children}: { locked: boolean; children: ReactNode }) {
     return (
         <fieldset disabled={locked} className={cn('min-w-0 space-y-2', locked && 'opacity-60')}>
-            {locked && <p className="text-[11px] text-muted-foreground">Not available for the primary tree: every group must be represented.</p>}
+            {locked && <p className="text-[11px] text-muted-foreground">Not available for the main view: every group must be represented.</p>}
             {children}
         </fieldset>
     )

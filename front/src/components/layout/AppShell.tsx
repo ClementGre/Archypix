@@ -7,6 +7,8 @@ import {useTagMetaQueue} from '@/hooks/useTags'
 import {useSettings} from '@/hooks/useSettings'
 import {SensitiveModeProvider} from '@/hooks/useSensitive'
 import {UnsavedChangesDialog} from '@/components/common/UnsavedChangesDialog'
+import {WelcomeDialog} from '@/components/onboarding/WelcomeDialog'
+import {Tour} from '@/components/onboarding/Tour'
 
 /** App chrome for authenticated routes: global top bar + routed content + status bar. */
 export function AppShell() {
@@ -32,6 +34,8 @@ export function AppShell() {
                     initialFiles={initialFiles}
                 />
                 <UnsavedChangesDialog/>
+                <WelcomeDialog/>
+                <Tour/>
             </div>
         </SensitiveModeProvider>
     )

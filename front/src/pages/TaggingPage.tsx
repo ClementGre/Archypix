@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {TERMS} from '@/lib/terms'
 import {useNavigate, useParams} from 'react-router-dom'
 import {useMutation} from '@tanstack/react-query'
 import {Play} from 'lucide-react'
@@ -64,7 +65,7 @@ export default function TaggingPage() {
             <div className={`${selected ? 'hidden lg:flex' : 'flex'} w-full shrink-0 flex-col border-r md:overflow-y-auto lg:w-96`}>
                 <div className="flex items-center justify-between gap-2 border-b p-4">
                     <div>
-                        <h1 className="text-base font-semibold">Tagging services</h1>
+                        <h1 className="text-base font-semibold">{TERMS.automations}</h1>
                         <p className="text-xs text-muted-foreground">Auto-tag your photos. Drag to reorder.</p>
                     </div>
                     <div className="flex items-center gap-1.5">

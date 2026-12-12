@@ -1,4 +1,5 @@
 import {type ReactNode, useState} from 'react'
+import {TERMS} from '@/lib/terms'
 import {toast} from 'sonner'
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,} from '@/components/ui/dialog'
 import {Button} from '@/components/ui/button'
@@ -54,9 +55,9 @@ export function CreateHierarchyDialog({
             <DialogTrigger asChild>{trigger}</DialogTrigger>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>New hierarchy</DialogTitle>
+                    <DialogTitle>New {TERMS.hierarchy.toLowerCase()}</DialogTitle>
                     <DialogDescription>
-                        A hierarchy is a saved, navigable view of your tag graph. You can add directories after creating it.
+                        A folder hierarchy lays your tags out as folders, to browse here and sync over WebDAV. You can add folders after creating it.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-2">

@@ -51,7 +51,7 @@ import {
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {GeoNamesCredit} from '@/components/grouping/TimelineGroupInfo'
 import {GroupPicker} from '@/components/grouping/GroupPicker'
-import {useDismissSuggestion, useGroupingMutations, useModelSuggestions} from '@/hooks/useGrouping'
+import {useDismissSuggestion, useGroupingMutations, useMlStatus, useModelSuggestions} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
 import {type PeopleSort, useUIStore} from '@/stores/ui'
@@ -129,6 +129,7 @@ export function GroupBoard({model, groups, pick, onPick}: {
     onPick: (p: BoardPick) => void
 }) {
     const modelId = model.id
+    const {data: ml} = useMlStatus()
     const kind = model.kind
     const people = kind === 'people'
     const timeline = kind === 'timeline'
@@ -230,7 +231,10 @@ export function GroupBoard({model, groups, pick, onPick}: {
                 )}
             </div>
             {tree.length === 0 ? (
-                <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">{copy.empty}</p>
+                <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
+                    {copy.empty}
+                    {!!ml?.pending && ` ${ml.pending.toLocaleString()} pictures are still waiting to be analysed.`}
+                </p>
             ) : (
                 sections.map(([header, nodes]) => (
                     <div key={header ?? ''}>
