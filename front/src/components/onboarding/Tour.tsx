@@ -1,5 +1,5 @@
 // Guided tour (feature 41 §3.2): coach marks over the live UI, anchored to `[data-tour=<id>]`.
-import {useEffect, useLayoutEffect, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
 import {useLocation, useNavigate} from 'react-router-dom'
 import {X} from 'lucide-react'
@@ -10,52 +10,50 @@ import {useIsMobile} from '@/hooks/useMediaQuery'
 import {TERMS} from '@/lib/terms'
 
 interface Step {
-    /** Tried in order; the first one on screen is highlighted (a nav link, else its mobile menu). */
-    anchors: string[]
+    /** `data-tour` id; its first visible element is highlighted. */
+    anchor: string
     title: string
     body: string
-    /** The side panel the anchor lives in, opened first. */
-    panel?: 'left' | 'right'
+    /** Where the anchor lives, opened first; `menu` is the user menu holding the nav on mobile. */
+    panel?: 'left' | 'right' | 'menu'
 }
 
 const STEPS: Step[] = [
     {
-        anchors: ['left-tabs'], panel: 'left', title: 'Your library',
+        anchor: 'left-tabs', panel: 'left', title: 'Your library',
         body: `Tags structure your library. The other tabs list what is ${TERMS.sharedWithMe.toLowerCase()}, what is ${TERMS.sharedByMe.toLowerCase()}, and your ${TERMS.hierarchies.toLowerCase()} for syncing folders over WebDAV.`,
     },
     {
-        anchors: ['tag-tree'], panel: 'left', title: 'Tags',
+        anchor: 'tag-tree', panel: 'left', title: 'Tags',
         body: 'Click a tag to browse it; its … menu filters the gallery with or without it. Drag pictures onto a tag to file them.',
     },
     {
-        anchors: ['grid-header'], title: 'View and filters',
+        anchor: 'grid-header', title: 'View and filters',
         body: 'Pick how sub-tags show, sort and group by date, find pictures missing a date or a place, and open the trash.',
     },
     {
-        anchors: ['panel-right'], panel: 'right', title: 'Details',
+        anchor: 'panel-right', panel: 'right', title: 'Details',
         body: 'The selected pictures’ tags, date, place and sharing. Edit them here, for one picture or many at once.',
     },
     {
-        anchors: ['nav-automations', 'user-menu'], title: TERMS.automations,
+        anchor: 'nav-automations', panel: 'menu', title: TERMS.automations,
         body: 'Automations tag new photos for you: the Years calendar, and rules you can turn on, like Videos and Portraits.',
     },
     {
-        anchors: ['nav-smart-groups', 'user-menu'], title: TERMS.smartGroups,
+        anchor: 'nav-smart-groups', panel: 'menu', title: TERMS.smartGroups,
         body: 'People, kinds of pictures and trips, learned from your photos. Correct a tag and they learn from it.',
     },
     {
-        anchors: ['upload'], title: 'Get your photos in',
+        anchor: 'upload', title: 'Get your photos in',
         body: 'Upload from here, or sync your phone’s camera to the Library’s Camera folder over WebDAV.',
     },
 ]
 
-/** The first anchor on screen, if any. */
-function findAnchor(ids: string[]): DOMRect | null {
-    for (const id of ids) {
-        for (const el of document.querySelectorAll(`[data-tour="${id}"]`)) {
-            const r = el.getBoundingClientRect()
-            if (r.width > 0 && r.height > 0) return r
-        }
+/** The anchor's first element on screen, if any. */
+function findAnchor(id: string): DOMRect | null {
+    for (const el of document.querySelectorAll(`[data-tour="${id}"]`)) {
+        const r = el.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0) return r
     }
     return null
 }
@@ -66,6 +64,22 @@ const sameRect = (a: DOMRect | null, b: DOMRect | null) =>
 const CARD_W = 320
 const GAP = 10
 
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, max))
+
+/** Below the anchor, else above, else beside it, else at the viewport bottom; always inside the viewport. */
+function place(rect: DOMRect | null, w: number, h: number, vw: number, vh: number): {left: number, top: number} {
+    const centreX = (x: number) => clamp(x - w / 2, GAP, vw - w - GAP)
+    const fitY = (y: number) => clamp(y, GAP, vh - h - GAP)
+    if (!rect) return {left: centreX(vw / 2), top: fitY(vh / 3)}
+    const midX = rect.left + rect.width / 2
+    if (rect.bottom + GAP + h <= vh - GAP) return {left: centreX(midX), top: rect.bottom + GAP}
+    if (rect.top - GAP - h >= GAP) return {left: centreX(midX), top: rect.top - GAP - h}
+    const top = fitY(rect.top + rect.height / 2 - h / 2)
+    if (rect.right + GAP + w <= vw - GAP) return {left: rect.right + GAP, top}
+    if (rect.left - GAP - w >= GAP) return {left: rect.left - GAP - w, top}
+    return {left: centreX(midX), top: vh - h - GAP}
+}
+
 export function Tour() {
     const {step, go, stop} = useTourStore()
     const navigate = useNavigate()
@@ -73,6 +87,12 @@ export function Tour() {
     const mobile = useIsMobile()
     const current = step === null ? null : STEPS[step]
     const [rect, setRect] = useState<DOMRect | null>(null)
+    const card = useRef<HTMLDivElement>(null)
+    const [cardH, setCardH] = useState(180)
+    const next = useCallback(() => {
+        if (step !== null && step + 1 < STEPS.length) go(step + 1)
+        else stop()
+    }, [step, go, stop])
 
     // The tour lives on the gallery, where every anchor but the nav is.
     useEffect(() => {
@@ -82,21 +102,23 @@ export function Tour() {
     useEffect(() => {
         if (!current) return
         const ui = useUIStore.getState()
+        useTourStore.getState().setUserMenu(mobile && current.panel === 'menu')
         if (mobile) {
-            if (current.panel) ui.openMobileDrawer(current.panel)
+            if (current.panel === 'left' || current.panel === 'right') ui.openMobileDrawer(current.panel)
             else ui.closeMobileDrawer()
         } else if (current.panel === 'left') ui.setLeftOpen(true)
         else if (current.panel === 'right') ui.setRightOpen(true)
     }, [current, mobile])
 
-    // Follow the anchor through layout changes (drawers sliding in, panels resizing).
+    // Follow the anchor and the card height through layout changes (drawers sliding in, panels resizing).
     useLayoutEffect(() => {
         if (!current) return
         let frame = 0
         let last: DOMRect | null = null
         const tick = () => {
-            const r = findAnchor(current.anchors)
+            const r = findAnchor(current.anchor)
             if (!sameRect(r, last)) setRect((last = r))
+            if (card.current) setCardH(card.current.offsetHeight)
             frame = requestAnimationFrame(tick)
         }
         tick()
@@ -110,29 +132,19 @@ export function Tour() {
             else if (e.key === 'ArrowRight') next()
             else if (e.key === 'ArrowLeft' && step > 0) go(step - 1)
         }
-        const next = () => (step + 1 < STEPS.length ? go(step + 1) : stop())
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [step, go, stop])
+    }, [step, go, stop, next])
 
     if (step === null || !current) return null
-    const last = step === STEPS.length - 1
 
-    // Below the anchor when it fits, else above; centred when the anchor is not on screen.
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    const width = Math.min(CARD_W, vw - 2 * GAP)
-    let style: React.CSSProperties = {width, left: (vw - width) / 2, top: vh / 3}
-    if (rect) {
-        const left = Math.min(Math.max(GAP, rect.left + rect.width / 2 - width / 2), vw - width - GAP)
-        const below = rect.bottom + GAP
-        style = below + 180 < vh
-            ? {width, left, top: below}
-            : {width, left, bottom: Math.max(GAP, vh - rect.top + GAP)}
-    }
+    const width = Math.min(CARD_W, window.innerWidth - 2 * GAP)
+    const style = {width, ...place(rect, width, cardH, window.innerWidth, window.innerHeight)}
 
+    // A click outside the card moves on, like Next.
     return createPortal(
-        <div className="fixed inset-0 z-[60]" role="dialog" aria-label="Guided tour">
+        <div className="fixed inset-0 z-[60]" role="dialog" aria-label="Guided tour"
+             onClick={(e) => e.target === e.currentTarget && next()}>
             {rect ? (
                 <div className="pointer-events-none fixed rounded-md ring-2 ring-primary transition-all"
                      style={{
@@ -140,7 +152,7 @@ export function Tour() {
                          boxShadow: '0 0 0 9999px rgb(0 0 0 / 0.5)',
                      }}/>
             ) : <div className="pointer-events-none fixed inset-0 bg-black/50"/>}
-            <div className="fixed rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-xl"
+            <div ref={card} className="fixed rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-xl"
                  style={style}>
                 <div className="mb-1 flex items-start justify-between gap-2">
                     <h3 className="text-sm font-semibold">{current.title}</h3>
@@ -153,7 +165,7 @@ export function Tour() {
                     <span className="text-xs text-muted-foreground">{step + 1} / {STEPS.length}</span>
                     <div className="flex gap-2">
                         {step > 0 && <Button size="sm" variant="ghost" onClick={() => go(step - 1)}>Back</Button>}
-                        <Button size="sm" onClick={() => (last ? stop() : go(step + 1))}>{last ? 'Done' : 'Next'}</Button>
+                        <Button size="sm" onClick={next}>{step === STEPS.length - 1 ? 'Done' : 'Next'}</Button>
                     </div>
                 </div>
             </div>

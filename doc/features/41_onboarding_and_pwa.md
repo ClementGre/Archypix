@@ -132,7 +132,8 @@ the pages are populated.
 ### 3.2 Guided tour (optional, over the real UI)
 
 Not a wizard of explanation pages: a handful of **coach marks** anchored to the live interface, so
-the user watches the actual app while reading one line at a time. Next / Back / Esc; skippable at
+the user watches the actual app while reading one line at a time. Next (or a click outside the card) /
+Back / Esc; skippable at
 every step; re-opened from the user menu (*Take the tour*). Steps, each skipped when its anchor is
 not on screen (e.g. a collapsed panel on mobile is opened first):
 
@@ -146,8 +147,9 @@ not on screen (e.g. a collapsed panel on mobile is opened first):
 7. **Upload / Sync** — getting photos in.
 
 One generic `Tour` component: a fixed card and a highlight ring that follow the first visible
-`[data-tour=<id>]` element of the step (the steps a static list, the side panel opened first); no
-dependency.
+`[data-tour=<id>]` element of the step (the steps a static list, the side panel — or on mobile the user
+menu holding the nav — opened first); the card goes below, above, then beside its anchor, kept on
+screen. No dependency.
 
 ### 3.3 Empty states
 
@@ -363,7 +365,8 @@ same item opens a one-line *Share → Add to Home Screen* hint. Never a banner o
 - **`received`, not `share`,** carries the Web Share Target key: `share` already highlights an
   incoming share in the gallery. The login redirect now keeps the query so it survives a sign-in.
 - **The tour centres its card** when a step's anchor is not on screen (e.g. the *Tags* tab not open,
-  the nav collapsed on mobile) instead of skipping the step; nav steps fall back to the user menu.
+  a hidden panel) instead of skipping the step; on mobile, nav steps hold the user menu open on its
+  entry.
 - **Empty folder-hierarchies list** points to *Profile → Starter setup* for the Library rather than
   embedding the preset picker.
 - **Touch targets:** enlarged for the grid header only (`pointer-coarse`); the tag-tree row actions

@@ -1,3 +1,4 @@
+import {useState} from 'react'
 import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom'
 import {TERMS} from '@/lib/terms'
 import {useQueryClient} from '@tanstack/react-query'
@@ -103,6 +104,8 @@ export function TopBar() {
     const [advanced, setAdvanced] = useAdvancedUi()
     const installMode = useInstallMode()
     const startTour = useTourStore((s) => s.start)
+    const tourMenu = useTourStore((s) => s.userMenu)
+    const [menuOpen, setMenuOpen] = useState(false)
 
     // On mobile the toggles drive the overlay drawers; on desktop the docked panels.
     const onToggleLeft = () => (isMobile ? toggleMobileDrawer('left') : toggleLeft())
@@ -216,9 +219,10 @@ export function TopBar() {
                     </Button>
                 )}
 
-                <DropdownMenu>
+                {/* Non-modal while the tour holds it open, so the tour card stays clickable. */}
+                <DropdownMenu open={menuOpen || tourMenu} onOpenChange={setMenuOpen} modal={!tourMenu}>
                     <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" className="h-8 gap-2 px-1.5 sm:px-2" data-tour="user-menu">
+                        <Button variant="ghost" className="h-8 gap-2 px-1.5 sm:px-2">
                             <Avatar className="h-7 w-7">
                                 <AvatarFallback className="bg-primary/15 text-xs text-primary">
                                     {user ? initials(user.display_name || user.username) : <UserIcon className="h-4 w-4"/>}
@@ -239,8 +243,8 @@ export function TopBar() {
 
                         {/* Mobile-only nav + theme toggle (hidden once the in-bar controls are visible). */}
                         <div className="md:hidden">
-                            {items.map(({to, label, icon: Icon}) => (
-                                <DropdownMenuItem key={to} onClick={() => go(to)}>
+                            {items.map(({to, label, icon: Icon, tour}) => (
+                                <DropdownMenuItem key={to} data-tour={tour} onClick={() => go(to)}>
                                     <Icon className="mr-2 h-4 w-4"/>
                                     {label}
                                 </DropdownMenuItem>
