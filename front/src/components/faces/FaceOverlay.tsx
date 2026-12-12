@@ -40,20 +40,22 @@ function AutoNamedChoice({from, person, target, clash, busy, onWhole, onMerge, o
     onFace: () => void
 }) {
     const to = typeof person === 'string' ? (target ? groupName(target) : '…') : person.new
+    // One span child: the Button's flex gap would split the label's text nodes, and long names must wrap.
+    const choice = 'h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left text-xs'
     return (
-        <div className="space-y-2 p-3 text-xs">
+        <div className="space-y-2 break-words p-3 text-xs">
             <p><i>{groupName(from)}</i> was found by the model ({from.member_count} picture{from.member_count === 1 ? '' : 's'}).</p>
             {clash && (
-                <Button size="sm" className="h-8 w-full justify-start text-xs" autoFocus disabled={busy} onClick={() => onMerge(clash.id)}>
-                    Merge <i className="mx-1">{groupName(from)}</i> into {groupName(clash)}
+                <Button size="sm" className={choice} autoFocus disabled={busy} onClick={() => onMerge(clash.id)}>
+                    <span className="min-w-0">Merge <i>{groupName(from)}</i> into {groupName(clash)}</span>
                 </Button>
             )}
-            <Button size="sm" variant={clash ? 'outline' : 'default'} className="h-8 w-full justify-start text-xs" autoFocus={!clash}
+            <Button size="sm" variant={clash ? 'outline' : 'default'} className={choice} autoFocus={!clash}
                     disabled={busy} onClick={onWhole}>
-                {typeof person === 'string' ? <>Merge <i className="mx-1">{groupName(from)}</i> into {to}</> : <>Rename <i className="mx-1">{groupName(from)}</i> to {to}</>}
+                <span className="min-w-0">{typeof person === 'string' ? 'Merge' : 'Rename'} <i>{groupName(from)}</i> {typeof person === 'string' ? 'into' : 'to'} {to}</span>
             </Button>
-            <Button size="sm" variant="outline" className="h-8 w-full justify-start text-xs" disabled={busy} onClick={onFace}>
-                Only this face → {typeof person === 'string' ? to : `new person ${to}`}
+            <Button size="sm" variant="outline" className={choice} disabled={busy} onClick={onFace}>
+                <span className="min-w-0">Only this face → {typeof person === 'string' ? to : `new person ${to}`}</span>
             </Button>
         </div>
     )
