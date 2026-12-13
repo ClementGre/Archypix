@@ -9,8 +9,8 @@ use aws_sdk_s3::config::Credentials;
 use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{
-    BucketLifecycleConfiguration, ExpirationStatus, LifecycleExpiration, LifecycleRule,
-    LifecycleRuleFilter,
+    BucketLifecycleConfiguration, Delete, ExpirationStatus, LifecycleExpiration, LifecycleRule,
+    LifecycleRuleFilter, Object, ObjectIdentifier,
 };
 use base64::Engine as _;
 use std::sync::Arc;
@@ -65,10 +65,21 @@ pub trait Storage: Send + Sync {
     /// Sum object count + bytes under a key prefix (paginated `ListObjectsV2`). Used by the admin
     /// storage-audit (feature 22 §8.3).
     async fn prefix_usage(&self, bucket: &str, prefix: &str) -> Result<PrefixUsage, AppError>;
+    /// Delete every object under a key prefix.
+    async fn delete_prefix(&self, bucket: &str, prefix: &str) -> Result<(), AppError>;
 }
 
 pub fn picture_key(user_id: Uuid, picture_id: Uuid) -> String {
     format!("{}/{}", user_id, picture_id)
+}
+
+/// A user's keys in the staging bucket all start with this.
+pub fn staging_prefix(user_id: Uuid) -> String {
+    format!("staging/{user_id}/")
+}
+
+pub fn staging_key(user_id: Uuid, picture_id: Uuid) -> String {
+    format!("{}{picture_id}", staging_prefix(user_id))
 }
 
 pub fn version_key(user_id: Uuid, picture_id: Uuid, version_id: Uuid) -> String {
@@ -245,31 +256,76 @@ impl StorageClient {
     #[tracing::instrument(skip(self), fields(otel.kind = "client", peer.service = "s3"))]
     pub async fn prefix_usage(&self, bucket: &str, prefix: &str) -> Result<PrefixUsage, AppError> {
         let mut usage = PrefixUsage::default();
-        let mut token: Option<String> = None;
+        let mut token = None;
         loop {
-            let mut req = self
-                .client
-                .list_objects_v2()
-                .bucket(bucket)
-                .prefix(prefix)
-                .max_keys(1000);
-            if let Some(t) = &token {
-                req = req.continuation_token(t.clone());
-            }
-            let out = req
-                .send()
-                .await
-                .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-            for obj in out.contents() {
-                usage.object_count += 1;
-                usage.total_bytes += obj.size().unwrap_or(0);
-            }
-            match out.next_continuation_token() {
-                Some(t) if out.is_truncated().unwrap_or(false) => token = Some(t.to_string()),
-                _ => break,
-            }
+            let (page, next) = self.list_page(bucket, prefix, token).await?;
+            usage.object_count += page.len() as i64;
+            usage.total_bytes += page.iter().map(|o| o.size().unwrap_or(0)).sum::<i64>();
+            let Some(next) = next else { return Ok(usage) };
+            token = Some(next);
         }
-        Ok(usage)
+    }
+
+    /// Deletes page by page as the listing goes, never holding more than 1000 keys.
+    #[tracing::instrument(skip(self), fields(otel.kind = "client", peer.service = "s3"))]
+    pub async fn delete_prefix(&self, bucket: &str, prefix: &str) -> Result<(), AppError> {
+        let mut token = None;
+        loop {
+            let (page, next) = self.list_page(bucket, prefix, token).await?;
+            let ids = page
+                .iter()
+                .filter_map(|o| o.key())
+                .map(|k| ObjectIdentifier::builder().key(k).build())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+            if !ids.is_empty() {
+                let delete = Delete::builder()
+                    .set_objects(Some(ids))
+                    .quiet(true)
+                    .build()
+                    .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+                let out = self
+                    .client
+                    .delete_objects()
+                    .bucket(bucket)
+                    .delete(delete)
+                    .customize()
+                    .mutate_request(content_md5)
+                    .send()
+                    .await
+                    .map_err(|e| AppError::InternalServerError(aws_sdk_s3::error::DisplayErrorContext(e).to_string()))?;
+                // Quiet mode still reports the objects it could not delete.
+                for err in out.errors() {
+                    warn!(bucket, key = err.key(), code = err.code(), message = err.message(), "delete_prefix: object not deleted");
+                }
+            }
+            let Some(next) = next else { return Ok(()) };
+            token = Some(next);
+        }
+    }
+
+    /// One page (≤ 1000 objects) of the objects under `prefix`, and the token of the next one.
+    async fn list_page(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        token: Option<String>,
+    ) -> Result<(Vec<Object>, Option<String>), AppError> {
+        let out = self
+            .client
+            .list_objects_v2()
+            .bucket(bucket)
+            .prefix(prefix)
+            .max_keys(1000)
+            .set_continuation_token(token)
+            .send()
+            .await
+            .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+        let next = out
+            .next_continuation_token()
+            .filter(|_| out.is_truncated().unwrap_or(false))
+            .map(str::to_string);
+        Ok((out.contents().to_vec(), next))
     }
 }
 
@@ -326,6 +382,9 @@ impl Storage for StorageClient {
     }
     async fn prefix_usage(&self, bucket: &str, prefix: &str) -> Result<PrefixUsage, AppError> {
         self.prefix_usage(bucket, prefix).await
+    }
+    async fn delete_prefix(&self, bucket: &str, prefix: &str) -> Result<(), AppError> {
+        self.delete_prefix(bucket, prefix).await
     }
 }
 
@@ -451,6 +510,18 @@ async fn presign_put_with(
         .map_err(|e| AppError::InternalServerError(e.to_string()))
 }
 
+/// MinIO requires a Content-MD5 header on some requests (lifecycle, DeleteObjects); the SDK no
+/// longer adds it.
+fn content_md5(req: &mut aws_sdk_s3::config::http::HttpRequest) {
+    if let Some(body) = req.body().bytes() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(md5::compute(body).as_ref());
+        req.headers_mut().insert(
+            http::header::HeaderName::from_static("content-md5"),
+            http::header::HeaderValue::from_str(&encoded).expect("base64 is a valid header value"),
+        );
+    }
+}
+
 async fn ensure_staging_lifecycle(client: &Client, bucket: &str) -> anyhow::Result<()> {
     let expiration = LifecycleExpiration::builder().days(1).build();
     let rule = LifecycleRule::builder()
@@ -469,17 +540,7 @@ async fn ensure_staging_lifecycle(client: &Client, bucket: &str) -> anyhow::Resu
         .bucket(bucket)
         .lifecycle_configuration(lifecycle_config)
         .customize()
-        .mutate_request(|req| {
-            // MinIO requires a Content-MD5 header; the AWS SDK does not add it automatically.
-            if let Some(body) = req.body().bytes() {
-                let digest = md5::compute(body);
-                let encoded = base64::engine::general_purpose::STANDARD.encode(digest.as_ref());
-                req.headers_mut().insert(
-                    http::header::HeaderName::from_static("content-md5"),
-                    http::header::HeaderValue::from_str(&encoded).unwrap(),
-                );
-            }
-        })
+        .mutate_request(content_md5)
         .send()
         .await
     {

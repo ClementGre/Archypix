@@ -273,11 +273,16 @@ pub async fn load_model(
 
 // ── Covers (§12) ─────────────────────────────────────────────────────────────────────
 
-/// The group each enabled tree shows at a path, with its model.
-async fn groups_by_path(
-    conn: &mut PgConnection,
-    user_id: Uuid,
-) -> Result<Vec<(TagPath, Uuid, ModelGroup)>, AppError> {
+/// A group as one enabled tree shows it.
+struct Placement {
+    path: TagPath,
+    model_id: Uuid,
+    primary: bool,
+    group: ModelGroup,
+}
+
+/// The group each enabled tree shows at a path.
+async fn placements(conn: &mut PgConnection, user_id: Uuid) -> Result<Vec<Placement>, AppError> {
     let mut out = Vec::new();
     for tree in trees(&mut *conn, user_id).await? {
         if !tree.service.enabled {
@@ -286,34 +291,48 @@ async fn groups_by_path(
         let Ok((_, rows, groups)) = model_groups(&mut *conn, tree.config.model_id).await else {
             continue;
         };
-        for g in rows {
-            if let Some(path) = tree.config.group_path(&groups, g.id) {
-                out.push((path, tree.config.model_id, g));
+        for group in rows {
+            if let Some(path) = tree.config.group_path(&groups, group.id) {
+                out.push(Placement {
+                    path,
+                    model_id: tree.config.model_id,
+                    primary: tree.config.is_primary(),
+                    group,
+                });
             }
         }
     }
     Ok(out)
 }
 
-/// What the tag payload reads from a group at its path: the derived cover and the people
-/// auto-naming flag.
+/// What the tag payload reads from a group at its path: the derived cover, the people auto-naming
+/// flag, and the group's primary path, where its display name lives (§10.4).
 pub struct GroupAtPath {
     pub cover: Option<(Uuid, Option<Vec<f32>>)>,
     pub unnamed: bool,
+    pub primary_path: Option<String>,
 }
 
-/// The groups by tag path (ltree), for the tag payload's cover fallback and `unnamed` flag.
+/// The groups by tag path (ltree), for the tag payload's cover fallback, `unnamed` flag and name.
 pub async fn groups_at_paths(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<HashMap<String, GroupAtPath>, AppError> {
-    Ok(groups_by_path(conn, user_id)
-        .await?
+    let placed = placements(conn, user_id).await?;
+    let primary: HashMap<(Uuid, Uuid), String> = placed
+        .iter()
+        .filter(|p| p.primary)
+        .map(|p| ((p.model_id, p.group.id), p.path.as_ltree().to_string()))
+        .collect();
+    Ok(placed
         .into_iter()
-        .map(|(path, _, g)| {
-            let unnamed = GroupNode::from(&g).unnamed;
-            let cover = g.cover_picture_id.map(|id| (id, g.cover_focus));
-            (path.as_ltree().to_string(), GroupAtPath { cover, unnamed })
+        .map(|p| {
+            let at = GroupAtPath {
+                unnamed: GroupNode::from(&p.group).unnamed,
+                primary_path: primary.get(&(p.model_id, p.group.id)).cloned(),
+                cover: p.group.cover_picture_id.map(|id| (id, p.group.cover_focus)),
+            };
+            (p.path.as_ltree().to_string(), at)
         })
         .collect())
 }
@@ -325,9 +344,9 @@ pub async fn face_focus(
     tag: &TagPath,
     picture_id: Uuid,
 ) -> Result<Option<Vec<f32>>, AppError> {
-    for (path, model_id, g) in groups_by_path(&mut *conn, user_id).await? {
-        if path == *tag {
-            return GroupingRepository::member_face_box(&mut *conn, model_id, picture_id, g.id)
+    for p in placements(&mut *conn, user_id).await? {
+        if p.path == *tag {
+            return GroupingRepository::member_face_box(&mut *conn, p.model_id, picture_id, p.group.id)
                 .await;
         }
     }

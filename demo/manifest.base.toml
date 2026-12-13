@@ -1,0 +1,90 @@
+# Demo manifest (feature 42 §6). prepare.sh appends one [files."…"] entry per row of files.tsv
+# and writes the result to fixture/manifest.toml.
+
+hemisphere = "north"
+
+[users.main]
+username = "demo"
+password = "archypix-demo"
+display_name = "Alex Martin"
+
+[users.friend]
+username = "sam"
+display_name = "Sam Rivera"
+
+[[shares]]
+from = "friend"
+to = "main"
+tag = "Trips.2019"
+name = "Kyoto 2019"
+
+[[public_shares]]
+owner = "main"
+tag = "Trips.2026"
+name = "Lisbon 2026"
+token = "lpUrS8uEIU7Yw9e_Ive5HJ-ZTWcEidprCOlLBs59OVE"   # 256-bit base64url, public on purpose
+
+[[remote_shares]]
+direction = "outgoing"
+user = "main"
+peer = "@marie:example.org"
+tag = "Trips.2024"
+name = "Iceland 2024"
+
+[[remote_shares]]
+direction = "incoming"
+user = "main"
+peer = "@jules:example.org"
+name = "Wedding photos"
+
+[sensitive]
+main = ["Papers"]
+
+[people]
+Alice = "people-alice-01.jpg"
+Ben = "people-ben-01.jpg"
+"Chloé" = "people-chloe-01.jpg"
+David = "people-david-01.jpg"
+Emma = "people-emma-01.jpg"
+
+# Trip name = anchor file: names the timeline event holding it, in every library with the file
+# (Kyoto: Sam's, and Alex's received copy).
+[trips]
+"Rome 2018" = "rome-2018-11-01.jpg"
+"Kyoto 2019" = "kyoto-2019-06-01.jpg"
+"Iceland 2024" = "iceland-2024-07-02.jpg"
+"Lisbon 2026" = "lisbon-2026-05-01.jpg"
+
+# Face pins (feature 40 §10.5), applied after naming: per file, the person on each detected face
+# ordered by the face's centre from left to right, "" for a face left alone (background faces
+# count). people-ben-06.jpg is not pinned: its two faces are stacked (Emma on Ben's shoulders).
+[pins]
+"people-alice-03.jpg" = ["Alice", "", "Ben", ""]
+"people-alice-05.jpg" = ["Alice", "Chloé"]
+"people-ben-05.jpg" = ["Ben", "David"]
+"people-chloe-06.jpg" = ["Chloé", "Alice", "Ben"]
+"people-chloe-07.jpg" = ["Chloé"]                  # a side view the detector finds ineligible
+"people-david-04.jpg" = ["David", "Emma"]
+"people-david-06.jpg" = ["David", "Alice"]
+"people-david-08.jpg" = ["", "David", "Ben", "", "", "", "", ""]
+
+# Tag display options (the view menus' settings, tag_metadata), applied after naming. A trip spans a
+# few days: no month headers there; Lyon spans years: one header per year.
+[tag_display.main]
+"Timeline" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2018.Rome_2018" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2024.Iceland_2024" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2026.Lisbon_2026" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.Lyon" = { grouping = { captured_at = { kind = "year" } } }
+"Trips" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2018.Rome_2018" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2024.Iceland_2024" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2026.Lisbon_2026" = { grouping = { captured_at = { kind = "none" } } }
+"Places.Lyon" = { grouping = { captured_at = { kind = "year" } } }
+"Papers" = { grouping = { captured_at = { kind = "year" } } }
+
+[tag_display.friend]
+"Timeline" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2019.Kyoto_2019" = { grouping = { captured_at = { kind = "none" } } }
+"Trips" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2019.Kyoto_2019" = { grouping = { captured_at = { kind = "none" } } }

@@ -318,25 +318,28 @@ impl MlRepository {
     }
 
     /// Set `failed` the `pending` rows carrying `ml_key` that its job was for: still without an
-    /// analysis, and analysable (received, or owned with thumbnails).
+    /// analysis, and analysable (received, or owned with thumbnails). Returns their users.
     #[tracing::instrument(skip(ex))]
-    pub async fn mark_failed<'e, E>(ex: E, ml_key: &str, model_set: &str) -> Result<u64, AppError>
+    pub async fn mark_failed<'e, E>(ex: E, ml_key: &str, model_set: &str) -> Result<Vec<Uuid>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        let r = sqlx::query!(
-            "UPDATE pictures p SET ml_status = 'failed', ml_status_key = p.ml_key
-              WHERE p.ml_key = $1 AND p.ml_status = 'pending'
-                AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)
-                AND NOT EXISTS (SELECT 1 FROM ml_analyses a
-                                 WHERE a.ml_key = p.ml_key AND a.model_set = $2)",
+        sqlx::query_scalar!(
+            "WITH failed AS (
+               UPDATE pictures p SET ml_status = 'failed', ml_status_key = p.ml_key
+                WHERE p.ml_key = $1 AND p.ml_status = 'pending'
+                  AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)
+                  AND NOT EXISTS (SELECT 1 FROM ml_analyses a
+                                   WHERE a.ml_key = p.ml_key AND a.model_set = $2)
+               RETURNING p.local_user_id
+             )
+             SELECT DISTINCT local_user_id FROM failed",
             ml_key,
             model_set,
         )
-        .execute(ex)
+        .fetch_all(ex)
         .await
-        .map_err(map_sqlx_error)?;
-        Ok(r.rows_affected())
+        .map_err(map_sqlx_error)
     }
 
     /// Up to `limit` live `pending` or `failed` rows whose key already has an analysis →
@@ -772,6 +775,22 @@ impl MlRepository {
         .await
         .map_err(map_sqlx_error)?;
         Ok(rows.into_iter().map(|r| (r.id, r.status)).collect())
+    }
+
+    /// Whether `user_id` has a live (untrashed) row waiting for analysis.
+    #[tracing::instrument(skip(ex))]
+    pub async fn has_pending<'e, E>(ex: E, user_id: Uuid) -> Result<bool, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM pictures
+                WHERE ml_status = 'pending' AND deleted_at IS NULL AND local_user_id = $1) AS "e!""#,
+            user_id,
+        )
+        .fetch_one(ex)
+        .await
+        .map_err(map_sqlx_error)
     }
 
     /// Live (untrashed) rows per status, for one user or the whole instance.

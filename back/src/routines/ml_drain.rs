@@ -4,6 +4,7 @@
 use crate::clients::federation::FederationClient;
 use crate::infra::redis::Cache;
 use crate::infra::settings::keys;
+use crate::routines::models::ModelRoutines;
 use crate::routines::{Routine, RoutineHandle};
 use crate::services::ml;
 use archypix_common::settings::Settings;
@@ -22,6 +23,7 @@ pub struct MlDrainRoutine {
     settings: Arc<Settings>,
     federation: FederationClient,
     pipeline: RoutineHandle<Uuid>,
+    models: ModelRoutines,
 }
 
 impl MlDrainRoutine {
@@ -31,6 +33,7 @@ impl MlDrainRoutine {
         settings: Arc<Settings>,
         federation: FederationClient,
         pipeline: RoutineHandle<Uuid>,
+        models: ModelRoutines,
     ) -> Self {
         Self {
             db,
@@ -38,6 +41,7 @@ impl MlDrainRoutine {
             settings,
             federation,
             pipeline,
+            models,
         }
     }
 }
@@ -75,7 +79,7 @@ impl Routine for MlDrainRoutine {
             &self.federation,
         )
         .await?;
-        ml::wake_readers(&self.pipeline, &report.users);
+        ml::wake_readers(&self.db, &self.pipeline, &self.models, &report.users).await;
         debug!(
             reused = report.reused,
             unsupported = report.unsupported,

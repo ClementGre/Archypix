@@ -4,11 +4,14 @@ import {HardDrive, Images, Wand2} from 'lucide-react'
 import {isGalleryPath, useGalleryParams} from '@/hooks/useGalleryParams'
 import {useSelectionCount} from '@/hooks/useAggregate'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
+import {useTagNames} from '@/hooks/useTags'
 import {useStorage} from '@/hooks/useSettings'
 import {StorageBar} from '@/components/StorageBar'
 import {MlStatusChip} from '@/components/grouping/MlProgress'
 import {ThumbnailSizeSlider} from '@/components/photos/ThumbnailSizeSlider'
-import {formatBytes, TagPath} from '@/lib/utils'
+import {formatBytes} from '@/lib/utils'
+import {displayPath} from '@/lib/tagTree'
+import {DemoStatus} from './DemoStatus'
 
 /** Thin footer with user/storage stats, the current view, selection, and the thumbnail-size slider. */
 export function StatusBar() {
@@ -20,6 +23,7 @@ export function StatusBar() {
     const {count: selectedCount} = useSelectionCount()
     const {data: services} = useTaggingServices()
     const {data: storage} = useStorage()
+    const names = useTagNames()
 
     const used = storage?.used_bytes ?? 0
     const quota = storage?.quota_bytes ?? null
@@ -29,54 +33,59 @@ export function StatusBar() {
         quota && quota > 0
             ? `Storage: ${formatBytes(used)} of ${formatBytes(quota)} used (${storagePct}%)`
             : `Storage: ${formatBytes(used)} used (unlimited)`
-    const viewLabel = params.tag ? TagPath.toDisplay(params.tag) : 'All photos'
+    const viewLabel = params.tag ? displayPath(params.tag, names) : 'All photos'
 
     return (
         <footer
-            className="sticky bottom-0 z-10 box-content flex h-7 shrink-0 items-center gap-3 border-t border-border bg-sidebar px-3 pb-[env(safe-area-inset-bottom)] text-[11px] text-muted-foreground">
-            {/* Storage usage (feature 22): segmented bar (originals/versions/trashed). Quota total only shown when set. */}
-            <button
-                onClick={() => navigate('/settings?tab=storage')}
-                className="flex items-center gap-1.5 transition-colors hover:text-foreground"
-                title={storageTitle}
-            >
-                <HardDrive className="h-3 w-3"/>
-                <span className="tabular-nums">{formatBytes(used)}</span>
-                {storage && (
-                    <>
-                        <StorageBar
-                            breakdown={storage.breakdown}
-                            quotaBytes={quota}
-                            usedBytes={used}
-                            className="w-20 rounded-full"
-                        />
-                        {quota && quota > 0 && <span className="tabular-nums">{formatBytes(quota)}</span>}
-                    </>
-                )}
-            </button>
+            className="sticky bottom-0 z-10 shrink-0 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] text-[11px] text-muted-foreground">
+            <DemoStatus className="flex h-6 border-b border-border px-3 md:hidden"/>
+            <div className="flex h-7 items-center gap-3 px-3">
+                {/* Storage usage (feature 22): segmented bar (originals/versions/trashed). Quota total only shown when set. */}
+                <button
+                    onClick={() => navigate('/settings?tab=storage')}
+                    className="flex items-center gap-1.5 transition-colors hover:text-foreground"
+                    title={storageTitle}
+                >
+                    <HardDrive className="h-3 w-3"/>
+                    <span className="tabular-nums">{formatBytes(used)}</span>
+                    {storage && (
+                        <>
+                            <StorageBar
+                                breakdown={storage.breakdown}
+                                quotaBytes={quota}
+                                usedBytes={used}
+                                className="w-20 rounded-full"
+                            />
+                            {quota && quota > 0 && <span className="tabular-nums">{formatBytes(quota)}</span>}
+                        </>
+                    )}
+                </button>
 
-            <button
-                onClick={() => navigate('/tagging')}
-                className="hidden items-center gap-1 transition-colors hover:text-foreground sm:flex"
-                title={TERMS.automations}
-            >
-                <Wand2 className="h-3 w-3"/>
-                <span className="tabular-nums">{services?.length ?? 0}</span> services
-            </button>
+                <button
+                    onClick={() => navigate('/tagging')}
+                    className="hidden items-center gap-1 transition-colors hover:text-foreground sm:flex"
+                    title={TERMS.automations}
+                >
+                    <Wand2 className="h-3 w-3"/>
+                    <span className="tabular-nums">{services?.length ?? 0}</span> services
+                </button>
 
-            <MlStatusChip/>
+                <MlStatusChip/>
 
-            <div className="ml-auto flex items-center gap-3">
-                {isGallery && (
-                    <span className="hidden items-center gap-1 sm:flex" title="Current view">
-                        <Images className="h-3 w-3"/>
-                        <span className="max-w-[14rem] truncate">{viewLabel}</span>
-                    </span>
-                )}
-                {isGallery && selectedCount > 0 && (
-                    <span className="font-medium text-foreground tabular-nums">{selectedCount} selected</span>
-                )}
-                {isGallery && <ThumbnailSizeSlider/>}
+                <DemoStatus className="hidden min-w-0 flex-1 md:flex"/>
+
+                <div className="ml-auto flex items-center gap-3">
+                    {isGallery && (
+                        <span className="hidden items-center gap-1 sm:flex" title="Current view">
+                            <Images className="h-3 w-3"/>
+                            <span className="max-w-[14rem] truncate">{viewLabel}</span>
+                        </span>
+                    )}
+                    {isGallery && selectedCount > 0 && (
+                        <span className="font-medium text-foreground tabular-nums">{selectedCount} selected</span>
+                    )}
+                    {isGallery && <ThumbnailSizeSlider/>}
+                </div>
             </div>
         </footer>
     )

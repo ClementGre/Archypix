@@ -49,7 +49,7 @@ export function EditTagDialog({
     open: boolean
     onOpenChange: (open: boolean) => void
 }) {
-    const {items, metaByPath} = useTagTree()
+    const {items, metaByPath, names} = useTagTree()
     const write = useWriteTagMeta()
     const reset = useResetTagMeta()
     const rename = useRenameTag()
@@ -122,7 +122,7 @@ export function EditTagDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
                 <DialogHeader>
-                    <DialogTitle>{display(tagPath, meta)}</DialogTitle>
+                    <DialogTitle>{display(tagPath, names)}</DialogTitle>
                     <DialogDescription className="font-mono text-xs">{TagPath.toDisplay(tagPath)}</DialogDescription>
                 </DialogHeader>
 
@@ -143,7 +143,7 @@ export function EditTagDialog({
                         onChange={patch}
                         label={label}
                         derived={{from: toNaive(item?.date_from), to: toNaive(item?.date_to)}}
-                        sensitiveInheritedFrom={inheritedFrom ? displayPath(inheritedFrom, metaByPath) : null}
+                        sensitiveInheritedFrom={inheritedFrom ? displayPath(inheritedFrom, names) : null}
                     />
 
                     {/* The rename control — the path is the identity, so this is the async cascade. */}

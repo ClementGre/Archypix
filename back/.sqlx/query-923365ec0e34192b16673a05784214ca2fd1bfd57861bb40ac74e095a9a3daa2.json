@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH sens AS MATERIALIZED (\n                 SELECT picture_id FROM sensitive_pictures(\n                     (SELECT user_id FROM grouping_models WHERE id = $1)))\n               UPDATE model_groups s SET cover_picture_id = c.cover\n                 FROM model_groups s2\n                 LEFT JOIN LATERAL (\n                     SELECT e.cover_picture_id AS cover FROM model_groups e\n                       LEFT JOIN sens x ON x.picture_id = e.cover_picture_id\n                      WHERE e.parent_id = s2.id AND e.merged_into IS NULL\n                      ORDER BY e.cover_picture_id IS NULL, x.picture_id IS NOT NULL,\n                               e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1) c ON true\n                WHERE s.id = s2.id AND s2.model_id = $1 AND s2.data ->> 'kind' = 'series'\n                  AND s.cover_picture_id IS DISTINCT FROM c.cover",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "923365ec0e34192b16673a05784214ca2fd1bfd57861bb40ac74e095a9a3daa2"
+}

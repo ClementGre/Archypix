@@ -8,7 +8,7 @@ import {Button} from '@/components/ui/button'
 import {TagPicker} from '@/components/tags/TagPicker'
 import {PredicateBuilder} from './PredicateBuilder'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
-import {TagPath} from '@/lib/utils'
+import {TagPath, uuid} from '@/lib/utils'
 import {type BNode, describePredicate, deserialize, newRootNode, serialize, treeError} from '@/lib/predicate'
 import type {RuleConfig, RuleTaggingRule} from '@/lib/types'
 import {usePeopleGroups} from '@/hooks/useGrouping'
@@ -22,7 +22,7 @@ interface DraftRule {
     assign_tag: string
 }
 
-const nextKey = () => crypto.randomUUID()
+const nextKey = uuid
 
 interface RuleEditorProps {
     rules: RuleTaggingRule[]

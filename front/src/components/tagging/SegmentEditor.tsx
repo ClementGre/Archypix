@@ -12,7 +12,7 @@ import {NumberInput} from '@/components/ui/number-input'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {DateRangePicker} from '@/components/common/DateRangePicker'
 import {TagPicker} from '@/components/tags/TagPicker'
-import {TagPath} from '@/lib/utils'
+import {TagPath, uuid} from '@/lib/utils'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
 import {
     displayDepths,
@@ -42,7 +42,7 @@ interface DraftBand extends SegmentationBand {
     _key: string
 }
 
-const nextKey = () => crypto.randomUUID()
+const nextKey = uuid
 
 const strip = (b: DraftBand): SegmentationBand => {
     const {_key, ...rest} = b
@@ -357,7 +357,8 @@ function yearTicks(min: number, max: number): number[] {
     const step = y1 - y0 > 24 ? 5 : y1 - y0 > 10 ? 2 : 1
     const out: number[] = []
     for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) out.push(y)
-    return out
+    // A tick before `min` (Jan 1 of the first year) would be drawn left of the box.
+    return out.filter((y) => parseDate(`${y}-01-01`).getTime() >= min)
 }
 
 // ── Band row + config ──────────────────────────────────────────────────────────

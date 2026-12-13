@@ -195,7 +195,7 @@ pub async fn begin_upload(
     }
 
     let picture_id = Uuid::new_v4();
-    let s3_key_staging = format!("staging/{}/{}", user_id, picture_id);
+    let s3_key_staging = s3::staging_key(user_id, picture_id);
 
     let presigned_url = storage
         .presign_put(&settings.get(keys::S3_BUCKET_STAGING), &s3_key_staging)

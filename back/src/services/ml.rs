@@ -15,6 +15,8 @@ use crate::repository::ml::{Flip, Flipped, MlCandidate, MlInstanceStats, MlOrigi
 use crate::repository::picture::PictureRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use crate::routines::RoutineHandle;
+use crate::routines::models::ModelRoutines;
+use crate::services::grouping::board::find_people_model;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::settings::Settings;
 use archypix_common::transfer::MlAnalysis;
@@ -41,16 +43,17 @@ pub fn analyze_config(
 }
 
 /// Record an `ml_analyze` outcome for the key the job was bound to (§5.2). `None` (the job died)
-/// fails the key's pending rows. Returns the users to wake once the transaction commits.
+/// fails the key's pending rows. Returns the users to wake once the transaction commits (a failure
+/// may end a backlog).
 pub async fn record_analysis(
     conn: &mut PgConnection,
     cfg: &MlAnalyzeConfig,
     analysis: Option<&MlAnalysis>,
 ) -> Result<Vec<Uuid>, AppError> {
     let Some(analysis) = analysis else {
-        MlRepository::mark_failed(&mut *conn, &cfg.ml_key, MODEL_SET).await?;
+        let failed = MlRepository::mark_failed(&mut *conn, &cfg.ml_key, MODEL_SET).await?;
         MlRepository::cancel_reanalysis(&mut *conn, &cfg.ml_key, MODEL_SET).await?;
-        return Ok(Vec::new());
+        return Ok(failed);
     };
     ml::validate(analysis).map_err(AppError::BadRequest)?;
     record(conn, &cfg.ml_key, MlOrigin::Local, analysis, cfg.faces).await
@@ -84,11 +87,21 @@ async fn record(
     Ok(woken)
 }
 
-/// Wake what reads analyses for `users` (post-commit): the pipeline, debounced. Its handshake wakes
-/// the models for exactly the pictures whose placements changed (feature 40 §3 inv. 8).
-pub fn wake_readers(pipeline: &RoutineHandle<Uuid>, users: &[Uuid]) {
+/// Wake what reads analyses for `users` (post-commit): the pipeline (its handshake wakes the models,
+/// 40 §3 inv. 8), and the people model's discovery once a user's backlog drained (§7.1).
+pub async fn wake_readers(db: &PgPool, pipeline: &RoutineHandle<Uuid>, models: &ModelRoutines, users: &[Uuid]) {
     for &user_id in users {
         pipeline.trigger_debounced(user_id);
+        wake_grow_if_drained(db, models, user_id).await;
+    }
+}
+
+/// Wake the people model's discovery (`wake_grow`) when `user_id` has no analysis left pending.
+pub async fn wake_grow_if_drained(db: &PgPool, models: &ModelRoutines, user_id: Uuid) {
+    if MlRepository::has_pending(db, user_id).await.is_ok_and(|p| !p)
+        && let Ok(Some(people)) = find_people_model(db, user_id).await
+    {
+        models.wake_grow(people.id);
     }
 }
 
@@ -133,7 +146,8 @@ pub async fn drain(
     if pulled.local + pulled.deferred > 0 {
         enqueued += top_up(db, settings).await?;
     }
-    let mut users = users(reused.iter().chain(&stale));
+    // Unsupported rows need no pipeline run, but may end a backlog.
+    let mut users = users(reused.iter().chain(&stale).chain(&unsupported));
     users.extend(&pulled.users);
     users.sort();
     users.dedup();

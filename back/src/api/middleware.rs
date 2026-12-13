@@ -3,6 +3,7 @@ pub mod auth_federation;
 pub mod auth_resolver;
 pub mod auth_user;
 pub mod auth_worker;
+pub mod demo_gate;
 
 use archypix_common::error::AppError;
 use axum::http::HeaderMap;

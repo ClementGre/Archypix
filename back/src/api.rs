@@ -7,8 +7,10 @@ mod user;
 mod webdav;
 mod worker;
 
-use crate::infra::settings::keys;
+use crate::api::middleware::demo_gate::demo_gate;
+use crate::infra::settings::{self, keys};
 use crate::state::AppState;
+use axum::middleware::from_fn;
 use archypix_common::settings::Settings;
 use axum::http::HeaderValue;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -26,29 +28,32 @@ pub fn routes(settings: Arc<Settings>) -> Router<AppState> {
         .allow_origin(dynamic_allow_origin(settings.clone()))
         .allow_headers([AUTHORIZATION, CONTENT_TYPE]);
 
+    let (mut api, mut dav) = (api_routes(), webdav::routes());
+    if settings::demo_mode(&settings) {
+        api = api.layer(from_fn(demo_gate));
+        dav = dav.layer(from_fn(demo_gate));
+    }
+    // Bootstrap discovery + resolution (feature 25): fixed paths queried cross-origin by arbitrary
+    // frontends, hence an open CORS layer rather than the CORS_ORIGINS-gated one. `info` (this
+    // backend's own API, version, demo status) is always served, at the backend's own domain.
+    let open = open_cors();
     let router = Router::new()
-        .nest("/api", api_routes().layer(cors.clone()))
+        .nest("/api", api.layer(cors.clone()))
         // WebDAV lives outside /api — clients authenticate with HTTP Basic, not a User JWT.
-        .merge(webdav::routes())
-        .route("/health", get(health));
+        .merge(dav)
+        .route("/health", get(health))
+        .route(
+            "/archypix-resolver/info",
+            get(bootstrap::info).layer(open.clone()),
+        );
 
+    // `resolve` lets a single-domain deployment (global domain forwarding `/archypix-resolver/`
+    // here) resolve identities without a resolver, returning this backend's own public URL.
     if !settings.get(keys::USE_RESOLVER) {
-        // Bootstrap discovery + resolution (feature 25): fixed, CORS-open paths answered directly at
-        // this domain. `info` reports a non-resolver serving its own public API; `resolve` lets a
-        // single-domain deployment (global domain forwarding `/archypix-resolver/` here) resolve
-        // identities without a resolver, returning this backend's own public URL. These are queried
-        // cross-origin by arbitrary frontends, so they use an open CORS layer (not the dynamic,
-        // CORS_ORIGINS-gated one) — a target backend can't know which frontends will resolve it.
-        let open = open_cors();
-        router
-            .route(
-                "/archypix-resolver/info",
-                get(bootstrap::info).layer(open.clone()),
-            )
-            .route(
-                "/archypix-resolver/resolve",
-                get(bootstrap::resolve).layer(open),
-            )
+        router.route(
+            "/archypix-resolver/resolve",
+            get(bootstrap::resolve).layer(open),
+        )
     } else {
         router
     }

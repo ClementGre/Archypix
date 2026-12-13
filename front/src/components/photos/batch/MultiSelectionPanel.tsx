@@ -18,11 +18,14 @@ import {toApiSelection, useSelectionStore} from '@/stores/selection'
 import {usePersistentBool} from '@/hooks/usePersistentBool'
 import {cn, formatBytes, TagPath} from '@/lib/utils'
 import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
+import {useTagNames} from '@/hooks/useTags'
+import {displayPath, type TagNames} from '@/lib/tagTree'
 import type {AggregateSection, TagAggregate} from '@/lib/types'
 
 /** One tag per line: path chip (tristate count) + per-source mini-tags (wrap under it) carrying counts. */
-function TagProvenanceRow({tag, total, selection, onRemove}: {
+function TagProvenanceRow({tag, names, total, selection, onRemove}: {
     tag: TagAggregate
+    names: TagNames
     total: number
     selection: ReturnType<typeof toApiSelection>
     onRemove: () => void
@@ -30,7 +33,7 @@ function TagProvenanceRow({tag, total, selection, onRemove}: {
     const [open, setOpen] = useState(false)
     const onAll = tag.count >= total
     const removable = tag.removable_count > 0
-    const display = TagPath.toDisplay(tag.path)
+    const display = displayPath(tag.path, names)
     return (
         <div className="flex flex-wrap items-center gap-1">
             <Tooltip delayDuration={0}>
@@ -52,7 +55,7 @@ function TagProvenanceRow({tag, total, selection, onRemove}: {
                         )}
                     </Badge>
                 </TooltipTrigger>
-                <TooltipContent className="max-w-[16rem] break-all text-xs">{display}</TooltipContent>
+                <TooltipContent className="max-w-[16rem] break-all text-xs">{TagPath.toDisplay(tag.path)}</TooltipContent>
             </Tooltip>
 
             {(tag.sources ?? []).map((s, i) => (
@@ -92,6 +95,7 @@ export function MultiSelectionPanel() {
     const includeIds = useSelectionStore((s) => s.includeIds)
     const excludeIds = useSelectionStore((s) => s.excludeIds)
     const clear = useSelectionStore((s) => s.clear)
+    const names = useTagNames()
 
     const selection = useMemo(() => toApiSelection({query, includeIds, excludeIds}), [query, includeIds, excludeIds])
 
@@ -267,6 +271,7 @@ export function MultiSelectionPanel() {
                                 <TagProvenanceRow
                                     key={t.path}
                                     tag={t}
+                                    names={names}
                                     total={total}
                                     selection={selection}
                                     onRemove={() => tagsMutation.mutate({selection, remove_tags: [t.path]})}

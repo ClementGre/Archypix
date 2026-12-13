@@ -44,6 +44,10 @@ pub struct TagListItem {
     /// The path is an auto-named people group (feature 40): the client sorts it last.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
+    /// A view tree's group path: the display name at the group's primary path (feature 40 §10.4),
+    /// shown when the path has none of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +162,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
             sources: None,
             cover: None,
             unnamed: false,
+            group_name: None,
             meta: meta.remove(&a.path),
         })
         .collect();
@@ -185,6 +190,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
                     sources: None,
                     cover: None,
                     unnamed: false,
+                    group_name: None,
                     meta: meta_row,
                 });
             }
@@ -200,6 +206,7 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
         sources: None,
         cover: None,
         unnamed: false,
+        group_name: None,
         meta: meta.remove(""),
     });
     items.sort_by(|a, b| a.path.cmp(&b.path));
@@ -207,8 +214,9 @@ async fn build_tree(db: &PgPool, user_id: Uuid) -> Result<Vec<TagListItem>, AppE
     Ok(items)
 }
 
-/// Cover resolution (feature 40 §12): explicit → the group's derived cover → most recent capture;
-/// plus the `unnamed` flag of a group path.
+/// Cover resolution (feature 40 §12): explicit → the group's derived cover → most recent capture,
+/// a non-sensitive candidate before a sensitive one (feature 38); plus a group path's `unnamed`
+/// flag and primary-path name.
 async fn resolve_groups(
     db: &PgPool,
     user_id: Uuid,
@@ -216,74 +224,98 @@ async fn resolve_groups(
 ) -> Result<(), AppError> {
     let mut conn = db.acquire().await.map_err(map_sqlx_error)?;
     let mut groups = crate::services::grouping::groups_at_paths(&mut conn, user_id).await?;
-    let mut covered: Vec<String> = groups
+    let group_ids: Vec<Uuid> = groups.values().filter_map(|g| Some(g.cover.as_ref()?.0)).collect();
+    let mut shown = display_by_id(&mut conn, &group_ids).await?;
+    // The recent fallback is only needed where neither an explicit nor a safe group cover exists.
+    let except: Vec<String> = items
         .iter()
-        .filter(|(_, g)| g.cover.is_some())
-        .map(|(p, _)| p.clone())
+        .filter(|i| {
+            i.meta.as_ref().is_some_and(|m| m.cover_picture_id.is_some())
+                || groups.get(&i.path).and_then(|g| g.cover.as_ref()).is_some_and(|(id, _)| {
+                    shown.get(id).is_some_and(|d| !d.sensitive)
+                })
+        })
+        .map(|i| i.path.clone())
         .collect();
-    covered.extend(
-        items
-            .iter()
-            .filter(|i| {
-                i.meta
-                    .as_ref()
-                    .is_some_and(|m| m.cover_picture_id.is_some())
-            })
-            .map(|i| i.path.clone()),
-    );
     let mut recent: HashMap<String, Uuid> =
-        TagRepository::latest_picture_by_path(&mut *conn, user_id, &covered)
+        TagRepository::latest_picture_by_path(&mut *conn, user_id, &except)
             .await?
             .into_iter()
             .collect();
-    for item in items.iter_mut().filter(|i| !i.path.is_empty()) {
-        let explicit = item.meta.as_ref().and_then(|m| {
-            Some(TagCover::new(
-                m.cover_picture_id?,
-                m.cover_focus.clone(),
-                CoverSource::Explicit,
-            ))
-        });
+    let names: HashMap<String, String> = items
+        .iter()
+        .filter_map(|i| Some((i.path.clone(), i.meta.as_ref()?.display_name.clone()?)))
+        .collect();
+
+    let mut candidates: Vec<(usize, Vec<TagCover>)> = Vec::new();
+    for (idx, item) in items.iter_mut().enumerate().filter(|(_, i)| !i.path.is_empty()) {
         let path = &item.path;
         let at = groups.remove(path);
-        // A display name is a name: only the person's metadata row says so, not its group data.
-        let named = item.meta.as_ref().is_some_and(|m| m.display_name.is_some());
+        item.group_name = at
+            .as_ref()
+            .and_then(|g| g.primary_path.as_ref())
+            .filter(|p| *p != path)
+            .and_then(|p| names.get(p).cloned());
+        // A display name is a name: only a metadata row says so, not the group data.
+        let named = item.group_name.is_some()
+            || item.meta.as_ref().is_some_and(|m| m.display_name.is_some());
         item.unnamed = !named && at.as_ref().is_some_and(|g| g.unnamed);
-        let group = at
-            .and_then(|g| g.cover)
-            .map(|(picture_id, focus)| TagCover::new(picture_id, focus, CoverSource::Group));
-        let latest = recent
-            .remove(path)
-            .map(|picture_id| TagCover::new(picture_id, None, CoverSource::Recent));
-        item.cover = explicit.or(group).or(latest);
+
+        let explicit = item.meta.as_ref().and_then(|m| {
+            Some(TagCover::new(m.cover_picture_id?, m.cover_focus.clone(), CoverSource::Explicit))
+        });
+        let derived = [
+            at.and_then(|g| g.cover)
+                .map(|(id, focus)| TagCover::new(id, focus, CoverSource::Group)),
+            recent
+                .remove(path)
+                .map(|id| TagCover::new(id, None, CoverSource::Recent)),
+        ];
+        // The user's own pick stands, veiled if sensitive.
+        let list: Vec<TagCover> = match explicit {
+            Some(c) => vec![c],
+            None => derived.into_iter().flatten().collect(),
+        };
+        if !list.is_empty() {
+            candidates.push((idx, list));
+        }
     }
-    attach_cover_display(&mut conn, items).await
+
+    let missing: Vec<Uuid> = candidates
+        .iter()
+        .flat_map(|(_, l)| l.iter().map(|c| c.picture_id))
+        .filter(|id| !shown.contains_key(id))
+        .collect();
+    shown.extend(display_by_id(&mut conn, &missing).await?);
+    for (idx, list) in candidates {
+        let mut list: Vec<TagCover> = list
+            .into_iter()
+            .map(|mut c| {
+                if let Some(d) = shown.get(&c.picture_id) {
+                    c.width = d.width;
+                    c.height = d.height;
+                    c.orientation = d.orientation;
+                    c.blurhash = d.blurhash.clone();
+                    c.sensitive = d.sensitive;
+                }
+                c
+            })
+            .collect();
+        let pick = list.iter().position(|c| !c.sensitive).unwrap_or(0);
+        items[idx].cover = Some(list.swap_remove(pick));
+    }
+    Ok(())
 }
 
-/// What the client needs to draw a cover without a per-cover picture query (feature 34 §3.5).
-async fn attach_cover_display(
+async fn display_by_id(
     conn: &mut PgConnection,
-    items: &mut [TagListItem],
-) -> Result<(), AppError> {
-    let ids: Vec<Uuid> = items
-        .iter()
-        .filter_map(|i| Some(i.cover.as_ref()?.picture_id))
-        .collect();
-    let shown: HashMap<Uuid, PictureDisplay> = PictureRepository::display_info(&mut *conn, &ids)
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, PictureDisplay>, AppError> {
+    Ok(PictureRepository::display_info(conn, ids)
         .await?
         .into_iter()
         .map(|d| (d.id, d))
-        .collect();
-    for cover in items.iter_mut().filter_map(|i| i.cover.as_mut()) {
-        if let Some(d) = shown.get(&cover.picture_id) {
-            cover.width = d.width;
-            cover.height = d.height;
-            cover.orientation = d.orientation;
-            cover.blurhash = d.blurhash.clone();
-            cover.sensitive = d.sensitive;
-        }
-    }
-    Ok(())
+        .collect())
 }
 
 /// Drop the cached tree. Called at the end of a pipeline run and by every synchronous writer that

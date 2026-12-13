@@ -19,10 +19,11 @@ the apex domain. Handler paths are unchanged inside the mount.
   answer and serves it if the resolver is later unreachable (connection error, not a 404), so a resolver
   blip is non-fatal for already-known peers (feature 28 §4.5); a resolver 404 ("domain is its own
   backend") is deliberately **not** cached.
-- **Bootstrap discovery** — `GET /archypix-resolver/info` → `{ is_resolver: true, api_url }`, so the
-  frontend learns where the heavier `/api/public/*` + `/api/resolver-admin/*` surface lives and that a
-  fleet dashboard exists (feature 25). A standalone backend answers the same route with
-  `{ is_resolver: false, api_url: <its public URL> }`. The **backend also serves `resolve`** (returning
+- **Bootstrap discovery** — `GET /archypix-resolver/info` → `{ is_resolver: true, api_url, version }`,
+  so the frontend learns where the heavier `/api/public/*` + `/api/resolver-admin/*` surface lives and
+  that a fleet dashboard exists (feature 25); `version` is the crate version + build commit (`GIT_SHA`,
+  feature 42). Every backend answers the same route at its own domain with
+  `{ is_resolver: false, api_url: <its public URL>, version }`. A standalone **backend also serves `resolve`** (returning
   its own public URL if the user exists), so a single-domain deployment can forward
   `/archypix-resolver/` to the backend and resolve without a resolver.
 - **Registration routing** — `POST /api/public/register`: enforces the registration mode + invite,
@@ -96,7 +97,7 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 
 | Route                                                       | Auth                      | Behaviour                                                                                 |
 |-------------------------------------------------------------|---------------------------|-------------------------------------------------------------------------------------------|
-| `GET /info`                                                 | none                      | Bootstrap discovery: `{ is_resolver: true, api_url }` (feature 25).                       |
+| `GET /info`                                                 | none                      | Bootstrap discovery: `{ is_resolver: true, api_url, version }` (feature 25, 42).         |
 | `GET /resolve?user=&domain=`                                | none                      | `@user:domain` → `{ backend_url }` (moka-cached); `404` for unknown user / mismatch.      |
 | `POST /api/public/register`                                 | none                      | Mode+invite gate → strategy pick → forward (delegation) → map.                            |
 | `GET /api/public/registration-info`                         | none                      | `{ mode }` — lets register/profile UIs adapt.                                             |

@@ -225,6 +225,12 @@ impl Storage for MockStorage {
         Ok(())
     }
 
+    async fn delete_prefix(&self, bucket: &str, prefix: &str) -> Result<(), AppError> {
+        let full = format!("{bucket}/{prefix}");
+        self.objects.lock().unwrap().retain(|k, _| !k.starts_with(&full));
+        Ok(())
+    }
+
     async fn prefix_usage(
         &self,
         bucket: &str,
@@ -388,9 +394,14 @@ pub struct Api {
 impl Api {
     pub fn new(db: &PgPool, username: &str, user_id: Uuid) -> Self {
         let settings = archypix_back::infra::settings::test_settings_with(&[]);
-        let app = archypix_back::api::routes(settings.clone())
-            .with_state(test_app_state(db.clone(), &settings));
         let token = federation::user_jwt(&settings, username, user_id);
+        Self::with(db, &settings, token)
+    }
+
+    /// The whole router on `settings`, sending `token` as the bearer.
+    pub fn with(db: &PgPool, settings: &Arc<Settings>, token: String) -> Self {
+        let app = archypix_back::api::routes(settings.clone())
+            .with_state(test_app_state(db.clone(), settings));
         Self { app, token }
     }
 
@@ -402,12 +413,23 @@ impl Api {
         uri: String,
         body: Option<serde_json::Value>,
     ) -> (axum::http::StatusCode, serde_json::Value) {
+        self.request(method, &format!("/api/authenticated{uri}"), body)
+            .await
+    }
+
+    /// `method {path}` (any route) with an optional JSON body.
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
         use axum::body::Body;
         use axum::http::{Request, header};
         use tower::ServiceExt;
         let req = Request::builder()
             .method(method)
-            .uri(format!("/api/authenticated{uri}"))
+            .uri(path)
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
             .header(header::CONTENT_TYPE, "application/json")
             .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))

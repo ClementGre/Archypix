@@ -14,6 +14,7 @@
 
 use crate::domain::job::{JobConfig, JobStatus, JobType};
 use crate::domain::picture::ExifSyncStatus;
+use crate::routines::models::ModelRoutines;
 use crate::routines::{Routine, RoutineHandle};
 use crate::infra::settings::keys;
 use crate::repository::job::{JobRepository, StaleReset};
@@ -23,20 +24,31 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::info;
+use uuid::Uuid;
 
 /// Periodically resets jobs stuck in `processing` back to `pending` (or `failed`).
 pub struct JobWatchdogRoutine {
     db: PgPool,
     settings: Arc<Settings>,
     ml_drain: RoutineHandle<()>,
+    pipeline: RoutineHandle<Uuid>,
+    models: ModelRoutines,
 }
 
 impl JobWatchdogRoutine {
-    pub fn new(db: PgPool, settings: Arc<Settings>, ml_drain: RoutineHandle<()>) -> Self {
+    pub fn new(
+        db: PgPool,
+        settings: Arc<Settings>,
+        ml_drain: RoutineHandle<()>,
+        pipeline: RoutineHandle<Uuid>,
+        models: ModelRoutines,
+    ) -> Self {
         Self {
             db,
             settings,
             ml_drain,
+            pipeline,
+            models,
         }
     }
 }
@@ -88,7 +100,8 @@ impl Routine for JobWatchdogRoutine {
                 JobType::MlAnalyze => {
                     if let Ok(JobConfig::MlAnalyze(cfg)) = job.typed_config() {
                         let mut conn = self.db.acquire().await?;
-                        crate::services::ml::record_analysis(&mut conn, &cfg, None).await?;
+                        let failed = crate::services::ml::record_analysis(&mut conn, &cfg, None).await?;
+                        crate::services::ml::wake_readers(&self.db, &self.pipeline, &self.models, &failed).await;
                     }
                     self.ml_drain.trigger_debounced(());
                 }
@@ -150,3 +163,39 @@ impl Routine for JobCleanupRoutine {
     }
 }
 
+
+/// Daily sweep of refresh tokens that can never be used again (expired or revoked), which login
+/// and refresh otherwise leave behind forever.
+pub struct RefreshTokenCleanupRoutine {
+    db: PgPool,
+}
+
+impl RefreshTokenCleanupRoutine {
+    pub fn new(db: PgPool) -> Self {
+        Self { db }
+    }
+}
+
+#[async_trait::async_trait]
+impl Routine for RefreshTokenCleanupRoutine {
+    type Input = ();
+    type Key = ();
+
+    fn name(&self) -> &'static str {
+        "refresh_token_cleanup"
+    }
+
+    fn key(_input: &()) {}
+
+    fn interval(&self) -> Option<Duration> {
+        Some(Duration::from_secs(24 * 3600))
+    }
+
+    async fn run(&self, _input: ()) -> anyhow::Result<()> {
+        let n = crate::repository::auth::RefreshTokenRepository::delete_unusable(&self.db).await?;
+        if n > 0 {
+            info!(deleted = n, "refresh token cleanup: pruned unusable tokens");
+        }
+        Ok(())
+    }
+}

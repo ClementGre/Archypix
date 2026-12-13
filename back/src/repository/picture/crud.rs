@@ -264,6 +264,29 @@ impl PictureRepository {
             .map_err(map_sqlx_error)
     }
 
+    /// A live picture of `user_id`'s library named `filename`, an owned one first, else received.
+    #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
+    pub async fn find_id_by_filename<'e, E>(
+        ex: E,
+        user_id: Uuid,
+        filename: &str,
+    ) -> Result<Option<Uuid>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            "SELECT id FROM pictures
+              WHERE local_user_id = $1 AND filename = $2 AND deleted_at IS NULL
+              ORDER BY remote_picture_id IS NULL DESC, ingested_at
+              LIMIT 1",
+            user_id,
+            filename,
+        )
+        .fetch_optional(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     /// List all active owned pictures that carry a tag under `tag_path_ltree` (inclusive).
     ///
     /// Used by Alice's backend to enumerate pictures to announce when a share is accepted.
@@ -631,6 +654,19 @@ impl PictureRepository {
         E: Executor<'e, Database = Postgres>,
     {
         sqlx::query!("DELETE FROM pictures WHERE id = $1", picture_id)
+            .execute(ex)
+            .await
+            .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Delete every picture row of a user, owned and received.
+    #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
+    pub async fn hard_delete_all_of_user<'e, E>(ex: E, user_id: Uuid) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!("DELETE FROM pictures WHERE local_user_id = $1", user_id)
             .execute(ex)
             .await
             .map_err(map_sqlx_error)?;

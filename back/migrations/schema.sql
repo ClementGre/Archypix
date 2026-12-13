@@ -199,6 +199,25 @@ CREATE FUNCTION public.reads_analyses(uid uuid) RETURNS boolean
                                    || @.field == "unknown_face_count")'))))
 $_$;
 
+CREATE FUNCTION public.sensitive_pictures(holder uuid) RETURNS TABLE(picture_id uuid)
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$
+SELECT DISTINCT t.picture_id
+  FROM tag_metadata m
+  JOIN tags t ON t.tag_path <@ m.tag_path
+  JOIN pictures p ON p.id = t.picture_id AND p.local_user_id = holder
+ WHERE m.user_id = holder AND m.sensitive AND nlevel(m.tag_path) > 0
+$$;
+
+CREATE FUNCTION public.stamp_pipeline_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.pipeline_dirty_at = clock_timestamp() AT TIME ZONE 'utc';
+    RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION public.update_file_modified_at_column() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -340,6 +359,18 @@ CREATE TABLE public.app_settings (
     key text NOT NULL,
     value jsonb NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE public.demo_seed (
+    id boolean DEFAULT true NOT NULL,
+    seed_key text NOT NULL,
+    phase text NOT NULL,
+    user_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    error text,
+    warnings text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    CONSTRAINT demo_seed_id_check CHECK (id),
+    CONSTRAINT demo_seed_phase_check CHECK ((phase = ANY (ARRAY['seeding'::text, 'naming'::text, 'done'::text, 'failed'::text])))
 );
 
 CREATE TABLE public.derived_members (
@@ -576,7 +607,8 @@ CREATE TABLE public.pictures (
     ml_status public.ml_status DEFAULT 'pending'::public.ml_status NOT NULL,
     ml_status_key text,
     ml_pull_since timestamp without time zone,
-    ml_retry_at timestamp without time zone
+    ml_retry_at timestamp without time zone,
+    pipeline_dirty_at timestamp without time zone
 );
 
 CREATE TABLE public.public_shares (
@@ -730,6 +762,9 @@ CREATE TABLE public.users (
 
 ALTER TABLE ONLY public.app_settings
     ADD CONSTRAINT app_settings_pkey PRIMARY KEY (key);
+
+ALTER TABLE ONLY public.demo_seed
+    ADD CONSTRAINT demo_seed_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.derived_members
     ADD CONSTRAINT derived_members_pkey PRIMARY KEY (model_id, picture_id, group_id);
@@ -992,6 +1027,8 @@ CREATE UNIQUE INDEX uq_picture_tag_source ON public.tags USING btree (picture_id
 CREATE UNIQUE INDEX uq_received_picture ON public.pictures USING btree (local_user_id, remote_picture_id) WHERE (remote_picture_id IS NOT NULL);
 
 CREATE TRIGGER create_user_settings AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.create_user_settings();
+
+CREATE TRIGGER stamp_pictures_pipeline_dirty BEFORE UPDATE OF last_pipeline_run_at ON public.pictures FOR EACH ROW WHEN ((new.last_pipeline_run_at IS NULL)) EXECUTE FUNCTION public.stamp_pipeline_dirty();
 
 CREATE TRIGGER trg_pictures_user_faces_content AFTER UPDATE OF content_hash ON public.pictures FOR EACH ROW WHEN (((old.content_hash IS NOT NULL) AND (new.content_hash IS DISTINCT FROM old.content_hash))) EXECUTE FUNCTION public.drop_user_faces_on_new_content();
 

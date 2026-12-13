@@ -175,7 +175,8 @@ impl TagRepository {
             .collect())
     }
 
-    /// Per direct tag path (but `except`), the user's most recently captured live picture on it.
+    /// Per direct tag path (but `except`), the user's most recently captured live picture on it,
+    /// non-sensitive first (feature 38).
     #[tracing::instrument(skip(ex, except), fields(user_id = %local_user_id))]
     pub async fn latest_picture_by_path<'e, E>(
         ex: E,
@@ -189,9 +190,11 @@ impl TagRepository {
             r#"SELECT DISTINCT ON (tg.tag_path) tg.tag_path::text AS "path!", tg.picture_id
                FROM tags tg
                JOIN pictures p ON p.id = tg.picture_id
+               LEFT JOIN sensitive_pictures($1) s ON s.picture_id = tg.picture_id
                WHERE p.local_user_id = $1 AND p.deleted_at IS NULL
                  AND NOT tg.tag_path = ANY($2::text[]::ltree[])
-               ORDER BY tg.tag_path, p.captured_at DESC NULLS LAST, p.id"#,
+               ORDER BY tg.tag_path, s.picture_id IS NOT NULL,
+                        p.captured_at DESC NULLS LAST, p.id"#,
             local_user_id,
             except,
         )
@@ -449,19 +452,20 @@ impl TagRepository {
         Ok(())
     }
 
-    /// Swap one picture's `remove` manual rows for `assign` in one statement and re-dirty it. No
-    /// ancestor rule runs (unlike `batch_assign`): the caller keeps the rows an antichain (39 §12.7).
+    /// Swap one picture's `remove` manual rows for `assign` in one statement and re-dirty it; returns
+    /// its `pipeline_dirty_at` before and after. No ancestor rule runs (unlike `batch_assign`): the
+    /// caller keeps the rows an antichain (39 §12.7).
     #[tracing::instrument(skip(ex), fields(picture_id = %picture_id))]
     pub async fn replace_manual_tags<'e, E>(
         ex: E,
         picture_id: Uuid,
         remove: &[String],
         assign: &[String],
-    ) -> Result<(), AppError>
+    ) -> Result<(Option<chrono::NaiveDateTime>, Option<chrono::NaiveDateTime>), AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        sqlx::query!(
+        let row = sqlx::query!(
             r#"WITH removed AS (
                  DELETE FROM tags
                  WHERE picture_id = $1
@@ -470,18 +474,22 @@ impl TagRepository {
                ),
                invalidate AS (
                  UPDATE pictures SET last_pipeline_run_at = NULL WHERE id = $1
+                 RETURNING old.pipeline_dirty_at AS before, new.pipeline_dirty_at AS after
+               ),
+               inserted AS (
+                 INSERT INTO tags (picture_id, tag_path, source)
+                 SELECT $1, a::ltree, 'manual'::tag_source FROM unnest($3::text[]) AS a
+                 ON CONFLICT (picture_id, tag_path) WHERE source = 'manual' DO NOTHING
                )
-               INSERT INTO tags (picture_id, tag_path, source)
-               SELECT $1, a::ltree, 'manual'::tag_source FROM unnest($3::text[]) AS a
-               ON CONFLICT (picture_id, tag_path) WHERE source = 'manual' DO NOTHING"#,
+               SELECT before, after FROM invalidate"#,
             picture_id,
             remove as &[String],
             assign as &[String],
         )
-        .execute(ex)
+        .fetch_one(ex)
         .await
         .map_err(map_sqlx_error)?;
-        Ok(())
+        Ok((row.before, row.after))
     }
 
     /// Rename a `manual` tag subtree for one user (tag-rename cascade, edge case §7): every manual

@@ -141,10 +141,19 @@ pub async fn find_people_model(
     db: &PgPool,
     user_id: Uuid,
 ) -> Result<Option<GroupingModel>, AppError> {
+    find_model(db, user_id, GroupingKind::People).await
+}
+
+/// The user's first model of `kind`, if any.
+pub async fn find_model(
+    db: &PgPool,
+    user_id: Uuid,
+    kind: GroupingKind,
+) -> Result<Option<GroupingModel>, AppError> {
     Ok(GroupingRepository::list_models(db, user_id)
         .await?
         .into_iter()
-        .find(|m| m.kind == GroupingKind::People))
+        .find(|m| m.kind == kind))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -489,6 +498,20 @@ pub(super) fn label_taken(
 #[derive(Debug, Default)]
 pub struct GroupEdited {
     pub rename: Option<TagRenameInput>,
+}
+
+impl GroupEdited {
+    /// Wake what the edit affects: the rename cascade, else the model and the pipeline.
+    pub fn wake(self, routines: &crate::state::Routines, user_id: Uuid, model_id: Uuid) {
+        match self.rename {
+            // The cascade wakes the model once the rename committed.
+            Some(rename) => routines.tag_rename.trigger(rename),
+            None => {
+                routines.models.wake_model(model_id);
+                routines.pipeline.trigger(user_id);
+            }
+        }
+    }
 }
 
 /// Edit a group. Under a primary tree a slug change is a tag rename (the cascade renames the group

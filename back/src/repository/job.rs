@@ -323,6 +323,22 @@ impl JobRepository {
         })
     }
 
+    /// Live (`pending` / `processing`) jobs owned by any of `owner_ids`.
+    #[tracing::instrument(skip(ex, owner_ids))]
+    pub async fn count_live<'e, E>(ex: E, owner_ids: &[Uuid]) -> Result<i64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM jobs
+                WHERE owner_id = ANY($1) AND status IN ('pending', 'processing')"#,
+            owner_ids,
+        )
+        .fetch_one(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     /// Whether a `gen_thumbnail` job is in flight (`pending` / `processing`) for a picture. The
     /// guard the re-extraction paths use in place of an idempotency key (feature 33 §8).
     #[tracing::instrument(skip(ex), fields(picture_id = %picture_id))]

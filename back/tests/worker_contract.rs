@@ -1067,6 +1067,8 @@ async fn watchdog_exhaustion_marks_the_extraction_failed(db: PgPool) {
             db.clone(),
             settings,
             archypix_back::routines::RoutineHandle::disconnected(),
+            archypix_back::routines::RoutineHandle::disconnected(),
+            Default::default(),
         ),
         (),
     )
@@ -1384,4 +1386,55 @@ async fn claims_follow_priority_then_age(db: PgPool) {
     assert_eq!(next(db.clone()).await, Some(thumb));
     assert_eq!(next(db.clone()).await, Some(ml));
     assert_eq!(next(db.clone()).await, None);
+}
+
+/// A demo reset deletes users while a worker holds one of their jobs (feature 42 §12): the late
+/// response is a plain 404, nothing is left to retry.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn response_for_a_deleted_user_is_a_plain_not_found(db: PgPool) {
+    let settings = test_settings_with(&[]);
+    let token = worker_token(&settings);
+    let alice_id = common::seed_user(&db, "alice", "pass").await;
+    let pic_id = common::seed_picture(&db, alice_id).await;
+    let job = enqueue_thumbnail_job(&db, alice_id, pic_id, true, None)
+        .await
+        .unwrap();
+    let state = common::test_app_state(db.clone(), &settings);
+    let app = archypix_back::api::routes(settings.clone()).with_state(state.clone());
+
+    let resp = app
+        .clone()
+        .oneshot(get("/api/worker/jobs/next?types=gen_thumbnail", &token))
+        .await
+        .unwrap();
+    let claim_token = json_body(resp).await["claim_token"].as_str().unwrap().to_string();
+
+    archypix_back::services::users::delete_user(
+        &db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &settings,
+        alice_id,
+    )
+    .await
+    .unwrap();
+
+    let body = serde_json::json!({
+        "claim_token": claim_token,
+        "outcome": "done",
+        "job": "gen_thumbnail",
+        "thumbnails_generated": true,
+    });
+    let resp = app
+        .clone()
+        .oneshot(post_json(&format!("/api/worker/jobs/{}/respond", job.id), &token, &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert!(JobRepository::find_by_id(&db, job.id).await.unwrap().is_none());
+    let next = app
+        .oneshot(get("/api/worker/jobs/next?types=gen_thumbnail", &token))
+        .await
+        .unwrap();
+    assert!(json_body(next).await.is_null(), "nothing is left to claim");
 }

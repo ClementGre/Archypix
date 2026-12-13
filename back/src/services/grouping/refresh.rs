@@ -66,6 +66,10 @@ pub async fn refresh_model(
         return Ok(None);
     };
     let user_id = model.user_id;
+    // No picture to re-solve: only the people grow (`ModelRoutines::wake_grow`).
+    if pictures.is_some_and(<[Uuid]>::is_empty) && model.kind != GroupingKind::People {
+        return Ok(Some(Refresh { user_id, ..Default::default() }));
+    }
     if model.kind == GroupingKind::People
         && !UserSettingsRepository::faces_enabled(db, user_id).await?
     {

@@ -25,6 +25,12 @@ Primary source of truth for frontend development. See `03_BACKEND_ARCHITECTURE.m
 Login returns `{ access_token, refresh_token }`. Attach to requests as `Authorization: Bearer <access_token>`. On 401, call `POST /api/auth/refresh`
 once; if that also fails, redirect to `/login`. Both tokens are stored in `localStorage`.
 
+**Demo mode** (feature 42 §4): on a demo instance every request that writes — any non-`GET`/`HEAD`/
+`OPTIONS`/`PROPFIND` outside login/refresh/logout, `POST /authenticated/pictures/aggregate`, the
+public-share `unlock`/`aggregate`, `/worker/*` and `"dry_run": true` bodies — is refused with
+`403 { "error": "demo_read_only" }`, for admins too. That includes registration, every
+`/federation/*` route and WebDAV writes.
+
 ```ts
 interface JwtClaims {
     sub: string;        // username
@@ -434,7 +440,8 @@ interface Group {
     cover_picture_id: string | null;  // derived by the routine (concepts: the best-scored member;
                                       //   people: the main prototype's face, else the best eligible one;
                                       //   timeline: an event's temporal middle, a zone's spatial
-                                      //   centre, a series' latest event's cover)
+                                      //   centre, a series' latest event's cover; non-sensitive
+                                      //   members first, feature 38)
     cover_focus: number[] | null;     // [x, y, w, h] of its face (people), raw frame
     created_at: string; updated_at: string;
     data: {                           // concepts
@@ -1338,15 +1345,22 @@ at app start and on a 5-minute interval.
             width?: number; height?: number; orientation?: number; blurhash?: string;
             sensitive: boolean;
         };
-        unnamed?: true;            // an auto-named person's path with no display_name (feature 40); sorted last
+        unnamed?: true;            // an auto-named person's path with neither display_name nor group_name (feature 40); sorted last
+        group_name?: string;       // a view tree's group path: the display_name at the group's primary path
     }>;
 }
 ```
 
 `cover` resolves in order: the explicit `meta.cover_picture_id` (+ `cover_focus`); for a grouping
 group's path, the group's derived cover; else the most recent capture carrying the tag **directly**.
-An ancestor with no direct picture has none — the client uses its first child's cover. Derived covers
-are local (never shared) and may be received pictures.
+Past the explicit one, a non-sensitive candidate wins over a sensitive one (feature 38), and the recent
+capture is itself non-sensitive first. An ancestor with no direct picture has none — the client uses
+its first child's cover (non-sensitive first). Derived covers are local (never shared) and may be
+received pictures.
+
+`group_name` (feature 40 §10.4): a group's name lives at its primary tree's path; a read-only view
+tree's path of the same group carries it here, and the client shows it when the path has no
+display name of its own.
 
 `TagMeta` mirrors the `tag_metadata` columns: `tag_path`, `display_name`, `description`,
 `cover_picture_id`, `cover_focus`, `color`, `date_from`, `date_to`, `show_when_empty`, `sort_index`,
@@ -3204,8 +3218,22 @@ login/register to learn where the heavier surface lives and whether a fleet dash
                             // ${api_url}/api/resolver-admin/... (when is_resolver).
                             // resolver ⇒ "https://example.com/archypix-resolver";
                             // standalone backend ⇒ its own public URL "https://archypix.example.com"
+    version: string;        // the answering resolver's / backend's version + build commit,
+                            // e.g. "1.0.0 (a1b2c3d4e5f6)"
+    demo?: {                // feature 42: only on a backend in demo mode
+        username: string;   // the demo account, prefilled by the login page
+        password: string;
+        status: "seeding" | "processing" | "ready" | "failed";
+        error?: string;     // when failed
+        warnings?: string[];// e.g. a person left unnamed
+    };
 }
 ```
+
+Every backend serves this route at its own domain (so the front can read its version even behind a
+resolver); `resolve` below is served by a standalone backend only. `demo.status`: `seeding` while the
+demo accounts are rebuilt and people named, `processing` while their jobs, ML backlog or pipeline
+still run, `ready` once idle, `failed` on an invalid fixture or a failed reset/upload.
 
 ### `GET /archypix-resolver/resolve`
 

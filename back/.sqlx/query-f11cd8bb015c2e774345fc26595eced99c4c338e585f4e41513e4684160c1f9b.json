@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH sens AS MATERIALIZED (\n                 SELECT picture_id FROM sensitive_pictures(\n                     (SELECT user_id FROM grouping_models WHERE id = $1)))\n               UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = c.bbox\n                 FROM model_groups g2\n                 LEFT JOIN LATERAL (\n                     SELECT d.picture_id, f.bbox FROM derived_members d\n                       JOIN pictures p ON p.id = d.picture_id AND p.deleted_at IS NULL\n                       LEFT JOIN ml_faces f ON f.id = d.face_id\n                       LEFT JOIN sens s ON s.picture_id = d.picture_id\n                      WHERE d.group_id = g2.id\n                      ORDER BY s.picture_id IS NOT NULL,\n                               coalesce(f.id::text = g2.data -> 'prototypes' -> 0 ->> 'face', false) DESC,\n                               f.eligible DESC NULLS LAST, d.score DESC NULLS LAST, d.picture_id\n                      LIMIT 1) c ON true\n                WHERE g.id = g2.id AND g2.model_id = $1\n                  AND (g.cover_picture_id IS DISTINCT FROM c.picture_id\n                       OR g.cover_focus IS DISTINCT FROM c.bbox)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f11cd8bb015c2e774345fc26595eced99c4c338e585f4e41513e4684160c1f9b"
+}

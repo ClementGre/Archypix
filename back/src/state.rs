@@ -82,6 +82,8 @@ pub struct AppState {
     pub routine_registry: RoutineRegistry,
     /// The backend text encoder (feature 40 §13.1).
     pub text: Arc<TextEncoder>,
+    /// Demo mode only (feature 42): the seed's live status, read by `/archypix-resolver/info`.
+    pub demo: Option<crate::services::demo::DemoHandle>,
 }
 
 impl AppState {
@@ -111,6 +113,7 @@ impl AppState {
             routines,
             routine_registry,
             text,
+            demo: None,
         }
     }
 }

@@ -21,7 +21,7 @@ import {
     onTagMetaQueueChange,
     queueTagMeta,
 } from '@/lib/tagMetaQueue'
-import {buildTagTree, type TagNode, type TrashView} from '@/lib/tagTree'
+import {buildTagTree, type TagNames, tagNames, type TagNode, type TrashView} from '@/lib/tagTree'
 import type {TagListItem, TagMeta, TagMetaPatch} from '@/lib/types'
 
 /** The tag tree is eventually consistent (the pipeline is async), so a periodic refetch is enough
@@ -69,11 +69,12 @@ export function useAllTagsWithSources(enabled: boolean) {
     })
 }
 
-/** The resolved tree for the active trash view, plus a path → metadata index for the flat surfaces
- *  (chips, breadcrumbs, pickers) that need a display name without walking the tree. */
+/** The resolved tree for the active trash view, plus path → metadata and path → name indexes for
+ *  the flat surfaces (chips, breadcrumbs, pickers) that need them without walking the tree. */
 export function useTagTree(trash: TrashView = 'exclude'): {
     tree: TagNode[]
     metaByPath: Map<string, TagMeta>
+    names: TagNames
     items: TagListItem[]
     isPending: boolean
     isError: boolean
@@ -87,7 +88,14 @@ export function useTagTree(trash: TrashView = 'exclude'): {
         for (const i of items) if (i.meta) map.set(i.path, i.meta)
         return map
     }, [items])
-    return {tree, metaByPath, items, isPending, isError, error}
+    const names = useTagNames()
+    return {tree, metaByPath, names, items, isPending, isError, error}
+}
+
+/** Path → resolved name only (feature 34 §5), for surfaces that need no tree. */
+export function useTagNames(): TagNames {
+    const {data} = useAllTags()
+    return useMemo(() => tagNames(data ?? []), [data])
 }
 
 /** The root row (`tag_path = ''`) — view mode, grouping, child ordering and subtag placement for

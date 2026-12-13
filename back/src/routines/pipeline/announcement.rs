@@ -138,6 +138,10 @@ async fn reconcile_share(
         tracing::warn!(share_id = %share.id, "pipeline: skipping self-share (recipient is the owner)");
         return Ok(());
     }
+    // A demo makes no federation call; its remote shares are seeded fakes (feature 42 §5.1).
+    if recipient_local_id.is_none() && crate::infra::settings::demo_mode(run.settings) {
+        return Ok(());
+    }
 
     // ── Read current coverage and existing tracking ───────────────────────────
     let covered: HashSet<Uuid> = ShareAnnouncementRepository::coverage_for_share(

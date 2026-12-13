@@ -135,3 +135,18 @@ async fn logout_specific_token_revokes_it(db: PgPool) {
     let result = auth::refresh(&db, &jwt, &settings, &tokens.refresh_token).await;
     assert!(result.is_err(), "logged-out token must be rejected");
 }
+
+/// The daily sweep drops expired and revoked refresh tokens and keeps the live one.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn unusable_refresh_tokens_are_pruned(db: PgPool) {
+    use archypix_back::repository::auth::RefreshTokenRepository;
+    use chrono::{Duration, Utc};
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let live = RefreshTokenRepository::create(&db, user, "live", Utc::now() + Duration::days(1)).await.unwrap();
+    RefreshTokenRepository::create(&db, user, "expired", Utc::now() - Duration::days(1)).await.unwrap();
+    let revoked = RefreshTokenRepository::create(&db, user, "revoked", Utc::now() + Duration::days(1)).await.unwrap();
+    RefreshTokenRepository::revoke(&db, revoked.id).await.unwrap();
+
+    assert_eq!(RefreshTokenRepository::delete_unusable(&db).await.unwrap(), 2);
+    assert_eq!(RefreshTokenRepository::find_valid(&db, "live").await.unwrap().map(|t| t.id), Some(live.id));
+}

@@ -4,7 +4,7 @@
 
 // window.__ENV__ (see public/env.js) is populated at container startup, taking
 // precedence over import.meta.env which is baked in at build time.
-function readEnv(key: 'VITE_GLOBAL_DOMAIN' | 'VITE_USE_HTTPS'): string | undefined {
+function readEnv(key: keyof NonNullable<Window['__ENV__']>): string | undefined {
     return window.__ENV__?.[key] || import.meta.env[key]
 }
 
@@ -23,30 +23,101 @@ export const USE_HTTPS = (readEnv('VITE_USE_HTTPS') || 'false').toLocaleLowerCas
 
 export const SCHEME = USE_HTTPS ? 'https' : 'http'
 
+/** This build's version (`package.json`, plus the commit when built with `GIT_SHA`). */
+export const APP_VERSION = __APP_VERSION__
+
 /** Build a scheme://host origin for a bare domain using the configured scheme. */
 export function originFor(domain: string): string {
     return `${SCHEME}://${domain}`
 }
 
-/** Last instance the user typed on login/register, persisted so both pages stay in sync. */
-const INSTANCE_LS_KEY = 'archypix_instance'
+export const MENU_LINK_ICONS = ['globe', 'credit-card', 'book', 'external-link'] as const
 
-export function getPreferredInstance(): string {
+export interface MenuLink {
+    label: string
+    /** Absolute; a relative `VITE_MENU_LINKS` url is resolved against the origin, not `APP_BASE`. */
+    url: string
+    icon: (typeof MENU_LINK_ICONS)[number]
+}
+
+/** Links out of the app (user menu, login footer), from the `VITE_MENU_LINKS` JSON array. */
+export const MENU_LINKS: MenuLink[] = parseMenuLinks(readEnv('VITE_MENU_LINKS'))
+
+function parseMenuLinks(raw: string | undefined): MenuLink[] {
+    if (!raw?.trim()) return []
+    let entries: unknown
     try {
-        return localStorage.getItem(INSTANCE_LS_KEY) || GLOBAL_DOMAIN
+        entries = JSON.parse(raw)
     } catch {
-        return GLOBAL_DOMAIN
+        console.warn('VITE_MENU_LINKS is not valid JSON; ignored')
+        return []
+    }
+    if (!Array.isArray(entries)) {
+        console.warn('VITE_MENU_LINKS is not a JSON array; ignored')
+        return []
+    }
+    return entries.flatMap((entry: unknown) => {
+        const {label, url, icon} = (entry ?? {}) as Record<string, unknown>
+        const href = typeof url === 'string' ? safeUrl(url) : null
+        if (typeof label !== 'string' || !label || !href) {
+            console.warn('VITE_MENU_LINKS: ignored invalid entry', entry)
+            return []
+        }
+        const known = MENU_LINK_ICONS.find((i) => i === icon)
+        if (icon !== undefined && !known) console.warn(`VITE_MENU_LINKS: unknown icon "${String(icon)}"`)
+        return [{label, url: href, icon: known ?? 'external-link'}]
+    })
+}
+
+/** http(s) only, so a config typo can't inject a `javascript:` link. */
+function safeUrl(url: string): string | null {
+    try {
+        const parsed = new URL(url, window.location.origin)
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null
+    } catch {
+        return null
     }
 }
 
-export function setPreferredInstance(domain: string): void {
+/** The instance whose session tabs use; changed by logging in, never by editing a form. */
+const INSTANCE_LS_KEY = 'archypix_instance'
+/** What the login / register instance field holds in this tab, so both pages stay in sync. */
+const FORM_INSTANCE_SS_KEY = 'archypix_form_instance'
+
+function readStorage(storage: () => Storage, key: string): string | null {
     try {
-        // Only persist a real override; the default global domain needs no storage.
-        if (domain && domain !== GLOBAL_DOMAIN) localStorage.setItem(INSTANCE_LS_KEY, domain)
-        else localStorage.removeItem(INSTANCE_LS_KEY)
+        return storage().getItem(key)
     } catch {
-        // localStorage may be unavailable (private mode); ignore.
+        return null // storage may be unavailable (private mode)
     }
+}
+
+function writeStorage(storage: () => Storage, key: string, value: string | null): void {
+    try {
+        if (value) storage().setItem(key, value)
+        else storage().removeItem(key)
+    } catch {
+        // storage may be unavailable (private mode); ignore.
+    }
+}
+
+/** The instance whose session this tab uses: the last login's, else the global domain. */
+export function getActiveInstance(): string {
+    return readStorage(() => localStorage, INSTANCE_LS_KEY) || GLOBAL_DOMAIN
+}
+
+export function setActiveInstance(domain: string): void {
+    // Only persist a real choice; the default global domain needs no storage.
+    writeStorage(() => localStorage, INSTANCE_LS_KEY, domain && domain !== GLOBAL_DOMAIN ? domain : null)
+}
+
+/** The login / register instance field: what this tab last typed, else the active instance. */
+export function getFormInstance(): string {
+    return readStorage(() => sessionStorage, FORM_INSTANCE_SS_KEY) || getActiveInstance()
+}
+
+export function setFormInstance(domain: string): void {
+    writeStorage(() => sessionStorage, FORM_INSTANCE_SS_KEY, domain)
 }
 
 /** Centralised TanStack Query keys, following the ['domain','list'|'detail',...] pattern. */
@@ -79,6 +150,7 @@ export const queryKeys = {
     mlStatus: () => ['grouping', 'ml-status'] as const,
     pictureFaces: (id: string) => ['grouping', 'faces', id] as const,
     settings: () => ['settings'] as const,
+    instanceInfo: (origin: string) => ['instance-info', origin] as const,
     storage: () => ['storage'] as const,
     invites: () => ['invites'] as const,
     invitations: () => ['invitations'] as const,

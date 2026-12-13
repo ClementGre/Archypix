@@ -539,3 +539,20 @@ async fn only_reachable_local_analyses_are_flagged_and_stranded_flags_clear(db: 
     assert_eq!(report.enqueued, 0);
     assert_eq!(count(&db, "SELECT count(*) FROM ml_analyses WHERE reanalyze").await, 0);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_analysis_landing_during_a_pipeline_run_keeps_the_picture_dirty(db: PgPool) {
+    use archypix_back::repository::pipeline::PipelineRepository;
+    let alice = common::seed_user_bare(&db).await;
+    // A grouping service reads analyses, so recording one re-dirties the picture.
+    exec(&db, "INSERT INTO tagging_services (owner_id, service_type) VALUES ($1, 'grouping')", alice).await;
+    let pic = common::seed_thumbnailed_picture(&db, alice, "aa").await;
+    let loaded = PipelineRepository::find_dirty_for_user(&db, alice).await.unwrap();
+    let seen: Vec<_> = loaded.iter().map(|p| p.pipeline_dirty_at).collect();
+    let run_at = PipelineRepository::now(&db).await.unwrap();
+    // The ML flip does not bump `updated_at`, but it does move the dirty marker.
+    record(&db, pic, "aa:1", 1).await;
+    PipelineRepository::mark_run(&db, &[pic], &seen, run_at).await.unwrap();
+    let dirty = PipelineRepository::find_dirty_for_user(&db, alice).await.unwrap();
+    assert_eq!(dirty.iter().map(|p| p.id).collect::<Vec<_>>(), vec![pic]);
+}

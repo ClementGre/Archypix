@@ -1,8 +1,10 @@
 use crate::domain::user::User;
 use crate::infra::crypto::hash_password;
 use crate::infra::redis::{Cache, RedisKey};
-use crate::infra::settings::keys;
+use crate::infra::s3::{self, Storage};
+use crate::infra::settings::{self, keys};
 use crate::repository::auth::CredentialRepository;
+use crate::repository::picture::PictureRepository;
 use crate::repository::user::UserRepository;
 use crate::repository::user_storage::UserStorageRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
@@ -102,4 +104,34 @@ pub async fn create_user(
     tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(user)
+}
+
+/// Delete a user and every object they own in S3; the rows cascade (pictures, tags, counters…).
+#[tracing::instrument(skip(db, cache, storage, settings))]
+pub async fn delete_user(
+    db: &PgPool,
+    cache: &dyn Cache,
+    storage: &dyn Storage,
+    settings: &Settings,
+    user_id: Uuid,
+) -> Result<(), AppError> {
+    let user = UserRepository::find_by_id(db, user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    // Pictures first: their storage triggers write the user's counters, which must still exist.
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    PictureRepository::hard_delete_all_of_user(&mut *tx, user_id).await?;
+    UserRepository::delete(&mut *tx, user_id).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    // `find_local_user_id` caches the name → id mapping.
+    let _ = cache.del(RedisKey::UserByUsername(&user.username)).await;
+    // Bytes last: a failed transaction keeps the user whole; leftovers only cost storage.
+    let prefix = format!("{user_id}/");
+    let staging = (settings.get(keys::S3_BUCKET_STAGING), s3::staging_prefix(user_id));
+    for (bucket, prefix) in settings::content_buckets(settings).map(|b| (b, prefix.clone())).into_iter().chain([staging]) {
+        if let Err(e) = storage.delete_prefix(&bucket, &prefix).await {
+            tracing::warn!(%user_id, bucket, error = ?e, "delete_user: S3 cleanup failed");
+        }
+    }
+    Ok(())
 }

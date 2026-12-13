@@ -338,6 +338,16 @@ hierarchy, built through the same paths as the user's own, so it can edit or del
 The pieces are idempotent by tag root (a root that already holds pictures is left alone), chosen by
 the `starter_pack` instance setting, and can be added later from the profile. See
 [`doc/features/41_onboarding_and_pwa.md`](features/41_onboarding_and_pwa.md) §2.
+
+### 4.5 Demo mode
+
+An instance with `DEMO_FIXTURE_DIR` set is a **public demo**: read-only over HTTP for everyone
+(reads, login and dry runs pass; every write, registration and federation call is refused with
+`403 demo_read_only`), while workers, ML and routines keep running. A `demo_seed` routine rebuilds
+its demo accounts from the fixture folder (pictures + a `manifest.toml`) whenever the backend build
+or the fixture changes, through the real upload path, then names the people from anchor pictures.
+`/archypix-resolver/info` publishes the demo account and its status. See
+[`doc/features/42_demo_mode.md`](features/42_demo_mode.md).
 --- 
 
 ## 5. Federation

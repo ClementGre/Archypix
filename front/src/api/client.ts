@@ -1,4 +1,5 @@
 import axios, {type AxiosError, type InternalAxiosRequestConfig} from 'axios'
+import {toast} from 'sonner'
 import {useAuthStore} from '@/stores/auth'
 
 /**
@@ -78,12 +79,22 @@ apiClient.interceptors.response.use(
                 useAuthStore.getState().clear()
             }
         }
+        // Writes the demo refuses (feature 42 §8.3): one toast, whoever made the call.
+        if (isDemoReadOnly(error)) toast.info(DEMO_READ_ONLY, {id: 'demo-read-only'})
         return Promise.reject(error)
     },
 )
 
+const DEMO_READ_ONLY = 'This demo is read-only'
+
+function isDemoReadOnly(error: unknown): boolean {
+    return axios.isAxiosError(error) && error.response?.status === 403
+        && (error.response.data as { error?: string } | undefined)?.error === 'demo_read_only'
+}
+
 /** Extract a human-readable message from an axios error for toasts. */
 export function apiErrorMessage(error: unknown, fallback = 'Something went wrong'): string {
+    if (isDemoReadOnly(error)) return DEMO_READ_ONLY
     if (axios.isAxiosError(error)) {
         const data = error.response?.data as { error?: string; message?: string } | string | undefined
         if (typeof data === 'string' && data) return data

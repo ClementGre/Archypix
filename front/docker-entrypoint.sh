@@ -3,10 +3,14 @@ set -eu
 
 HTML=/usr/share/nginx/html
 
+# VITE_MENU_LINKS is JSON, so it goes in as an escaped JS string (CRs dropped, newlines folded to spaces).
+MENU_LINKS=$(printf %s "${VITE_MENU_LINKS:-}" | sed -e "s/\\\\/\\\\\\\\/g" -e "s/\"/\\\\\"/g" | tr -d "\r" | tr "\n" " ")
+
 cat > "$HTML/env.js" <<EOF
 window.__ENV__ = {
     VITE_GLOBAL_DOMAIN: "${VITE_GLOBAL_DOMAIN:-}",
-    VITE_USE_HTTPS: "${VITE_USE_HTTPS:-}"
+    VITE_USE_HTTPS: "${VITE_USE_HTTPS:-}",
+    VITE_MENU_LINKS: "$MENU_LINKS"
 };
 EOF
 

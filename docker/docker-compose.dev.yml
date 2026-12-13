@@ -5,8 +5,11 @@
 #   backend1:   uses resolver, archypix.test     → b1.archypix.test
 #   backend2:   uses resolver, archypix.test     → b2.archypix.test
 #   backend3:   standalone (own resolver)        → solo.archypix.test
+#   backend-demo: standalone, demo mode (feature 42) → demo-back.archypix.test (identity demo.archypix.test)
+#   front-demo: the demo's own front                 → demo.archypix.test
 #   worker12:   worker for backend 1 and 2
 #   worker3:    worker for backend 3
+#   worker-demo: worker for backend-demo (ML on)
 #
 # All inter-service traffic uses HTTP (BACK_USE_HTTPS=false, FEDERATION_USE_HTTPS=false).
 #
@@ -16,6 +19,8 @@
 #   b1.archypix.test   → backend1:80
 #   b2.archypix.test   → backend2:80
 #   solo.archypix.test → backend3:80
+#   demo-back.archypix.test → backend-demo:80
+#   demo.archypix.test → front-demo:80, its /archypix-resolver/* → backend-demo:80
 # Before starting the stack, add docker/hosts entries to /etc/hosts on your machine:
 #   sudo tee -a /etc/hosts < docker/hosts
 #
@@ -68,6 +73,8 @@ x-backend-extra-hosts: &backend-extra-hosts
   - "b2.archypix.test:172.30.0.10"
   - "s3.archypix.test:172.30.0.10"
   - "solo.archypix.test:172.30.0.10"
+  - "demo.archypix.test:172.30.0.10"
+  - "demo-back.archypix.test:172.30.0.10"
 
 # ── Services ──────────────────────────────────────────────────────────────────
 services:
@@ -291,6 +298,118 @@ services:
     depends_on:
       backend3:
         condition: service_healthy
+
+  # Demo mode (feature 42): its own instance, read-only over HTTP, seeded from demo/fixture. Start it
+  # alone with
+  #   docker compose -f docker/docker-compose.dev.yml up -d --build --no-deps backend-demo worker-demo front-demo
+  backend-demo:
+    image: archypix-back:dev
+    container_name: archypix-back-demo
+    env_file:
+      - .env.back.common
+    environment:
+      BACK_DOMAIN: demo-back.archypix.test
+      GLOBAL_DOMAIN: demo.archypix.test
+      USE_RESOLVER: "false"
+      JWT_SECRET: devjwtsecretdemo
+      DB_HOST: postgres
+      DB_USER: archypix
+      DB_PASSWORD: archypix
+      DB_NAME: archypix_back_demo
+      REDIS_HOST: redis
+      REDIS_PASSWORD: archypix
+      REDIS_DB: "4"
+      S3_BUCKET_STAGING: demo-archypix-staging
+      S3_BUCKET_PICTURES: demo-archypix-pictures
+      S3_BUCKET_VERSIONS: demo-archypix-versions
+      S3_BUCKET_SMALL: demo-archypix-small
+      S3_BUCKET_MEDIUM: demo-archypix-medium
+      S3_BUCKET_LARGE: demo-archypix-large
+      DEMO_FIXTURE_DIR: /demo-fixture
+      RATE_LIMIT_LOGIN_MAX: "1000"
+    volumes: # *workspace-volumes plus the fixture (YAML cannot append to an alias)
+      - ../back/.sqlx:/workspace/back/.sqlx
+      - ../back/migrations:/workspace/back/migrations
+      - ../back/src:/workspace/back/src
+      - ../back/Cargo.toml:/workspace/back/Cargo.toml
+      - ../worker/src:/workspace/worker/src
+      - ../worker/Cargo.toml:/workspace/worker/Cargo.toml
+      - ../common/src:/workspace/common/src
+      - ../common/Cargo.toml:/workspace/common/Cargo.toml
+      - ../ml/src:/workspace/ml/src
+      - ../ml/Cargo.toml:/workspace/ml/Cargo.toml
+      - ml_models:/models
+      - ../resolver/.sqlx:/workspace/resolver/.sqlx
+      - ../resolver/migrations:/workspace/resolver/migrations
+      - ../resolver/src:/workspace/resolver/src
+      - ../resolver/Cargo.toml:/workspace/resolver/Cargo.toml
+      - ../Cargo.toml:/workspace/Cargo.toml
+      - ../Cargo.lock:/workspace/Cargo.lock
+      - workspace_target:/workspace/target
+      - back_target:/workspace/back/target
+      - resolver_target:/workspace/resolver/target
+      - worker_target:/workspace/worker/target
+      - common_target:/workspace/common/target
+      - ../demo/fixture:/demo-fixture:ro
+    extra_hosts: *backend-extra-hosts
+    networks:
+      - archypix
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.backend-demo.rule=Host(`demo-back.archypix.test`)"
+      - "traefik.http.routers.backend-demo.entrypoints=web"
+      - "traefik.http.routers.backend-demo.service=backend-demo"
+      # Discovery on the identity domain (feature 25), above the front's router.
+      - "traefik.http.routers.backend-demo-resolver.rule=Host(`demo.archypix.test`) && PathPrefix(`/archypix-resolver`)"
+      - "traefik.http.routers.backend-demo-resolver.entrypoints=web"
+      - "traefik.http.routers.backend-demo-resolver.priority=100"
+      - "traefik.http.routers.backend-demo-resolver.service=backend-demo"
+      - "traefik.http.services.backend-demo.loadbalancer.server.port=80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  worker-demo:
+    image: archypix-worker:dev
+    container_name: archypix-worker-demo
+    env_file:
+      - .env.worker.common
+    environment:
+      WORKER_ID: worker-demo
+      BACK_URL: http://backend-demo
+      BACK_DOMAIN: demo-back.archypix.test
+      GLOBAL_DOMAIN: demo.archypix.test
+      ML_ENABLED: "true"
+    volumes: *workspace-volumes
+    extra_hosts: *backend-extra-hosts
+    networks:
+      - archypix
+    depends_on:
+      backend-demo:
+        condition: service_healthy
+
+  front-demo:
+    build:
+      context: ..
+      dockerfile: front/Dockerfile
+    image: archypix-front-demo:dev
+    container_name: archypix-front-demo
+    environment:
+      VITE_GLOBAL_DOMAIN: demo.archypix.test
+      VITE_USE_HTTPS: "false"
+      VITE_MENU_LINKS: '[{"label":"Archypix website","url":"http://archypix.test/","icon":"globe"}]'
+    networks:
+      - archypix
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.front-demo.rule=Host(`demo.archypix.test`)"
+      - "traefik.http.routers.front-demo.entrypoints=web"
+      - "traefik.http.routers.front-demo.priority=10"
+      - "traefik.http.services.front-demo.loadbalancer.server.port=80"
 
   jaeger:
     image: jaegertracing/jaeger:latest

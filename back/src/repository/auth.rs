@@ -109,6 +109,22 @@ impl RefreshTokenRepository {
         Ok(())
     }
 
+    /// Delete the tokens that can never be used again (expired or revoked); returns how many.
+    #[tracing::instrument(skip(ex))]
+    pub async fn delete_unusable<'e, E>(ex: E) -> Result<u64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            r#"DELETE FROM refresh_tokens
+               WHERE revoked_at IS NOT NULL OR expires_at <= (now() at time zone 'utc')"#
+        )
+        .execute(ex)
+        .await
+        .map(|r| r.rows_affected())
+        .map_err(map_sqlx_error)
+    }
+
     #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
     pub async fn revoke_all_for_user<'e, E>(ex: E, user_id: Uuid) -> Result<(), AppError>
     where

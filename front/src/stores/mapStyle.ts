@@ -1,12 +1,13 @@
 import {create} from 'zustand'
+import {basemapById} from '@/lib/leaflet'
 
 const LS_KEY = 'archypix_basemap'
 
 function read(): string {
     try {
-        return localStorage.getItem(LS_KEY) || 'voyager'
+        return basemapById(localStorage.getItem(LS_KEY) ?? '').id
     } catch {
-        return 'voyager'
+        return basemapById('').id
     }
 }
 

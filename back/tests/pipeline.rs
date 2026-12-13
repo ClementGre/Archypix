@@ -624,3 +624,18 @@ async fn disabling_with_promote_keeps_a_pruned_tag(db: PgPool) {
         vec![("Travel".to_string(), TagSource::Manual)]
     );
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_invalidation_during_a_run_is_not_lost(db: PgPool) {
+    use archypix_back::repository::pipeline::PipelineRepository;
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let (a, b) = (seed_picture_2024(&db, user).await, seed_picture_2024(&db, user).await);
+    let loaded = PipelineRepository::find_dirty_for_user(&db, user).await.unwrap();
+    let seen = |id: Uuid| loaded.iter().find(|p| p.id == id).unwrap().pipeline_dirty_at;
+    // A rename cascade re-dirties `b` while the run evaluates the pictures it loaded.
+    PipelineRepository::invalidate(&db, &[b]).await.unwrap();
+    let run_at = PipelineRepository::now(&db).await.unwrap();
+    PipelineRepository::mark_run(&db, &[a, b], &[seen(a), seen(b)], run_at).await.unwrap();
+    let dirty: Vec<Uuid> = PipelineRepository::find_dirty_for_user(&db, user).await.unwrap().iter().map(|p| p.id).collect();
+    assert_eq!(dirty, vec![b]);
+}

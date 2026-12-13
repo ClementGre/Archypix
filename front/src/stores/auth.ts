@@ -1,4 +1,5 @@
 import {create} from 'zustand'
+import {getActiveInstance, setActiveInstance} from '@/lib/constants'
 
 export interface AuthUser {
     id: string
@@ -34,9 +35,13 @@ interface AuthState {
     clear: () => void
 }
 
+/** One session per instance (feature 42 §8.2): `{ sessions: { [instance]: Persisted } }`. The public
+ *  website shares the origin and may read `sessions[domain].user`, so this shape is a contract. */
 const LS_KEY = 'archypix_auth'
 
 type Persisted = Pick<AuthState, 'user' | 'accessToken' | 'refreshToken' | 'backendUrl' | 'instance' | 'isResolver' | 'resolverUrl'>
+
+type Stored = { sessions: Record<string, Persisted> }
 
 const EMPTY: Persisted = {
     user: null,
@@ -48,25 +53,48 @@ const EMPTY: Persisted = {
     resolverUrl: null,
 }
 
-function load(): Persisted {
+function readAll(): Stored {
     try {
-        const raw = localStorage.getItem(LS_KEY)
-        if (raw) return {...EMPTY, ...(JSON.parse(raw) as Persisted)}
+        const raw = JSON.parse(localStorage.getItem(LS_KEY) ?? 'null')
+        if (raw?.sessions) return raw as Stored
+        // A single session from before feature 42: migrated in storage too, the website reads the new shape.
+        if (raw?.instance) {
+            const migrated: Stored = {sessions: {[raw.instance]: {...EMPTY, ...raw}}}
+            writeAll(migrated)
+            return migrated
+        }
     } catch {
         // ignore malformed storage
     }
-    return EMPTY
+    return {sessions: {}}
+}
+
+function writeAll(stored: Stored) {
+    try {
+        localStorage.setItem(LS_KEY, JSON.stringify(stored))
+    } catch {
+        // localStorage may be unavailable (private mode); the session lasts this page.
+    }
+}
+
+/** The session of this tab's instance. */
+function load(): Persisted {
+    return {...EMPTY, ...readAll().sessions[getActiveInstance()]}
 }
 
 function persist(state: AuthState) {
     const {user, accessToken, refreshToken, backendUrl, instance, isResolver, resolverUrl} = state
-    localStorage.setItem(LS_KEY, JSON.stringify({user, accessToken, refreshToken, backendUrl, instance, isResolver, resolverUrl}))
+    if (!instance) return
+    const stored = readAll()
+    stored.sessions[instance] = {user, accessToken, refreshToken, backendUrl, instance, isResolver, resolverUrl}
+    writeAll(stored)
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
     ...load(),
 
     setSession: ({accessToken, refreshToken, backendUrl, instance, isResolver, resolverUrl}) => {
+        setActiveInstance(instance)
         set({accessToken, refreshToken, backendUrl, instance, isResolver, resolverUrl})
         persist(get())
     },
@@ -79,7 +107,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         persist(get())
     },
     clear: () => {
+        const stored = readAll()
+        delete stored.sessions[get().instance ?? getActiveInstance()]
+        writeAll(stored)
         set(EMPTY)
-        localStorage.removeItem(LS_KEY)
     },
 }))

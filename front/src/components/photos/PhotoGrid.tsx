@@ -195,7 +195,7 @@ function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
 export function PhotoGrid() {
     const {filters, params, searching} = useGalleryParams()
     const view = useTimelineView()
-    const {tree, metaByPath} = useTagTree(params.trash as TrashView)
+    const {tree, names} = useTagTree(params.trash as TrashView)
     const isBrowsing = !!params.hierarchy
     const clear = useSelectionStore((s) => s.clear)
     const drag = useTagDragStore()
@@ -230,7 +230,7 @@ export function PhotoGrid() {
                 sourceTag: drag.sourceTag,
                 targetTag: target.path,
                 targetName: target.name,
-                sourceName: drag.sourceTag ? display(drag.sourceTag, metaByPath.get(drag.sourceTag)) : null,
+                sourceName: drag.sourceTag ? display(drag.sourceTag, names) : null,
             }
             drag.end()
             const silent =
@@ -245,7 +245,7 @@ export function PhotoGrid() {
                 },
             )
         },
-        [drag, edit, metaByPath],
+        [drag, edit, names],
     )
 
     // The padding is *inside* the scroll container, not on it: a sticky header offset from the top of a

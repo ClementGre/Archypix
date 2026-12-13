@@ -149,7 +149,7 @@ function TimelineLayout({config, onChange}: {
     const example = [
         TagPath.toDisplay(config.root || 'Trips'),
         ...layout.flatMap((l) => (l === 'series' && config.leaf === 'series' ? [] : [label(l)[2]])),
-        config.leaf === 'series' ? 'Rome' : 'Rome_2024_05',
+        config.leaf === 'series' ? 'Rome' : 'Rome trip',
     ].join(' / ')
     return (
         <div className="space-y-2 rounded-lg border p-3">
@@ -324,7 +324,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                             <Checkbox checked={draft.unnamed ?? true} onCheckedChange={(v) => set({unnamed: v === true ? undefined : false})} className="mt-0.5"/>
                             <span>
                                 Unnamed people
-                                <span className="block text-xs text-muted-foreground">Tags the people the model found but you have not named (Person_N).</span>
+                                <span className="block text-xs text-muted-foreground">Also tags the people it found that you have not named yet, under a placeholder name until you name them.</span>
                             </span>
                         </label>
                         <div className="space-y-1">

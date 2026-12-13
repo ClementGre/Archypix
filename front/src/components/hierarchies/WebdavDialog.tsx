@@ -9,6 +9,7 @@ import {Switch} from '@/components/ui/switch'
 import {useWebdav, useWebdavMutations} from '@/hooks/useHierarchies'
 import {apiErrorMessage} from '@/api/client'
 import {useAuthStore} from '@/stores/auth'
+import {copyText} from '@/lib/utils'
 
 /** Mount-info popup: the WebDAV URL + token (hidden by default), a regenerate button and a use_redirect toggle. */
 export function WebdavDialog({hierarchyId, trigger}: { hierarchyId: string; trigger: ReactNode }) {
@@ -52,13 +53,11 @@ function WebdavBody({hierarchyId}: { hierarchyId: string }) {
     const webdavUsername = username ? `@${username}` : ''
 
     const copy = (what: 'url' | 'username' | 'token', value: string) => {
-        void navigator.clipboard.writeText(value).then(
-            () => {
-                setCopied(what)
-                setTimeout(() => setCopied((c) => (c === what ? null : c)), 1500)
-            },
-            () => toast.error('Could not copy to clipboard'),
-        )
+        void copyText(value).then((ok) => {
+            if (!ok) return toast.error('Could not copy to clipboard')
+            setCopied(what)
+            setTimeout(() => setCopied((c) => (c === what ? null : c)), 1500)
+        })
     }
 
     return (

@@ -8,6 +8,7 @@ import {
     Compass,
     Download,
     Images,
+    Info,
     LogOut,
     Moon,
     Network,
@@ -42,6 +43,8 @@ import {useUnsavedChanges} from '@/stores/unsavedChanges'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {isGalleryPath} from '@/hooks/useGalleryParams'
 import {logout} from '@/api/auth'
+import {AboutDialog} from './AboutDialog'
+import {MenuLinkItems} from '@/components/common/MenuLinks'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {cn} from '@/lib/utils'
 import {install, useInstallMode} from '@/lib/pwa'
@@ -107,6 +110,7 @@ export function TopBar() {
     const startTour = useTourStore((s) => s.start)
     const tourMenu = useTourStore((s) => s.userMenu)
     const [menuOpen, setMenuOpen] = useState(false)
+    const [aboutOpen, setAboutOpen] = useState(false)
 
     // On mobile the toggles drive the overlay drawers; on desktop the docked panels.
     const onToggleLeft = () => (isMobile ? toggleMobileDrawer('left') : toggleLeft())
@@ -295,6 +299,11 @@ export function TopBar() {
                             </>
                         )}
                         <DropdownMenuSeparator/>
+                        <MenuLinkItems/>
+                        <DropdownMenuItem onClick={() => setAboutOpen(true)}>
+                            <Info className="mr-2 h-4 w-4"/>
+                            About
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
                             <LogOut className="mr-2 h-4 w-4"/>
                             Log out
@@ -302,6 +311,7 @@ export function TopBar() {
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
+            <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen}/>
         </header>
     )
 }

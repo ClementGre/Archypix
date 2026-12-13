@@ -32,6 +32,7 @@ pub mod group {
     pub const RATE_LIMITS: &str = "Rate Limits & Caps";
     pub const REGISTRATION: &str = "Registration";
     pub const ML: &str = "ML";
+    pub const DEMO: &str = "Demo";
 }
 
 /// Typed field handles. The `name` is the snapshot key; the env var is its UPPER_SNAKE.
@@ -210,6 +211,10 @@ pub mod keys {
 
     // ── Registration ──
     pub const STARTER_PACK: SettingKey<Vec<String>> = SettingKey::new("starter_pack");
+
+    // ── Demo (feature 42) ──
+    pub const DEMO_FIXTURE_DIR: SettingKey<Option<String>> = SettingKey::new("demo_fixture_dir");
+    pub const DEMO_NAMING_TIMEOUT_SECS: SettingKey<u64> = SettingKey::new("demo_naming_timeout_secs");
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
         SettingKey::new("registration_mode");
 }
@@ -415,6 +420,12 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Who may register — **standalone mode only** (behind a resolver the resolver's own registration_mode is authoritative): open (anyone), invite (any user mints invites), admin_invite (only admins mint).", "open"),
         SettingSpec::new(STARTER_PACK, group::REGISTRATION).default("years,timeline,people,kinds,videos,portraits,library")
             .doc("Starter pieces seeded into a new account (feature 41 §2): years, timeline, people, kinds, videos, portraits, library. Empty seeds nothing.", "years,library"),
+
+        // ── Demo (feature 42) ──
+        SettingSpec::new(DEMO_FIXTURE_DIR, group::DEMO).core().nullable().restart_required()
+            .doc("Demo mode: the fixture folder (manifest.toml + pictures). Set ⇒ the instance is read-only over HTTP and the demo_seed routine rebuilds the demo accounts from it (feature 42).", "/demo/fixture"),
+        SettingSpec::new(DEMO_NAMING_TIMEOUT_SECS, group::DEMO).default("1800")
+            .doc("How long the demo seed waits for each people anchor to be placed in a group before leaving that person unnamed.", "1800"),
     ]
 }
 
@@ -434,6 +445,23 @@ pub fn federation_scheme(s: &Settings) -> &'static str {
         "http"
     }
 }
+/// Every bucket but staging; their keys all start with `{user_id}/`.
+pub fn content_buckets(s: &Settings) -> [String; 5] {
+    use keys::*;
+    [
+        s.get(S3_BUCKET_PICTURES),
+        s.get(S3_BUCKET_VERSIONS),
+        s.get(S3_BUCKET_SMALL),
+        s.get(S3_BUCKET_MEDIUM),
+        s.get(S3_BUCKET_LARGE),
+    ]
+}
+
+/// Demo mode (feature 42): a fixture folder is configured.
+pub fn demo_mode(s: &Settings) -> bool {
+    s.get(keys::DEMO_FIXTURE_DIR).is_some_and(|d| !d.trim().is_empty())
+}
+
 pub fn public_base_url(s: &Settings) -> String {
     format!("{}://{}", back_scheme(s), s.get(keys::BACK_DOMAIN))
 }
@@ -616,13 +644,7 @@ pub fn publish_ml_thresholds(s: &Settings) {
 fn validate(s: &Settings) -> anyhow::Result<()> {
     use keys::*;
     let staging = s.get(S3_BUCKET_STAGING);
-    for b in [
-        s.get(S3_BUCKET_PICTURES),
-        s.get(S3_BUCKET_VERSIONS),
-        s.get(S3_BUCKET_SMALL),
-        s.get(S3_BUCKET_MEDIUM),
-        s.get(S3_BUCKET_LARGE),
-    ] {
+    for b in content_buckets(s) {
         if b == staging {
             anyhow::bail!(
                 "S3_BUCKET_STAGING must differ from all other bucket names (it has an expiration rule)."

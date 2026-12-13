@@ -51,8 +51,8 @@ function Chip({
 
 export function TagFilterBar() {
     const {params, update} = useGalleryParams()
-    const {metaByPath} = useTagTree()
-    const nameOf = (p: string) => display(p, metaByPath.get(p))
+    const {metaByPath, names} = useTagTree()
+    const nameOf = (p: string) => display(p, names)
     const colorOf = (p: string) => metaByPath.get(p)?.color ?? null
     const {tag, include, exclude} = params
 

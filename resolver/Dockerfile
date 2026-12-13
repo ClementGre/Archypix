@@ -31,6 +31,9 @@ COPY resolver/.sqlx ./resolver/.sqlx
 COPY resolver/migrations ./resolver/migrations
 COPY resolver/src ./resolver/src
 COPY common/src ./common/src
+# The build commit, shown in `/archypix-resolver/info`.
+ARG GIT_SHA=
+ENV GIT_SHA=$GIT_SHA
 RUN find common/src resolver/src -type f -exec touch {} + && cargo build --release -p archypix-resolver
 
 # Runtime stage

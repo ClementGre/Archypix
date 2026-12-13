@@ -17,6 +17,7 @@ use crate::repository::pipeline::PipelineRepository;
 use crate::repository::tag::TagRepository;
 use crate::services::ml::text::TextEncoder;
 use crate::services::tag_metadata::set_display_name;
+use crate::state::AppState;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_ml::MODEL_SET;
 use serde::{Deserialize, Serialize};
@@ -318,6 +319,15 @@ pub async fn edit_face(
     apply_edit(db, text, user_id, cx, target, edit.person)
         .await
         .map_err(reanalysed)
+}
+
+/// After a face write: it may name a person (metadata) and changes the picture's decisions.
+pub async fn after_write(state: &AppState, user_id: Uuid, model_id: Option<Uuid>, picture_id: Uuid) {
+    crate::services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
+    if let Some(model_id) = model_id {
+        state.routines.models.wake_pictures(model_id, &[picture_id]);
+    }
+    state.routines.pipeline.trigger(user_id);
 }
 
 /// `POST /pictures/{id}/faces` (§10.5): draw a face on a person.

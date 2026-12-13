@@ -127,7 +127,7 @@ pub async fn storage_audit(
     }
 
     let prefix = format!("{user_id}/");
-    let staging_prefix = format!("staging/{user_id}/");
+    let staging_prefix = crate::infra::s3::staging_prefix(user_id);
     let cfg = &state.settings;
     let measure = |bucket: &str, pfx: String| {
         let storage = state.storage.clone();
@@ -181,7 +181,14 @@ pub async fn delete_user(
     State(state): State<AppState>,
     Path(user_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    UserRepository::delete(&state.db, user_id).await?;
+    crate::services::users::delete_user(
+        &state.db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &state.settings,
+        user_id,
+    )
+    .await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 

@@ -43,6 +43,8 @@ pub struct PipelinePicture {
     pub owner_instance_domain: Option<String>,
     /// Trashed rows keep their tags but are out of grouping models (feature 40 §18).
     pub trashed: bool,
+    /// The last invalidation's stamp, as loaded: `mark_run` skips the picture if it moved.
+    pub pipeline_dirty_at: Option<NaiveDateTime>,
 }
 
 /// A tag to assign as output of the pipeline, with its source.
@@ -111,7 +113,7 @@ impl PipelineRepository {
                       p.exif_data as "exif_data: Json<CameraExif>",
                       (p.remote_picture_id IS NULL) as "is_owned!",
                       p.creator, p.creator_override, p.owner_username, p.owner_instance_domain,
-                      (p.deleted_at IS NOT NULL) as "trashed!"
+                      (p.deleted_at IS NOT NULL) as "trashed!", p.pipeline_dirty_at
                FROM pictures p
                WHERE p.local_user_id = $1
                  AND (
@@ -131,11 +133,13 @@ impl PipelineRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// Set `last_pipeline_run_at = run_at` on successfully processed pictures.
-    #[tracing::instrument(skip(ex, picture_ids))]
+    /// Set `last_pipeline_run_at = run_at` on successfully processed pictures, each unless its
+    /// `pipeline_dirty_at` moved past `seen` (the value the run loaded): a mid-run invalidation wins.
+    #[tracing::instrument(skip(ex, picture_ids, seen))]
     pub async fn mark_run<'e, E>(
         ex: E,
         picture_ids: &[Uuid],
+        seen: &[Option<NaiveDateTime>],
         run_at: NaiveDateTime,
     ) -> Result<(), AppError>
     where
@@ -145,14 +149,28 @@ impl PipelineRepository {
             return Ok(());
         }
         sqlx::query!(
-            r#"UPDATE pictures SET last_pipeline_run_at = $2 WHERE id = ANY($1::uuid[])"#,
+            r#"UPDATE pictures p SET last_pipeline_run_at = $3
+               FROM unnest($1::uuid[], $2::timestamp[]) AS s(id, seen)
+               WHERE p.id = s.id AND p.pipeline_dirty_at IS NOT DISTINCT FROM s.seen"#,
             picture_ids as &[Uuid],
+            seen as &[Option<NaiveDateTime>],
             run_at,
         )
         .execute(ex)
         .await
         .map_err(map_sqlx_error)?;
         Ok(())
+    }
+
+    /// The database's UTC clock: a run's `run_at` compares with the services' `last_invalidated_at`.
+    pub async fn now<'e, E>(ex: E) -> Result<NaiveDateTime, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(r#"SELECT (now() AT TIME ZONE 'utc') AS "now!""#)
+            .fetch_one(ex)
+            .await
+            .map_err(map_sqlx_error)
     }
 
     /// Reset `last_pipeline_run_at = NULL` on pictures that need re-evaluation.

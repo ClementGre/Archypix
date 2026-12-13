@@ -249,6 +249,8 @@ export interface TagListItem extends TagCounts {
     cover?: TagCover
     /** An auto-named people group (feature 40): always sorted last. */
     unnamed?: true
+    /** A view tree's group path: the name at the group's primary path (feature 40 §10.4). */
+    group_name?: string
 }
 
 export interface TagCover {

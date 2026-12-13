@@ -67,12 +67,12 @@ export function TagPicker({
   const [active, setActive] = useState('')
   /** The draft handed to the create dialog, snapshotted when the popover closes behind it. */
   const [customize, setCustomize] = useState<TagDraft | null>(null)
-  const {items, metaByPath} = useTagTree()
+  const {items, names} = useTagTree()
   const write = useWriteTagMeta()
 
     const allTags = items.map((i) => i.path).filter(Boolean)
     /** Named path over raw path, and **search matches both** (feature 34 §5). */
-    const namedOf = (wire: string) => displayPath(wire, metaByPath)
+    const namedOf = (wire: string) => displayPath(wire, names)
 
     // Ancestors virtually covered by already-assigned tags must also be excluded.
     const excludeSet = new Set(excludePaths)

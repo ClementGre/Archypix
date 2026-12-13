@@ -1,4 +1,5 @@
 import {create} from 'zustand'
+import {uuid} from '@/lib/utils'
 
 const LS_KEY = 'archypix_fav_locations'
 
@@ -43,7 +44,7 @@ interface FavoriteLocationsState {
 export const useFavoriteLocations = create<FavoriteLocationsState>((set, get) => ({
     favorites: load(),
     add: (lat, lng, name) => {
-        const id = crypto.randomUUID()
+        const id = uuid()
         const fav: FavoriteLocation = {id, name: name?.trim() || coordName(lat, lng), lat, lng}
         const favorites = [...get().favorites, fav]
         persist(favorites)

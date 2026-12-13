@@ -721,20 +721,26 @@ impl GroupingRepository {
 
     /// Set every group's derived cover (§12) to its best-scored live member, focused on its face
     /// when it has one; a person's is its main prototype's face, else its best eligible face.
+    /// Non-sensitive members first (feature 38), here and in the timeline covers.
     #[tracing::instrument(skip(ex))]
     pub async fn refresh_covers<'e, E>(ex: E, model_id: Uuid) -> Result<(), AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         sqlx::query!(
-            r#"UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = c.bbox
+            r#"WITH sens AS MATERIALIZED (
+                 SELECT picture_id FROM sensitive_pictures(
+                     (SELECT user_id FROM grouping_models WHERE id = $1)))
+               UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = c.bbox
                  FROM model_groups g2
                  LEFT JOIN LATERAL (
                      SELECT d.picture_id, f.bbox FROM derived_members d
                        JOIN pictures p ON p.id = d.picture_id AND p.deleted_at IS NULL
                        LEFT JOIN ml_faces f ON f.id = d.face_id
+                       LEFT JOIN sens s ON s.picture_id = d.picture_id
                       WHERE d.group_id = g2.id
-                      ORDER BY coalesce(f.id::text = g2.data -> 'prototypes' -> 0 ->> 'face', false) DESC,
+                      ORDER BY s.picture_id IS NOT NULL,
+                               coalesce(f.id::text = g2.data -> 'prototypes' -> 0 ->> 'face', false) DESC,
                                f.eligible DESC NULLS LAST, d.score DESC NULLS LAST, d.picture_id
                       LIMIT 1) c ON true
                 WHERE g.id = g2.id AND g2.model_id = $1
@@ -749,20 +755,25 @@ impl GroupingRepository {
     }
 
     /// Timeline covers (§12): an event's temporal middle, a zone's spatial centre, then a series
-    /// takes its latest event's cover.
+    /// takes its latest event's non-sensitive cover.
     #[tracing::instrument(skip(conn))]
     pub async fn refresh_timeline_covers(
         conn: &mut PgConnection,
         model_id: Uuid,
     ) -> Result<(), AppError> {
         sqlx::query!(
-            r#"UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = NULL
+            r#"WITH sens AS MATERIALIZED (
+                 SELECT picture_id FROM sensitive_pictures(
+                     (SELECT user_id FROM grouping_models WHERE id = $1)))
+               UPDATE model_groups g SET cover_picture_id = c.picture_id, cover_focus = NULL
                  FROM model_groups g2
                  LEFT JOIN LATERAL (
                      SELECT d.picture_id FROM derived_members d
                        JOIN pictures p ON p.id = d.picture_id AND p.deleted_at IS NULL
+                       LEFT JOIN sens s ON s.picture_id = d.picture_id
                       WHERE d.group_id = g2.id
-                      ORDER BY CASE WHEN g2.data ->> 'kind' = 'zone' THEN
+                      ORDER BY s.picture_id IS NOT NULL,
+                               CASE WHEN g2.data ->> 'kind' = 'zone' THEN
                                    (p.gps_lat - (g2.data -> 'place' ->> 'lat')::float8) ^ 2
                                    + ((mod((p.gps_lng - (g2.data -> 'place' ->> 'lng')::float8
                                             + 540)::numeric, 360)::float8 - 180)
@@ -781,12 +792,17 @@ impl GroupingRepository {
         .await
         .map_err(map_sqlx_error)?;
         sqlx::query!(
-            r#"UPDATE model_groups s SET cover_picture_id = c.cover
+            r#"WITH sens AS MATERIALIZED (
+                 SELECT picture_id FROM sensitive_pictures(
+                     (SELECT user_id FROM grouping_models WHERE id = $1)))
+               UPDATE model_groups s SET cover_picture_id = c.cover
                  FROM model_groups s2
                  LEFT JOIN LATERAL (
                      SELECT e.cover_picture_id AS cover FROM model_groups e
+                       LEFT JOIN sens x ON x.picture_id = e.cover_picture_id
                       WHERE e.parent_id = s2.id AND e.merged_into IS NULL
-                      ORDER BY e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1) c ON true
+                      ORDER BY e.cover_picture_id IS NULL, x.picture_id IS NOT NULL,
+                               e.data ->> 'starts_at' DESC NULLS LAST, e.id LIMIT 1) c ON true
                 WHERE s.id = s2.id AND s2.model_id = $1 AND s2.data ->> 'kind' = 'series'
                   AND s.cover_picture_id IS DISTINCT FROM c.cover"#,
             model_id,

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH failed AS (\n               UPDATE pictures p SET ml_status = 'failed', ml_status_key = p.ml_key\n                WHERE p.ml_key = $1 AND p.ml_status = 'pending'\n                  AND (p.remote_picture_id IS NOT NULL OR p.thumbnails_generated_at IS NOT NULL)\n                  AND NOT EXISTS (SELECT 1 FROM ml_analyses a\n                                   WHERE a.ml_key = p.ml_key AND a.model_set = $2)\n               RETURNING p.local_user_id\n             )\n             SELECT DISTINCT local_user_id FROM failed",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "local_user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "local_user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0a0d018af9b3c3dcd7a8ad4d9f6d2aaafbdebd0d67410420ba154ef71a6ada98"
+}

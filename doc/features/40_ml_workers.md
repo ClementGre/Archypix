@@ -383,7 +383,9 @@ Weaker automatic faces never feed prototypes, which prevents drift.
 **Discovery.**
 - HDBSCAN (`min_cluster_size = 3`) over the **pool** (eligible, unplaced, unflagged, unheld faces)
   proposes new unnamed people, slugged `Person_N`. `N` is a per-model counter, never reused.
-- It runs when the user's ML backlog is drained, else at most hourly.
+- It runs when the user's ML backlog is drained, else at most hourly. The user's last
+  pending row ending (analysed, failed, unsupported or trashed) wakes the people model for this
+  alone (`wake_grow`: no picture re-solved).
 
 **Bootstrap — a new person's first face from group photos.** It applies when person P has no
 prototype and ≥ 3 pictures where P is manually tagged but unplaced:
@@ -706,7 +708,9 @@ garbage-collects rejections shadowed this way.
 - **Names:** a group named from free text (board rename, new person from a face) gets a label in the
   tag charset (accents stripped, other characters `_`, `_2`… past a taken sibling) and keeps the text
   as `tag_metadata.display_name` at its primary path; the rename cascade carries it. Every surface
-  shows the display name, the label as fallback. Without a primary there is no path, so no name.
+  shows the display name, the label as fallback; a view tree's path of the group shows the primary's
+  name (`group_name` in `GET /tags`) unless it has its own. Without an (enabled) primary there is
+  no path, so no name, on view trees either.
 - **Board delete** (after confirmation): deletes the group's manual tags under the primary (else they
   would re-seed it), its rejections and pins. Its faces return to the pool. To silence a group, hide
   it instead.
@@ -831,8 +835,9 @@ There is **no separate face-thumbnail system**. A group's picture is its tag's f
   3. for any other tag: the most recent capture under it, from one `DISTINCT ON (tag_path)` over the
      user's direct tags, cached with the tag payload. The client walks down to the first child's
      cover for an ancestor with no direct picture.
-- Derived covers are local (never shared), may be received pictures, and are veiled by the
-  feature-38 curtain like any cover.
+- Derived covers are local (never shared), may be received pictures, and prefer non-sensitive
+  pictures (feature 38); a sensitive one is only chosen when nothing else exists, veiled by the
+  curtain like any cover.
 
 ---
 
@@ -1746,6 +1751,17 @@ and new test passes, and for front phases `npm run build` passes with lint clean
   a config adding levels (root, model, `by_category`), on a new model category, and by migration
   0036 for existing trees. The board sorts people by pictures, name or date added (remembered
   locally), unnamed last, with the same comparator. Not checked in a browser.
+- **Names on view trees** (§10.4): the name lives at the primary path only, so a read-only view
+  (`Trips`, `Places`, a secondary people tree) showed the raw label. `GET /tags` resolves it at read
+  time instead of copying rows that a rename would leave stale: each group path of a non-primary tree
+  carries `group_name`, the display name at the group's primary path (an own display name still
+  wins). Derived levels keep their per-tree names. With the primary disabled there is no primary
+  path, so view trees show the label.
+- **Covers skip sensitive pictures** (§12, feature 38): the routines order non-sensitive members
+  first (joining the owner's `sensitive_pictures()` set once, migration 0040; feature 38 §5), the
+  recent fallback too (queried only for paths without an explicit or a safe group cover), and `GET /tags` prefers a non-sensitive group/recent candidate at read time so a flag set
+  after the last refresh applies at once. An explicit cover stands (veiled); with only sensitive
+  candidates the cover renders veiled, never as the image.
 
 ---
 

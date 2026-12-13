@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {Check, Copy} from 'lucide-react'
 import {InfoPopover} from '@/components/common/InfoPopover'
 import type {FieldMeta} from '@/lib/types'
+import {copyText} from '@/lib/utils'
 
 function valueToText(v: unknown): string {
     if (v === null || v === undefined) return ''
@@ -41,13 +42,9 @@ function CopyInline({text}: { text: string }) {
         <button
             className="inline-flex items-center gap-1 break-all rounded bg-muted px-1.5 py-0.5 text-left font-mono text-[11px] hover:bg-muted/70"
             onClick={async () => {
-                try {
-                    await navigator.clipboard.writeText(text)
-                    setCopied(true)
-                    setTimeout(() => setCopied(false), 1200)
-                } catch {
-                    /* clipboard unavailable */
-                }
+                if (!(await copyText(text))) return
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1200)
             }}
         >
             {text}

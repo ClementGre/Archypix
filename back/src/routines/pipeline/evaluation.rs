@@ -11,7 +11,7 @@ use crate::repository::pipeline::{PipelineRepository, PipelineTagAssignment};
 use crate::repository::tag::TagRepository;
 use crate::repository::tagging::TaggingServiceRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
-use chrono::Utc;
+use chrono::NaiveDateTime;
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 #[tracing::instrument(skip(run))]
 pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), AppError> {
     let db = run.db;
-    let run_at = Utc::now().naive_utc();
+    let run_at = PipelineRepository::now(db).await?;
 
     // ── Content dedup reconcile (feature 11 §5) ─────────────────────────────────
     // Serial-per-user (this loop guarantees it): keep one live survivor per content-hash group,
@@ -57,6 +57,9 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
     }
 
     let prune_opts: Vec<PruneOptions> = services.iter().map(PruneOptions::from).collect();
+    // Dirty pictures before the models: an invalidation after this load (a rename cascade) is caught
+    // by `mark_run`'s `seen` check, one before it already sees the renamed groups.
+    let dirty = PipelineRepository::find_dirty_for_user(db, user_id).await?;
     // Grouping models projected by an enabled tree (feature 40 §9).
     let models = RunModels::load(db, run.text, user_id, &services, &configs).await?;
     for svc in services
@@ -76,8 +79,6 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         }
     }
 
-    // ── Find dirty pictures ───────────────────────────────────────────────────
-    let dirty = PipelineRepository::find_dirty_for_user(db, user_id).await?;
     if dirty.is_empty() {
         return Ok(());
     }
@@ -132,6 +133,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         }
 
         let mut success_ids: Vec<Uuid> = Vec::with_capacity(chunk.len());
+        let mut seen = Vec::with_capacity(chunk.len());
 
         for picture in chunk {
             // Gating tags accumulate this run's pipeline output (in service order) on top of
@@ -250,16 +252,20 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
             batch_models.settle(picture.id, picture.trashed, &manual, history.tags());
             let prune = history.plan(&prune_opts);
 
-            if let Err(e) = apply_picture_tags(db, picture.id, &produced, &prune).await {
-                tracing::error!(
-                    picture_id = %picture.id,
-                    error = ?e,
-                    "pipeline: failed to reconcile tags — picture will be retried"
-                );
-                continue; // do not mark this picture as run
-            }
+            let marked = match apply_picture_tags(db, picture.id, &produced, &prune, picture.pipeline_dirty_at).await {
+                Ok(marked) => marked,
+                Err(e) => {
+                    tracing::error!(
+                        picture_id = %picture.id,
+                        error = ?e,
+                        "pipeline: failed to reconcile tags — picture will be retried"
+                    );
+                    continue; // do not mark this picture as run
+                }
+            };
 
             success_ids.push(picture.id);
+            seen.push(marked);
         }
 
         // Handshake (feature 40 §3 inv. 8): models whose cache disagreed recompute it.
@@ -268,7 +274,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         }
 
         // Mark successfully processed pictures so they aren't re-evaluated unnecessarily.
-        if let Err(e) = PipelineRepository::mark_run(db, &success_ids, run_at).await {
+        if let Err(e) = PipelineRepository::mark_run(db, &success_ids, &seen, run_at).await {
             tracing::error!(error = ?e, "pipeline: failed to mark pictures as run");
         }
 
@@ -286,6 +292,11 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         }
     }
 
+    // A trashed picture may have been the last one waiting for analysis (40 §7.1).
+    if dirty.iter().any(|p| p.trashed) {
+        crate::services::ml::wake_grow_if_drained(db, run.models, user_id).await;
+    }
+
     tracing::debug!(user_id = %user_id, "pipeline: sweep complete for user");
     Ok(())
 }
@@ -296,12 +307,17 @@ async fn apply_picture_tags(
     picture_id: Uuid,
     produced: &[PipelineTagAssignment],
     prune: &PrunePlan,
-) -> Result<(), AppError> {
+    seen: Option<NaiveDateTime>,
+) -> Result<Option<NaiveDateTime>, AppError> {
     if prune.is_empty() {
-        return PipelineRepository::reconcile_pipeline_tags(db, picture_id, produced).await;
+        PipelineRepository::reconcile_pipeline_tags(db, picture_id, produced).await?;
+        return Ok(seen);
     }
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     PipelineRepository::reconcile_pipeline_tags(&mut *tx, picture_id, produced).await?;
-    TagRepository::replace_manual_tags(&mut *tx, picture_id, &prune.remove, &prune.assign).await?;
-    tx.commit().await.map_err(map_sqlx_error)
+    let (before, after) =
+        TagRepository::replace_manual_tags(&mut *tx, picture_id, &prune.remove, &prune.assign).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    // The swap's own re-dirty needs no second run; an invalidation before it still does.
+    Ok(if before == seen { after } else { seen })
 }

@@ -1,0 +1,499 @@
+# Demo manifest (feature 42 §6). prepare.sh appends one [files."…"] entry per row of files.tsv
+# and writes the result to fixture/manifest.toml.
+
+hemisphere = "north"
+
+[users.main]
+username = "demo"
+password = "archypix-demo"
+display_name = "Alex Martin"
+
+[users.friend]
+username = "sam"
+display_name = "Sam Rivera"
+
+[[shares]]
+from = "friend"
+to = "main"
+tag = "Trips.2019"
+name = "Kyoto 2019"
+
+[[public_shares]]
+owner = "main"
+tag = "Trips.2026"
+name = "Lisbon 2026"
+token = "lpUrS8uEIU7Yw9e_Ive5HJ-ZTWcEidprCOlLBs59OVE"   # 256-bit base64url, public on purpose
+
+[[remote_shares]]
+direction = "outgoing"
+user = "main"
+peer = "@marie:example.org"
+tag = "Trips.2024"
+name = "Iceland 2024"
+
+[[remote_shares]]
+direction = "incoming"
+user = "main"
+peer = "@jules:example.org"
+name = "Wedding photos"
+
+[sensitive]
+main = ["Papers"]
+
+[people]
+Alice = "people-alice-01.jpg"
+Ben = "people-ben-01.jpg"
+"Chloé" = "people-chloe-01.jpg"
+David = "people-david-01.jpg"
+Emma = "people-emma-01.jpg"
+
+# Trip name = anchor file: names the timeline event holding it, in every library with the file
+# (Kyoto: Sam's, and Alex's received copy).
+[trips]
+"Rome 2018" = "rome-2018-11-01.jpg"
+"Kyoto 2019" = "kyoto-2019-06-01.jpg"
+"Iceland 2024" = "iceland-2024-07-02.jpg"
+"Lisbon 2026" = "lisbon-2026-05-01.jpg"
+
+# Face pins (feature 40 §10.5), applied after naming: per file, the person on each detected face
+# ordered by the face's centre from left to right, "" for a face left alone (background faces
+# count). people-ben-06.jpg is not pinned: its two faces are stacked (Emma on Ben's shoulders).
+[pins]
+"people-alice-03.jpg" = ["Alice", "", "Ben", ""]
+"people-alice-05.jpg" = ["Alice", "Chloé"]
+"people-ben-05.jpg" = ["Ben", "David"]
+"people-chloe-06.jpg" = ["Chloé", "Alice", "Ben"]
+"people-chloe-07.jpg" = ["Chloé"]                  # a side view the detector finds ineligible
+"people-david-04.jpg" = ["David", "Emma"]
+"people-david-06.jpg" = ["David", "Alice"]
+"people-david-08.jpg" = ["", "David", "Ben", "", "", "", "", ""]
+
+# Tag display options (the view menus' settings, tag_metadata), applied after naming. A trip spans a
+# few days: no month headers there; Lyon spans years: one header per year.
+[tag_display.main]
+"Timeline" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2018.Rome_2018" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2024.Iceland_2024" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2026.Lisbon_2026" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.Lyon" = { grouping = { captured_at = { kind = "year" } } }
+"Trips" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2018.Rome_2018" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2024.Iceland_2024" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2026.Lisbon_2026" = { grouping = { captured_at = { kind = "none" } } }
+"Places.Lyon" = { grouping = { captured_at = { kind = "year" } } }
+"Papers" = { grouping = { captured_at = { kind = "year" } } }
+
+[tag_display.friend]
+"Timeline" = { grouping = { captured_at = { kind = "none" } } }
+"Timeline.2019.Kyoto_2019" = { grouping = { captured_at = { kind = "none" } } }
+"Trips" = { grouping = { captured_at = { kind = "none" } } }
+"Trips.2019.Kyoto_2019" = { grouping = { captured_at = { kind = "none" } } }
+
+[files."lisbon-2026-05-01.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:View_of_Lisbon_and_Tejo_-_01.jpg"
+
+[files."lisbon-2026-05-02.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Praca_do_Comercio_-_Lisbon_-_Portugal.jpg"
+
+[files."lisbon-2026-05-03.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Arco_Triunfal_da_Rua_Augusta_-_Lisbon_-_Portugal_-_02.jpg"
+
+[files."lisbon-2026-05-04.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Castelo_de_Sao_Jorge_-_Lisbon_-_02.jpg"
+
+[files."lisbon-2026-05-05.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:View_from_Castelo_de_S._Jorge_-_Lisbon_-_Portugal.jpg"
+
+[files."lisbon-2026-05-06.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Pavo_cristatus_-_peafowl_-_at_Castelo_-_Lisbon.jpg"
+
+[files."lisbon-2026-05-07.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Graffiti_-_Lisbon_-_Portugal.jpg"
+
+[files."lisbon-2026-05-08.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Convento_do_Carmo_-_Lisbon_-_Portugal_-_01.jpg"
+
+[files."lisbon-2026-05-09.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Jacaranda_(Jacaranda_mimosifolia)_-_Lisbon_-_Portugal.jpg"
+
+[files."lisbon-2026-05-10.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Azulejo_facade_in_Rua_de_São_Bento_-_Lisbon_-_Portugal.jpg"
+
+[files."lisbon-2026-05-11.jpg"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Jerónimos_Monastery_in_Belém_-_Lisbon_-_Portugal_-_01.jpg"
+
+[files."lisbon-2026-05-12.jpg"]
+tags = ["Favorites"]
+credit = "Norbert Nagel · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Torre_de_Belém_and_wooden_bridge_-_landscape_view_-_Lisbon_-_2026-05-14.jpg"
+
+[files."iceland-2024-07-01.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Arnarstapi,_Iceland,_20240714_1339_1064.jpg"
+
+[files."iceland-2024-07-02.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Dimmuborgir,_Iceland,_20240716_1305_1437.jpg"
+
+[files."iceland-2024-07-03.jpg"]
+tags = ["Favorites"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Dettifoss_Waterfall,_Iceland,_20240716_1504_1548.jpg"
+
+[files."iceland-2024-07-04.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Boat_in_Bakkagerði,_Iceland,_20240717_0913_1234.jpg"
+
+[files."iceland-2024-07-05.heic"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Fratercula_arctica,_Borgarfjörður_eystri,_Iceland,_20240717_0921_1272.jpg"
+
+[files."iceland-2024-07-06.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Church_in_Seyðisfjörður,_Iceland,_20240717_1448_1737.jpg"
+
+[files."iceland-2024-07-07.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Berufjörður,_Eastern_Iceland,_20240718_1020_1938.jpg"
+
+[files."iceland-2024-07-08.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Cygnus_cygnus,_Hornafjörður_municipality,_Iceland,_20240718_1158_2062.jpg"
+
+[files."iceland-2024-07-09.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Breiðamerkurjökull_glacier,_Iceland,_20240719_1410_2594.jpg"
+
+[files."iceland-2024-07-10.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Fjallsárlón_glacier_lake,_Iceland,_20240719_1714_2731.jpg"
+
+[files."iceland-2024-07-11.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Dyrhólaey_lighthouse,_Dyrhólaey,_Mýrdalshreppur,_Iceland,_20240720_0924_2857.jpg"
+
+[files."iceland-2024-07-12.jpg"]
+credit = "Jakub Hałun · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Fosstorfufoss_Waterfall,_Iceland,_20240720_1402_3072.jpg"
+
+[files."kyoto-2019-06-01.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Multi-coloured_kukuri-zaru_talismans_at_Kongoji_Yasaka_Koshin-do_temple,_Kyoto,_Japan_(2).jpg"
+
+[files."kyoto-2019-06-02.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Torii_path_with_lantern_at_Fushimi_Inari_Taisha_Shrine,_Kyoto,_Japan.jpg"
+
+[files."kyoto-2019-06-03.heic"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Bamboo_Forest,_Arashiyama,_Kyoto,_Japan.jpg"
+
+[files."kyoto-2019-06-04.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Water_reflection_of_trees_and_boats_on_the_Katsura_River_near_Togetsukyo,_Kyoto,_Japan.jpg"
+
+[files."kyoto-2019-06-05.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Togetsu-kyo_bridge_at_dusk,_Kyoto,_Japan.jpg"
+
+[files."kyoto-2019-06-06.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Bottom_view_of_Kyoto_Tower_at_night,_Japan.jpg"
+
+[files."kyoto-2019-06-07.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Stone_statue_of_the_Buddha_seated_with_moss-covered_stone_alms_bowl_in_Ryōan-ji_Zen_Buddhist_temple_Ukyō-ku_Kyoto_Japan.jpg"
+
+[files."kyoto-2019-06-08.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Dry-sand_Zen_garden_made_of_beige_stripes_a_sunny_day_at_Higashiyama_Jisho-ji_Buddhist_temple_Ginkaku-ji_Kyoto_Japan.jpg"
+
+[files."kyoto-2019-06-09.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Yasaka-dori_early_morning_with_street_lanterns_and_the_Tower_of_Yasaka_(Hokan-ji_Temple),_Kyoto,_Japan.jpg"
+
+[files."kyoto-2019-06-10.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:White_paper_lanterns_hanging_in_Buden_Yasaka_Shrine_in_Kyoto_Japan.jpg"
+
+[files."kyoto-2019-06-11.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Ardea_cinerea_(Grey_heron)_with_water_reflection_in_the_park_of_Kinkaku-ji_Kyoto_Japan.jpg"
+
+[files."kyoto-2019-06-12.jpg"]
+owner = "friend"
+credit = "Basile Morin · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Water_reflection_of_trees_and_clouds_under_blue_sky_at_Kinkaku-ji_Temple_in_Kyoto_Japan.jpg"
+
+[files."rome-2018-11-01.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Temple_of_Portunus_in_Rome_(2).jpg"
+
+[files."rome-2018-11-02.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Ponte_Fabricio_in_Rome_(1).jpg"
+
+[files."rome-2018-11-03.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Temple_of_Divus_Augustus_in_Rome_(1).jpg"
+
+[files."rome-2018-11-04.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Larus_michahellis_in_Farnese_Gardens_05.jpg"
+
+[files."rome-2018-11-05.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Ponte_Sant'Angelo_in_Rome_at_night_(2).jpg"
+
+[files."rome-2018-11-06.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Santa_Maria_in_Trastevere_church_in_Rome_(13).jpg"
+
+[files."rome-2018-11-07.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:View_of_Rome_from_Piazza_San_Pietro_in_Montorio_(2).jpg"
+
+[files."rome-2018-11-08.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Ponte_Sisto_in_Rome_(1).jpg"
+
+[files."rome-2018-11-09.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Piazza_Navona_in_Rome_13.jpg"
+
+[files."rome-2018-11-10.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Castel_Sant'Angelo_in_Rome_(3).jpg"
+
+[files."rome-2018-11-11.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Porta_del_Popolo_in_Rome_03.jpg"
+
+[files."rome-2018-11-12.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Trinita_dei_Monti_in_Rome_(1).jpg"
+
+[files."annecy-2020-06-01.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Lake_Annecy_(1).jpg"
+
+[files."annecy-2020-06-02.jpg"]
+credit = "Krzysztof Golik · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Lake_Annecy_(2).jpg"
+
+[files."lyon-01.jpg"]
+credit = "Benoît Prieur · CC0"
+source = "https://commons.wikimedia.org/wiki/File:Des_dolmas_arméniens_au_restaurant_André_Melkonyan_(Lyon).jpg"
+
+[files."lyon-02.jpg"]
+credit = "Benoît Prieur · CC0"
+source = "https://commons.wikimedia.org/wiki/File:L'escalier_de_la_rue_Mascrany_(Lyon).jpg"
+
+[files."lyon-03.jpg"]
+credit = "Benoît Prieur · CC0"
+source = "https://commons.wikimedia.org/wiki/File:Un_bus_TCL_Grande_Rue_de_la_Croix-Rousse_(Lyon)_en_janvier_2022.jpg"
+
+[files."lyon-04.jpg"]
+credit = "Tournasol7 · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:View_of_Lyon_(4).jpg"
+
+[files."lyon-05.jpg"]
+credit = "Krzysztof Golik · CC BY 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Quai_Fulchiron_in_Lyon_(1).jpg"
+
+[files."lyon-2019-barbecue.mp4"]
+credit = "Benoît Prieur · CC0"
+source = "https://commons.wikimedia.org/wiki/File:Barbecue_coréen_à_Lyon_(France)_en_2019.webm"
+
+[files."pet-dog-01.jpg"]
+credit = "Jakub Hałun · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Pies_nierasowy,_20201003_0930_4295.jpg"
+
+[files."pet-dog-02.jpg"]
+credit = "Jakub Hałun · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Pies_nierasowy,_20201003_1644_4305.jpg"
+
+[files."pet-dog-03.jpg"]
+credit = "Jakub Hałun · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Pies_nierasowy,_20201225_1128_5275.jpg"
+
+[files."pet-dog-04.jpg"]
+credit = "Jakub Hałun · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Pies_nierasowy,_20210328_1452_5985.jpg"
+
+[files."pet-dog-05.jpg"]
+credit = "Jakub Hałun · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Pies_nierasowy,_20210404_1207_6179.jpg"
+
+[files."pet-cat-01.jpg"]
+credit = "Alandislands · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Muha_the_black_female_cat,_domestic_cat,_Felis_catus,_Pskov,_July_2013_(1).jpg"
+
+[files."pet-cat-02.jpg"]
+credit = "Alandislands · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Muha_the_black_female_cat,_domestic_cat,_Felis_catus,_Pskov,_July_2013_(4).jpg"
+
+[files."pet-cat-03.jpg"]
+credit = "Alandislands · CC BY-SA 4.0"
+source = "https://commons.wikimedia.org/wiki/File:Muha_the_black_female_cat,_domestic_cat,_Felis_catus,_Pskov,_July_2013_(7).jpg"
+
+[files."receipt-01.jpg"]
+tags = ["Papers"]
+credit = "Archypix contributors · CC0"
+
+[files."receipt-02.jpg"]
+tags = ["Papers"]
+credit = "Archypix contributors · CC0"
+
+[files."document-01.jpg"]
+tags = ["Papers"]
+credit = "Archypix contributors · CC0"
+
+[files."screenshot-01.png"]
+credit = "Archypix contributors · CC0"
+
+[files."screenshot-02.png"]
+credit = "Archypix contributors · CC0"
+
+[files."people-alice-01.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-01.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-01.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-01.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-01.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-02.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-02.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-02.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-02.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-02.jpg"]
+tags = ["Favorites"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-03.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-03.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-03.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-03.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-03.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-04.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-04.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-04.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-04.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-04.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-05.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-05.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-05.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-05.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-05.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-06.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-06.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-06.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-06.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-06.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-07.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-07.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-07.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-07.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-07.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-alice-08.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-ben-08.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-chloe-08.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-david-08.jpg"]
+credit = "Clément Grennerat · AI-generated"
+
+[files."people-emma-08.jpg"]
+credit = "Clément Grennerat · AI-generated"

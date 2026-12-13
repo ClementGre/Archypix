@@ -9,6 +9,7 @@
 // without a query. The server never sorts tags.
 
 import {TagPath} from '@/lib/utils'
+import {TERMS} from '@/lib/terms'
 import type {TagCounts, TagCover, TagListItem, TagMeta, TagOrder, TagTileShape} from '@/lib/types'
 
 /** Gap between consecutive `sort_index` slots — sparse, so a drag usually writes one row (§7). */
@@ -22,7 +23,7 @@ export interface TagNode {
     path: string
     /** Decoded ltree leaf label — shown muted beside an overridden display name. */
     label: string
-    /** `meta.display_name ?? label`. */
+    /** Resolved through `itemName` (§5). */
     name: string
     meta: TagMeta | null
     /** The served cover, else the first visible child's (feature 40 §12). */
@@ -34,9 +35,25 @@ export interface TagNode {
     children: TagNode[]
 }
 
-/** `display(path) = meta.display_name ?? decodeLabel(leaf(path))` — the one resolution helper (§5). */
-export function display(path: string, meta?: TagMeta | null): string {
-    return meta?.display_name?.trim() || TagPath.leaf(path)
+/** Built-in names of reserved roots (feature 41 §4); a metadata row still overrides them. */
+const ROOT_NAMES: Record<string, string> = {SharedToMe: TERMS.sharedWithMe}
+
+/** Resolved names by path, built once from the payload (`useTagTree().names`). */
+export type TagNames = Map<string, string>
+
+/** An item's name: its own display name → its group's (a view tree, feature 40 §10.4) → a
+ *  built-in root name → the decoded leaf label (§5). */
+function itemName(item: Pick<TagListItem, 'path' | 'meta' | 'group_name'>): string {
+    return item.meta?.display_name?.trim() || item.group_name || display(item.path)
+}
+
+export function tagNames(items: TagListItem[]): TagNames {
+    return new Map(items.map((i) => [i.path, itemName(i)]))
+}
+
+/** The one resolution helper (§5): `names` from the payload, else the built-in or leaf label. */
+export function display(path: string, names?: TagNames): string {
+    return names?.get(path) ?? ROOT_NAMES[path] ?? TagPath.leaf(path)
 }
 
 /**
@@ -44,15 +61,23 @@ export function display(path: string, meta?: TagMeta | null): string {
  * place a tag in, so the leaf alone ("Vietnam") does not say *which* Vietnam — those surfaces show
  * the full path, with display names substituted rather than hidden.
  */
-export function displayPath(path: string, metaByPath: Map<string, TagMeta>): string {
+export function displayPath(path: string, names: TagNames): string {
     if (!path) return ''
     const out: string[] = []
     let prefix = ''
     for (const segment of path.split('.')) {
         prefix = prefix ? `${prefix}.${segment}` : segment
-        out.push(display(prefix, metaByPath.get(prefix)))
+        out.push(display(prefix, names))
     }
     return `/${out.join('/')}`
+}
+
+/** A served cover stands unless it is a derived sensitive one; then, or with none, the first
+ *  non-sensitive child cover (feature 38), else whatever there is, veiled. */
+function pickCover(own: TagCover | null, children: TagNode[]): TagCover | null {
+    if (own && (!own.sensitive || own.source === 'explicit')) return own
+    const covers = children.map((c) => c.cover).filter((c) => c != null)
+    return covers.find((c) => !c.sensitive) ?? own ?? covers[0] ?? null
 }
 
 /** Which trash filter a view is under; picks the count/date half to sort and show by (§4). */
@@ -109,7 +134,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
         const node: TagNode = {
             path,
             label: TagPath.leaf(path),
-            name: TagPath.leaf(path),
+            name: display(path),
             meta: null,
             cover: null,
             live: {...zero},
@@ -136,7 +161,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
         node.meta = item.meta
         node.cover = item.cover ?? null
         node.unnamed = !!item.unnamed
-        node.name = display(item.path, item.meta)
+        node.name = itemName(item)
     }
 
     const prune = (nodes: TagNode[]): TagNode[] =>
@@ -153,7 +178,7 @@ export function buildTagTree(items: TagListItem[], trash: TrashView = 'exclude')
         )
         return sorted.map((n) => {
             const children = sortRec(n.children, n.meta)
-            return {...n, children, cover: n.cover ?? children.find((c) => c.cover)?.cover ?? null}
+            return {...n, children, cover: pickCover(n.cover, children)}
         })
     }
 

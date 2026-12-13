@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT seed_key, phase, user_ids, error, warnings, updated_at FROM demo_seed",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seed_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "demo_seed",
+            "name": "seed_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "phase",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "demo_seed",
+            "name": "phase"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "demo_seed",
+            "name": "user_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "demo_seed",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "warnings",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "demo_seed",
+            "name": "warnings"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "updated_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "demo_seed",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "e8a05dc94fd0ffda4170bcfd2cadb1be3378b9531c50bfc5da3cee184c956ad2"
+}

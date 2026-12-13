@@ -11,7 +11,7 @@ import {NumberInput} from '@/components/ui/number-input'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {ConfirmDialog} from '@/components/common/ConfirmDialog'
 import {apiErrorMessage} from '@/api/client'
-import {cn} from '@/lib/utils'
+import {cn, copyText} from '@/lib/utils'
 import type {Invite, RegistrationMode} from '@/lib/types'
 
 /** The frontend URL an invitee opens (this app's own origin, where the register page lives). */
@@ -33,13 +33,9 @@ function isTracking(inv: Invite): boolean {
 function CopyButton({text, label}: { text: string; label: string }) {
     const [copied, setCopied] = useState(false)
     const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(text)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
-        } catch {
-            toast.error('Could not copy')
-        }
+        if (!(await copyText(text))) return toast.error('Could not copy')
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
     }
     return (
         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={copy} title={label} aria-label={label}>
@@ -174,7 +170,7 @@ export function InvitesManager({invites, isLoading, mode, canMint, onMint, onRev
             const expires_in_days = !open && expiryDays.trim() ? Math.max(1, Math.round(Number(expiryDays))) : null
             const instance_pin = pinOptions && pin !== '__any__' ? pin : null
             const inv = await onMint({max_uses, expires_in_days, instance_pin})
-            await navigator.clipboard.writeText(inviteLink(inv.code)).catch(() => undefined)
+            await copyText(inviteLink(inv.code))
             toast.success(open ? 'Referral link ready — copied' : 'Invite created — link copied')
         } catch (e) {
             toast.error('Could not create', {description: apiErrorMessage(e)})

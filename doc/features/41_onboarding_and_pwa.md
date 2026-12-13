@@ -346,6 +346,10 @@ same item opens a one-line *Share → Add to Home Screen* hint. Never a banner o
 8. [x] PWA: manifest, icons, `sw.js`, `lib/pwa.ts` (register, update toast, install).
 9. [x] Share target: SW handler, gallery `received` param, nginx fallback.
 10. [x] Mobile gaps: safe areas, back arrow, lightbox swipes, grid-header touch targets.
+11. [x] Prefix leftovers: `Logo` resolves against `APP_BASE`; `uuid()` replaces `crypto.randomUUID`
+    (missing on plain-http origins); `SharedToMe` shows as *Shared with me* (§4) through the one name
+    resolver; help texts without internal labels (`Person_N`, `Rome_2024_05`); lightbox top bar fits
+    a phone (secondary controls and metadata from `sm` up).
 
 ## 9. Documentation updates
 

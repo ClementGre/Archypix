@@ -1,10 +1,22 @@
 import {originFor} from '@/lib/constants'
 
+/** A demo instance's credentials and seed status (feature 42 §7). */
+export interface DemoInfo {
+    username: string
+    password: string
+    status: 'seeding' | 'processing' | 'ready' | 'failed'
+    error?: string
+    warnings?: string[]
+}
+
 /** Bootstrap discovery shape returned by `GET /archypix-resolver/info` (feature 25). */
 export interface ResolverInfo {
     is_resolver: boolean
     /** Base URL for the heavier surface: `${api_url}/api/public/register`, `/api/resolver-admin/...`. */
     api_url: string
+    /** The answering resolver's or backend's version. */
+    version?: string
+    demo?: DemoInfo
 }
 
 export interface ResolvedConnection {
@@ -26,17 +38,22 @@ function normalizeBase(url: string): string {
  * Throws a human-readable error on failure.
  */
 export async function getResolverInfo(domain: string): Promise<ResolverInfo> {
+    return getInfoAt(originFor(domain), domain)
+}
+
+/** `GET {origin}/archypix-resolver/info`; a backend answers it at its own origin too. */
+export async function getInfoAt(origin: string, label = origin): Promise<ResolverInfo> {
     let res: Response
     try {
-        res = await fetch(`${originFor(domain)}/archypix-resolver/info`, {headers: {Accept: 'application/json'}})
+        res = await fetch(`${origin}/archypix-resolver/info`, {headers: {Accept: 'application/json'}})
     } catch {
-        throw new Error(`Could not reach ${domain}. Check the domain and that it is online.`)
+        throw new Error(`Could not reach ${label}. Check the domain and that it is online.`)
     }
     if (!res.ok) {
-        throw new Error(`Discovery on ${domain} failed (HTTP ${res.status}).`)
+        throw new Error(`Discovery on ${label} failed (HTTP ${res.status}).`)
     }
     const info = (await res.json()) as ResolverInfo
-    return {is_resolver: !!info.is_resolver, api_url: normalizeBase(info.api_url)}
+    return {...info, is_resolver: !!info.is_resolver, api_url: normalizeBase(info.api_url)}
 }
 
 /**

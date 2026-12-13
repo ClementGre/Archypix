@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub struct ResolverInfo {
     is_resolver: bool,
     api_url: String,
+    version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    demo: Option<crate::services::demo::DemoInfo>,
 }
 
 /// `GET /archypix-resolver/info` — bootstrap discovery (feature 25). Answered directly at whatever
@@ -22,6 +25,8 @@ pub async fn info(State(state): State<AppState>) -> Json<ResolverInfo> {
     Json(ResolverInfo {
         is_resolver: false,
         api_url: settings::public_base_url(&state.settings),
+        version: archypix_common::version::build_version(env!("CARGO_PKG_VERSION")),
+        demo: state.demo.as_ref().map(|d| d.read().unwrap().clone()),
     })
 }
 

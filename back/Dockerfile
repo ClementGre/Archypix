@@ -25,6 +25,9 @@ COPY back/migrations ./back/migrations
 COPY back/src ./back/src
 COPY common/src ./common/src
 COPY ml/src ./ml/src
+# The build commit, shown in `/archypix-resolver/info` and keying the demo seed (feature 42).
+ARG GIT_SHA=
+ENV GIT_SHA=$GIT_SHA
 # ONNX Runtime (the text encoder, feature 40 §13.1) is fetched by `ort` at build time, linked statically.
 RUN find common/src ml/src back/src -type f -exec touch {} + && cargo build --release -p archypix-back
 

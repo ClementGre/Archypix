@@ -38,6 +38,7 @@ fn input(tag: &str, name: &str) -> PublicShareInput {
         allow_share_back: false,
         conv_allow_exif_edit: false,
         conv_future: true,
+        token: None,
     }
 }
 

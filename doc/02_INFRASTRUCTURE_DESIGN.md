@@ -8,7 +8,8 @@
       - Resolution endpoint: answer `GET /archypix-resolver/resolve?user=&domain=` with `{ backend_url }` (one HTTP call). Plus
         `GET /archypix-resolver/info` bootstrap discovery (`{ is_resolver, api_url }`) — the two fixed,
         directly-callable
-        paths. A standalone backend answers `/archypix-resolver/info` (`is_resolver:false`, its own public URL) **and** `/archypix-resolver/resolve`
+        paths. Every backend answers `/archypix-resolver/info` at its own domain (`is_resolver:false`, its own public URL, its `version`,
+        and `demo` in demo mode); a standalone backend also answers `/archypix-resolver/resolve`
         (confirms the user exists, returns its own public URL), so a single-domain deployment can forward the prefix from the global domain to the
         backend and resolve without a resolver.
       - User registration routing: `POST /api/public/register` (under the resolver's `/archypix-resolver` prefix; the frontend reaches it via the
@@ -94,6 +95,21 @@
     and the root (so a proxy may strip it or not). The manifest and service worker use only relative
     URLs, so a prefix or domain change needs no rebuild; the service worker caches the app shell only,
     never API, resolver or presigned-picture responses.
+  - **Sessions** (feature 42 §8.2): tokens are stored per instance, so the same-origin public website
+    and a session on another instance never overwrite each other.
+  - **Menu links**: `VITE_MENU_LINKS` (JSON `[{label, url, icon?}]`, written to `env.js` like the other
+    vars) adds links out of the app to the user menu and the login page; in production it points back to the
+    public website at `/?noredirect`, which otherwise redirects a logged-in visitor to the app.
+
+- Demo instance (feature 42 §2.10): a separate app instance — its own front at `demo.archypix.com`
+  (global domain = that host), and a standalone backend at `demo-back.archypix.com` with
+  `GLOBAL_DOMAIN=demo.archypix.com`, `DEMO_FIXTURE_DIR` pointing at a mounted copy of `demo/fixture`,
+  and `demo.archypix.com/archypix-resolver/*` routed to it (above the front's router) for discovery.
+  Read-only over HTTP, its `demo_seed` routine rebuilds the demo accounts. It shares a worker (which
+  needs its ML models) and may share Postgres/Redis like any backend; its `CORS_ORIGINS` must include
+  the demo front's origin. The images carry a build commit (`GIT_SHA`). In the dev stack:
+  `backend-demo` (`demo-back.archypix.test`) + `worker-demo` + `front-demo` (`demo.archypix.test`),
+  started alone with `--no-deps`.
 
 **Invariants**
 

@@ -124,6 +124,10 @@ EXISTS (SELECT 1 FROM tags t JOIN tag_metadata m
         WHERE t.picture_id = p.id)
 ```
 
+It lives once in Rust (`SENSITIVE_EXISTS`, `repository/picture.rs`), spliced into the listing queries;
+its set form, `sensitive_pictures(holder)` (an inlinable SQL function, migration 0040), is what the
+`query!` cover queries join (feature 40 §12). The two are kept in step.
+
 - **Derived field.** `sensitive: bool` on `PictureListItem` and `PictureDetail`, like `has_gps`,
   computed per page by `PictureRepository::sensitive_ids` (one query over the page's ids).
 - **Filter.** `ScopeParams.sensitive: PresenceFilter` (`any` default | `present` | `missing`) → a
@@ -220,7 +224,8 @@ ALTER TABLE user_settings
 
 1. [x] Migration — `tag_metadata.sensitive`, `sensitive_display_mode` enum, `user_settings` column.
 2. [x] `TagMetadataRepository` — the field in upsert/list; root rejected at the patch.
-3. [x] Listing — one `SENSITIVE_EXISTS` fragment for the filter arm and `sensitive_ids` (§12),
+3. [x] Listing — one `SENSITIVE_EXISTS` fragment (§5, with its set form `sensitive_pictures()`) for
+   the filter arm and `sensitive_ids` (§12),
    derived `sensitive` on list item and detail, `ScopeParams.sensitive` → `PictureListFilter`;
    public listing/detail against the owner.
 4. [x] Settings API field; `GET`/`PUT` tag meta field.
@@ -236,6 +241,11 @@ ALTER TABLE user_settings
     tag, flags scoped to the row holder, root rejection and prune-on-unflag, the presence filter on the
     listing, Hidden *select all* vs explicit ids through selection resolution, the settings default and
     patch. The veil itself is frontend-only and covered by the build (34 §15.12).
+11. [x] Covers prefer non-sensitive pictures (40 §12): the cover queries join the holder's
+    `sensitive_pictures()` set once (§5) and order by membership; read-time fallback in `GET /tags`; the client's child-cover walk
+    (`pickCover`). Test in `back/tests/timeline.rs`.
+12. [x] Reveal controls: the *Show all sensitive…* link on its own pill (it vanished on a light
+    blurhash), dropped in a box too narrow for it.
 
 ## 12. Deviations taken while implementing
 

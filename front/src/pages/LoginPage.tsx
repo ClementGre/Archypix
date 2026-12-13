@@ -11,8 +11,11 @@ import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
 import {Logo} from '@/components/common/Logo'
+import {MenuLinksFooter} from '@/components/common/MenuLinks'
 import {cn} from '@/lib/utils'
-import {getPreferredInstance, GLOBAL_DOMAIN, setPreferredInstance} from '@/lib/constants'
+import {getFormInstance, GLOBAL_DOMAIN, originFor, setFormInstance} from '@/lib/constants'
+import {useInstanceInfo} from '@/hooks/useInstanceInfo'
+import {useDebouncedValue} from '@/hooks/useDebouncedValue'
 import {type LoginForm, loginFormSchema} from '@/lib/schemas'
 import {login} from '@/api/auth'
 import {apiErrorMessage} from '@/api/client'
@@ -31,18 +34,29 @@ export default function LoginPage() {
         register,
         handleSubmit,
         watch,
+        getValues,
+        setValue,
         formState: {errors, isSubmitting},
     } = useForm<LoginForm>({
         resolver: zodResolver(loginFormSchema),
-        defaultValues: {username: '', instance: getPreferredInstance(), password: ''},
+        defaultValues: {username: '', instance: getFormInstance(), password: ''},
     })
 
     const instance = watch('instance')
 
     // Persist the chosen instance so login and register stay in sync.
-    useEffect(() => setPreferredInstance(instance), [instance])
+    useEffect(() => setFormInstance(instance), [instance])
 
-    const onSubmit = async (values: LoginForm) => {
+    // A demo instance prefills its account (feature 42 §8.3); the visitor still clicks Sign in.
+    const settledInstance = useDebouncedValue(instance || GLOBAL_DOMAIN, 400)
+    const demo = useInstanceInfo(originFor(settledInstance)).data?.demo
+    useEffect(() => {
+        if (!demo || getValues('username') || getValues('password')) return
+        setValue('username', demo.username)
+        setValue('password', demo.password)
+    }, [demo, getValues, setValue])
+
+    const signIn = async (values: LoginForm) => {
         try {
             await login(values.username, values.password, values.instance)
             // Start from a clean cache so no stale data from a prior session leaks in.
@@ -54,7 +68,7 @@ export default function LoginPage() {
     }
 
     return (
-        <div className="flex min-h-dvh items-center justify-center bg-background p-6">
+        <div className="flex min-h-dvh flex-col items-center justify-center bg-background p-6">
             <Card className="w-full max-w-md">
                 <CardHeader className="space-y-1">
                     <CardTitle className={"flex justify-center"}>
@@ -63,7 +77,7 @@ export default function LoginPage() {
                     <CardDescription className={"flex justify-center"}>Sign in to your photo library.</CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+                    <form onSubmit={handleSubmit(signIn)} className="space-y-4" noValidate>
                         {/* Handle field: @username:instance, instance editable on click */}
                         <div className="space-y-1.5">
                             <Label>Account</Label>
@@ -134,6 +148,7 @@ export default function LoginPage() {
                     </p>
                 </CardContent>
             </Card>
+            <MenuLinksFooter/>
         </div>
     )
 }

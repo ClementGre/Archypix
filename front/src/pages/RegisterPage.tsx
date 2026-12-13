@@ -11,7 +11,7 @@ import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
 import {cn} from '@/lib/utils'
-import {getPreferredInstance, GLOBAL_DOMAIN, setPreferredInstance} from '@/lib/constants'
+import {getFormInstance, GLOBAL_DOMAIN, setFormInstance} from '@/lib/constants'
 import {type RegisterForm, registerFormSchema} from '@/lib/schemas'
 import {login, register as registerUser} from '@/api/auth'
 import {getRegistrationInfo, previewInvite} from '@/api/invites'
@@ -39,7 +39,7 @@ export default function RegisterPage() {
         formState: {errors, isSubmitting},
     } = useForm<RegisterForm>({
         resolver: zodResolver(registerFormSchema),
-        defaultValues: {username: '', instance: getPreferredInstance(), display_name: '', email: '', password: ''},
+        defaultValues: {username: '', instance: getFormInstance(), display_name: '', email: '', password: ''},
     })
 
     const instance = watch('instance')
@@ -66,7 +66,7 @@ export default function RegisterPage() {
     const blocked = inviteRequired && !hasValidInvite
 
     // Persist the chosen instance so login and register stay in sync.
-    useEffect(() => setPreferredInstance(instance), [instance])
+    useEffect(() => setFormInstance(instance), [instance])
 
     const onSubmit = async (values: RegisterForm) => {
         try {

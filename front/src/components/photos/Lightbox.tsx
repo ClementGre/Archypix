@@ -590,10 +590,11 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
             >
                 <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm leading-tight">{current.filename ?? 'Untitled'}</span>
-                    <span className="flex flex-wrap items-center gap-x-2 text-xs leading-tight text-white/60">
-                        <span>{index !== -1 ? index + 1 : '–'} / {items.length}</span>
-                        {meta && <span>· {meta}</span>}
-                        {ownerHandle && <span className="text-white/70">· {ownerHandle}</span>}
+                    {/* One line; size, type and owner only from `sm` up. */}
+                    <span className="flex items-center gap-x-2 overflow-hidden whitespace-nowrap text-xs leading-tight text-white/60">
+                        <span className="shrink-0">{index !== -1 ? index + 1 : '–'} / {items.length}</span>
+                        {meta && <span className="hidden truncate sm:inline">· {meta}</span>}
+                        {ownerHandle && <span className="hidden truncate text-white/70 sm:inline">· {ownerHandle}</span>}
                         {trashed && (
                             <span className="rounded bg-destructive/80 px-1 text-[10px] font-medium text-white">In trash</span>
                         )}
@@ -613,24 +614,26 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                     </ToggleButton>
                 )}
 
-                {/* View controls: original quality, carousel, top-bar pin, fullscreen. */}
-                {source.canDownload && (
-                    <ToggleButton active={originalQuality} onClick={toggleOriginalQuality}
-                                  title={originalQuality ? 'Original quality: on' : 'Original quality: off'}>
-                        <Sparkles className="h-4 w-4"/>
-                    </ToggleButton>
-                )}
+                {/* View controls: carousel; original quality, top-bar pin and fullscreen from `sm` up,
+                    so a phone keeps room for the filename. */}
                 <ToggleButton active={carVisible} onClick={toggleCarousel} title={carVisible ? 'Hide carousel' : 'Show carousel'}>
                     <Images className="h-4 w-4"/>
                 </ToggleButton>
-                <ToggleButton active={barVisible} onClick={toggleTopBar} title={barVisible ? 'Hide top bar' : 'Pin top bar'}>
-                    <PanelTop className="h-4 w-4"/>
-                </ToggleButton>
-                <ToggleButton active={fullscreen} onClick={toggleFullscreen} title={fullscreen ? 'Exit full screen' : 'Full screen'}>
-                    {fullscreen ? <Minimize2 className="h-4 w-4"/> : <Maximize2 className="h-4 w-4"/>}
-                </ToggleButton>
-
-                {(source.canDownload || !source.readOnly) && <div className="mx-1 h-5 w-px bg-white/15"/>}
+                <div className="hidden sm:contents">
+                    {source.canDownload && (
+                        <ToggleButton active={originalQuality} onClick={toggleOriginalQuality}
+                                      title={originalQuality ? 'Original quality: on' : 'Original quality: off'}>
+                            <Sparkles className="h-4 w-4"/>
+                        </ToggleButton>
+                    )}
+                    <ToggleButton active={barVisible} onClick={toggleTopBar} title={barVisible ? 'Hide top bar' : 'Pin top bar'}>
+                        <PanelTop className="h-4 w-4"/>
+                    </ToggleButton>
+                    <ToggleButton active={fullscreen} onClick={toggleFullscreen} title={fullscreen ? 'Exit full screen' : 'Full screen'}>
+                        {fullscreen ? <Minimize2 className="h-4 w-4"/> : <Maximize2 className="h-4 w-4"/>}
+                    </ToggleButton>
+                    {(source.canDownload || !source.readOnly) && <div className="mx-1 h-5 w-px bg-white/15"/>}
+                </div>
 
                 {source.canDownload && (
                     <button

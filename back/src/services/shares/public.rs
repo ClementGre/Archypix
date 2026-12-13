@@ -659,6 +659,8 @@ pub struct PublicShareInput {
     pub allow_share_back: bool,
     pub conv_allow_exif_edit: bool,
     pub conv_future: bool,
+    /// A fixed token (the demo's public link, feature 42); otherwise a fresh one.
+    pub token: Option<String>,
 }
 
 #[tracing::instrument(skip(db, _settings, input), fields(owner_id = %owner_id))]
@@ -677,7 +679,7 @@ pub async fn create_public_share(
     let password_hash = hash_optional_password(input.password.as_deref())?;
     // Share-back needs originals (convert ⇒ a real share); forced on when uploads are allowed (§4).
     let allow_share_back = input.allow_originals && (input.allow_share_back || input.allow_upload);
-    let token = PublicShare::generate_token();
+    let token = input.token.unwrap_or_else(PublicShare::generate_token);
     PublicShareRepository::create(
         db,
         owner_id,

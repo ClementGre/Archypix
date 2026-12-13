@@ -12,14 +12,43 @@ export function isTrashShortcut(e: KeyboardEvent): boolean {
     return e.key === 'Delete' || ((e.metaKey || e.ctrlKey) && e.key === 'Backspace')
 }
 
-/** Clipboard write that reports failure instead of throwing (insecure context, no user activation). */
+/** Clipboard write that reports failure instead of throwing. Every copy goes through it: plain-http
+ *  origins have no `navigator.clipboard`, so it falls back to `execCommand('copy')`. */
 export async function copyText(text: string): Promise<boolean> {
     try {
         await navigator.clipboard.writeText(text)
         return true
     } catch {
-        return false
+        return legacyCopy(text)
     }
+}
+
+function legacyCopy(text: string): boolean {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
+    // Inside an open modal dialog, focus outside it is trapped back: append where focus is.
+    const host = document.activeElement?.closest('[role="dialog"]') ?? document.body
+    host.appendChild(area)
+    area.select()
+    try {
+        return document.execCommand('copy')
+    } catch {
+        return false
+    } finally {
+        area.remove()
+    }
+}
+
+/** Random v4 UUID; `crypto.randomUUID` only exists in secure contexts (LAN self-hosts over http). */
+export function uuid(): string {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+    const b = crypto.getRandomValues(new Uint8Array(16))
+    b[6] = (b[6] & 0x0f) | 0x40
+    b[8] = (b[8] & 0x3f) | 0x80
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
 // ── Thumbnails ─────────────────────────────────────────────────────────────────

@@ -97,14 +97,14 @@ function incomingShareIdForTag(wire: string, shares: IncomingShareResponse[]): s
 /** The **whole** path, display names substituted; the raw ltree path in the tooltip (feature 34 §5).
  *  This is a flat list with no tree around it, so a leaf on its own says nothing about which tag. */
 function TagChip({wire, onRemove, onTagClick}: { wire: string; onRemove?: () => void; onTagClick: () => void }) {
-    const {metaByPath} = useTagTree()
+    const {names} = useTagTree()
     const path = TagPath.toDisplay(wire)
     return (
         <Badge variant="secondary" className="min-w-0 max-w-full gap-1 font-normal">
             <Tooltip delayDuration={0}>
                 <TooltipTrigger asChild>
                     <button onClick={onTagClick} className="truncate hover:text-primary">
-                        {displayPath(wire, metaByPath)}
+                        {displayPath(wire, names)}
                     </button>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-[16rem] break-all text-xs">{path}</TooltipContent>
@@ -200,7 +200,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
     const [, setSp] = useSearchParams()
     const {update} = useGalleryParams()
     const moreLikeThis = useMoreLikeThis()
-    const {metaByPath: allTagMeta} = useTagTree()
+    const {metaByPath: allTagMeta, names} = useTagTree()
     const writeTagMeta = useWriteTagMeta()
     const view = useTimelineView()
 
@@ -257,7 +257,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
     const coverTag = picture.owner_username == null && plainTags
         ? streamTagFor(plainTags, view.root, view.mode, allTagMeta) || null
         : null
-    const coverTagName = coverTag ? tagDisplay(coverTag, allTagMeta.get(coverTag)) : ''
+    const coverTagName = coverTag ? tagDisplay(coverTag, names) : ''
     const {data: outgoing} = useOutgoingShares()
     const {data: incoming} = useIncomingShares()
 
@@ -512,7 +512,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                         <p className="flex items-center gap-1 text-xs text-red-600 dark:text-red-400">
                             <Lock className="h-3 w-3 shrink-0"/>
                             <span className="truncate">
-                                Sensitive{sensitiveVia.length > 0 && ` — via ${sensitiveVia.map((p) => displayPath(p, allTagMeta)).join(', ')}`}
+                                Sensitive{sensitiveVia.length > 0 && ` — via ${sensitiveVia.map((p) => displayPath(p, names)).join(', ')}`}
                             </span>
                         </p>
                     )}

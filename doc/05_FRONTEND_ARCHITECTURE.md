@@ -57,7 +57,10 @@ There is **no `VITE_API_BASE_URL`**. Flow:
    the owning `backend_url`.
 2. **Login** (`api/auth.ts` → `login`) resolves the connection, POSTs `/api/auth/login` at `backendUrl`,
    stores `{ accessToken, refreshToken, backendUrl, instance, isResolver, resolverUrl }` in the auth
-   store, then loads `/api/auth/me`. `isResolver` gates the **Fleet dashboard** entry in the `TopBar`.
+   store, then loads `/api/auth/me`. The store keeps **one session per instance** (`archypix_auth` =
+   `{ sessions: { [instance]: … } }`, feature 42 §8.2) and loads the one of the tab's instance; logout
+   drops only that one. The shape is a contract with the same-origin public website, which may read
+   `sessions[domain].user`. `isResolver` gates the **Fleet dashboard** entry in the `TopBar`.
    Both **login** (`LoginPage`) and **logout** (`TopBar`) call `queryClient.clear()` so no cached query
    from a previous session ever bleeds into the next user's view.
 3. **Authenticated calls** go through `api/client.ts` → `apiClient` (a single axios instance). Its request interceptor reads `backendUrl` +
@@ -71,15 +74,35 @@ There is **no `VITE_API_BASE_URL`**. Flow:
 
 **Path prefix (feature 41 §5.1):** `lib/constants.ts` → `APP_BASE` = `new URL('.', document.baseURI)` (the container rewrites
 `<base href>` from `APP_BASE_PATH`; `import.meta.env.BASE_URL` is `./` in the relative build) and `ROUTER_BASENAME` for `BrowserRouter`.
-Every app-absolute URL the front builds (invite links, public share links, the service worker) derives from `APP_BASE`.
+Every app-absolute URL the front builds (invite links, public share links, the service worker, `public/` assets like the
+`Logo`) derives from `APP_BASE`; nothing references the site root.
+Every clipboard write goes through `lib/utils` → `copyText`, which falls back to `execCommand('copy')` where
+`navigator.clipboard` is missing (plain-http origins).
 
-**Env** (`.env`, all `VITE_`-prefixed, documented in `.env.example`): `VITE_GLOBAL_DOMAIN`, `VITE_USE_HTTPS`. Resolved in
-`lib/constants.ts` (`GLOBAL_DOMAIN`, `USE_HTTPS`, `SCHEME`, `originFor(domain)`). Cross-instance picture fetching relies on dev `CORS_ORIGINS=*`.
+**Env** (`.env`, all `VITE_`-prefixed, documented in `.env.example`): `VITE_GLOBAL_DOMAIN`, `VITE_USE_HTTPS`,
+`VITE_MENU_LINKS`. Resolved in `lib/constants.ts` (`GLOBAL_DOMAIN`, `USE_HTTPS`, `SCHEME`, `originFor(domain)`, `APP_VERSION`
+from `package.json` + `GIT_SHA` at build, `MENU_LINKS`).
+
+**Menu links:** `VITE_MENU_LINKS` is a JSON array of `{label, url, icon?}` (links out of the app, e.g. the public website at
+`/?noredirect`, later billing). `MENU_LINKS` keeps the valid entries (invalid JSON or entries are dropped with a console warning;
+http(s) only), resolves relative urls against the origin, not `APP_BASE`, and maps `icon` to `globe` / `credit-card` / `book` /
+`external-link` (default). `common/MenuLinks` renders them as a user-menu group above *About* / *Log out* and as a login-page footer.
+
+**Active instance:** `getActiveInstance()` (whose session the tab uses) returns the last login's instance
+(`localStorage` `archypix_instance`), else `GLOBAL_DOMAIN`; only `setSession` changes it.
+
+**Demo (feature 42 §8.3):** `hooks/useInstanceInfo` reads `/archypix-resolver/info` at an origin (versions, `demo`), polling a
+refreshing demo every 30 s until `ready`. The demo is its own front deployment (global domain = the demo's). The login page
+prefills the demo account when the instance is a demo; `layout/DemoStatus` (*Demo · read-only* or *Demo · refreshing…*,
+*Photo credits*, the `MENU_LINKS`) sits in the `StatusBar`'s middle on desktop and as a thin extra row on mobile while the
+session's backend is one;
+`api/client.ts` turns a `403 demo_read_only` into one toast. `layout/AboutDialog` (user menu → *About*) shows the app's,
+the backend's and the resolver's versions. Cross-instance picture fetching relies on dev `CORS_ORIGINS=*`.
 
 The **login and register pages** share the handle as an editable control: `@<username>` + a click-to-edit instance field defaulting to
 `GLOBAL_DOMAIN`,
-so a user can authenticate or register against any instance. The chosen instance is persisted (`getPreferredInstance`/`setPreferredInstance` in
-`lib/constants.ts`, `localStorage` key `archypix_instance`) so the two pages stay in sync. Both render `InstanceHealthWarning`
+so a user can authenticate or register against any instance. The field is remembered per tab (`getFormInstance`/`setFormInstance` in
+`lib/constants.ts`, `sessionStorage`, defaulting to the active instance) so the two pages stay in sync without switching other tabs. Both render `InstanceHealthWarning`
 (`components/common/`, feature 25), which actively **pings** `{instance}/archypix-resolver/info` and shows a message only on a *real* problem —
 unreachable, or reachable-but-CORS-blocked (a normal fetch that resolves ⇒ CORS ok; a throw + a `no-cors` probe that succeeds ⇒ CORS blocked;
 both throw ⇒ down) — and nothing when the instance is healthy.
@@ -206,6 +229,9 @@ descriptor and EXIF dry-run previews.
 **Tag paths** are dot-separated ltree **wire form** (`Photos.Travel.Alps`) on the wire and slash **display form** (`/Photos/Travel/Alps`) in the UI.
 Convert via `lib/utils.ts` → `TagPath`: `toDisplay`, `toWire`, `segments`, `leaf`, `isProtected`. Share identities encode `@`→`_AT_`, `.`→`_DOT_`
 within a label (e.g. `SharedToMe.alice_AT_ex_DOT_com.Photos`). `SharedToMe` is the reserved **protected** prefix.
+
+**Client ids:** `uuid()` (`lib/utils.ts`), never `crypto.randomUUID` directly — the latter only exists in secure contexts, and
+self-hosts are often reached over plain http on a LAN.
 
 ---
 
@@ -408,8 +434,8 @@ dependency, so the map is driven imperatively. The loader + typed surface live i
 `components/common/MapView` renders it in three modes — **point** (a draggable pin; EXIF GPS picking), **bbox** (a
 rectangle with draggable corner + centre handles), **circle** (centre + radius handles) — reused by both `GpsPickerPopover`
 (point) and the rules' `MapZonePopover` (bbox/circle). The **basemap is user-selectable** (`BASEMAPS` in `lib/leaflet.ts`:
-Streets = CARTO Voyager default, Satellite = Esri World Imagery, OSM, Light, Dark — all free/no-key, choice persisted in
-`stores/mapStyle.ts`). `MapView` also offers a **"center on my location"** control, an **enlarge** button (opens the map
+Streets = OpenStreetMap default, Satellite = Esri World Imagery — keyless, with attribution; CARTO's styles were dropped
+when they started requiring a key; choice persisted in `stores/mapStyle.ts`, an unknown stored id falls back to Streets). `MapView` also offers a **"center on my location"** control, an **enlarge** button (opens the map
 in a large modal `Dialog`), and **favourite locations** — saved points (localStorage, `stores/favoriteLocations.ts`)
 shown as star pins (click to centre the pin/rect/circle on them), saved via the ★ control and renamed inline (default
 name = coordinates).
@@ -418,7 +444,9 @@ name = coordinates).
 payload — see feature 34; a plain click sets the `tag` filter as the sole include and **clears any compound
 filter + active `hierarchy`/`hpath`**; auto-expands the *strict* ancestors of the active tag (a click never expands the tag itself — only its chevron does; a collapsed ancestor shows a dot) and scrolls it into view when it changes. A tag with no colour inherits its nearest coloured ancestor's as a lighter left bar and hash tint. Rows show the
 tag's **display name** alone — the ltree label appears beside it only on a sibling-name collision (§5) — with the full path on hover and in the `…`
-menu's header,
+menu's header. Names resolve once, in `tagNames` (`useTagTree().names`, read by `display`/`displayPath` on every flat surface): own
+`display_name` → the payload's `group_name` (a view tree's group, feature 40 §10.4) → a built-in root name (`SharedToMe` → *Shared with
+me*) → the leaf label,
 plus a **share badge** (avatar stack ≤3 / `Share2` + count for outgoing, `Link2` for public links, a fainter marker on descendants of a
 shared tag — all computed client-side by prefix from the already-fetched share lists) opening a popover with recipients, status, revoke, copy-link and
 "Share with someone else…". The row's trailing slot carries the **picture count**, which the `…` trigger *replaces* on hover (and permanently on
@@ -704,8 +732,8 @@ block alone, so it never renders twice.
   changes, so a section is always a contiguous run.
 - **Blocks** sit at the top of the section their sort-leading endpoint falls into (`in_sections`) or once before the first section (`top`);
   undated children flush at the end. A block shows cover (oriented — thumbnails are stored in raw pixel orientation) / display name / date range /
-  count — the cover is the payload's resolved one (explicit → group → most recent, feature 40 §12), an ancestor without one taking its first
-visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its count under `inc`/`exc` (counts come from the unfiltered tag payload). Blocks lay out on their
+  count — the cover is the payload's resolved one (explicit → group → most recent, non-sensitive first, feature 40 §12), an ancestor
+without one, or with a derived sensitive one, taking its first non-sensitive child's (`pickCover`, `lib/tagTree.ts`) — is a photo **drop target**, and hides its count under `inc`/`exc` (counts come from the unfiltered tag payload). Blocks lay out on their
   own `auto-fill` **grid** rather than the photos' justified flex rows: a tag has no aspect ratio, so every tile takes one track and a short last
   row keeps the size of a full one. Covers use `OrientedFillImage`, which fills the smallest containing square for 90°/270° thumbnails — the tile
   has no display ratio to transpose against. Clicking a tile **opens** the tag (makes it the view root); on rectangles the bottom label strip, on round tiles the label's chevron, **expands** it in place. Under a date sort, dated tiles follow it (leading endpoint), otherwise the tree order.

@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod demo;
 pub mod hierarchy;
 pub mod geo;
 pub mod grouping;

@@ -47,15 +47,16 @@ export function VeilFill({veil, blurhash, orientation, width, height, revealId, 
 function RevealControls({id}: { id: string }) {
     const setRevealed = useSensitiveStore((s) => s.setRevealed)
     return (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <div className="@container absolute inset-0 flex flex-col items-center justify-center gap-2 p-2" onClick={(e) => e.stopPropagation()}>
             <button
                 onClick={() => setRevealed(id, true)}
-                className="flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-sm text-white hover:bg-black/75"
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/60 px-3 py-1.5 text-sm text-white hover:bg-black/75"
             >
                 <Eye className="h-4 w-4"/> Reveal
             </button>
+            {/* On its own pill: a light blurhash would swallow bare text. Dropped in a narrow box. */}
             <ShowAllMenu>
-                <button className="rounded-full px-2 py-0.5 text-xs text-white/80 hover:bg-black/40 hover:text-white">
+                <button className="hidden whitespace-nowrap rounded-full bg-black/50 px-2 py-0.5 text-xs text-white/90 hover:bg-black/70 hover:text-white @[8rem]:block">
                     Show all sensitive…
                 </button>
             </ShowAllMenu>

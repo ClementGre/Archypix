@@ -19,19 +19,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// After a write: the model recomputes and the pipeline re-projects; a slug change or merge under a
-/// primary tree runs as a tag rename.
-fn after_write(state: &AppState, user_id: Uuid, model_id: Uuid, edited: GroupEdited) {
-    match edited.rename {
-        // The cascade wakes the model once the rename committed.
-        Some(rename) => state.routines.tag_rename.trigger(rename),
-        None => {
-            state.routines.models.wake_model(model_id);
-            state.routines.pipeline.trigger(user_id);
-        }
-    }
-}
-
 /// `GET /grouping-models` — the caller's models, the starter concepts (§7.2) and the concept / probe
 /// default thresholds in force (§17).
 #[tracing::instrument(skip(auth, state), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
@@ -84,7 +71,7 @@ pub async fn edit_face(
     services::user_settings::require_faces(&state.db, user_id).await?;
     let (model_id, out) =
         faces::edit_face(&state.db, &state.text, user_id, id, face_id, body).await?;
-    after_face_write(&state, user_id, Some(model_id), id).await;
+    faces::after_write(&state, user_id, Some(model_id), id).await;
     Ok(Json(out))
 }
 
@@ -99,7 +86,7 @@ pub async fn draw_face(
     let user_id = auth.user_id()?;
     services::user_settings::require_faces(&state.db, user_id).await?;
     let (model_id, out) = faces::draw_face(&state.db, &state.text, user_id, id, body).await?;
-    after_face_write(&state, user_id, Some(model_id), id).await;
+    faces::after_write(&state, user_id, Some(model_id), id).await;
     Ok(Json(out))
 }
 
@@ -113,17 +100,8 @@ pub async fn flag_unknown_faces(
     let user_id = auth.user_id()?;
     services::user_settings::require_faces(&state.db, user_id).await?;
     let (model_id, out) = faces::flag_unknown(&state.db, &state.text, user_id, id).await?;
-    after_face_write(&state, user_id, model_id, id).await;
+    faces::after_write(&state, user_id, model_id, id).await;
     Ok(Json(out))
-}
-
-/// A face write may name a person (metadata) and changes the picture's decisions.
-async fn after_face_write(state: &AppState, user_id: Uuid, model_id: Option<Uuid>, picture: Uuid) {
-    services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
-    if let Some(model_id) = model_id {
-        state.routines.models.wake_pictures(model_id, &[picture]);
-    }
-    state.routines.pipeline.trigger(user_id);
 }
 
 #[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
@@ -165,7 +143,7 @@ pub async fn update(
         // A new category level may have been seeded with view defaults.
         services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
     }
-    after_write(&state, user_id, id, GroupEdited::default());
+    GroupEdited::default().wake(&state.routines, user_id, id);
     Ok(Json(model))
 }
 
@@ -211,7 +189,7 @@ pub async fn create_group(
 ) -> Result<Json<ModelGroup>, AppError> {
     let user_id = auth.user_id()?;
     let group = board::create_group(&state.db, user_id, id, body).await?;
-    after_write(&state, user_id, id, GroupEdited::default());
+    GroupEdited::default().wake(&state.routines, user_id, id);
     Ok(Json(group))
 }
 
@@ -225,7 +203,7 @@ pub async fn update_group(
     let user_id = auth.user_id()?;
     let edited = board::update_group(&state.db, user_id, id, gid, body).await?;
     services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
-    after_write(&state, user_id, id, edited);
+    edited.wake(&state.routines, user_id, id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -243,7 +221,7 @@ pub async fn merge_group(
 ) -> Result<Json<Value>, AppError> {
     let user_id = auth.user_id()?;
     let edited = board::merge_group(&state.db, user_id, id, gid, body.into).await?;
-    after_write(&state, user_id, id, edited);
+    edited.wake(&state.routines, user_id, id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -256,7 +234,7 @@ pub async fn delete_group(
     let user_id = auth.user_id()?;
     board::delete_group(&state.db, user_id, id, gid).await?;
     services::tag_metadata::bust_cache(state.cache.as_ref(), user_id).await;
-    after_write(&state, user_id, id, GroupEdited::default());
+    GroupEdited::default().wake(&state.routines, user_id, id);
     Ok(Json(json!({ "deleted": true })))
 }
 

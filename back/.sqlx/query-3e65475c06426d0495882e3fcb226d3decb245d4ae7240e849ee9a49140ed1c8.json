@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pictures p SET last_pipeline_run_at = $3\n               FROM unnest($1::uuid[], $2::timestamp[]) AS s(id, seen)\n               WHERE p.id = s.id AND p.pipeline_dirty_at IS NOT DISTINCT FROM s.seen",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TimestampArray",
+        "Timestamp"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3e65475c06426d0495882e3fcb226d3decb245d4ae7240e849ee9a49140ed1c8"
+}

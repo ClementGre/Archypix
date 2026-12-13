@@ -82,6 +82,12 @@ impl ModelRoutines {
         self.handle.trigger_debounced(ModelWake::Model(model_id));
     }
 
+    /// Re-solve no picture, only grow the people (bootstrap, discovery, auto-merge): the ML backlog
+    /// drained (§7.1).
+    pub fn wake_grow(&self, model_id: Uuid) {
+        self.wake_pictures(model_id, &[]);
+    }
+
     /// Re-solve only `pictures` (the pipeline handshake).
     pub fn wake_pictures(&self, model_id: Uuid, pictures: &[Uuid]) {
         mark(&self.pending, model_id, Some(pictures));
@@ -187,10 +193,8 @@ impl Routine for ModelRoutine {
             ModelWake::Model(id) => {
                 sync_from_db(&self.settings, &self.db).await;
                 let scope = self.pending.lock().expect("model wake lock").remove(&id);
+                // An empty set re-solves nothing but still grows the people (`wake_grow`).
                 let pictures: Option<Vec<Uuid>> = scope.flatten().map(|s| s.into_iter().collect());
-                if pictures.as_ref().is_some_and(Vec::is_empty) {
-                    return Ok(());
-                }
                 let refreshed = refresh_model(&self.db, &self.text, id, pictures.as_deref()).await;
                 if refreshed.is_err() {
                     mark(&self.pending, id, pictures.as_deref());

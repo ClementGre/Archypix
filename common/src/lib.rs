@@ -3,6 +3,7 @@ pub mod job;
 pub mod mime;
 pub mod serde_utils;
 pub mod transfer;
+pub mod version;
 
 // ── Feature 23 shared modules (feature-gated so lean consumers like the worker opt in) ──────────
 #[cfg(feature = "auth")]

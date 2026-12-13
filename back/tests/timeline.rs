@@ -517,3 +517,44 @@ async fn place_fields_in_rules(db: PgPool) {
     assert!(has(tag_rows(&db, lib.pics["home"][0]).await));
     assert!(!has(tag_rows(&db, lib.pics["rome"][0]).await));
 }
+
+/// A view tree's group path shows the primary path's display name (40 §10.4); covers skip sensitive
+/// pictures, at read time before the routine catches up (feature 38).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn view_trees_take_the_primary_name_and_covers_skip_sensitive(db: PgPool) {
+    use archypix_back::services::tag_metadata::{self, CoverSource};
+    let lib = setup(&db).await;
+    let cache = common::InMemoryCache::new();
+    let patch = |v: Value| serde_json::from_value(v).unwrap();
+    tag_metadata::upsert(
+        &db,
+        &cache,
+        lib.user,
+        vec![patch(json!({"tag_path": "Trips.2024.Rome_2024_02", "display_name": "Rome 2024"}))],
+    )
+    .await
+    .unwrap();
+    let tree = || async {
+        tag_metadata::list_tree(&db, &common::InMemoryCache::new(), lib.user, false)
+            .await
+            .unwrap()
+    };
+    let items = tree().await;
+    let at = |path: &str| items.iter().find(|i| i.path == path).unwrap().clone();
+    assert_eq!(at("Abroad.Rome_2024_02").group_name.as_deref(), Some("Rome 2024"));
+    assert_eq!(at("Trips.2024.Rome_2024_02").group_name, None, "its own name, in `meta`");
+
+    let cover = at("Abroad.Rome_2024_02").cover.unwrap();
+    assert_eq!(cover.source, CoverSource::Group);
+    manual(&db, lib.user, cover.picture_id, "Private").await;
+    tag_metadata::upsert(&db, &cache, lib.user, vec![patch(json!({"tag_path": "Private", "sensitive": true}))])
+        .await
+        .unwrap();
+    let items = tree().await;
+    let served = items.iter().find(|i| i.path == "Abroad.Rome_2024_02").unwrap().cover.clone().unwrap();
+    assert!(!served.sensitive && served.picture_id != cover.picture_id, "falls back to a safe one");
+
+    refresh_model(&db, &text(), lib.model, None).await.unwrap().unwrap();
+    let new = groups(&db, lib.model).await["Rome_2024_02"].2.unwrap();
+    assert_ne!(new, cover.picture_id, "the routine picks a non-sensitive member");
+}

@@ -108,60 +108,29 @@ export function loadLeaflet(): Promise<LeafletStatic> {
     return leafletPromise
 }
 
-export const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
-
-/** A selectable basemap (all free, no API key; attribution required). */
+/** A selectable basemap: keyless, with attribution (CARTO's dropped: its basemaps now need a key). */
 export interface Basemap {
     id: string
     label: string
     url: string
-    subdomains?: string
     attribution: string
     maxZoom: number
 }
 
 export const BASEMAPS: Basemap[] = [
     {
-        // CARTO Voyager — detailed streets/labels, the default. Much richer than Positron/Dark Matter.
-        id: 'voyager',
-        label: 'Streets',
-        url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-        subdomains: 'abcd',
-        attribution: '© OpenStreetMap, © CARTO',
-        maxZoom: 20,
-    },
-    {
-        // Esri World Imagery — satellite, best for locating real places.
-        id: 'satellite',
-        label: 'Satellite',
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        attribution: 'Imagery © Esri',
-        maxZoom: 19,
-    },
-    {
-        // OpenStreetMap standard — maximum street detail.
         id: 'osm',
-        label: 'OSM',
-        url: OSM_TILE_URL,
-        subdomains: 'abc',
+        label: 'Streets',
+        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         attribution: '© OpenStreetMap contributors',
         maxZoom: 19,
     },
     {
-        id: 'light',
-        label: 'Light',
-        url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-        subdomains: 'abcd',
-        attribution: '© OpenStreetMap, © CARTO',
-        maxZoom: 20
-    },
-    {
-        id: 'dark',
-        label: 'Dark',
-        url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-        subdomains: 'abcd',
-        attribution: '© OpenStreetMap, © CARTO',
-        maxZoom: 20
+        id: 'satellite',
+        label: 'Satellite',
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+        maxZoom: 19,
     },
 ]
 

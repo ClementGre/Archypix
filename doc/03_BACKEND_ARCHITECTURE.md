@@ -53,6 +53,7 @@ domain/
   predicate.rs      # feature 13: rule predicate engine (Predicate/Field/Condition + parsing)
   segmentation.rs   # feature 20: SegmentationConfig (band-list parse/validate/resolve)
   routine.rs        # routine trigger payloads (Unannounce/TagRename/ExifRecheck inputs, RecheckScope)
+  demo.rs           # feature 42: demo fixture Manifest + its pure checks against the folder
   ml.rs             # feature 40: MlStatus, analysis validation, the ml_analyze idempotency key
   grouping.rs       # feature 40: models, the group tree, decisions, GroupingConfig + projection
     concepts.rs     # feature 40: zero-shot scoring and concept membership (solve)
@@ -81,6 +82,7 @@ repository/
   grouping.rs     # feature 40: models, groups, rejections, derived_members, the scope-gate SQL
   dedup.rs        # feature 11: content-dedup group queries (candidate keys, group rows, survivor/
                   # promote/boomerang mutations)
+  demo.rs         # feature 42: the single demo_seed row
 
 clients/
   federation.rs     # FederationClient struct (bounded reqwest client, feature 28 §4.1) + trace headers
@@ -100,6 +102,8 @@ services/
   selection.rs      # feature 14: PictureSelection/PictureFilter → ResolvedSelection (membership term)
   aggregate.rs      # feature 14: type-aware summary/tags/exif aggregation + dry-run shape
   dedup.rs          # feature 11: classify_arrival (boomerang guard) — the inline, non-routine half
+  demo.rs           # feature 42: fixture loading, the demo seed steps (reset, accounts, upload, shares,
+                    #   people and trip naming, face pins, tag display options), idle check and demo status
   ml.rs             # feature 40: record_analysis, the drain pass, GC, status reads
     text.rs         # feature 40: TextEncoder (lazy SigLIP 2 text tower + prompt cache)
   grouping.rs       # feature 40: load a model, tree validation, the pipeline's RunModels/BatchModels
@@ -141,6 +145,7 @@ services/
 
 api/
   middleware/auth_user.rs / auth_admin.rs / auth_resolver.rs / auth_federation.rs / auth_worker.rs
+  middleware/demo_gate.rs # feature 42: demo-mode read-only gate (default deny, mounted only in demo mode)
   user/auth.rs / users.rs / pictures.rs / settings.rs / shares.rs / tags.rs / jobs.rs / tagging_services.rs / hierarchies.rs
   user/public_shares.rs # feature 27: owner management + logged-in visitor Convert (save-copy/subscribe)
   user/public_view.rs   # feature 27: unauthenticated token-gated view + anonymous contribution (mounted in public_routes)
@@ -167,6 +172,7 @@ routines/            # the concrete routines — application work, above service
                      # trashed pictures — unannounce + delete tracking, S3 cleanup, hard-delete
   storage_reconcile.rs # feature 22: StorageReconcileTask (sweep-only) — recompute user_storage
                      # counters from scratch + refresh the Redis committed mirror
+  demo.rs            # feature 42: demo_seed routine (demo mode only; spawned after AppState)
   pipeline/
     evaluation.rs    # per-user tag service evaluation + reconciliation, then announcement
     dedup.rs         # feature 11: content-dedup reconciler (serial per user) — survivor selection,
@@ -210,6 +216,11 @@ tagging services against dirty pictures and reconciles tag assignments; `sweep` 
 
 **Dirty picture detection** — `pictures.last_pipeline_run_at IS NULL` on new/invalidated pictures; `tagging_services.last_invalidated_at` bumps on
 config changes. Dirty = `last_pipeline_run_at IS NULL OR last_pipeline_run_at < last_invalidated_at` for any enabled service.
+A run takes `run_at` from the database clock and loads its dirty pictures before the grouping models.
+Every invalidation, by any path, stamps `pictures.pipeline_dirty_at` (a trigger on `last_pipeline_run_at`
+set to NULL); `mark_run` marks a picture done only if that stamp is still the one loaded, so an
+invalidation landing mid-run (a rename cascade, an analysis) is not lost. The run's own prune swap
+counts as loaded.
 
 **Invalidation is intrinsic to the write, not the caller.** Every repository write that changes a
 tagging-relevant input re-NULLs `last_pipeline_run_at` in the same statement: manual-tag mutations
@@ -611,6 +622,10 @@ the dashboard takes effect after the current wait (no re-spawn). When `USE_RESOL
 spawns the **`ResolverHeartbeat`** routine (startup + `resolver_heartbeat_interval_secs`), which mints a
 fresh backend-signed `ResolverDelegation` token, gathers fleet metrics, and pushes them to the resolver
 (feature 23 §3.2).
+In demo mode (`DEMO_FIXTURE_DIR`), `main` spawns the **`demo_seed`** routine once `AppState` exists
+(it calls services that take the whole state): it rebuilds the demo accounts when the build or the
+fixture changes and keeps the demo status in `AppState.demo` for `/archypix-resolver/info`
+(feature 42 §5).
 
 All background work runs on one generic runtime, `routines.rs`. A **`Routine`** is a named unit
 of work triggerable three ways: recurrently (every `interval()`), at startup (`run_on_startup()`),

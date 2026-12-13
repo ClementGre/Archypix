@@ -4,9 +4,10 @@ use archypix_back::infra;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::infra::redis::Cache;
 use archypix_back::routines;
+use archypix_back::routines::demo::DemoSeedRoutine;
 use archypix_back::routines::exif_drain::ExifDrainRoutine;
 use archypix_back::routines::exif_recheck::ExifRecheckRoutine;
-use archypix_back::routines::job_watchdog::{JobCleanupRoutine, JobWatchdogRoutine};
+use archypix_back::routines::job_watchdog::{JobCleanupRoutine, JobWatchdogRoutine, RefreshTokenCleanupRoutine};
 use archypix_back::routines::ml_drain::MlDrainRoutine;
 use archypix_back::routines::ml_gc::MlGcRoutine;
 use archypix_back::routines::models::{ModelRoutine, ModelRoutines};
@@ -136,11 +137,11 @@ async fn main() -> anyhow::Result<()> {
         &federation,
         &resolver,
         &cache,
-        shutdown_rx,
+        shutdown_rx.clone(),
         &mut routine_joins,
     );
 
-    let state = AppState::new(
+    let mut state = AppState::new(
         settings.clone(),
         db,
         cache,
@@ -153,6 +154,14 @@ async fn main() -> anyhow::Result<()> {
         routine_registry,
         text,
     );
+
+    // Demo mode (feature 42): the seed needs the whole state, so it starts once that exists.
+    if infra::settings::demo_mode(&settings) {
+        state.demo = Some(archypix_back::services::demo::new_handle());
+        let dir = settings.get(keys::DEMO_FIXTURE_DIR).unwrap_or_default();
+        let (_, join) = routines::spawn(DemoSeedRoutine::new(state.clone(), dir.into()), shutdown_rx);
+        routine_joins.push(join);
+    }
 
     let listener = tokio::net::TcpListener::bind(&settings.get(keys::LISTEN_ADDR)).await?;
     info!("Listening on {}", settings.get(keys::LISTEN_ADDR));
@@ -344,6 +353,7 @@ fn start_routines(
             settings.clone(),
             federation.clone(),
             pipeline_handle.clone(),
+            models.clone(),
         ),
         RoutineStatus::default(),
         shutdown_rx.clone(),
@@ -418,7 +428,7 @@ fn start_routines(
 
     // Sweep-only routines: job watchdog, job cleanup, purge sweep, storage reconcile.
     let (jw_handle, jw_status, job_watchdog_join) = routines::spawn_with_status(
-        JobWatchdogRoutine::new(db.clone(), settings.clone(), ml_drain_handle.clone()),
+        JobWatchdogRoutine::new(db.clone(), settings.clone(), ml_drain_handle.clone(), pipeline_handle.clone(), models.clone()),
         RoutineStatus::default(),
         shutdown_rx.clone(),
     );
@@ -438,6 +448,17 @@ fn start_routines(
         name: "job_cleanup",
         status: jc_status,
         trigger: Arc::new(jc_handle),
+    });
+    let (rt_handle, rt_status, refresh_token_cleanup_join) = routines::spawn_with_status(
+        RefreshTokenCleanupRoutine::new(db.clone()),
+        RoutineStatus::default(),
+        shutdown_rx.clone(),
+    );
+    routine_joins.push(refresh_token_cleanup_join);
+    routine_entries.push(RoutineEntry {
+        name: "refresh_token_cleanup",
+        status: rt_status,
+        trigger: Arc::new(rt_handle),
     });
     let (ps_handle, ps_status, purge_sweep_join) = routines::spawn_with_status(
         PurgeSweepRoutine::new(

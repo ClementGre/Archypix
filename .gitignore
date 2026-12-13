@@ -11,3 +11,7 @@ target
 .idea/
 .vscode/
 *.iml
+
+# Demo fixture sources (feature 42)
+demo/sources/
+demo/own/

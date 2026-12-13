@@ -34,7 +34,7 @@ const KINDS: Record<Creatable, { label: string; name: string; about: string; tre
     timeline: {
         label: 'Timeline',
         name: 'Trips',
-        about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The main view nests events by year: Trips / 2024 / Rome_2024_05.',
+        about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The main view nests events by year (Trips / 2024 / Rome trip), each named after its place and month until you rename it.',
         tree: {layout: ['year']},
     },
     people: {

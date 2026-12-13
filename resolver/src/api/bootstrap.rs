@@ -17,6 +17,7 @@ use tracing::{debug, warn};
 pub struct ResolverInfo {
     is_resolver: bool,
     api_url: String,
+    version: String,
 }
 
 /// `GET /archypix-resolver/info` — the resolver always reports itself as such and advertises the
@@ -25,6 +26,7 @@ pub async fn info(State(state): State<AppState>) -> Json<ResolverInfo> {
     Json(ResolverInfo {
         is_resolver: true,
         api_url: config::public_url(&state.config),
+        version: archypix_common::version::build_version(env!("CARGO_PKG_VERSION")),
     })
 }
 

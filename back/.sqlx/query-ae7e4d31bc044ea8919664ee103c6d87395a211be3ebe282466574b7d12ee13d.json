@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO demo_seed (id, seed_key, phase, user_ids, error, warnings, updated_at)\n             VALUES (true, $1, $2, $3, $4, $5, now() AT TIME ZONE 'utc')\n             ON CONFLICT (id) DO UPDATE SET seed_key = $1, phase = $2, user_ids = $3, error = $4,\n                                            warnings = $5, updated_at = now() AT TIME ZONE 'utc'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "UuidArray",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae7e4d31bc044ea8919664ee103c6d87395a211be3ebe282466574b7d12ee13d"
+}

@@ -279,7 +279,8 @@ pub struct BatchExifCounts {
 pub struct PictureRepository;
 
 /// `p` carries a tag at or under one of its **holder's** sensitive tags (feature 38 §5). The root
-/// row is never sensitive, but `'' @> anything`, so it is excluded defensively.
+/// row is never sensitive, but `'' @> anything`, so it is excluded defensively. The set form, for
+/// `query!` joins, is the SQL function `sensitive_pictures(holder)` (migration 0040).
 const SENSITIVE_EXISTS: &str = "EXISTS (SELECT 1 FROM tags t JOIN tag_metadata m \
      ON m.user_id = p.local_user_id AND m.sensitive AND nlevel(m.tag_path) > 0 \
      AND t.tag_path <@ m.tag_path WHERE t.picture_id = p.id)";

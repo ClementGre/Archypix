@@ -94,6 +94,7 @@ impl PublicShareBody {
             allow_share_back: self.allow_share_back,
             conv_allow_exif_edit: self.conv_allow_exif_edit,
             conv_future: self.conv_future,
+            token: None,
         }
     }
 }

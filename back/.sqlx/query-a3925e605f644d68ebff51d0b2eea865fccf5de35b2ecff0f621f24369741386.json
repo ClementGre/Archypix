@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (tg.tag_path) tg.tag_path::text AS \"path!\", tg.picture_id\n               FROM tags tg\n               JOIN pictures p ON p.id = tg.picture_id\n               LEFT JOIN sensitive_pictures($1) s ON s.picture_id = tg.picture_id\n               WHERE p.local_user_id = $1 AND p.deleted_at IS NULL\n                 AND NOT tg.tag_path = ANY($2::text[]::ltree[])\n               ORDER BY tg.tag_path, s.picture_id IS NOT NULL,\n                        p.captured_at DESC NULLS LAST, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "picture_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "picture_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "a3925e605f644d68ebff51d0b2eea865fccf5de35b2ecff0f621f24369741386"
+}

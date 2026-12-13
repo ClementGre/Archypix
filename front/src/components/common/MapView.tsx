@@ -247,7 +247,7 @@ export function MapView(props: MapViewProps) {
             )
             map.setView([20, 0], 2)
             const bm = basemapById(basemapRef.current)
-            tileRef.current = L.tileLayer(bm.url, {subdomains: bm.subdomains ?? 'abc', maxZoom: bm.maxZoom}).addTo(map)
+            tileRef.current = L.tileLayer(bm.url, {maxZoom: bm.maxZoom}).addTo(map)
             mapRef.current = map
 
             const dot = (color: string) =>
@@ -402,7 +402,7 @@ export function MapView(props: MapViewProps) {
         if (!map || !L) return
         const bm = basemapById(basemap)
         tileRef.current?.remove()
-        tileRef.current = L.tileLayer(bm.url, {subdomains: bm.subdomains ?? 'abc', maxZoom: bm.maxZoom}).addTo(map)
+        tileRef.current = L.tileLayer(bm.url, {maxZoom: bm.maxZoom}).addTo(map)
     }, [basemap])
 
     // Reflect external value changes (manual inputs) onto the existing layers.

@@ -11,7 +11,9 @@ RUN npm install -g pnpm && pnpm install
 # Copy the rest of the application source code
 COPY ./front .
 
-# Build the application
+# Build the application; the commit shows in the About dialog.
+ARG GIT_SHA=
+ENV GIT_SHA=$GIT_SHA
 RUN pnpm build
 
 # 2. Production stage: Serve the built application with a lightweight web server.
