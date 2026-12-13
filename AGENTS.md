@@ -125,3 +125,5 @@ What each one is, since that is not derivable from its headings. Use the grep ab
 - **41_onboarding_and_pwa** — backend-seeded starter pack (`services::starter`, duplicate-free Library),
   Welcome dialog + guided tour, Advanced mode, UI terminology (`lib/terms.ts`), runtime path prefix
   (`APP_BASE_PATH` → `<base href>`), manifest + shell-only service worker, Web Share Target.
+- **43_self_hosting_hardening** — resolver operator token lifecycle (rotate, CLI reset), client IP
+  behind a proxy (`TRUSTED_PROXIES`, failures-only login buckets), `archypix-back create-admin`.
