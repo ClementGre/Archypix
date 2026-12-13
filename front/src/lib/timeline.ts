@@ -70,14 +70,21 @@ export function tagArmFor(mode: TagViewMode, tagPath: string): TagArm {
     return tagPath === '' ? {} : {include_tags: [tagPath]}
 }
 
-/** Blocks with no date at all flush at the end of the stream, after the last section (§10.4). */
+/** Blocks with no date at all flush at the end of the stream, after the last section (§10.4). Under a
+ *  date sort the dated ones follow it (by their leading endpoint); otherwise they keep the tree order. */
 export function partitionUndated(
     children: TagNode[],
+    sort: SortField,
     order: SortOrder,
     trash: TrashView,
 ): { dated: TagNode[]; undated: TagNode[] } {
     const dated: TagNode[] = []
     const undated: TagNode[] = []
     for (const c of children) (placingDate(c, order, trash) ? dated : undated).push(c)
+    if (isDateField(sort)) {
+        const sign = order === 'desc' ? -1 : 1
+        const key = (c: TagNode) => placingDate(c, order, trash) ?? ''
+        dated.sort((a, b) => sign * key(a).localeCompare(key(b)))
+    }
     return {dated, undated}
 }

@@ -416,7 +416,7 @@ name = coordinates).
 
 **`tags/`** — `TagTree` (recursive hierarchy built by `lib/tagTree.ts` from the one enriched `useAllTags`
 payload — see feature 34; a plain click sets the `tag` filter as the sole include and **clears any compound
-filter + active `hierarchy`/`hpath`**; auto-expands ancestors of the active tag and scrolls it into view when it changes externally. Rows show the
+filter + active `hierarchy`/`hpath`**; auto-expands the *strict* ancestors of the active tag (a click never expands the tag itself — only its chevron does; a collapsed ancestor shows a dot) and scrolls it into view when it changes. A tag with no colour inherits its nearest coloured ancestor's as a lighter left bar and hash tint. Rows show the
 tag's **display name** alone — the ltree label appears beside it only on a sibling-name collision (§5) — with the full path on hover and in the `…`
 menu's header,
 plus a **share badge** (avatar stack ≤3 / `Share2` + count for outgoing, `Link2` for public links, a fainter marker on descendants of a
@@ -708,7 +708,7 @@ block alone, so it never renders twice.
 visible child's (`lib/tagTree.ts`) — is a photo **drop target**, and hides its count under `inc`/`exc` (counts come from the unfiltered tag payload). Blocks lay out on their
   own `auto-fill` **grid** rather than the photos' justified flex rows: a tag has no aspect ratio, so every tile takes one track and a short last
   row keeps the size of a full one. Covers use `OrientedFillImage`, which fills the smallest containing square for 90°/270° thumbnails — the tile
-  has no display ratio to transpose against. A corner **↗** makes the tag the view root (browsing *into* it) as opposed to expanding it in place.
+  has no display ratio to transpose against. Clicking a tile **opens** the tag (makes it the view root); on rectangles the bottom label strip, on round tiles the label's chevron, **expands** it in place. Under a date sort, dated tiles follow it (leading endpoint), otherwise the tree order.
   Children auto-expand when their parent has no direct photos (unless it sets `children_collapsed`), and then keep the tree's
   `children_order` at the top. Tiles take the parent's `children_shape` (`CoverThumb:ShapedCover`): landscape fits the whole cover,
   portrait crops around its focus (the crop square widened by the measured box aspect), round is a circle with the label under it.

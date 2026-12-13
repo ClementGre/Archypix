@@ -414,6 +414,6 @@ and accepting degraded interpolation — is a possible later feature, deliberate
   nothing surfaced them.
 - **Children keep the sidebar order when they are the whole stream.** Under `top`, a tag with no
   direct photos no longer pushes its undated children after the dated ones (§10.4 still applies when
-  there are photos to end with), so its tiles follow `children_order` exactly as the tree does.
+  there are photos to end with), so its tiles follow `children_order` exactly as the tree does — except under a date sort, where dated tiles follow the sort and order (leading endpoint), at any level.
 - **The cover picker shipped here** rather than staying deferred (34 §16.1): subtag blocks are the
   first thing that renders a cover, so "clear only" would have been visible as a missing feature.

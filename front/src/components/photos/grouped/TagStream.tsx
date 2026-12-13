@@ -14,6 +14,7 @@ import {
     type BucketContext,
     dateBucketFor,
     type GroupingKind,
+    isDateField,
     isGrouped,
     mergeSections,
     resolveGrouping,
@@ -122,8 +123,8 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         [mode, node, tree],
     )
     const {dated, undated} = useMemo(
-        () => partitionUndated(children, params.order, trash),
-        [children, params.order, trash],
+        () => partitionUndated(children, params.sort, params.order, trash),
+        [children, params.sort, params.order, trash],
     )
 
     // No direct photos: nothing to interleave with, so children expand by default (unless
@@ -148,8 +149,9 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         return mergeSections(photoSections, buckets, params.order)
     }, [items, params.sort, params.order, grouping, bucketCtx, inSections, dated, trash])
 
-    // With no direct photos the top blocks are the whole stream: they keep the sidebar's order (§13).
-    const topBlocks = inSections ? undated : noDirect ? children : [...dated, ...undated]
+    // With no direct photos the top blocks are the whole stream: they keep the sidebar's order (§13)
+    // unless the sort is a date one.
+    const topBlocks = inSections ? undated : noDirect && !isDateField(params.sort) ? children : [...dated, ...undated]
     const inner: StreamContext = ctx
 
     // Pages in at the end of the last section holding loaded photos, not the stream's end: block-only
@@ -384,7 +386,7 @@ function ExpandedChild({child, order, stickyTop, ctx, onCollapse, onOpen}: {
                     </span>
                     <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 rotate-90 text-muted-foreground"/>
                 </button>
-                <OpenTagButton onOpen={onOpen} name={child.name} inline/>
+                <OpenTagButton onOpen={onOpen} name={child.name}/>
             </div>
             {/* `p-1.5` is `PAD_CARD`: the nested stream's headers bleed back out to the card edges. */}
             <div className="p-1.5">

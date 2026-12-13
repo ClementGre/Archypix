@@ -223,6 +223,8 @@ function TreeRow({
                      shareInfo,
                      collisions,
                      trash,
+                     inheritedColor,
+                     activeColor,
                  }: {
     node: TagNode
     /** Decides this row's thumbnail (`children_thumbnails`, `children_shape`). */
@@ -241,6 +243,10 @@ function TreeRow({
     reorderUnder: string | null
     shareInfo: (path: string) => ReturnType<ReturnType<typeof useTagShareIndex>>
     collisions: Set<string>
+    /** The nearest coloured ancestor's colour, carried by a tag with none of its own. */
+    inheritedColor: string | null
+    /** The active tag's effective colour, for the "holds the active tag" dot. */
+    activeColor: string | null
 }) {
     const hasChildren = node.children.length > 0
     const isOpen = expanded.has(node.path)
@@ -254,14 +260,29 @@ function TreeRow({
     const droppable = dragging && !TagPath.isProtected(node.path)
     const count = countsFor(node, trash).count
     const empty = count === 0
-    const color = node.meta?.color ?? null
+    const ownColor = node.meta?.color ?? null
+    const color = ownColor ?? inheritedColor
+    // Collapsed over the active tag: the row stands in for it (the tree never expands on a click).
+    const holdsActive = !isOpen && !!activeTag && activeTag.startsWith(`${node.path}.`)
     // A coloured row keeps its own colour when selected — deeper tint, solid accent, bolder text —
     // rather than swapping to the primary accent, which reads as a different tag.
     const tint = st.excluded ? null : color
+    const hasBar = !!(ownColor || (depth === 0 && !color)) && !st.excluded
     const thumb = parentMeta?.children_thumbnails ? parentMeta.children_shape : null
 
     return (
-        <div>
+        <div className="relative">
+            {/* One bar per own-coloured tag (grey for an uncoloured top-level one), spanning the tag's row
+                and, when open, its whole group; depth staggers them so nested bars sit side by side.
+                Inherited colours get none — the ancestor's bar already covers them. */}
+            {hasBar && (
+                <span aria-hidden className="pointer-events-none absolute inset-y-0.5 z-10 w-[3px] rounded-full"
+                      style={{
+                          left: depth * 12 + 2,
+                          backgroundColor: ownColor ?? 'var(--color-muted-foreground)',
+                          opacity: ownColor ? 0.7 : 0.35,
+                      }}/>
+            )}
             <div
                 ref={isActive ? activeRef : undefined}
                 onClick={(e: MouseEvent) => {
@@ -293,7 +314,7 @@ function TreeRow({
                     }
                 }}
                 className={cn(
-                    'group flex cursor-pointer items-center gap-1 rounded-md border-l-2 py-1 pr-1 text-sm',
+                    'group relative flex cursor-pointer items-center gap-1 rounded-md py-1 pr-1 text-sm',
                     st.excluded
                         ? 'text-destructive/80 line-through'
                         : tint
@@ -307,9 +328,10 @@ function TreeRow({
                 // The colour reads as a left accent on the row plus a tint on the hash, rather than
                 // a bare dot standing in for the icon.
                 style={{
-                    paddingLeft: depth * 12 + 4,
-                    borderLeftColor: tint ? (st.included ? tint : `${tint}80`) : (color ?? 'transparent'),
-                    ...(tint ? {backgroundColor: `${tint}${st.included ? '3d' : '14'}`} : {}),
+                    // The row (and its hover/tint) starts right of this level's bar, content aligned either way.
+                    marginLeft: depth * 12 + (hasBar ? 6 : 0),
+                    paddingLeft: hasBar ? 4 : 10,
+                    ...(tint && (ownColor || st.included) ? {backgroundColor: `${tint}${st.included ? '3d' : '14'}`} : {}),
                     // Included: the label takes a variant of the tag's own colour, mixed toward the
                     // theme foreground so it darkens in light mode and lightens in dark. The colour
                     // changes on selection as `text-primary` does for an uncoloured tag, and the
@@ -344,11 +366,16 @@ function TreeRow({
                         <Ban className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="excluded"/>
                     ) : (
                         <Hash
-                            className={cn('h-3.5 w-3.5 shrink-0', color ? 'opacity-100' : 'opacity-60')}
+                            className={cn('h-3.5 w-3.5 shrink-0', ownColor ? 'opacity-100' : color ? 'opacity-70' : 'opacity-60')}
                             style={color ? {color} : undefined}
                         />
                     )}
                     <span className={cn('truncate', empty && 'text-muted-foreground')}>{node.name}</span>
+                    {holdsActive && (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
+                              style={activeColor ? {backgroundColor: activeColor} : undefined}
+                              title="Contains the current tag"/>
+                    )}
                     {node.meta?.sensitive && (
                         <Lock className="h-3 w-3 shrink-0 text-red-500" aria-label="Sensitive"/>
                     )}
@@ -403,6 +430,8 @@ function TreeRow({
                             shareInfo={shareInfo}
                             collisions={collidingNames(node.children)}
                             trash={trash}
+                            inheritedColor={color}
+                            activeColor={activeColor}
                         />
                     ))}
                 </div>
@@ -416,7 +445,7 @@ export function TagTree() {
     // A tag whose pictures are all trashed disappears from the default view and comes back under
     // trash `include`/`only`, with its trashed counts and range (feature 34 §4, §13.9).
     const trash = params.trash as TrashView
-    const {tree, metaByPath, isPending, isError, error} = useTagTree(trash)
+    const {tree, metaByPath, names, isPending, isError, error} = useTagTree(trash)
     const queryClient = useQueryClient()
     const write = useWriteTagMeta()
     const shareIndex = useTagShareIndex()
@@ -430,7 +459,7 @@ export function TagTree() {
     const [publicShareTag, setPublicShareTag] = useState<string | null>(null)
     const [drop, setDrop] = useState<TagDrop | null>(null)
 
-    const nameOf = (path: string) => metaByPath.get(path)?.display_name?.trim() || TagPath.leaf(path)
+    const nameOf = (path: string) => display(path, names)
 
     /** The sibling set under a parent path; `''` is the root level. */
     const childrenOf = (parent: string): TagNode[] => {
@@ -454,11 +483,19 @@ export function TagTree() {
     const expanded = useMemo(() => new Set(openRows), [openRows])
     const toggle = (path: string) => useTreeExpansion.getState().toggle('tags', path)
 
-    // When the active tag changes (e.g. via a cross-link), expand its ancestors so
-    // it becomes visible without collapsing what the user has already opened.
+    // When the active tag changes (e.g. via a cross-link), expand its ancestors — not the tag itself,
+    // only its chevron does that — so it becomes visible without collapsing what the user opened.
     useEffect(() => {
-        if (params.tag) useTreeExpansion.getState().expand('tags', ancestorsOf(params.tag))
+        if (params.tag) {
+            const ancestors = ancestorsOf(params.tag)
+            ancestors.delete(params.tag)
+            useTreeExpansion.getState().expand('tags', ancestors)
+        }
     }, [params.tag])
+
+    // Nearest coloured tag on the way down to the active one (the rows inherit the same way).
+    const activeColor = [...ancestorsOf(params.tag)].reverse()
+        .map((p) => metaByPath.get(p)?.color).find(Boolean) ?? null
 
     // Scroll the active row into view once it (and its ancestors) are expanded.
     const activeRowRef = useRef<HTMLDivElement | null>(null)
@@ -671,6 +708,8 @@ export function TagTree() {
                         shareInfo={shareIndex}
                         collisions={rootCollisions}
                         trash={trash}
+                        inheritedColor={null}
+                        activeColor={activeColor}
                     />
                 ))}
             </div>
