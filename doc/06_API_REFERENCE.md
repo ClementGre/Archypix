@@ -307,6 +307,20 @@ Update the current user's profile.
 
 ---
 
+#### `POST /api/authenticated/me/password`
+
+Change the caller's password. Rate-limited with login (same per-username bucket, `429`); refused in demo mode.
+Every refresh token of the user is revoked (the access JWT names no session), so the reply is a fresh
+pair for the calling client.
+
+**Request:** `{ current_password: string; new_password: string }`
+
+**Response `200`:** `{ access_token: string; refresh_token: string }`
+
+**Errors:** `403` wrong current password · `400` new password violates the policy (min 8 characters).
+
+---
+
 #### `GET /api/authenticated/settings`
 
 Get the current user's settings.
@@ -2584,7 +2598,7 @@ Create a user (admin override, bypasses resolver routing).
 
 ### `PATCH /api/admin/users/{id}`
 
-Update a user's display name or admin role.
+Update a user's display name, admin role, quota or password.
 
 **Path params:** `id: string`
 
@@ -2595,6 +2609,7 @@ Update a user's display name or admin role.
     display_name ? : string;
     is_admin ? : boolean;
     storage_quota_bytes ? : number | null;  // feature 22: omit = unchanged; null = unlimited; number = cap
+    password ? : string;  // policy as at creation, else 400; applied first; revokes all the user's refresh tokens
 }
 ```
 

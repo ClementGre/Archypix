@@ -164,7 +164,7 @@ export function useAdminUserMutations() {
     const update = useMutation({
         mutationFn: ({id, body}: {
             id: string
-            body: { display_name?: string; is_admin?: boolean; storage_quota_bytes?: number | null }
+            body: Parameters<typeof updateAdminUser>[2]
         }) => updateAdminUser(client, id, body),
         onSuccess: invalidateUsers,
     })

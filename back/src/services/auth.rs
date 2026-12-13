@@ -28,16 +28,7 @@ pub async fn login(
     username: &str,
     password: &str,
 ) -> Result<AuthTokens, AppError> {
-    // Throttle credential-stuffing / brute-force per username
-    ratelimit::check_categorized(
-        cache,
-        ratelimit::category::LOGIN,
-        &format!("login:{username}"),
-        settings.get(keys::RATE_LIMIT_LOGIN_MAX),
-        settings.get(keys::RATE_LIMIT_LOGIN_WINDOW_SECS),
-        settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
-    )
-    .await?;
+    throttle_password_guess(cache, settings, username).await?;
 
     let user = UserRepository::find_by_username(db, username).await?;
     let hash = match &user {
@@ -58,6 +49,47 @@ pub async fn login(
         (Some(user), true) => issue_tokens(db, jwt, settings, &user).await,
         _ => Err(AppError::Unauthorized("Invalid credentials".to_string())),
     }
+}
+
+/// Throttle credential-stuffing / brute-force per username; login and password change share the bucket.
+async fn throttle_password_guess(
+    cache: &dyn Cache,
+    settings: &Settings,
+    username: &str,
+) -> Result<(), AppError> {
+    ratelimit::check_categorized(
+        cache,
+        ratelimit::category::LOGIN,
+        &format!("login:{username}"),
+        settings.get(keys::RATE_LIMIT_LOGIN_MAX),
+        settings.get(keys::RATE_LIMIT_LOGIN_WINDOW_SECS),
+        settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
+    )
+    .await
+}
+
+/// Change the caller's password. Every refresh token is revoked (the access JWT names no session),
+/// so the caller gets a fresh pair.
+#[tracing::instrument(skip_all, fields(user_id = %user.id))]
+pub async fn change_password(
+    db: &PgPool,
+    cache: &dyn Cache,
+    jwt: &JwtService,
+    settings: &Settings,
+    user: &User,
+    current_password: &str,
+    new_password: &str,
+) -> Result<AuthTokens, AppError> {
+    throttle_password_guess(cache, settings, &user.username).await?;
+    let valid = match CredentialRepository::get_password_hash(db, user.id).await? {
+        Some(h) => verify_password(current_password, &h)?,
+        None => false,
+    };
+    if !valid {
+        return Err(AppError::Forbidden("Current password is incorrect".to_string()));
+    }
+    super::users::set_password(db, user.id, new_password).await?;
+    issue_tokens(db, jwt, settings, user).await
 }
 
 #[tracing::instrument(skip(db, jwt, settings, refresh_token_raw))]

@@ -61,3 +61,9 @@ export async function register(payload: RegisterPayload, domain: string = GLOBAL
     const {api_url} = await getResolverInfo(domain)
     await axios.post(`${api_url}/api/public/register`, payload)
 }
+
+/** Change the password: every session ends, this one continues on the returned token pair. */
+export async function changePassword(body: { current_password: string; new_password: string }): Promise<void> {
+    const {data} = await apiClient.post('/api/authenticated/me/password', body)
+    useAuthStore.getState().setTokens({accessToken: data.access_token, refreshToken: data.refresh_token})
+}

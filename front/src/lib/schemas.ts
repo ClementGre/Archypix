@@ -14,6 +14,9 @@ export const domainSchema = z
     .min(1, 'Instance is required')
     .regex(/^[a-zA-Z0-9.-]+(:\d+)?$/, 'Enter a valid domain, e.g. archypix.test')
 
+/** The backend's password policy (`validate_password`). */
+export const passwordSchema = z.string().min(8, 'Use at least 8 characters')
+
 export const loginFormSchema = z.object({
     username: usernameSchema,
     instance: domainSchema,
@@ -26,6 +29,13 @@ export const registerFormSchema = z.object({
     instance: domainSchema,
     display_name: z.string().min(1, 'Display name is required'),
     email: z.email('Enter a valid email address'),
-    password: z.string().min(8, 'Use at least 8 characters'),
+    password: passwordSchema,
 })
 export type RegisterForm = z.infer<typeof registerFormSchema>
+
+export const changePasswordFormSchema = z.object({
+    current_password: z.string().min(1, 'Current password is required'),
+    new_password: passwordSchema,
+    confirm: z.string(),
+}).refine((v) => v.new_password === v.confirm, {path: ['confirm'], message: 'Passwords do not match'})
+export type ChangePasswordForm = z.infer<typeof changePasswordFormSchema>

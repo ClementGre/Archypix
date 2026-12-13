@@ -20,6 +20,7 @@ import {useAdminUserMutations, useAdminUsers, useUserShares, useUserStats, useUs
 import {apiErrorMessage} from '@/api/client'
 import {cn, formatBytes} from '@/lib/utils'
 import type {AdminUserResponse} from '@/lib/types'
+import {passwordSchema} from '@/lib/schemas'
 
 const BYTES_PER_GB = 1024 ** 3
 
@@ -34,7 +35,7 @@ const createSchema = z.object({
     username: z.string().min(1, 'Required').regex(/^[A-Za-z0-9_]+$/, 'Only letters, digits and _'),
     email: z.string().email('Valid email required'),
     display_name: z.string().min(1, 'Required'),
-    password: z.string().min(8, 'At least 8 characters'),
+    password: passwordSchema,
     is_admin: z.boolean(),
 })
 type CreateForm = z.infer<typeof createSchema>
@@ -119,6 +120,7 @@ const editSchema = z.object({
     is_admin: z.boolean(),
     quota_unlimited: z.boolean(),
     quota_gb: z.number().min(0, 'Must be ≥ 0'),
+    password: passwordSchema.or(z.literal('')),
 })
 type EditForm = z.infer<typeof editSchema>
 
@@ -133,6 +135,7 @@ function EditUserDialog({user, children}: { user: AdminUserResponse; children: R
             is_admin: user.is_admin,
             quota_unlimited: user.quota_bytes == null,
             quota_gb: user.quota_bytes ? user.quota_bytes / BYTES_PER_GB : 0,
+            password: '',
         },
     })
 
@@ -149,6 +152,7 @@ function EditUserDialog({user, children}: { user: AdminUserResponse; children: R
                     storage_quota_bytes: values.quota_unlimited
                         ? null
                         : Math.round(values.quota_gb * BYTES_PER_GB),
+                    ...(values.password && {password: values.password}),
                 },
             })
             toast.success('User updated')
@@ -178,6 +182,13 @@ function EditUserDialog({user, children}: { user: AdminUserResponse; children: R
                             onCheckedChange={(v) => setValue('is_admin', !!v)}
                         />
                         <Label htmlFor="edit_is_admin">Admin role</Label>
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="edit_password">Set new password</Label>
+                        <Input id="edit_password" type="password" autoComplete="new-password"
+                               placeholder="Leave empty to keep the current one" {...register('password')}/>
+                        {errors.password && <p className="text-xs text-destructive">{errors.password.message}</p>}
+                        <p className="text-xs text-muted-foreground">Setting one signs the user out everywhere.</p>
                     </div>
                     <div className="space-y-1.5 border-t pt-3">
                         <Label>Storage quota</Label>

@@ -346,7 +346,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(S3_ACCESS_KEY, group::S3).secret().doc("S3 access key.", ""),
         SettingSpec::new(S3_SECRET_KEY, group::S3).secret().doc("S3 secret key.", ""),
         SettingSpec::new(S3_REGION, group::S3).core().default("us-east-1").doc("S3 region.", "us-east-1"),
-        SettingSpec::new(S3_BUCKET_STAGING, group::S3).core().default("archypix-staging").doc("Temporary-upload bucket — MUST be dedicated (a 1-day auto-expiration rule is applied at startup). All other buckets may share one bucket (keys are namespaced).", "archypix-staging"),
+        SettingSpec::new(S3_BUCKET_STAGING, group::S3).core().default("archypix-staging").doc("Temporary-upload bucket — a 1-day auto-expiration rule is applied at startup. All six buckets must be distinct: pictures and the three thumbnail sizes all use the key `{user}/{picture}`.", "archypix-staging"),
         SettingSpec::new(S3_BUCKET_PICTURES, group::S3).core().default("archypix-pictures").doc("Current-picture bucket.", "archypix-pictures"),
         SettingSpec::new(S3_BUCKET_VERSIONS, group::S3).core().default("archypix-versions").doc("Version-snapshot bucket.", "archypix-versions"),
         SettingSpec::new(S3_BUCKET_SMALL, group::S3).core().default("archypix-small").doc("Small-thumbnail bucket.", "archypix-small"),
@@ -643,11 +643,22 @@ pub fn publish_ml_thresholds(s: &Settings) {
 /// Cross-field invariants not expressible per-field.
 fn validate(s: &Settings) -> anyhow::Result<()> {
     use keys::*;
-    let staging = s.get(S3_BUCKET_STAGING);
-    for b in content_buckets(s) {
-        if b == staging {
+    // Pictures and thumbnails share their keys: a shared bucket overwrites originals.
+    let buckets = [
+        S3_BUCKET_STAGING,
+        S3_BUCKET_PICTURES,
+        S3_BUCKET_VERSIONS,
+        S3_BUCKET_SMALL,
+        S3_BUCKET_MEDIUM,
+        S3_BUCKET_LARGE,
+    ];
+    for (i, a) in buckets.iter().enumerate() {
+        if let Some(b) = buckets[i + 1..].iter().find(|b| s.get(**b) == s.get(*a)) {
             anyhow::bail!(
-                "S3_BUCKET_STAGING must differ from all other bucket names (it has an expiration rule)."
+                "{} and {} both name the bucket {:?}: the six S3 buckets must be distinct.",
+                a.env_name(),
+                b.env_name(),
+                s.get(*a)
             );
         }
     }
@@ -697,4 +708,19 @@ pub fn test_settings_with(overrides: &[(&str, &str)]) -> Arc<Settings> {
         Settings::load_with_env(&registry(), &HashMap::new(), &lookup)
             .expect("test settings must load"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_rejects_a_shared_bucket() {
+        assert!(validate(&test_settings_with(&[])).is_ok());
+        let shared = test_settings_with(&[("S3_BUCKET_PICTURES", "media"), ("S3_BUCKET_LARGE", "media")]);
+        let err = validate(&shared).unwrap_err().to_string();
+        assert!(err.contains("S3_BUCKET_PICTURES and S3_BUCKET_LARGE"), "{err}");
+        let staging = test_settings_with(&[("S3_BUCKET_STAGING", "archypix-versions")]);
+        assert!(validate(&staging).is_err());
+    }
 }

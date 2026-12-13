@@ -64,7 +64,7 @@ export async function createAdminUser(client: AxiosInstance, body: {
 export async function updateAdminUser(
     client: AxiosInstance,
     id: string,
-    body: { display_name?: string; is_admin?: boolean; storage_quota_bytes?: number | null },
+    body: { display_name?: string; is_admin?: boolean; storage_quota_bytes?: number | null; password?: string },
 ): Promise<AdminUserResponse> {
     const {data} = await client.patch(`/api/admin/users/${id}`, body)
     return data

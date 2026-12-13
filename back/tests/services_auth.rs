@@ -150,3 +150,92 @@ async fn unusable_refresh_tokens_are_pruned(db: PgPool) {
     assert_eq!(RefreshTokenRepository::delete_unusable(&db).await.unwrap(), 2);
     assert_eq!(RefreshTokenRepository::find_valid(&db, "live").await.unwrap().map(|t| t.id), Some(live.id));
 }
+
+async fn alice(db: &PgPool) -> archypix_back::domain::user::User {
+    let id = common::seed_user(db, "alice", "secret123").await;
+    archypix_back::repository::user::UserRepository::find_by_id(db, id).await.unwrap().unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_password_rejects_a_wrong_current_password(db: PgPool) {
+    let user = alice(&db).await;
+    let settings = test_settings_with(&[]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+
+    let r = auth::change_password(&db, &cache, &jwt, &settings, &user, "wrong", "brand-new-pw").await;
+    assert!(matches!(r, Err(AppError::Forbidden(_))));
+    auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.expect("password unchanged");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_password_enforces_the_policy(db: PgPool) {
+    let user = alice(&db).await;
+    let settings = test_settings_with(&[]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+
+    let r = auth::change_password(&db, &cache, &jwt, &settings, &user, "secret123", "short").await;
+    assert!(matches!(r, Err(AppError::BadRequest(_))));
+}
+
+/// Success: the new password logs in, the old one no longer does, and every older session ends.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_password_revokes_other_sessions(db: PgPool) {
+    let user = alice(&db).await;
+    let settings = test_settings_with(&[]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    let other = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.unwrap();
+
+    let fresh = auth::change_password(&db, &cache, &jwt, &settings, &user, "secret123", "brand-new-pw")
+        .await
+        .expect("change should succeed");
+
+    assert!(auth::refresh(&db, &jwt, &settings, &other.refresh_token).await.is_err());
+    auth::refresh(&db, &jwt, &settings, &fresh.refresh_token).await.expect("fresh session lives");
+    assert!(auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.is_err());
+    auth::login(&db, &cache, &jwt, &settings, "alice", "brand-new-pw").await.expect("new password");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_password_shares_the_login_rate_limit(db: PgPool) {
+    let user = alice(&db).await;
+    let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "1")]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+
+    assert!(auth::login(&db, &cache, &jwt, &settings, "alice", "wrong").await.is_err());
+    let r = auth::change_password(&db, &cache, &jwt, &settings, &user, "secret123", "brand-new-pw").await;
+    assert!(matches!(r, Err(AppError::TooManyRequests(_))));
+}
+
+/// The HTTP route returns a fresh token pair.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_password_endpoint_returns_tokens(db: PgPool) {
+    let user = alice(&db).await;
+    let api = common::Api::new(&db, "alice", user.id);
+    let body = serde_json::json!({ "current_password": "secret123", "new_password": "brand-new-pw" });
+    let (status, reply) = api.call("POST", "/me/password".into(), Some(body)).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
+    assert!(reply["access_token"].is_string() && reply["refresh_token"].is_string());
+}
+
+/// An admin sets a new password: it logs in, and the user's sessions end.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn admin_password_reset_revokes_sessions(db: PgPool) {
+    let user = alice(&db).await;
+    let settings = test_settings_with(&[]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    let session = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.unwrap();
+    let admin = common::Api::with(
+        &db,
+        &settings,
+        common::federation::admin_jwt(&settings, "root", uuid::Uuid::new_v4()),
+    );
+    let path = format!("/api/admin/users/{}", user.id);
+
+    let (status, _) = admin.request("PATCH", &path, Some(serde_json::json!({ "password": "short" }))).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let (status, reply) = admin.request("PATCH", &path, Some(serde_json::json!({ "password": "reset-by-admin" }))).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
+
+    assert!(auth::refresh(&db, &jwt, &settings, &session.refresh_token).await.is_err());
+    auth::login(&db, &cache, &jwt, &settings, "alice", "reset-by-admin").await.expect("new password");
+}

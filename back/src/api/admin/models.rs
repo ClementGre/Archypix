@@ -21,6 +21,8 @@ pub struct CreateUserRequest {
 pub struct UpdateUserRequest {
     pub display_name: Option<String>,
     pub is_admin: Option<bool>,
+    /// New password; setting it ends every session of the user.
+    pub password: Option<String>,
     /// Storage quota (feature 22 §8.3). Absent = unchanged; present `null` = unlimited; present
     /// number = cap in bytes. The double-`Option` distinguishes "field omitted" from "set to null".
     #[serde(default, deserialize_with = "deserialize_optional_field")]

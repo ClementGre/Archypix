@@ -95,3 +95,35 @@ pub async fn me(
         "use_resolver": state.settings.get(crate::infra::settings::keys::USE_RESOLVER),
     })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+/// `POST /api/authenticated/me/password` — ends every session, so it answers with a fresh token pair.
+#[tracing::instrument(skip(auth, state, payload), fields(user = %auth.claims.sub, user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn change_password(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<ChangePasswordRequest>,
+) -> Result<Json<TokenResponse>, AppError> {
+    let user = UserRepository::find_by_id(&state.db, auth.user_id()?)
+        .await?
+        .ok_or(AppError::Unauthorized("User not found".to_string()))?;
+    let tokens = services::auth::change_password(
+        &state.db,
+        state.cache.as_ref(),
+        &state.jwt,
+        &state.settings,
+        &user,
+        &payload.current_password,
+        &payload.new_password,
+    )
+    .await?;
+    Ok(Json(TokenResponse {
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+    }))
+}

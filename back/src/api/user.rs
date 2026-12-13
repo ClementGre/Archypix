@@ -54,6 +54,7 @@ pub fn public_routes() -> Router<AppState> {
 pub fn authenticated_routes() -> Router<AppState> {
     Router::new()
         .route("/users/me", patch(users::update_me))
+        .route("/me/password", post(auth::change_password))
         .route("/me/storage", get(users::get_storage))
         .route("/me/starter", get(settings::get_starter).post(settings::edit_starter))
         .route("/ml/status", get(ml::status))

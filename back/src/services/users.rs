@@ -3,7 +3,7 @@ use crate::infra::crypto::hash_password;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::{self, keys};
-use crate::repository::auth::CredentialRepository;
+use crate::repository::auth::{CredentialRepository, RefreshTokenRepository};
 use crate::repository::picture::PictureRepository;
 use crate::repository::user::UserRepository;
 use crate::repository::user_storage::UserStorageRepository;
@@ -82,10 +82,8 @@ pub async fn create_user(
             "Username must be non-empty and match [a-z0-9_]".to_string(),
         ));
     }
-    crate::domain::validation::validate_password(password).map_err(AppError::BadRequest)?;
     crate::domain::validation::validate_email(email).map_err(AppError::BadRequest)?;
-
-    let password_hash = hash_password(password)?;
+    let password_hash = policy_hash(password)?;
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let user = UserRepository::create(
@@ -104,6 +102,24 @@ pub async fn create_user(
     tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(user)
+}
+
+/// Check `password` against the password policy and hash it.
+fn policy_hash(password: &str) -> Result<String, AppError> {
+    crate::domain::validation::validate_password(password).map_err(AppError::BadRequest)?;
+    hash_password(password)
+}
+
+/// Replace a user's password and revoke every refresh token they hold (all sessions end).
+#[tracing::instrument(skip(db, password))]
+pub async fn set_password(db: &PgPool, user_id: Uuid, password: &str) -> Result<(), AppError> {
+    let password_hash = policy_hash(password)?;
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    CredentialRepository::upsert_password(&mut *tx, user_id, &password_hash).await?;
+    RefreshTokenRepository::revoke_all_for_user(&mut *tx, user_id).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    tracing::info!("password set, sessions revoked");
+    Ok(())
 }
 
 /// Delete a user and every object they own in S3; the rows cascade (pictures, tags, counters…).

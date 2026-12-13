@@ -71,6 +71,10 @@ pub async fn update_user(
     Path(user_id): Path<Uuid>,
     Json(payload): Json<UpdateUserRequest>,
 ) -> Result<Json<AdminUserResponse>, AppError> {
+    // First, so a policy violation leaves the rest unchanged.
+    if let Some(password) = payload.password.as_deref() {
+        crate::services::users::set_password(&state.db, user_id, password).await?;
+    }
     let user = UserRepository::update(
         &state.db,
         user_id,
