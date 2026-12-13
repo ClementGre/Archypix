@@ -14,7 +14,8 @@ import {createGroup, createModel, getPeopleModel, updateModel} from '@/api/group
 import {createService} from '@/api/tagging'
 import {apiErrorMessage} from '@/api/client'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
-import {rootToWire} from '@/lib/models'
+import {MODEL_KIND_LABEL, rootToWire} from '@/lib/models'
+import {TERMS} from '@/lib/terms'
 import {cn, TagPath} from '@/lib/utils'
 import type {GroupingConfig} from '@/lib/types'
 
@@ -24,23 +25,20 @@ const starterSlug = (label: string) => TagPath.slugify(label.charAt(0).toUpperCa
 type Creatable = 'concepts' | 'timeline' | 'people'
 
 /** Per kind: default name (and root), description, and the primary tree's extra options. */
-const KINDS: Record<Creatable, { label: string; name: string; about: string; tree: Partial<GroupingConfig> }> = {
+const KINDS: Record<Creatable, { name: string; about: string; tree: Partial<GroupingConfig> }> = {
     concepts: {
-        label: 'Concepts',
         name: 'Kinds',
         about: 'Concepts sort pictures by what they show. Each starts from its text prompts and learns from the pictures you tag under its main view.',
         tree: {},
     },
     timeline: {
-        label: 'Timeline',
         name: 'Trips',
         about: 'A timeline finds the places you keep coming back to (zones), and trips and other events away from them, from capture dates and GPS. The main view nests events by year (Trips / 2024 / Rome trip), each named after its place and month until you rename it.',
         tree: {layout: ['year']},
     },
     people: {
-        label: 'People',
         name: 'People',
-        about: 'People finds the faces in your pictures and groups them by person. Name a face in the viewer (F) to teach it; there is one people model.',
+        about: 'People finds the faces in your pictures and groups them by person. Name a face in the viewer (F) to teach it; there is only one.',
         tree: {},
     },
 }
@@ -103,7 +101,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                 await createService({service_type: 'grouping', config})
             }
         } catch (err) {
-            toast.error(modelId ? 'The model was created, but setting it up failed' : 'Could not create the model', {
+            toast.error(modelId ? 'The smart group was created, but setting it up failed' : 'Could not create the smart group', {
                 description: apiErrorMessage(err),
             })
         } finally {
@@ -122,7 +120,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
         <Dialog open={open} onOpenChange={close}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>New smart group</DialogTitle>
+                    <DialogTitle>{TERMS.newSmartGroup}</DialogTitle>
                     <DialogDescription>{KINDS[kind].about}</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3">
@@ -131,7 +129,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                             <button key={k} onClick={() => pickKind(k)}
                                     className={cn('flex-1 rounded px-2 py-1', kind === k
                                         ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-                                {KINDS[k].label}
+                                {MODEL_KIND_LABEL[k]}
                             </button>
                         ))}
                     </div>
@@ -140,7 +138,7 @@ export function NewModelDialog({open, onOpenChange, onCreated}: {
                         <Input id="model-name" value={name} onChange={(e) => setName(e.target.value)} className="h-8"/>
                     </div>
                     <TagPathField label="Main view root (empty for none)" value={root} onChange={setRoot}>
-                        {overlap && <p className="text-[11px] text-destructive">Another grouping tree already uses this root or overlaps it.</p>}
+                        {overlap && <p className="text-[11px] text-destructive">Another smart group view already uses this root or overlaps it.</p>}
                     </TagPathField>
                     {starters.length > 0 && (
                         <div className="space-y-1.5">

@@ -1,4 +1,4 @@
-// "N pictures awaiting analysis" (feature 40 §17), from `/ml/status`.
+// "N pictures waiting to be processed" (feature 40 §17), from `/ml/status`.
 
 import {Link} from 'react-router-dom'
 import {ScanSearch} from 'lucide-react'
@@ -10,9 +10,9 @@ export function MlStatusChip() {
     if (!data?.pending) return null
     return (
         <Link to="/models" className="hidden items-center gap-1 transition-colors hover:text-foreground sm:flex"
-              title={`${data.pending} pictures awaiting analysis`}>
+              title={`${data.pending} pictures waiting to be processed`}>
             <ScanSearch className="h-3 w-3"/>
-            <span className="tabular-nums">{data.pending}</span> analysing
+            <span className="tabular-nums">{data.pending}</span> processing
         </Link>
     )
 }
@@ -29,9 +29,9 @@ export function MlProgress() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="flex items-center gap-1 text-foreground">
                     <ScanSearch className="h-3.5 w-3.5"/>
-                    {data.pending ? `${data.pending.toLocaleString()} pictures awaiting analysis` : 'Every picture is analysed'}
+                    {data.pending ? `${data.pending.toLocaleString()} pictures waiting to be processed` : 'Every picture is processed'}
                 </span>
-                <span className="tabular-nums">{data.analyzed.toLocaleString()} analysed</span>
+                <span className="tabular-nums">{data.analyzed.toLocaleString()} processed</span>
                 {data.unsupported > 0 && <span className="tabular-nums">{data.unsupported.toLocaleString()} unsupported</span>}
                 {data.failed > 0 && <span className="tabular-nums text-red-500">{data.failed.toLocaleString()} failed</span>}
             </div>

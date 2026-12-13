@@ -4,6 +4,7 @@ import {Button} from '@/components/ui/button'
 import {useIncomingShares} from '@/hooks/useShares'
 import {useTaggingMutations} from '@/hooks/useTaggingServices'
 import {apiErrorMessage} from '@/api/client'
+import {TERMS} from '@/lib/terms'
 import type {SharedTagMappingConfig} from '@/lib/types'
 
 interface NewMappingDialogProps {
@@ -39,11 +40,11 @@ export function NewMappingDialog({open, onOpenChange, mappedShareIds, onCreated}
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>Map an incoming share</DialogTitle>
+                    <DialogTitle>New {TERMS.sharedAlbumFiling.toLowerCase()}</DialogTitle>
                 </DialogHeader>
                 {candidates.length === 0 ? (
                     <p className="py-4 text-sm text-muted-foreground">
-                        No active incoming shares left to map. Accept a share first, or every share already has a mapping.
+                        No active share left to file. Accept one under {TERMS.sharedWithMe} first, or every share is already filed.
                     </p>
                 ) : (
                     <div className="max-h-80 space-y-1.5 overflow-y-auto">

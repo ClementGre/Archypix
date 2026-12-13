@@ -4,7 +4,7 @@ export default function SharesPage() {
     return (
         <PagePlaceholder
             title="Shares"
-            description="Create outgoing shares of a tag to another user or instance, and review and act on incoming shares. Quick access also lives in the gallery's left panel."
+            description="Share a tag with another user or instance, and review what others share with you. Quick access also lives in the gallery's left panel."
         />
     )
 }

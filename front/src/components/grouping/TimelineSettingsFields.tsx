@@ -78,7 +78,7 @@ export function TimelineSettingsFields({settings, groups, onChange}: {
                     </div>
                 ))}
                 <p className="text-[11px] text-muted-foreground">
-                    <code>{'{place} {country} {region}'}</code> and the date placeholders of segmentation services. New groups only.
+                    <code>{'{place} {country} {region}'}</code> and the date placeholders of calendars. New groups only.
                 </p>
             </div>
             <div className="space-y-1">

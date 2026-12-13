@@ -1,9 +1,10 @@
 import type {ServiceType} from '@/lib/types'
+import {TERMS} from '@/lib/terms'
 
 export const SERVICE_TYPE_LABEL: Record<ServiceType, string> = {
     rule: 'Rule',
     segmentation: 'Calendar',
-    shared_tag_mapping: 'Share filing',
+    shared_tag_mapping: TERMS.sharedAlbumFiling,
     grouping: 'Smart group view',
 }
 

@@ -33,7 +33,7 @@ export default function TaggingPage() {
 
     const forceRun = useMutation({
         mutationFn: wakePipeline,
-        onSuccess: () => toast.success('Pipeline run triggered'),
+        onSuccess: () => toast.success('Automations re-run'),
         onError: (err) => toast.error(apiErrorMessage(err)),
     })
 
@@ -70,7 +70,7 @@ export default function TaggingPage() {
                     </div>
                     <div className="flex items-center gap-1.5">
                         <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => forceRun.mutate()} disabled={forceRun.isPending}
-                                title="Re-run tagging now (debug)">
+                                title="Re-run automations now">
                             <Play className="h-3.5 w-3.5"/>
                         </Button>
                         <NewServiceMenu onCreate={handleCreate} isPending={create.isPending}/>
@@ -94,7 +94,7 @@ export default function TaggingPage() {
                         <>
                             <Section
                                 id="rules-segments"
-                                title="Rules, segments & trees"
+                                title="Rules, calendars & smart group views"
                                 count={pipelineServices.length}
                                 defaultOpen={true}
                             >
@@ -103,7 +103,7 @@ export default function TaggingPage() {
                             {mappingServices.length > 0 && (
                                 <Section
                                     id="tagging-shared-mappings"
-                                    title="Shared-tag mappings · run first"
+                                    title={`${TERMS.sharedAlbumFiling} · runs first`}
                                     count={mappingServices.length}
                                     defaultOpen={false}
                                 >
@@ -112,7 +112,7 @@ export default function TaggingPage() {
                             )}
                             {all.length === 0 && (
                                 <p className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
-                                    No services yet. Create one with &ldquo;New service&rdquo;.
+                                    No automations yet. Create one with &ldquo;{TERMS.newAutomation}&rdquo;.
                                 </p>
                             )}
                         </>
@@ -130,7 +130,7 @@ export default function TaggingPage() {
                         onDeleted={() => navigate('/tagging')}
                     />
                 ) : (
-                    <div className="hidden h-full items-center justify-center text-sm text-muted-foreground lg:flex">Select a service to edit
+                    <div className="hidden h-full items-center justify-center text-sm text-muted-foreground lg:flex">Select an automation to edit
                         it.</div>
                 )}
             </div>

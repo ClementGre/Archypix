@@ -91,8 +91,8 @@ function SearchStream({filters}: { filters: PictureFilters }) {
     )
     return (
         <>
-            <p className="mb-2 text-xs text-muted-foreground">Ranked by resemblance; only analysed pictures are searched.</p>
-            <FlatStream sectionKey="search" query={{...q, data}} empty="No analysed picture matches these filters."
+            <p className="mb-2 text-xs text-muted-foreground">Ranked by resemblance; only processed pictures are searched.</p>
+            <FlatStream sectionKey="search" query={{...q, data}} empty="No processed picture matches these filters."
                         errorTitle="Search failed" describeError={searchError} dimmed={q.isPlaceholderData}/>
         </>
     )
@@ -101,7 +101,7 @@ function SearchStream({filters}: { filters: PictureFilters }) {
 function searchError(e: unknown): string {
     const status = axios.isAxiosError(e) ? e.response?.status : undefined
     if (status === 503) return 'The text encoder is unavailable right now; try again in a moment.'
-    if (status === 409) return 'This picture is not analysed yet; try again once its analysis is done.'
+    if (status === 409) return 'This picture is not processed yet; try again once it is.'
     if (status === 404) return 'This picture is in the trash or no longer yours.'
     return apiErrorMessage(e)
 }

@@ -186,23 +186,26 @@ labels reused across components (no string duplicated in two places).
 
 | Internal (seen in UI today)                  | User-facing                                   |
 |:---------------------------------------------|:----------------------------------------------|
-| Tagging services / pipeline                  | **Automations**                               |
+| Tagging services / pipeline                  | **Automations** (an automation; *New automation*) |
 | Rule service                                 | Rule                                          |
 | Segmentation service                         | **Calendar**                                  |
 | Mapping (`shared_tag_mapping`)               | **Shared-album filing**                       |
-| Grouping service / tree                      | **Smart group view**                          |
+| Grouping service / tree                      | **Smart group view** (a *view* on its smart group’s page) |
 | Primary tree                                 | **Main view** (“where your corrections go”)   |
-| Models (nav)                                 | **Smart groups**; each page titled by kind: People, Kinds, Trips |
+| Model (nav, pages, pickers)                  | **Smart group** (kinds *Concepts* / *Timeline* / *People*); each page titled by its name: People, Kinds, Trips |
 | Scope gates / requires / excludes            | **Applies to** / *only when tagged* / *not when tagged* |
 | Predicate                                    | **Condition**                                 |
 | Hierarchies                                  | **Folder hierarchies** (a hierarchy; its directories are folders) |
 | Node (mirror / query / static / drop)        | Folder (*from tags* / *filtered* / *static folder* / *inbox*) |
 | Write-back                                   | **Editable** (“changes in this folder update tags”) |
 | Incoming shares / Outgoing shares            | **Shared with me** / **Shared by me**         |
+| Share-mapping tags (on a share row)          | *File under a tag*; removing one: *Remove this tag?* |
 | `SharedToMe` (tag root)                      | **Shared with me** (display name, 34 §5)      |
 | Sources `manual` / `rule` / `segment` / `share_mapping` / `incoming_share` / `grouping` | by you / by a rule / by the calendar / by share filing / shared / by smart groups |
 | Pipeline woken / run triggered (toasts)      | Automations re-run                            |
 | Analysed / `ml_status`                       | Processed / waiting to be processed           |
+
+The admin pages keep the engine names (pipeline, mappings, analyses): they are operator diagnostics.
 
 ## 5. PWA
 
@@ -350,6 +353,8 @@ same item opens a one-line *Share → Add to Home Screen* hint. Never a banner o
     (missing on plain-http origins); `SharedToMe` shows as *Shared with me* (§4) through the one name
     resolver; help texts without internal labels (`Person_N`, `Rome_2024_05`); lightbox top bar fits
     a phone (secondary controls and metadata from `sm` up).
+12. [x] Label sweep: the remaining service / mapping / tree / model / analysed strings to the §4 terms,
+    reused labels in `lib/terms.ts` (`newAutomation`, `sharedAlbumFiling`, `newSmartGroup`, …).
 
 ## 9. Documentation updates
 

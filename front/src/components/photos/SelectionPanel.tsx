@@ -67,6 +67,7 @@ import {cn, formatBytes, formatDateTime, isAudioMime, isVideoMime, TagPath, vari
 import {deadlineLabel, ownedPurgeAt} from '@/lib/trash'
 import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
 import type {IncomingShareResponse, PictureDetail, PictureTagsWithSources, TagSource} from '@/lib/types'
+import {TERMS} from '@/lib/terms'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -778,7 +779,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                 {!isMedia && <FacesSection pictureId={id}/>}
 
                 {sharedToMeTags.length > 0 && (
-                    <Section id="shared-with-you" title="Shared with you" count={sharedToMeTags.length} defaultOpen={false}>
+                    <Section id="shared-with-you" title={TERMS.sharedWithMe} count={sharedToMeTags.length} defaultOpen={false}>
                         <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                             {sharedToMeTags.map((t) => {
                                 const {handle, subpath} = parseSharedTag(t)

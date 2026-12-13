@@ -10,6 +10,8 @@ import {useFacesEnabled, useGroupingMutations, useGroupingModels} from '@/hooks/
 import {getPeopleModel} from '@/api/grouping'
 import {apiErrorMessage} from '@/api/client'
 import type {ModelKind} from '@/lib/types'
+import {MODEL_KIND_LABEL} from '@/lib/models'
+import {TERMS} from '@/lib/terms'
 
 const NEW = '__new__:'
 const PEOPLE = '__people__'
@@ -45,7 +47,7 @@ export function ModelPicker({value, onChange}: { value: string | null; onChange:
 
     return (
         <div className="space-y-1.5">
-            <Label>Model</Label>
+            <Label>Smart group</Label>
             {creating ? (
                 <div className="flex gap-1.5">
                     <Input
@@ -53,7 +55,7 @@ export function ModelPicker({value, onChange}: { value: string | null; onChange:
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && name.trim() && create()}
-                        placeholder={`New ${creating} model, e.g. ${CREATABLE.find(([k]) => k === creating)![1]}`}
+                        placeholder={`Name, e.g. ${CREATABLE.find(([k]) => k === creating)![1]}`}
                         className="h-8 text-sm"
                     />
                     <Button size="sm" className="h-8" onClick={create} disabled={!name.trim() || createModel.isPending}>
@@ -66,18 +68,18 @@ export function ModelPicker({value, onChange}: { value: string | null; onChange:
                         onValueChange={(v) => (v.startsWith(NEW)
                             ? setCreating(v.slice(NEW.length) as Exclude<ModelKind, 'people'>)
                             : v === PEOPLE ? void pickPeople() : onChange(v))}>
-                    <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="Choose a model"/></SelectTrigger>
+                    <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="Choose a smart group"/></SelectTrigger>
                     <SelectContent>
                         {(data?.models ?? []).map((m) => (
                             <SelectItem key={m.id} value={m.id}>
-                                {m.name || 'Unnamed model'} <span className="text-xs text-muted-foreground">· {m.kind}</span>
+                                {m.name || TERMS.unnamedSmartGroup} <span className="text-xs text-muted-foreground">· {MODEL_KIND_LABEL[m.kind]}</span>
                             </SelectItem>
                         ))}
                         {!!data?.models.length && <SelectSeparator/>}
                         {offerPeople && <SelectItem value={PEOPLE}>People (faces)</SelectItem>}
                         {CREATABLE.map(([kind]) => (
                             <SelectItem key={kind} value={NEW + kind}>
-                                <span className="flex items-center gap-1"><Plus className="h-3.5 w-3.5"/> New {kind} model…</span>
+                                <span className="flex items-center gap-1"><Plus className="h-3.5 w-3.5"/> New {MODEL_KIND_LABEL[kind].toLowerCase()} smart group…</span>
                             </SelectItem>
                         ))}
                     </SelectContent>

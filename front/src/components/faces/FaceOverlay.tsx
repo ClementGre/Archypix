@@ -13,10 +13,10 @@ import {useWriteTagMetaNow} from '@/hooks/useTags'
 import {useLightboxStore} from '@/stores/lightbox'
 import {apiErrorMessage} from '@/api/client'
 import {isRestFace, isUnknownFace, orientBox, personName, personNames, unorientBox} from '@/lib/faces'
-import {groupName} from '@/lib/models'
+import {groupName, FACES_OUT_OF_SCOPE} from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
 import type {FaceChoice, FaceView, ModelGroup, PictureFaces} from '@/lib/types'
-
+import {TERMS} from '@/lib/terms'
 /** Stops a click reaching the Lightbox backdrop (closes it) or the zoom area (pans); portals bubble
  *  through the React tree too. */
 const stop = {
@@ -44,7 +44,7 @@ function AutoNamedChoice({from, person, target, clash, busy, onWhole, onMerge, o
     const choice = 'h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left text-xs'
     return (
         <div className="space-y-2 break-words p-3 text-xs">
-            <p><i>{groupName(from)}</i> was found by the model ({from.member_count} picture{from.member_count === 1 ? '' : 's'}).</p>
+            <p><i>{groupName(from)}</i> was found automatically ({from.member_count} picture{from.member_count === 1 ? '' : 's'}).</p>
             {clash && (
                 <Button size="sm" className={choice} autoFocus disabled={busy} onClick={() => onMerge(clash.id)}>
                     <span className="min-w-0">Merge <i>{groupName(from)}</i> into {groupName(clash)}</span>
@@ -86,7 +86,7 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
             onDone()
             // Without a primary tree a name has no path to be shown under.
             const placed = res.faces.find((f) => f.person?.slug && typed && !f.person.path && f.person.slug !== typed)
-            if (placed) toast.info(`Named “${placed.person!.slug}”`, {description: `Add a primary people tree to show it as “${typed}”.`})
+            if (placed) toast.info(`Named “${placed.person!.slug}”`, {description: `Add a ${TERMS.mainView.toLowerCase()} to people to show it as “${typed}”.`})
         }
         if (face) edit.mutate({pictureId, faceId: face.id, person}, {onSuccess, onError})
         else if (person && person !== 'not_a_person') draw.mutate({pictureId, bbox: bbox!, person}, {onSuccess, onError})
@@ -314,8 +314,8 @@ export function FaceStatus({pictureId}: { pictureId: string }) {
     let status: string | null = null
     if (isPending) status = 'Loading faces…'
     else if (error) status = apiErrorMessage(error)
-    else if (faces && !faces.analysed) status = 'Not analysed yet'
-    else if (faces && !faces.in_scope) status = "Outside the people model's scope"
+    else if (faces && !faces.analysed) status = 'Not processed yet'
+    else if (faces && !faces.in_scope) status = FACES_OUT_OF_SCOPE
     else if (faces && faces.faces.length === 0) status = 'No faces found'
     return (
         <div {...stop} className="pointer-events-auto absolute bottom-3 left-3 z-10 flex max-w-[60%] flex-wrap gap-1">

@@ -76,7 +76,7 @@ export function DisplayTab() {
                         <Label htmlFor="advanced-ui">Advanced mode</Label>
                         <p className="text-xs text-muted-foreground">
                             Shows the engine-level settings everywhere: what automations and smart groups apply to,
-                            manual-tag pruning, model tuning. Off, they stay one click away under “Advanced”.
+                            manual-tag pruning, smart group tuning. Off, they stay one click away under “Advanced”.
                         </p>
                     </div>
                     <Switch id="advanced-ui" checked={advanced} onCheckedChange={setAdvanced}/>

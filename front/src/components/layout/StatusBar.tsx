@@ -67,7 +67,7 @@ export function StatusBar() {
                     title={TERMS.automations}
                 >
                     <Wand2 className="h-3 w-3"/>
-                    <span className="tabular-nums">{services?.length ?? 0}</span> services
+                    <span className="tabular-nums">{services?.length ?? 0}</span> {TERMS.automations.toLowerCase()}
                 </button>
 
                 <MlStatusChip/>

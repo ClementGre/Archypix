@@ -344,7 +344,7 @@ export function lintConfig(config: SegmentationConfig): Lint[] {
             lints.push({
                 bandIndex: null,
                 kind: 'gap',
-                message: 'Timeline has uncovered gaps and there is no catch-all — those pictures get no segment tag.'
+                message: 'Timeline has uncovered gaps and there is no catch-all — those pictures get no calendar tag.'
             })
         }
     }

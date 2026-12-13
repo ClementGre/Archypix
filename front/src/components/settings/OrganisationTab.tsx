@@ -70,7 +70,7 @@ function FacesSection() {
                         <AlertDialogTitle>Turn face recognition off?</AlertDialogTitle>
                         <AlertDialogDescription>
                             Your people, their learned faces, pins and corrections, and your “not a person” marks are
-                            deleted, along with the people trees and the tags they produced. Tags you added yourself
+                            deleted, along with the people views and the tags they produced. Tags you added yourself
                             stay as ordinary tags. There is no undo.
                         </AlertDialogDescription>
                     </AlertDialogHeader>

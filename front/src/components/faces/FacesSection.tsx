@@ -10,6 +10,7 @@ import {usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
 import {useLightboxStore} from '@/stores/lightbox'
 import {isUnknownFace, personName, personNames} from '@/lib/faces'
 import {cn} from '@/lib/utils'
+import {FACES_OUT_OF_SCOPE} from '@/lib/models'
 
 export function FacesSection({pictureId}: { pictureId: string }) {
     const navigate = useNavigate()
@@ -38,7 +39,7 @@ export function FacesSection({pictureId}: { pictureId: string }) {
             count={placed.length + faces.face_unknown.length}
         >
             {!faces.analysed ? (
-                <p className="text-xs text-muted-foreground">Not analysed yet.</p>
+                <p className="text-xs text-muted-foreground">Not processed yet.</p>
             ) : (
                 <div className="space-y-2">
                     {faces.faces.length === 0 && faces.face_unknown.length === 0 && (
@@ -71,7 +72,7 @@ export function FacesSection({pictureId}: { pictureId: string }) {
                     )}
                     {(unknown > 0 || !faces.in_scope) && (
                         <p className="text-xs text-muted-foreground">
-                            {!faces.in_scope ? "Outside the people model's scope." : `${unknown} face${unknown === 1 ? '' : 's'} nobody is on.`}
+                            {!faces.in_scope ? `${FACES_OUT_OF_SCOPE}.` : `${unknown} face${unknown === 1 ? '' : 's'} nobody is on.`}
                         </p>
                     )}
                     {/* Also with no face detected: one can be drawn (§10.5). */}

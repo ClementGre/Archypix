@@ -50,13 +50,13 @@ function MappingControl({
             >
                 <span className="truncate">{TagPath.toDisplay(mapping.assign_tag)}</span>
               <ConfirmDialog
-                  title="Remove mapping?"
+                  title="Remove this tag?"
                   description="This local tag will be removed from the pictures received through this share."
                   confirmLabel="Remove"
                   destructive
                   onConfirm={() => onRemove(shareId, mapping.assign_tag)}
                   trigger={
-                      <button aria-label="Remove mapping" disabled={busy} className="ml-0.5 shrink-0">
+                      <button aria-label="Remove tag" disabled={busy} className="ml-0.5 shrink-0">
                       <X className="h-3 w-3"/>
                     </button>
                   }
@@ -68,7 +68,7 @@ function MappingControl({
               excludePaths={mappings.map((m) => m.assign_tag)}
               trigger={
                   <Button variant="outline" size="sm" className="h-6 gap-1 px-1.5 text-[11px]">
-                      {mappings.length ? 'Add tag' : 'Map tag'}
+                      {mappings.length ? 'Add tag' : 'File under a tag'}
                   </Button>
               }
           />
@@ -207,13 +207,13 @@ export function IncomingSharesList() {
     }
 
   const onAddMapping = (shareId: string, wire: string) => {
-      let share = shares?.find((s) => s.id = shareId);
-      let name = share ? `${share.name} from @${share.sender_username}:${share.sender_instance}` : undefined;
-      addMapping(shareId, name, wire).catch((e) => toast.error('Could not map tag', {description: apiErrorMessage(e)}))
+      const share = shares?.find((s) => s.id === shareId)
+      const name = share ? `${share.name} from @${share.sender_username}:${share.sender_instance}` : undefined
+      addMapping(shareId, name, wire).catch((e) => toast.error('Could not add the tag', {description: apiErrorMessage(e)}))
   }
     const onRemoveMapping = (shareId: string, wire: string) => {
         removeTag(shareId, wire).catch((e) =>
-        toast.error('Could not remove mapping', {description: apiErrorMessage(e)}),
+        toast.error('Could not remove the tag', {description: apiErrorMessage(e)}),
     )
   }
 

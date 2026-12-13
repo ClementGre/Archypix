@@ -277,9 +277,8 @@ export function HierarchyEditor({id}: { id: string }) {
                                         </div>
 
                                         <p className="text-xs text-muted-foreground">
-                                            Each node is a folder. A mirror turns a tag subtree into folders. A query shows
-                                            the pictures matching some tags. A static folder only holds sub-folders. A drop
-                                            folder is an upload inbox. Select a node on the left to edit it.
+                                            Each entry is a folder: from tags, filtered, static or an inbox. Select a folder on the
+                                            left to edit it.
                                         </p>
                                     </section>
                                 )}

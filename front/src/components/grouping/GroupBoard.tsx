@@ -233,7 +233,7 @@ export function GroupBoard({model, groups, pick, onPick}: {
             {tree.length === 0 ? (
                 <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
                     {copy.empty}
-                    {!!ml?.pending && ` ${ml.pending.toLocaleString()} pictures are still waiting to be analysed.`}
+                    {!!ml?.pending && ` ${ml.pending.toLocaleString()} pictures are still waiting to be processed.`}
                 </p>
             ) : (
                 sections.map(([header, nodes]) => (
@@ -378,7 +378,7 @@ function GroupActions({modelId, group, kind, onDialog}: {
                         )}
                     >
                         {group.hidden ? <Eye className="mr-2 h-4 w-4"/> : <EyeOff className="mr-2 h-4 w-4"/>}
-                        {group.hidden ? 'Show in trees' : 'Hide from trees'}
+                        {group.hidden ? 'Show in views' : 'Hide from views'}
                     </DropdownMenuItem>
                     {group.path && single && (
                         <DropdownMenuItem onSelect={() => setCover.mutate({tag_path: group.path!, cover_picture_id: single}, {
@@ -395,8 +395,8 @@ function GroupActions({modelId, group, kind, onDialog}: {
                             {
                                 onSuccess: () => toast.success(label, {
                                     description: correction === 'detach' || correction === 'reattach'
-                                        ? 'The model re-runs shortly.'
-                                        : 'The model re-runs shortly. Undo it under Place corrections.',
+                                        ? 'The smart group updates shortly.'
+                                        : 'The smart group updates shortly. Undo it under Place corrections.',
                                 }),
                                 onError: (e) => toast.error(apiErrorMessage(e)),
                             },

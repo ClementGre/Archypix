@@ -168,8 +168,8 @@ export function EditTagDialog({
                         <p className="flex items-start gap-1.5 text-[11px] text-amber-600 dark:text-amber-400">
                             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0"/>
                             <span>
-                                Renaming rewrites the tag on your pictures and in every hierarchy, tagging service and
-                                outgoing share that references it. The cascade runs in the background and cannot be
+                                Renaming rewrites the tag on your pictures and in every folder hierarchy, automation and
+                                share that references it. The cascade runs in the background and cannot be
                                 undone automatically.
                             </span>
                         </p>

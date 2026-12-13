@@ -4,6 +4,7 @@ import {Badge} from '@/components/ui/badge'
 import {ServiceActions} from './ServiceActions'
 import type {ServiceDetailResponse} from '@/lib/types'
 import {TagPath} from '@/lib/utils'
+import {TERMS} from '@/lib/terms'
 import {SERVICE_TYPE_COLOR as TYPE_COLOR, SERVICE_TYPE_LABEL as TYPE_LABEL} from './serviceTypes'
 
 function itemCount(service: ServiceDetailResponse): string {
@@ -21,7 +22,7 @@ function itemCount(service: ServiceDetailResponse): string {
             return `${n} tag${n !== 1 ? 's' : ''}`
         }
         case 'grouping':
-            return `${TagPath.toDisplay(service.config.root)}${service.config.primary ? ' · primary' : ''}`
+            return `${TagPath.toDisplay(service.config.root)}${service.config.primary ? ` · ${TERMS.mainView.toLowerCase()}` : ''}`
     }
 }
 

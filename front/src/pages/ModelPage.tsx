@@ -75,7 +75,7 @@ function PeopleSettingsFields({settings, onChange, pending, onPending}: {
                 <span>
                     Hold a face once its person is removed <SettingInfo help="after_removal"/>
                     <span className="block text-xs text-muted-foreground">
-                        Otherwise the model offers that face to the next most likely person.
+                        Otherwise the face is offered to the next most likely person.
                     </span>
                 </span>
             </label>
@@ -129,7 +129,7 @@ function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGro
         <section className="space-y-2">
             <div className="flex items-center gap-2">
                 <Input value={draft.name} onChange={(e) => setDraft({...draft, name: e.target.value})}
-                       placeholder="Unnamed model" className="h-8 min-w-0 flex-1 font-medium" aria-label="Model name"/>
+                       placeholder={TERMS.unnamedSmartGroup} className="h-8 min-w-0 flex-1 font-medium" aria-label="Smart group name"/>
                 <Button size="sm" className="h-8 gap-1.5" onClick={save} disabled={!dirty || updateModel.isPending}>
                     {updateModel.isPending ? <Loader2 className="h-4 w-4 animate-spin"/> : <Save className="h-4 w-4"/>}
                     Save
@@ -164,15 +164,15 @@ function DeleteModel({model}: { model: GroupingModel }) {
     return (
         <AlertDialog>
             <AlertDialogTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" aria-label="Delete model">
+                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" aria-label="Delete smart group">
                     <Trash2 className="h-4 w-4"/>
                 </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle>Delete {model.name || 'this model'}?</AlertDialogTitle>
+                    <AlertDialogTitle>Delete {model.name || 'this smart group'}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                        Its trees are deleted with it, then its groups and everything it learned. There is no undo.
+                        Its views are deleted with it, then its groups and everything it learned. There is no undo.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <label className="flex items-start gap-2 text-sm">
@@ -204,14 +204,14 @@ function ModelTrees({modelId, trees}: { modelId: string; trees: GroupingServiceD
     return (
         <section className="space-y-1">
             <div className="flex items-center justify-between">
-                <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Trees</h3>
+                <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Views</h3>
                 <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => setOpen(true)}>
-                    <Plus className="h-3.5 w-3.5"/> New tree
+                    <Plus className="h-3.5 w-3.5"/> New view
                 </Button>
             </div>
             {trees.length === 0 && (
                 <p className="text-xs text-muted-foreground">
-                    No tree yet: the model learns, but tags nothing. A main view makes your tags its decisions.
+                    No view yet: the smart group learns, but tags nothing. A main view makes your tags its decisions.
                 </p>
             )}
             {trees.map((t) => (
@@ -219,7 +219,7 @@ function ModelTrees({modelId, trees}: { modelId: string; trees: GroupingServiceD
                       className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-muted/60">
                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{TagPath.toDisplay(t.config.root)}</span>
                     {t.config.primary && (
-                        <Badge variant="secondary" className={`border-0 text-[10px] ${SERVICE_TYPE_COLOR.grouping}`}>primary</Badge>
+                        <Badge variant="secondary" className={`border-0 text-[10px] ${SERVICE_TYPE_COLOR.grouping}`}>{TERMS.mainView.toLowerCase()}</Badge>
                     )}
                     {!t.enabled && <span className="text-[11px] text-muted-foreground">disabled</span>}
                     <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/>
@@ -285,7 +285,7 @@ export default function ModelPage() {
 
     if (isLoading) return <div className="space-y-2 p-5"><Skeleton className="h-8 w-64"/><Skeleton className="h-40 w-full"/></div>
     if (error || !model) {
-        return <p className="p-5 text-sm text-destructive">{error ? apiErrorMessage(error) : 'Model not found.'}</p>
+        return <p className="p-5 text-sm text-destructive">{error ? apiErrorMessage(error) : 'Smart group not found.'}</p>
     }
     const people = model.kind === 'people'
     const listLabel = kindCopy(model.kind).lists.find(([l]) => l === pick)?.[1]
@@ -294,7 +294,7 @@ export default function ModelPage() {
         <div className="flex md:h-full">
             <div className={`${pick ? 'hidden lg:block' : 'block'} w-full shrink-0 space-y-5 border-r bg-sidebar p-4 md:overflow-y-auto lg:w-96`}>
                 <Link to="/models" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                    <ArrowLeft className="h-3.5 w-3.5"/> Models
+                    <ArrowLeft className="h-3.5 w-3.5"/> {TERMS.smartGroups}
                 </Link>
                 <ModelSettings model={model} groups={groups}/>
                 <ModelTrees modelId={model.id} trees={trees}/>

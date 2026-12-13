@@ -20,10 +20,10 @@ export function PruneSettings({
                     className="mt-0.5"
                 />
                 <span>
-                    Remove my manual tags that this service also adds
+                    Remove my manual tags that this automation also adds
                     <span className="block text-xs text-muted-foreground">
-                        The service then owns the tag. A manual copy, for example from a WebDAV move, shrinks to what
-                        the services' conditions still need.
+                        The automation then owns the tag. A manual copy, for example from a WebDAV move, shrinks to what
+                        the automations' conditions still need.
                     </span>
                 </span>
             </label>

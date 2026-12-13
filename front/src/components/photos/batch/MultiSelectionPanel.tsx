@@ -74,7 +74,7 @@ function TagProvenanceRow({tag, names, total, selection, onRemove}: {
                     open={open}
                     onOpenChange={setOpen}
                     title={`Remove "${display}"?`}
-                    description="Manual tags are removed, and a primary model tree's tags are rejected so the model stops placing them. Tags assigned by rules, segments, shares or read-only trees are left untouched."
+                    description="Manual tags are removed, and a main view's tags are rejected so the smart group stops placing them. Tags assigned by rules, calendars, shares or other smart group views are left untouched."
                     confirmLabel="Remove tag"
                     destructive
                     dryRun={() => batchEditTags({selection, remove_tags: [tag.path], dry_run: true})}

@@ -128,7 +128,7 @@ export function HierarchyDirTree({hierarchyId}: { hierarchyId: string }) {
             {isError && <p className="px-3 py-4 text-xs text-muted-foreground">{apiErrorMessage(error)}</p>}
             {!isPending && !isError && data && data.directories.length === 0 && (
                 <p className="px-3 py-4 text-xs text-muted-foreground">
-                    No directories. This hierarchy has no nodes, or none match a picture.
+                    No directories. This hierarchy has no folders, or none match a picture.
                 </p>
             )}
             {data?.directories.map((entry) => (

@@ -47,7 +47,7 @@ export function ServiceActions({service, onDeleted}: { service: ServiceBase; onD
         <span onClick={(e) => e.stopPropagation()}>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label="Service actions">
+                    <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label="Automation actions">
                         <MoreHorizontal className="h-4 w-4"/>
                     </Button>
                 </DropdownMenuTrigger>
@@ -73,7 +73,7 @@ export function ServiceActions({service, onDeleted}: { service: ServiceBase; onD
             <AlertDialog open={dialog !== null} onOpenChange={(o) => !o && setDialog(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{dialog === 'disable' ? 'Disable service' : 'Delete service'}</AlertDialogTitle>
+                        <AlertDialogTitle>{dialog === 'disable' ? 'Disable automation' : 'Delete automation'}</AlertDialogTitle>
                         <AlertDialogDescription>
                             {dialog === 'disable'
                                 ? 'Its tags leave every picture until you re-enable it, which re-derives them.'
@@ -87,7 +87,7 @@ export function ServiceActions({service, onDeleted}: { service: ServiceBase; onD
                             Promote tags to manual
                             <span className="block text-xs text-muted-foreground">
                                 Keep them as your own tags instead.
-                                {service.prune_shadowed_manual_tags && ' This service pruned their manual copies.'}
+                                {service.prune_shadowed_manual_tags && ' This automation pruned their manual copies.'}
                             </span>
                         </span>
                     </label>

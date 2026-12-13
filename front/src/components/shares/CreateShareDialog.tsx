@@ -259,7 +259,7 @@ export function CreateShareDialog({
                 }}
             >
                 <DialogHeader>
-                    <DialogTitle>{isShareBack ? 'Create ShareBack' : 'Create outgoing share'}</DialogTitle>
+                    <DialogTitle>{isShareBack ? 'Create ShareBack' : 'Create share'}</DialogTitle>
                 </DialogHeader>
                 <form onSubmit={handleSubmit} className="min-w-0 space-y-4">
                     {/* Share back of — a fixed, stated fact when the dialog was opened *as* a

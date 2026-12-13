@@ -55,7 +55,7 @@ export function PersonEditor({model, group}: { model: GroupingModel; group: Mode
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-muted-foreground">
                     {group.data.unnamed
-                        ? 'Found by the model. Rename it to name this person.'
+                        ? 'Found automatically. Rename it to name this person.'
                         : `${group.data.prototypes ?? 0} reference face${group.data.prototypes === 1 ? '' : 's'} learned.`}
                 </span>
                 <div className="flex-1"/>

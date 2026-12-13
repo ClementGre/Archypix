@@ -47,7 +47,7 @@ export function PipelineList({services, selectedId, onSelect}: PipelineListProps
     }
 
     if (ordered.length === 0) {
-        return <p className="px-1 py-6 text-center text-xs text-muted-foreground">No rule or segmentation services yet.</p>
+        return <p className="px-1 py-6 text-center text-xs text-muted-foreground">No rules, calendars or smart group views yet.</p>
     }
 
     return (

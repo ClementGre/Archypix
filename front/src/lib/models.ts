@@ -6,6 +6,10 @@ import {formatRange, TagPath} from '@/lib/utils'
 /** A model-wide picture list (no group): `GET …/pictures?state=`. */
 export type ModelList = 'unmatched' | 'face_unknown' | 'pool'
 
+export const FACES_OUT_OF_SCOPE = 'Outside what face recognition applies to'
+
+export const MODEL_KIND_LABEL: Record<ModelKind, string> = {concepts: 'Concepts', timeline: 'Timeline', people: 'People'}
+
 /** The board's wording per kind; its lists in display order. */
 export const KIND_COPY: Record<ModelKind, {
     groups: string
@@ -18,19 +22,19 @@ export const KIND_COPY: Record<ModelKind, {
     concepts: {
         groups: 'Concepts',
         group: 'concept',
-        empty: "No concepts yet. Create one, or tag a picture under the primary tree's root.",
-        lists: [['unmatched', 'Pictures in no concept', 'Every analysed picture in scope is in a concept.']],
+        empty: "No concepts yet. Create one, or tag a picture under the main view's root.",
+        lists: [['unmatched', 'Pictures in no concept', 'Every processed picture in scope is in a concept.']],
         merge: 'Its examples, rejections and prompts move to the target; its sub-concepts follow it.',
         remove: 'The concept, its sub-concepts, its rejections and your manual tags under its path are deleted, so it does not come back from those tags. To stop it tagging, hide it instead.',
     },
     people: {
         groups: 'People',
         group: 'person',
-        empty: "No people yet. Name a face in the viewer (F), or tag a picture under the primary tree's root.",
+        empty: "No people yet. Name a face in the viewer (F), or tag a picture under the main view's root.",
         lists: [
             ['face_unknown', 'Tagged, face unknown', 'Every tagged person sits on a face.'],
             ['pool', 'Faces nobody is on', 'Every face is placed or flagged.'],
-            ['unmatched', 'Pictures with no one', 'Every analysed picture in scope shows someone.'],
+            ['unmatched', 'Pictures with no one', 'Every processed picture in scope shows someone.'],
         ],
         merge: 'Their faces, pins and rejections move to the target, which keeps its name.',
         remove: 'The person, their pins and rejections, and your manual tags under their path are deleted; their faces return to the pool. To stop them tagging, hide them instead.',
@@ -38,10 +42,10 @@ export const KIND_COPY: Record<ModelKind, {
     timeline: {
         groups: 'Timeline',
         group: 'group',
-        empty: "No zones or events yet. They appear once dated pictures are in scope, or tag pictures under the primary tree's root.",
+        empty: "No zones or events yet. They appear once dated pictures are in scope, or tag pictures under the main view's root.",
         lists: [['unmatched', 'Pictures in no group', 'Every dated picture in scope is in a zone or an event.']],
         merge: 'Its pictures join the target, which keeps its name.',
-        remove: 'The group, its events if a series, and your manual tags under it are deleted. The model may find it again; to stop it tagging, hide it instead.',
+        remove: 'The group, its events if a series, and your manual tags under it are deleted. It may be found again; to stop it tagging, hide it instead.',
     },
 }
 
@@ -49,11 +53,11 @@ export const kindCopy = (kind: ModelKind) => KIND_COPY[kind]
 
 /** The (i) explanations of the model page's settings fields (feature 40 §7). */
 export const SETTING_HELP = {
-    requires: 'Only pictures with all of these tags are learned from and tagged by the model.',
+    requires: 'Only pictures with all of these tags are learned from and tagged by this smart group.',
     excludes: 'Pictures with any of these tags are left out: never learned from, never tagged.',
-    categories: "A level of the people tree, e.g. Family / Friends. Each person has at most one, set in the person's editor.",
+    categories: "A level above people, e.g. Family / Friends. Each person has at most one, set in the person's editor.",
     default_category: 'The category of people you did not put in one.',
-    after_removal: 'When you take a person off a face, hold keeps the face unassigned; otherwise the model offers it to the next most likely person.',
+    after_removal: 'When you take a person off a face, hold keeps the face unassigned; otherwise it is offered to the next most likely person.',
     zone_radius_m: 'Geotagged pictures this close to each other form a candidate place.',
     zone_min_days: 'A place becomes a zone (home, work, family) once its pictures span at least this many distinct days…',
     zone_min_months: '…spread over at least this many months, so a few long stays do not make a zone.',
@@ -62,7 +66,7 @@ export const SETTING_HELP = {
     series_radius_m: 'Events whose main places lie this close form a series, e.g. repeated trips to the same town.',
     events_in_zones: 'Also cuts the pictures taken inside zones into events. Off, zones keep them all.',
     names: '{place} is the main city, widening to the region or country when the pictures spread further. Renamed groups keep their names.',
-    series_removal: 'What removing a series tag from one picture means for the model.',
+    series_removal: 'What removing a series tag from one picture means for the smart group.',
     place_corrections: 'Places you marked from the board as a zone, not a zone, or out of series. Remove one to undo it.',
     prompts: 'Texts describing the concept, in any language; a picture takes its best prompt score. From 3 tagged examples, a classifier learned from them replaces the prompts.',
     threshold: 'Pictures scoring at least this join the concept. Prompt scores are rescaled so 50% is a strict match; a learned score is a plain probability.',

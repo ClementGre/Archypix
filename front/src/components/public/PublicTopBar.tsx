@@ -29,6 +29,7 @@ import {UploadDialog} from '@/components/photos/UploadDialog'
 import {usePublicShare} from '@/components/public/context'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {usePublicUploadSource} from '@/components/public/publicUploadSource'
+import {TERMS} from '@/lib/terms'
 
 /**
  * Top bar for the public share page: mirrors the app `TopBar` chrome (brand, theme toggle, details-panel
@@ -78,7 +79,7 @@ export function PublicTopBar() {
         setBusy(true)
         try {
             await subscribeToPublic({owner_username: ownerUsername, owner_instance: globalDomain, token})
-            toast.success('Added to your account. You now have a new incoming share.')
+            toast.success(`Added to your account, under ${TERMS.sharedWithMe}.`)
         } catch (e) {
             toast.error(apiErrorMessage(e))
         } finally {
@@ -160,7 +161,7 @@ export function PublicTopBar() {
                             {alreadySubscribed ? (
                                 <DropdownMenuItem disabled>
                                     <Check className="mr-2 h-4 w-4 text-emerald-500"/>
-                                    Already in your incoming shares
+                                    Already in {TERMS.sharedWithMe}
                                 </DropdownMenuItem>
                             ) : (
                                 <DropdownMenuItem onClick={convert}>

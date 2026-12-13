@@ -88,7 +88,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                 await put()
                 await patch()
             }
-            toast.success('Service saved')
+            toast.success('Automation saved')
             return true
         } catch (err) {
             // A new `concept_score` prompt is embedded on save (feature 40 §11).
@@ -111,7 +111,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
             <div className="sticky top-topbar z-[5] border-b bg-background/95 backdrop-blur md:static md:shrink-0">
                 <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 px-5 py-3">
                     <Button variant="ghost" size="icon" onClick={onBack} className="-ml-2 h-8 w-8 text-muted-foreground lg:hidden"
-                            aria-label="All services">
+                            aria-label="All automations">
                         <ArrowLeft className="h-4 w-4"/>
                     </Button>
                     <Badge variant="secondary" className={`border-0 font-medium ${SERVICE_TYPE_COLOR[service.service_type]}`}>
@@ -123,7 +123,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                         placeholder={`Unnamed ${typeLabel.toLowerCase()}`}
                         maxLength={255}
                         className="h-8 min-w-0 flex-1 basis-40 font-medium"
-                        aria-label="Service name"
+                        aria-label="Automation name"
                     />
                     <span className="text-sm text-muted-foreground">{service.enabled ? 'Enabled' : 'Disabled'}</span>
                     {dirty && (
@@ -146,7 +146,7 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
                         <p className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-500">
                             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0"/>
                             <span>
-                                The last run of this service failed, so it kept its current tags: {service.last_error_msg}
+                                The last run of this automation failed, so it kept its current tags: {service.last_error_msg}
                             </span>
                         </p>
                     )}

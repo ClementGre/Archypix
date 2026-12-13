@@ -11,6 +11,7 @@ import {useGroupingModels} from '@/hooks/useGrouping'
 import {useTaggingServices} from '@/hooks/useTaggingServices'
 import {apiErrorMessage} from '@/api/client'
 import {TagPath} from '@/lib/utils'
+import {MODEL_KIND_LABEL} from '@/lib/models'
 
 /** `/models` (feature 40 §16): the user's grouping models, each with its trees' roots. */
 export default function ModelsPage() {
@@ -30,7 +31,7 @@ export default function ModelsPage() {
                     <p className="text-xs text-muted-foreground">Group your pictures by what they show, projected as tags.</p>
                 </div>
                 <Button size="sm" onClick={() => setOpen(true)}>
-                    <Plus className="mr-1.5 h-4 w-4"/> New model
+                    <Plus className="mr-1.5 h-4 w-4"/> {TERMS.newSmartGroup}
                 </Button>
             </div>
             <MlProgress/>
@@ -38,7 +39,7 @@ export default function ModelsPage() {
             {error && <p className="text-sm text-destructive">{apiErrorMessage(error)}</p>}
             {data && data.models.length === 0 && (
                 <p className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
-                    No models yet. Create one with “New model”.
+                    No smart groups yet. Create one with “{TERMS.newSmartGroup}”.
                 </p>
             )}
             <div className="space-y-2">
@@ -47,17 +48,17 @@ export default function ModelsPage() {
                           className="flex items-center gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/50">
                         <Boxes className="h-5 w-5 shrink-0 text-muted-foreground"/>
                         <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium">{m.name || 'Unnamed model'}</div>
+                            <div className="truncate text-sm font-medium">{m.name || TERMS.unnamedSmartGroup}</div>
                             <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
                                 {rootsOf(m.id).map((c) => (
                                     <span key={c.root} className="font-mono">
-                                        {TagPath.toDisplay(c.root)}{c.primary ? ' (primary)' : ''}
+                                        {TagPath.toDisplay(c.root)}{c.primary ? ` (${TERMS.mainView.toLowerCase()})` : ''}
                                     </span>
                                 ))}
-                                {rootsOf(m.id).length === 0 && <span>No tree</span>}
+                                {rootsOf(m.id).length === 0 && <span>No view</span>}
                             </div>
                         </div>
-                        <Badge variant="secondary">{m.kind}</Badge>
+                        <Badge variant="secondary">{MODEL_KIND_LABEL[m.kind]}</Badge>
                     </Link>
                 ))}
             </div>

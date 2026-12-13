@@ -1,7 +1,16 @@
 import {Plus} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,} from '@/components/ui/dropdown-menu'
+import {TERMS} from '@/lib/terms'
 import type {ServiceType} from '@/lib/types'
+import {SERVICE_TYPE_LABEL} from './serviceTypes'
+
+const ITEMS: [ServiceType, string][] = [
+    ['rule', 'condition → tag'],
+    ['segmentation', 'date ranges → tag'],
+    ['grouping', 'smart group → tags'],
+    ['shared_tag_mapping', 'share → tag'],
+]
 
 interface NewServiceMenuProps {
     onCreate: (type: ServiceType) => void
@@ -14,26 +23,16 @@ export function NewServiceMenu({onCreate, isPending}: NewServiceMenuProps) {
             <DropdownMenuTrigger asChild>
                 <Button size="sm" disabled={isPending}>
                     <Plus className="mr-1.5 h-4 w-4"/>
-                    New service
+                    {TERMS.newAutomation}
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => onCreate('rule')}>
-                    Rule
-                    <span className="ml-2 text-xs text-muted-foreground">condition → tag</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onCreate('segmentation')}>
-                    Calendar
-                    <span className="ml-2 text-xs text-muted-foreground">date ranges → tag</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onCreate('grouping')}>
-                    Smart group view
-                    <span className="ml-2 text-xs text-muted-foreground">model → tags</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onCreate('shared_tag_mapping')}>
-                    Shared-tag mapping
-                    <span className="ml-2 text-xs text-muted-foreground">share → tag</span>
-                </DropdownMenuItem>
+                {ITEMS.map(([type, hint]) => (
+                    <DropdownMenuItem key={type} onSelect={() => onCreate(type)}>
+                        {SERVICE_TYPE_LABEL[type]}
+                        <span className="ml-2 text-xs text-muted-foreground">{hint}</span>
+                    </DropdownMenuItem>
+                ))}
             </DropdownMenuContent>
         </DropdownMenu>
     )

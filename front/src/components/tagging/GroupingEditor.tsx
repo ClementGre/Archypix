@@ -24,6 +24,7 @@ import type {GroupingConfig, GroupingServiceDetail, ModelGroup, TimelineLevel} f
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
 
 const WHOLE = '__whole__'
+const ALL_CONCEPTS = 'All concepts'
 
 /** The model, root and primary switch — shared by the editor and the create dialog. */
 export function GroupingBasics({config, onChange}: {
@@ -47,8 +48,8 @@ export function GroupingBasics({config, onChange}: {
                 <span>
                     {TERMS.mainView}
                     <span className="block text-xs text-muted-foreground">
-                        The model's editable tree: your tags under its root teach the model, removing one of its
-                        tags rejects it. Other trees are read-only views. At most one per model.
+                        Where your corrections go: your tags under its root teach the smart group, removing one of
+                        its tags rejects it. Other views are read-only. At most one per smart group.
                     </span>
                 </span>
             </label>
@@ -282,10 +283,10 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
     return (
         <div className="space-y-4 text-sm">
             <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Tree</h3>
+                <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">View</h3>
                 {draft.model_id && (
                     <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs">
-                        <Link to={`/models/${draft.model_id}`}>Open model <ArrowUpRight className="h-3.5 w-3.5"/></Link>
+                        <Link to={`/models/${draft.model_id}`}>Open smart group <ArrowUpRight className="h-3.5 w-3.5"/></Link>
                     </Button>
                 )}
             </div>
@@ -336,7 +337,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                                 <NumberInput min={0} value={faces.max ?? ''} placeholder="any" className="h-8 w-20 text-xs"
                                              onChange={(e) => setFaces({max: bound(e.target.value)})}/>
                             </div>
-                            <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a tree of portraits. Shows only people on a face.</p>
+                            <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a view of portraits. Shows only people on a face.</p>
                         </div>
                     </PrimaryLocked>
                     <label className="flex items-start gap-2">
@@ -357,16 +358,16 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                 {/* The subtree roots the tree's paths (layout), so a primary keeps it. */}
                 {!people && !timeline && (
                     <div className="space-y-1">
-                        <Label className="text-xs text-muted-foreground">Concept subtree</Label>
+                        <Label className="text-xs text-muted-foreground">Under concept</Label>
                         <GroupPickerButton groups={groups} selected={select.subtree} className="w-full text-xs"
                                            onPick={(g) => setSelect({subtree: g.id})} placeholder="Search concepts…"
-                                           label={subtree ? groupName(subtree) : 'The whole concept tree'}>
+                                           label={subtree ? groupName(subtree) : ALL_CONCEPTS}>
                             {(close) => (
                                 <CommandGroup>
                                     <CommandItem value={WHOLE} onSelect={() => {
                                         setSelect({subtree: undefined})
                                         close()
-                                    }}>The whole concept tree</CommandItem>
+                                    }}>{ALL_CONCEPTS}</CommandItem>
                                 </CommandGroup>
                             )}
                         </GroupPickerButton>

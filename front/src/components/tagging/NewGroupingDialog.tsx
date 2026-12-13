@@ -7,6 +7,7 @@ import {useTaggingMutations, useTaggingServices} from '@/hooks/useTaggingService
 import {apiErrorMessage} from '@/api/client'
 import type {GroupingConfig} from '@/lib/types'
 import {GroupingBasics} from './GroupingEditor'
+import {SERVICE_TYPE_LABEL} from './serviceTypes'
 
 /** Create a grouping tree (feature 40 §8): a model, a root, and primary by default on its first tree. */
 export function NewGroupingDialog({open, onOpenChange, modelId, onCreated}: {
@@ -43,8 +44,8 @@ export function NewGroupingDialog({open, onOpenChange, modelId, onCreated}: {
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>New grouping tree</DialogTitle>
-                    <DialogDescription>Projects a model's groups as tags under one root.</DialogDescription>
+                    <DialogTitle>New {SERVICE_TYPE_LABEL.grouping.toLowerCase()}</DialogTitle>
+                    <DialogDescription>Shows a smart group's groups as tags under one root.</DialogDescription>
                 </DialogHeader>
                 {open && <GroupingBasics config={effective} onChange={set}/>}
                 <DialogFooter>

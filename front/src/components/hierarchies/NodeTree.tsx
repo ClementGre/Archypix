@@ -107,7 +107,7 @@ function NodeRow({node, index, count, ops}: { node: HierarchyNode; index: number
                         />
                     )}
                     <Button variant="ghost" size="icon" className={cn(icon, 'hover:text-destructive')}
-                            onClick={() => ops.onChange(mapNode(ops.root, node.id, () => null))} aria-label="Delete node">
+                            onClick={() => ops.onChange(mapNode(ops.root, node.id, () => null))} aria-label="Delete folder">
                         <Trash2 className="h-3.5 w-3.5"/>
                     </Button>
                 </span>

@@ -26,8 +26,8 @@ export function HierarchyPanel() {
                         size="icon"
                         className="h-7 w-7 shrink-0 text-muted-foreground"
                         onClick={() => update({hierarchy: null, hpath: '', hedit: null})}
-                        aria-label="Back to hierarchies"
-                        title="All hierarchies"
+                        aria-label={`Back to ${TERMS.hierarchies.toLowerCase()}`}
+                        title={`All ${TERMS.hierarchies.toLowerCase()}`}
                     >
                         <ChevronLeft className="h-4 w-4"/>
                     </Button>
