@@ -1,23 +1,23 @@
-import {useEffect, useState} from 'react'
+import {useEffect} from 'react'
 import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
 import {useQueryClient} from '@tanstack/react-query'
 import {Link, useNavigate} from 'react-router-dom'
-import {Loader2, Pencil} from 'lucide-react'
+import {Loader2} from 'lucide-react'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
+import {AccountField} from '@/components/auth/AccountField'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
 import {Logo} from '@/components/common/Logo'
 import {MenuLinksFooter} from '@/components/common/MenuLinks'
-import {cn} from '@/lib/utils'
 import {getFormInstance, GLOBAL_DOMAIN, originFor, setFormInstance} from '@/lib/constants'
 import {useInstanceInfo} from '@/hooks/useInstanceInfo'
 import {useDebouncedValue} from '@/hooks/useDebouncedValue'
 import {useReturnTo} from '@/hooks/useReturnTo'
-import {type LoginForm, loginFormSchema} from '@/lib/schemas'
+import {type LoginForm, loginFormSchema, splitHandle} from '@/lib/schemas'
 import {login} from '@/api/auth'
 import {apiErrorMessage} from '@/api/client'
 
@@ -25,8 +25,6 @@ export default function LoginPage() {
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const {from, state} = useReturnTo()
-
-    const [editingInstance, setEditingInstance] = useState(false)
 
     const {
         register,
@@ -40,13 +38,15 @@ export default function LoginPage() {
         defaultValues: {username: '', instance: getFormInstance(), password: ''},
     })
 
+    const username = watch('username')
     const instance = watch('instance')
+    const {domain} = splitHandle(username, instance)
 
     // Persist the chosen instance so login and register stay in sync.
     useEffect(() => setFormInstance(instance), [instance])
 
     // A demo instance prefills its account (feature 42 §8.3); the visitor still clicks Sign in.
-    const settledInstance = useDebouncedValue(instance || GLOBAL_DOMAIN, 400)
+    const settledInstance = useDebouncedValue(domain || GLOBAL_DOMAIN, 400)
     const demo = useInstanceInfo(originFor(settledInstance)).data?.demo
     useEffect(() => {
         if (!demo || getValues('username') || getValues('password')) return
@@ -56,7 +56,8 @@ export default function LoginPage() {
 
     const signIn = async (values: LoginForm) => {
         try {
-            await login(values.username, values.password, values.instance)
+            const {name, domain} = splitHandle(values.username, values.instance)
+            await login(name, values.password, domain)
             // Start from a clean cache so no stale data from a prior session leaks in.
             queryClient.clear()
             navigate(from, {replace: true})
@@ -76,55 +77,15 @@ export default function LoginPage() {
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit(signIn)} className="space-y-4" noValidate>
-                        {/* Handle field: @username:instance, instance editable on click */}
-                        <div className="space-y-1.5">
-                            <Label>Account</Label>
-                            <div
-                                className={cn(
-                                    'flex h-10 items-center gap-1 rounded-md border border-input bg-transparent px-3 text-sm',
-                                    'focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0',
-                                )}
-                            >
-                                <span className="select-none text-muted-foreground">@</span>
-                                <input
-                                    {...register('username')}
-                                    placeholder="username"
-                                    autoCapitalize="none"
-                                    autoCorrect="off"
-                                    spellCheck={false}
-                                    className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-                                />
-                                <span className="select-none text-muted-foreground">:</span>
-                                {editingInstance ? (
-                                    <input
-                                        {...register('instance')}
-                                        autoFocus
-                                        onBlur={() => setEditingInstance(false)}
-                                        spellCheck={false}
-                                        autoCapitalize="none"
-                                        autoCorrect="off"
-                                        className="w-44 bg-transparent text-right text-muted-foreground outline-none"
-                                    />
-                                ) : (
-                                    <button
-                                        type="button"
-                                        onClick={() => setEditingInstance(true)}
-                                        className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-                                        title="Change instance"
-                                    >
-                                        {instance || GLOBAL_DOMAIN}
-                                        <Pencil className="h-3 w-3"/>
-                                    </button>
-                                )}
-                            </div>
-                            {(errors.username || errors.instance) && (
-                                <p className="text-xs text-destructive">
-                                    {errors.username?.message ?? errors.instance?.message}
-                                </p>
-                            )}
-                        </div>
+                        <AccountField
+                            username={register('username')}
+                            instance={register('instance')}
+                            instanceValue={instance}
+                            isHandle={username.includes(':')}
+                            error={errors.username?.message ?? errors.instance?.message}
+                        />
 
-                        <InstanceHealthWarning instance={instance}/>
+                        <InstanceHealthWarning instance={domain}/>
 
                         <div className="space-y-1.5">
                             <Label htmlFor="password">Password</Label>

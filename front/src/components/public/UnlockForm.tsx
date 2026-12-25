@@ -3,6 +3,7 @@ import {Loader2} from 'lucide-react'
 import {apiErrorMessage} from '@/api/client'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
+import {NOT_A_LOGIN} from '@/lib/constants'
 
 /** The share password, asked on the landing gate and again when an unlock expires. */
 export function UnlockForm({onUnlock}: { onUnlock: (password: string) => Promise<void> }) {
@@ -27,6 +28,8 @@ export function UnlockForm({onUnlock}: { onUnlock: (password: string) => Promise
         <form onSubmit={submit}>
             <Input
                 type="password"
+                name="share-password"
+                {...NOT_A_LOGIN}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Password"

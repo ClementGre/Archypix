@@ -2,17 +2,18 @@ import {useEffect, useState} from 'react'
 import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
 import {Link, useNavigate, useSearchParams} from 'react-router-dom'
-import {Loader2, Pencil, Ticket} from 'lucide-react'
+import {Loader2, Ticket} from 'lucide-react'
 import {toast} from 'sonner'
 import {useQuery} from '@tanstack/react-query'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
+import {AccountField} from '@/components/auth/AccountField'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
 import {useReturnTo} from '@/hooks/useReturnTo'
 import {cn} from '@/lib/utils'
-import {getFormInstance, GLOBAL_DOMAIN, setFormInstance} from '@/lib/constants'
+import {getFormInstance, GLOBAL_DOMAIN, NOT_A_LOGIN, setFormInstance} from '@/lib/constants'
 import {type RegisterForm, registerFormSchema} from '@/lib/schemas'
 import {login, register as registerUser} from '@/api/auth'
 import {getRegistrationInfo, previewInvite} from '@/api/invites'
@@ -31,7 +32,6 @@ export default function RegisterPage() {
     const [searchParams, setSearchParams] = useSearchParams()
     const inviteCode = searchParams.get('invite') ?? undefined
 
-    const [editingInstance, setEditingInstance] = useState(false)
     const [codeInput, setCodeInput] = useState('')
 
     const {
@@ -134,71 +134,37 @@ export default function RegisterPage() {
                     )}
 
                     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-                        {/* Handle field: @username:instance, instance editable on click — always shown so
-                            the user can switch instance even when this one's registration is closed. */}
-                        <div className="space-y-1.5">
-                            <Label>Account</Label>
-                            <div
-                                className={cn(
-                                    'flex h-10 items-center gap-1 rounded-md border border-input bg-transparent px-3 text-sm',
-                                    'focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0',
-                                )}
-                            >
-                                <span className="select-none text-muted-foreground">@</span>
-                                <input
-                                    {...register('username')}
-                                    placeholder="username"
-                                    autoCapitalize="none"
-                                    autoCorrect="off"
-                                    spellCheck={false}
-                                    className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-                                />
-                                <span className="select-none text-muted-foreground">:</span>
-                                {editingInstance ? (
-                                    <input
-                                        {...register('instance')}
-                                        autoFocus
-                                        onBlur={() => setEditingInstance(false)}
-                                        spellCheck={false}
-                                        autoCapitalize="none"
-                                        autoCorrect="off"
-                                        className="w-44 bg-transparent text-right text-muted-foreground outline-none"
-                                    />
-                                ) : (
-                                    <button
-                                        type="button"
-                                        onClick={() => setEditingInstance(true)}
-                                        className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-                                        title="Change instance"
-                                    >
-                                        {instance || GLOBAL_DOMAIN}
-                                        <Pencil className="h-3 w-3"/>
-                                    </button>
-                                )}
-                            </div>
-                            {(errors.username || errors.instance) && (
-                                <p className="text-xs text-destructive">
-                                    {errors.username?.message ?? errors.instance?.message}
-                                </p>
-                            )}
-                        </div>
-
-                        <InstanceHealthWarning instance={instance}/>
-
+                        {/* The username comes right before the password: managers save the pair. */}
                         {!blocked && (
                             <>
                                 <div className="space-y-1.5">
                                     <Label htmlFor="display_name">Display name</Label>
-                                    <Input id="display_name" placeholder="Jane Doe" {...register('display_name')} />
+                                    <Input id="display_name" autoComplete="name" placeholder="Jane Doe" {...register('display_name')} />
                                     {errors.display_name && <p className="text-xs text-destructive">{errors.display_name.message}</p>}
                                 </div>
 
                                 <div className="space-y-1.5">
                                     <Label htmlFor="email">Email</Label>
-                                    <Input id="email" type="email" placeholder="jane@example.com" {...register('email')} />
+                                    {/* Else a manager may save the email as the username. */}
+                                    <Input id="email" type="email" {...NOT_A_LOGIN} autoComplete="email" placeholder="jane@example.com"
+                                           {...register('email')} />
                                     {errors.email && <p className="text-xs text-destructive">{errors.email.message}</p>}
                                 </div>
+                            </>
+                        )}
 
+                        {/* Shown even when registration is closed, so that the instance can be switched. */}
+                        <AccountField
+                            username={register('username')}
+                            instance={register('instance')}
+                            instanceValue={instance}
+                            error={errors.username?.message ?? errors.instance?.message}
+                        />
+
+                        <InstanceHealthWarning instance={instance}/>
+
+                        {!blocked && (
+                            <>
                                 <div className="space-y-1.5">
                                     <Label htmlFor="password">Password</Label>
                                     <Input id="password" type="password" autoComplete="new-password" {...register('password')} />

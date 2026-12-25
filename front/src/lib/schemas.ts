@@ -20,8 +20,15 @@ export const domainSchema = z
 /** The backend's password policy (`validate_password`). */
 export const passwordSchema = z.string().min(8, 'Use at least 8 characters')
 
+/** A login also takes a full `name:instance` handle, which is what tells apart two logins saved for one app. */
+export function splitHandle(username: string, instance: string): { name: string; domain: string } {
+    const [name, domain] = username.trim().replace(/^@/, '').split(/:(.*)/)
+    return {name, domain: domain || instance}
+}
+
 export const loginFormSchema = z.object({
-    username: usernameSchema,
+    username: z.string().refine((v) => usernameSchema.safeParse(splitHandle(v, '').name).success,
+        'Only lowercase letters, digits and underscores'),
     instance: domainSchema,
     password: z.string().min(1, 'Password is required'),
 })

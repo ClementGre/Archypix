@@ -7,6 +7,7 @@ import {zodResolver} from '@hookform/resolvers/zod'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
+import {NOT_A_LOGIN} from '@/lib/constants'
 import {useAuthStore} from '@/stores/auth'
 import {apiErrorMessage} from '@/api/client'
 import {changePassword} from '@/api/auth'
@@ -41,11 +42,11 @@ export function AccountTab() {
                 <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
                         <Label htmlFor="display_name">Display name</Label>
-                        <Input id="display_name" value={draft?.display_name ?? ''} onChange={(e) => set({display_name: e.target.value})}/>
+                        <Input id="display_name" {...NOT_A_LOGIN} value={draft?.display_name ?? ''} onChange={(e) => set({display_name: e.target.value})}/>
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="email">Email</Label>
-                        <Input id="email" type="email" value={draft?.email ?? ''} onChange={(e) => set({email: e.target.value})}/>
+                        <Input id="email" type="email" {...NOT_A_LOGIN} value={draft?.email ?? ''} onChange={(e) => set({email: e.target.value})}/>
                     </div>
                 </div>
                 <SaveBar dirty={dirty} busy={updateProfile.isPending} onSave={save} onDiscard={discard}/>
@@ -62,6 +63,7 @@ const PASSWORD_FIELDS = [
 ] as const
 
 function ChangePasswordSection() {
+    const username = useAuthStore((s) => s.user?.username ?? '')
     const {register, handleSubmit, reset, setError, formState: {errors, isSubmitting}} = useForm<ChangePasswordForm>({
         resolver: zodResolver(changePasswordFormSchema),
         defaultValues: {current_password: '', new_password: '', confirm: ''},
@@ -82,6 +84,9 @@ function ChangePasswordSection() {
     return (
         <SettingsSection icon={KeyRound} title="Change password">
             <form onSubmit={handleSubmit(onSubmit)} className="max-w-sm space-y-4" noValidate>
+                {/* Tells password managers whose password this is. */}
+                <input type="text" name="username" autoComplete="username" value={username} readOnly tabIndex={-1}
+                       aria-hidden className="sr-only"/>
                 {PASSWORD_FIELDS.map(({name, label, autoComplete}) => (
                     <div key={name} className="space-y-1.5">
                         <Label htmlFor={name}>{label}</Label>

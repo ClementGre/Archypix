@@ -69,7 +69,9 @@ export function ResolverLogin() {
                             <Label htmlFor="resolver-domain">Resolver domain</Label>
                             <Input
                                 id="resolver-domain"
-                                autoComplete="off"
+                                name="username"
+                                // Saved as the username: the token has none, and it tells resolvers apart.
+                                autoComplete="username"
                                 autoCapitalize="none"
                                 autoCorrect="off"
                                 spellCheck={false}
@@ -87,8 +89,9 @@ export function ResolverLogin() {
                                 <KeyRound className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"/>
                                 <Input
                                     id="operator-token"
+                                    name="password"
                                     type="password"
-                                    autoComplete="off"
+                                    autoComplete="current-password"
                                     value={token}
                                     onChange={(e) => setToken(e.target.value)}
                                     placeholder="paste the operator token"

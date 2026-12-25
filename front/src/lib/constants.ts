@@ -182,3 +182,11 @@ export const queryKeys = {
         proxy: (backDomain: string, path: string) => ['resolverAdmin', 'proxy', backDomain, path] as const,
     },
 }
+
+/** For a field that is not the visitor's own login: browsers and password managers neither fill nor save it. */
+export const NOT_A_LOGIN = {
+    autoComplete: 'off',
+    'data-bwignore': '',
+    'data-1p-ignore': '',
+    'data-lpignore': 'true',
+}

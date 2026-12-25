@@ -63,6 +63,9 @@ There is **no `VITE_API_BASE_URL`**. Flow:
    `sessions[domain].user`. `isResolver` gates the **Fleet dashboard** entry in the `TopBar`.
    Both **login** (`LoginPage`) and **logout** (`TopBar`) call `queryClient.clear()` so no cached query
    from a previous session ever bleeds into the next user's view.
+   Password managers save the username field as is: it carries `autocomplete="username"` right before the password (`auth/AccountField`), and
+   login also takes a full `name:instance` handle, to save one login per instance. Fields that are not the visitor's own login (share
+   passwords, admin user forms, the instance) spread `NOT_A_LOGIN`. The operator login saves its resolver domain as the username.
 3. **Authenticated calls** go through `api/client.ts` → `apiClient` (a single axios instance). Its request interceptor reads `backendUrl` +
    `accessToken`
    from the auth store **at request time**, so every call targets the right instance. The response interceptor does a **single-flight refresh** on 401

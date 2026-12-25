@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react'
 import {CalendarClock, Link2} from 'lucide-react'
 import {toast} from 'sonner'
 import {apiErrorMessage} from '@/api/client'
+import {NOT_A_LOGIN} from '@/lib/constants'
 import {copyText, TagPath} from '@/lib/utils'
 import {usePublicShareMutations, usePublicShareUrl} from '@/hooks/usePublicShares'
 import type {PublicShareBody, PublicShareSummary} from '@/api/publicShares'
@@ -231,6 +232,8 @@ export function PublicShareDialog({
                             </div>
                             <Input
                                 type="password"
+                                {...NOT_A_LOGIN}
+                                autoComplete="new-password"
                                 value={password}
                                 disabled={editing && !changePassword}
                                 onChange={(e) => setPassword(e.target.value)}

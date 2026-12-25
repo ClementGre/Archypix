@@ -18,6 +18,7 @@ import {ConfirmDialog} from '@/components/common/ConfirmDialog'
 import {STORAGE_SEGMENT_CLASS, StorageBar} from '@/components/StorageBar'
 import {useAdminUserMutations, useAdminUsers, useUserShares, useUserStats, useUserStorageAudit} from '@/hooks/useAdmin'
 import {apiErrorMessage} from '@/api/client'
+import {NOT_A_LOGIN} from '@/lib/constants'
 import {cn, formatBytes} from '@/lib/utils'
 import type {AdminUserResponse} from '@/lib/types'
 import {passwordSchema} from '@/lib/schemas'
@@ -77,22 +78,23 @@ function CreateUserDialog() {
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-2" noValidate>
                     <div className="space-y-1.5">
                         <Label htmlFor="username">Username</Label>
-                        <Input id="username" {...register('username')} placeholder="alice"/>
+                        <Input id="username" {...NOT_A_LOGIN} {...register('username')} placeholder="alice"/>
                         {errors.username && <p className="text-xs text-destructive">{errors.username.message}</p>}
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="display_name">Display name</Label>
-                        <Input id="display_name" {...register('display_name')} placeholder="Alice"/>
+                        <Input id="display_name" {...NOT_A_LOGIN} {...register('display_name')} placeholder="Alice"/>
                         {errors.display_name && <p className="text-xs text-destructive">{errors.display_name.message}</p>}
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="email">Email</Label>
-                        <Input id="email" type="email" {...register('email')} placeholder="alice@example.com"/>
+                        <Input id="email" type="email" {...NOT_A_LOGIN} {...register('email')} placeholder="alice@example.com"/>
                         {errors.email && <p className="text-xs text-destructive">{errors.email.message}</p>}
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="password">Password</Label>
-                        <Input id="password" type="password" {...register('password')}/>
+                        <Input id="password" type="password" {...NOT_A_LOGIN} autoComplete="new-password"
+                               {...register('password')}/>
                         {errors.password && <p className="text-xs text-destructive">{errors.password.message}</p>}
                     </div>
                     <div className="flex items-center gap-2">
@@ -185,7 +187,7 @@ function EditUserDialog({user, children}: { user: AdminUserResponse; children: R
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="edit_password">Set new password</Label>
-                        <Input id="edit_password" type="password" autoComplete="new-password"
+                        <Input id="edit_password" type="password" {...NOT_A_LOGIN} autoComplete="new-password"
                                placeholder="Leave empty to keep the current one" {...register('password')}/>
                         {errors.password && <p className="text-xs text-destructive">{errors.password.message}</p>}
                         <p className="text-xs text-muted-foreground">Setting one signs the user out everywhere.</p>
