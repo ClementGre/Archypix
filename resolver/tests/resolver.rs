@@ -118,6 +118,64 @@ async fn heartbeat_stores_metrics_and_marks_reachable(db: PgPool) {
     assert_eq!(after.version.as_deref(), Some("1.2.3"));
 }
 
+/// A backend that moves is unreachable until its next heartbeat; the token for the old address goes
+/// nowhere, signups included.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_changed_address_waits_for_a_new_delegation_token(db: PgPool) {
+    use std::sync::{Arc, Mutex};
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let new_home = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+        let auth = headers.get("authorization").map(|v| v.to_str().unwrap().to_string());
+        log.lock().unwrap().push(auth.unwrap_or_default());
+        async { axum::Json(serde_json::json!([])) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let new_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, new_home).await });
+
+    let domain = "b1.example.com";
+    let config = cfg(&[]);
+    let backends = archypix_resolver::clients::BackendClient::new(db.clone(), reqwest::Client::new());
+    let register = async |https: bool, url: &str| {
+        repository::upsert_backend(&db, domain, https, url).await.unwrap()
+    };
+    let heartbeat = async |token: &str| {
+        let expires = Utc::now() + Duration::seconds(360);
+        repository::record_heartbeat(&db, domain, token, expires, 1, 2, 3, true, "1").await.unwrap()
+    };
+    let usable = async || {
+        let b = repository::get_backend(&db, domain).await.unwrap().unwrap();
+        b.reachable && b.delegation_token.is_some()
+    };
+
+    register(false, "http://old").await;
+    heartbeat("old-token").await;
+    register(false, "http://old").await;
+    assert!(usable().await, "a restart at the same address keeps the token");
+
+    register(false, &new_url).await;
+    assert!(!usable().await);
+    assert!(matches!(
+        backends.get_json(domain, "/api/admin/users").await,
+        Err(AppError::ServiceUnavailable(_))
+    ));
+    assert!(matches!(
+        backends.register_user(domain, &serde_json::json!({})).await,
+        Err(AppError::ServiceUnavailable(_))
+    ));
+    assert!(selection::pick_backend(&db, &config, None).await.is_err());
+    assert!(seen.lock().unwrap().is_empty());
+
+    heartbeat("new-token").await;
+    backends.get_json(domain, "/api/admin/users").await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), ["Bearer new-token"]);
+    assert_eq!(selection::pick_backend(&db, &config, None).await.unwrap().back_domain, domain);
+
+    register(true, &new_url).await;
+    assert!(!usable().await, "the scheme is part of the address");
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn stale_prune_flips_reachability_only_when_expired(db: PgPool) {
     // Fresh token → stays reachable.

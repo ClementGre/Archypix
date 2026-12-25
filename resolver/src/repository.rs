@@ -75,6 +75,7 @@ impl Backend {
 
 // ── Backends ────────────────────────────────────────────────────────────────
 
+/// A changed address drops the delegation token: the next heartbeat brings one for the new address.
 pub async fn upsert_backend(
     db: &PgPool,
     back_domain: &str,
@@ -82,8 +83,10 @@ pub async fn upsert_backend(
     internal_url: &str,
 ) -> Result<(), AppError> {
     sqlx::query!(
-        "INSERT INTO backends (back_domain, use_https, internal_url) VALUES ($1, $2, $3)
-         ON CONFLICT (back_domain) DO UPDATE SET use_https = $2, internal_url = $3",
+        "INSERT INTO backends AS b (back_domain, use_https, internal_url) VALUES ($1, $2, $3)
+         ON CONFLICT (back_domain) DO UPDATE SET use_https = $2, internal_url = $3,
+             delegation_token = NULL, delegation_expires_at = NULL, reachable = false
+         WHERE (b.use_https, b.internal_url) IS DISTINCT FROM ($2, $3)",
         back_domain,
         use_https,
         internal_url,
