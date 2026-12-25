@@ -28,6 +28,7 @@ import {CONCEPT_DEFAULT_THRESHOLD, groupName, peopleCategories, SIMILAR_DEFAULT_
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {isSingleSelection, useSelectionStore} from '@/stores/selection'
 import {useFacesEnabled, usePeopleGroups} from '@/hooks/useGrouping'
+import {FaceSizeSelect} from '@/components/grouping/FaceSizeSelect'
 import {GroupPickerButton} from '@/components/grouping/GroupPicker'
 import {
     type BNode,
@@ -731,13 +732,15 @@ function PeopleView({node, onChange, onRemove}: NodeViewProps) {
                     <User className="h-3.5 w-3.5 text-muted-foreground"/> Shows
                 </span>
                 {personSelect(node.person, (person) => onChange({...node, person}), 'Choose a person')}
+                <span className="text-xs text-muted-foreground">face size</span>
+                <FaceSizeSelect compact value={node.minFaceSize} onChange={(minFaceSize) => onChange({...node, minFaceSize})}/>
             </>
         )
     } else {
         const c = node.count
         const set = (patch: Partial<typeof c>) => {
             const next = {...c, ...patch}
-            for (const k of ['ids', 'category', 'min', 'max'] as const) if (next[k] == null) delete next[k]
+            for (const k of ['ids', 'category', 'min', 'max', 'min_face_size'] as const) if (next[k] == null) delete next[k]
             onChange({...node, count: next})
         }
         // `ids` and `category` are exclusive: one "among" choice.
@@ -777,6 +780,8 @@ function PeopleView({node, onChange, onRemove}: NodeViewProps) {
                 <span className="text-xs text-muted-foreground">to</span>
                 <NumVal value={c.max?.toString()} onChange={(v) => set({max: v === '' ? undefined : Math.max(0, Math.round(Number(v)))})}
                         step="1" placeholder="any" width="w-16"/>
+                <span className="text-xs text-muted-foreground">face size</span>
+                <FaceSizeSelect compact value={c.min_face_size} onChange={(min_face_size) => set({min_face_size})}/>
             </>
         )
     }

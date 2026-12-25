@@ -5,6 +5,7 @@
 // See doc/features/13_better_rules.md for the model the backend validates against.
 
 import type {ConceptScore, FieldPredicate, GpsBbox, GpsRadius, PeopleCount, RulePredicate, SimilarTo} from './types'
+import {faceSizeLabel} from './faces'
 import {CONCEPT_DEFAULT_THRESHOLD, formatScore, SIMILAR_DEFAULT_MIN} from './models'
 
 export type FieldType = 'int' | 'float' | 'str' | 'date' | 'bool'
@@ -168,7 +169,7 @@ export type BNode =
     | { id: string; kind: 'gps_radius'; radius: GpsRadius }
     | { id: string; kind: 'concept_score'; score: ConceptScore }
     | { id: string; kind: 'similar_to'; similar: SimilarTo }
-    | { id: string; kind: 'person'; person: string }
+    | { id: string; kind: 'person'; person: string; minFaceSize?: number }
     | { id: string; kind: 'people_count'; count: PeopleCount }
 
 export function defaultCond(type: FieldType): CondState {
@@ -307,7 +308,7 @@ export function serialize(node: BNode): RulePredicate {
         case 'similar_to':
             return {similar_to: node.similar}
         case 'person':
-            return {person: node.person}
+            return {person: node.person, ...(node.minFaceSize == null ? {} : {min_face_size: node.minFaceSize})}
         case 'people_count': {
             const {ids, ...rest} = node.count
             return {people_count: ids?.length ? {ids, ...rest} : rest}
@@ -368,7 +369,10 @@ export function deserialize(p: RulePredicate): BNode {
             return {id: newId(), kind: 'concept_score', score: p.concept_score as ConceptScore}
         }
         if ('similar_to' in p) return {id: newId(), kind: 'similar_to', similar: p.similar_to as SimilarTo}
-        if ('person' in p) return {id: newId(), kind: 'person', person: p.person as string}
+        if ('person' in p) {
+            const {person, min_face_size} = p as { person: string; min_face_size?: number }
+            return {id: newId(), kind: 'person', person, minFaceSize: min_face_size}
+        }
         if ('people_count' in p) return {id: newId(), kind: 'people_count', count: p.people_count as PeopleCount}
         if ('field' in p) {
             return fieldNodeFrom(p as FieldPredicate)
@@ -510,6 +514,7 @@ function fieldLabel(name: string): string {
  *  person ids. */
 export function describePredicate(p: RulePredicate, people?: Map<string, string>): string {
     const sub = (c: RulePredicate) => describePredicate(c, people)
+    const sized = (min?: number) => (min == null ? '' : ` (face ≥ ${faceSizeLabel(min)})`)
     const who = (id: string) => people?.get(id) ?? 'someone removed'
     if (p && typeof p === 'object') {
         if ('and' in p) {
@@ -523,12 +528,12 @@ export function describePredicate(p: RulePredicate, people?: Map<string, string>
         if ('not' in p) {
             return `NOT ${wrap(sub(p.not as RulePredicate))}`
         }
-        if ('person' in p) return `shows ${who(p.person as string)}`
+        if ('person' in p) return `shows ${who(p.person as string)}${sized(p.min_face_size as number | undefined)}`
         if ('people_count' in p) {
             const c = p.people_count as PeopleCount
             const of = c.ids?.length ? ` of ${c.ids.map(who).join(', ')}` : c.category ? ` in ${c.category}` : ''
             const range = c.min != null && c.max != null ? `${c.min}–${c.max}` : c.min != null ? `≥ ${c.min}` : c.max != null ? `≤ ${c.max}` : 'any'
-            return `people${of}: ${range}`
+            return `people${of}: ${range}${sized(c.min_face_size)}`
         }
         if ('gps_bbox' in p) {
             const b = p.gps_bbox as GpsBbox

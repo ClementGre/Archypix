@@ -16,6 +16,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {TagPathField} from '@/components/tags/TagMetaFields'
+import {FaceSizeSelect} from '@/components/grouping/FaceSizeSelect'
 import {ModelPicker} from '@/components/grouping/ModelPicker'
 import {useGroupingModel, useModelGroups} from '@/hooks/useGrouping'
 import {groupName, peopleCategories, rootToWire} from '@/lib/models'
@@ -37,7 +38,7 @@ export function GroupingBasics({config, onChange}: {
             {/* Kind options do not carry over to another model (people-only ones are a 400 on concepts). */}
             <ModelPicker value={config.model_id || null} onChange={(model_id) => onChange({
                 model_id, select: undefined, unnamed: undefined, by_category: undefined, faces_per_picture: undefined,
-                layout: undefined, leaf: undefined,
+                min_face_size: undefined, layout: undefined, leaf: undefined,
             })}/>
             <TagPathField label="Root tag" value={root} onChange={(v) => {
                 setRoot(v)
@@ -275,7 +276,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
     // Becoming primary drops the filters (the server clears them, and the tree gates, too).
     const setBasics = (patch: Partial<GroupingConfig>) => set(patch.primary
         ? {
-            ...patch, faces_per_picture: undefined, min_group_size: undefined, unnamed: undefined,
+            ...patch, faces_per_picture: undefined, min_face_size: undefined, min_group_size: undefined, unnamed: undefined,
             select: draft.select?.subtree ? {subtree: draft.select.subtree} : undefined,
         }
         : patch)
@@ -339,6 +340,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                             </div>
                             <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a view of portraits. Shows only people on a face.</p>
                         </div>
+                        <FaceSizeSelect value={draft.min_face_size} onChange={(min_face_size) => set({min_face_size})}/>
                     </PrimaryLocked>
                     <label className="flex items-start gap-2">
                         <Checkbox checked={draft.by_category ?? false} onCheckedChange={(v) => set({by_category: v === true || undefined})}

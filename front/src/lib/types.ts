@@ -542,7 +542,7 @@ export type RulePredicate =
     | { gps_radius: GpsRadius }
     | { concept_score: ConceptScore }
     | { similar_to: SimilarTo }
-    | { person: string }
+    | { person: string; min_face_size?: number }
     | { people_count: PeopleCount }
     | FieldPredicate
 
@@ -552,6 +552,7 @@ export interface PeopleCount {
     category?: string
     min?: number
     max?: number
+    min_face_size?: number
 }
 
 /** Zero-shot score of a text prompt (feature 40 §11); `min` defaults to `CONCEPT_DEFAULT_THRESHOLD`. */
@@ -688,6 +689,8 @@ export interface GroupingConfig {
     by_category?: boolean
     /** People: eligible unflagged faces on the picture. */
     faces_per_picture?: { min?: number; max?: number }
+    /** People, never on a primary: smaller automatic faces are ignored (feature 44); absent: any size. */
+    min_face_size?: number
     /** Timeline: levels above the group, in order. */
     layout?: TimelineLevel[]
     /** Timeline: `series` tags a whole series in place of its events. */

@@ -540,9 +540,9 @@ trees linking to `/tagging/:id`, *New tree*) beside the members grid (`FlatStrea
 Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`, so tagging / untagging works in place.
 `useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
 `ModelPicker` offers *People* (get-or-create) when the people model does not exist yet; `GroupingEditor` adds the people options
-(unnamed, by category, faces per picture, categories selection; on a primary tree the filtering fields and the service gates are
-disabled by `PrimaryLocked` and turning *primary* on clears them, the subtree kept; gates already set stay editable with a warning, and `ServiceEditor` sends them before the config when the tree is primary, after it otherwise), and `PredicateBuilder` the *Person* / *People count* leaves and the
-*Faces* / *Unknown faces* fields. **Timeline** models (§7.3) reuse the same board in two sections (`timelineSections`): *Zones* by
+(unnamed, by category, faces per picture, smallest face to count, categories selection; on a primary tree the filtering fields and the service gates are
+disabled by `PrimaryLocked` and turning *primary* on clears them, the subtree kept; gates already set stay editable with a warning, and `ServiceEditor` sends them before the config when the tree is primary, after it otherwise), and `PredicateBuilder` the *Person* / *People count* leaves (each with an optional minimum face size) and the
+*Faces* / *Unknown faces* fields. `FaceSizeSelect` (feature 44) is the face size control of both: presets from `lib/faces.ts:FACE_SIZE_PRESETS` or a custom percentage, stored as a number; an absent value counts any size. **Timeline** models (§7.3) reuse the same board in two sections (`timelineSections`): *Zones* by
 size, then *Trips and events* (series with their events, lone events) newest first; a row's second line is its place and span
 (`timelineSummary`), with *conflict*, *out of series* and *made from your tags* marks. The `…` menu adds the place corrections
 (*this place is a zone*, *not a zone*, *split this series*, *take out of* / *put back in its series*: `PATCH …/groups/{gid}` `{correction}`), merges stay

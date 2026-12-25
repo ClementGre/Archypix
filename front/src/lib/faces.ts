@@ -47,3 +47,15 @@ export const personName = (names: Map<string, string>, ref: { person_id: string;
 /** Faces worth drawing: placed, pinned or flagged ones, plus eligible ones. */
 export const shownFaces = (faces: PictureFaces) =>
     faces.faces.filter((f) => f.eligible || f.person || f.pin || f.not_a_person)
+
+/** Minimum face sizes offered (√ of the box's share of the picture). Estimates to tune — doc/features/44 §2.1. */
+export const FACE_SIZE_PRESETS = [
+    {label: 'No background people', min: 0.07},
+    {label: 'Clearly visible', min: 0.12},
+    {label: 'Close-ups only', min: 0.25},
+]
+
+/** About the smallest face placed automatically (44 §2). */
+export const FACE_SIZE_FLOOR = 0.04
+
+export const faceSizeLabel = (min: number) => `${Number((min * 100).toFixed(1))}%`

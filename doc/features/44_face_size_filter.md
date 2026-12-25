@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-Approved for V1, nothing built. Not available on a primary tree in V1 (§4.1). Depends on 40 (people
+Approved for V1; the frontend half is built, the backend half is not. Not available on a primary tree in V1 (§4.1). Depends on 40 (people
 model, grouping trees) and 13 (rules).
 
 ## 1. Motivation
@@ -230,9 +230,9 @@ Backend:
 
 Frontend (F2 needs B2 deployed, F3 needs B3: older backends refuse the key):
 
-6. [ ] F1 — `FACE_SIZE_PRESETS`, `faceSizeLabel`, `FaceSizeSelect`, types.
-7. [ ] F2 — `GroupingEditor` and the model-change reset.
-8. [ ] F3 — `PredicateBuilder`, `lib/predicate.ts`.
+6. [x] F1 — `FACE_SIZE_PRESETS`, `faceSizeLabel`, `FaceSizeSelect`, types.
+7. [x] F2 — `GroupingEditor` and the model-change reset.
+8. [x] F3 — `PredicateBuilder`, `lib/predicate.ts`.
 
 ## 11. Documentation updates
 
