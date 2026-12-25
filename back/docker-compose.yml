@@ -1,6 +1,9 @@
+# Postgres, Redis and MinIO for a backend run from source (`cargo run`), on localhost.
+# The full development stack is docker/docker-compose.dev.yml; to self-host, use the compose file at the root.
+
 services:
   postgres:
-    image: postgres:18-alpine
+    image: pgvector/pgvector:0.8.2-pg18-trixie
     container_name: archypix-back-db
     ports:
       - "5432:5432"
@@ -9,7 +12,7 @@ services:
       POSTGRES_USER: archypix
       POSTGRES_PASSWORD: archypix
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: [ "CMD", "pg_isready", "-U", "archypix", "-d", "archypix_back" ]
       interval: 10s

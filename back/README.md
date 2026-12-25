@@ -44,7 +44,7 @@ RUST_LOG=info,archypix_back=trace    # verbose: service calls, cache hits
 ## Building
 
 Prerequisites: Rust (stable, edition 2024) via [rustup](https://rustup.rs/), a C++ compiler and the OpenSSL headers, plus a running PostgreSQL
-with pgvector, Redis, and an S3-compatible store.
+18 or later with pgvector, Redis, and an S3-compatible store.
 
 ```bash
 # Development, from back/ (reads back/.env)

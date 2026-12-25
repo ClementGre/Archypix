@@ -1,6 +1,11 @@
+# One resolver built from source with its database, on http://localhost:8080.
+# The full development stack is docker/docker-compose.dev.yml; for production, docker/docker-compose.prod.yml.
+#
+#   RESOLVER_JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
+
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-trixie
     container_name: archypix-resolver-db
     ports:
       - "5432:5432"
@@ -9,32 +14,33 @@ services:
       POSTGRES_USER: archypix
       POSTGRES_PASSWORD: archypix
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U archypix"]
+      test: [ "CMD-SHELL", "pg_isready -U archypix -d archypix_resolver" ]
       interval: 10s
       timeout: 5s
       retries: 5
 
   resolver:
-    build: .
+    build:
+      context: ..
+      dockerfile: resolver/Dockerfile
+      target: prod
     container_name: archypix-resolver
     ports:
-      - "8080:8080"
+      - "8080:80"
     environment:
-      DATABASE_URL: postgres://archypix:archypix@postgres/archypix_resolver
-      MANAGED_DOMAINS: ${MANAGED_DOMAINS:-archypix.com}
-      ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me-in-production}
-      LISTEN_ADDR: 0.0.0.0:8080
-      CACHE_TTL_SECS: ${CACHE_TTL_SECS:-3600}
-      CACHE_MAX_CAPACITY: ${CACHE_MAX_CAPACITY:-100000}
       RUST_LOG: ${RUST_LOG:-info,archypix_resolver=debug}
-    healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8080/health" ]
-      interval: 10s
-      timeout: 1s
-      retries: 2
-      start_period: 5s
+      DB_HOST: postgres
+      DB_USER: archypix
+      DB_PASSWORD: archypix
+      DB_NAME: archypix_resolver
+      GLOBAL_DOMAIN: ${GLOBAL_DOMAIN:-localhost:8080}
+      USE_HTTPS: ${USE_HTTPS:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      RESOLVER_JWT_SECRET: ${RESOLVER_JWT_SECRET:?set it, see the top of this file}
+      # Unset: the operator token is generated and printed on the first start.
+      RESOLVER_ADMIN_TOKEN: ${RESOLVER_ADMIN_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
