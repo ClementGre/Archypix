@@ -17,7 +17,7 @@ ENV GIT_SHA=$GIT_SHA
 RUN pnpm build
 
 # 2. Production stage: Serve the built application with a lightweight web server.
-FROM nginx:1.25-alpine AS prod
+FROM nginx:1.30-alpine AS prod
 WORKDIR /usr/share/nginx/html
 
 # Copy the built application from the build stage
