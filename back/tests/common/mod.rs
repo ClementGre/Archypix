@@ -9,12 +9,16 @@ pub mod federation;
 use archypix_back::clients::federation::FederationClient;
 use archypix_back::clients::resolver::ResolverClient;
 use archypix_back::domain::routine::UnannounceInput;
+use archypix_back::domain::share::ShareStatus;
 use archypix_back::domain::tag::encode_sender_label;
 use archypix_back::domain::validation::MIN_PASSWORD_LEN;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::infra::redis::{Cache, RedisKey};
 use archypix_back::infra::s3::Storage;
 use archypix_back::infra::settings::keys;
+use archypix_back::repository::share::{IncomingShareRepository, OutgoingShareRepository};
+use archypix_back::repository::share_announcement::ShareAnnouncementRepository;
+use archypix_back::repository::tag::TagRepository;
 use archypix_back::routines::unannounce::UnannounceRoutine;
 use archypix_back::routines::{self, RoutineHandle};
 use archypix_back::state::{AppState, RoutineRegistry, Routines};
@@ -578,6 +582,33 @@ pub async fn count_received_pictures(db: &PgPool, user_id: Uuid) -> i64 {
     .fetch_one(db)
     .await
     .unwrap()
+}
+
+/// Back a hand-seeded same-backend received row with its owner's grant: an active share on both sides
+/// and one token. Each side is `(user id, username, picture id)`.
+pub async fn grant_received(
+    db: &PgPool,
+    owner: (Uuid, &str, Uuid),
+    recipient: (Uuid, &str, Uuid),
+    domain: &str,
+) {
+    let share = OutgoingShareRepository::create(
+        db, owner.0, "Shared", "Test share", None, recipient.1, domain, false, false, false, None,
+    )
+    .await
+    .unwrap();
+    let token = ShareAnnouncementRepository::insert(db, share.id, owner.2).await.unwrap();
+    let incoming = IncomingShareRepository::create(
+        db, recipient.0, owner.1, domain, "Test share", None, share.id, false, false, false, None,
+        None,
+    )
+    .await
+    .unwrap();
+    IncomingShareRepository::set_status(db, incoming.id, ShareStatus::Active).await.unwrap();
+    let tag = shared_to_me_tag(owner.1, domain, "Shared");
+    TagRepository::assign_incoming_share_tag(db, recipient.2, &tag, incoming.id, token)
+        .await
+        .unwrap();
 }
 
 /// Return all tag paths on all received pictures for `user_id`.

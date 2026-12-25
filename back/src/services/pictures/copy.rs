@@ -5,8 +5,7 @@ use archypix_common::routine::RoutineHandle;
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
-use crate::repository::tag::TagRepository;
-use crate::services::users::find_local_user_id;
+use super::presign::{PictureBytes, locate_bytes};
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
@@ -121,47 +120,16 @@ async fn copy_source_into_library(
     let new_key = s3::picture_key(user_id, new_id);
 
     // ── Copy the bytes into the destination's pictures object ─────────────────
-    if source.is_owned() {
-        storage
-            .copy_object(
-                &settings.get(keys::S3_BUCKET_PICTURES),
-                &s3::picture_key(source.local_user_id, source.id),
-                &settings.get(keys::S3_BUCKET_PICTURES),
-                &new_key,
-            )
-            .await?;
-    } else {
-        let owner_username = source.owner_username.as_deref().unwrap_or_default();
-        let owner_instance = source.owner_instance_domain.as_deref().unwrap_or_default();
-        let remote_id: Uuid = source
-            .remote_picture_id
-            .as_deref()
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| {
-                AppError::InternalServerError("received picture missing remote_picture_id".into())
-            })?;
-        if let Some(owner_id) =
-            find_local_user_id(cache, db, settings, owner_username, owner_instance).await?
-        {
-            storage
-                .copy_object(
-                    &settings.get(keys::S3_BUCKET_PICTURES),
-                    &s3::picture_key(owner_id, remote_id),
-                    &settings.get(keys::S3_BUCKET_PICTURES),
-                    &new_key,
-                )
-                .await?;
-        } else {
+    match locate_bytes(db, cache, settings, source).await? {
+        PictureBytes::Local(key) => {
+            let bucket = settings.get(keys::S3_BUCKET_PICTURES);
+            storage.copy_object(&bucket, &key, &bucket, &new_key).await?;
+        }
+        PictureBytes::Remote(token) => {
             // Cross-instance: the owner must be reachable. Presign the original via the picture's
             // own token, download the bytes, and upload them under the caller's key.
-            let token = TagRepository::find_active_picture_token(db, source.id)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Unauthorized(format!(
-                        "no active presign token for picture {}",
-                        source.id
-                    ))
-                })?;
+            let owner_username = source.owner_username.as_deref().unwrap_or_default();
+            let owner_instance = source.owner_instance_domain.as_deref().unwrap_or_default();
             let mut urls = federation
                 .presign_remote_pictures(owner_username, owner_instance, &[(token, "original")])
                 .await?;

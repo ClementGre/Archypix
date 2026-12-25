@@ -14,6 +14,8 @@
 use crate::common;
 use crate::{post_fed, settings_a, settings_b};
 
+use archypix_back::domain::share::ShareStatus;
+use archypix_back::repository::share_announcement::ShareAnnouncementRepository;
 use archypix_back::repository::share::{IncomingShareRepository, OutgoingShareRepository};
 use axum::http::StatusCode;
 use serde_json::json;
@@ -281,6 +283,69 @@ async fn announce_pictures_rejects_pending_share(db: PgPool) {
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// A peer may relay a local user's picture only with the token that user issued for it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn announced_pictures_need_their_local_owners_grant(db: PgPool) {
+    let cfg = settings_b();
+    let bob = common::seed_user(&db, "bob", "pass").await;
+    let carol = common::seed_user(&db, "carol", "pass").await;
+    let granted = common::seed_picture(&db, carol).await;
+    let private = common::seed_picture(&db, carol).await;
+
+    // Carol shares one picture with alice@a.test, who shares it on with Bob.
+    let to_alice = OutgoingShareRepository::create(
+        &db, carol, "vacation", "Test share", None, "alice", "a.test", true, false, false, None,
+    )
+    .await
+    .unwrap();
+    let grant = ShareAnnouncementRepository::insert(&db, to_alice.id, granted).await.unwrap();
+    let outgoing_id = Uuid::new_v4();
+    let incoming = IncomingShareRepository::create(
+        &db, bob, "alice", "a.test", "Test share", None, outgoing_id, false, false, false, None,
+        None,
+    )
+    .await
+    .unwrap();
+    IncomingShareRepository::set_status(&db, incoming.id, ShareStatus::Active).await.unwrap();
+
+    let token = common::federation::federation_jwt(&cfg, "a.test");
+    let app =
+        archypix_back::api::routes(cfg.clone()).with_state(common::test_app_state(db.clone(), &cfg));
+    let item = |id: Uuid, owner: &str, picture_token: Uuid| {
+        json!({
+            "picture_id": id.to_string(), "picture_token": picture_token,
+            "owner_username": owner, "owner_instance_domain": "b.test",
+            "filename": null, "mime_type": null, "file_size": null, "width": null,
+            "height": null, "captured_at": null
+        })
+    };
+    common::seed_user(&db, "dave", "pass").await;
+    let body = env(
+        "pictures_announce",
+        json!({
+            "outgoing_share_id": outgoing_id, "tag_path": "vacation",
+            "sender_username": "alice", "sender_instance": "a.test",
+            "pictures": [
+                item(private, "carol", Uuid::new_v4()),
+                item(private, "carol", grant),
+                item(granted, "dave", grant),
+                item(granted, "carol", grant),
+            ]
+        }),
+    );
+    let resp = app.oneshot(post_fed(MSG, &token, &body)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let received: Vec<(String, String)> = sqlx::query_as(
+        "SELECT remote_picture_id, owner_username FROM pictures WHERE local_user_id = $1",
+    )
+    .bind(bob)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(received, [(granted.to_string(), "carol".to_string())]);
 }
 
 // ── message envelope: version + unknown type (feature 28 §5) ─────────────────

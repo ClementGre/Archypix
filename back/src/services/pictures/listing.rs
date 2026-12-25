@@ -12,6 +12,7 @@ use crate::repository::picture::{
     GroupingFilter, PictureListFilter, PictureRepository, PictureSortField, SemanticNear,
 };
 use crate::repository::picture_version::PictureVersionRepository;
+use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::tag::TagRepository;
 use crate::services::ml::text::TextEncoder;
 use crate::services::users::find_local_user_id;
@@ -337,7 +338,7 @@ async fn presign_for_picture_list(
 
     // Step 2: classify cache misses
     let mut owned_misses: Vec<&Picture> = Vec::new();
-    let mut same_backend_misses: Vec<(&Picture, Uuid)> = Vec::new();
+    let mut same_backend_misses: Vec<Uuid> = Vec::new();
     let mut cross_instance_groups: HashMap<(String, String), Vec<&Picture>> = HashMap::new();
 
     for pic in &misses {
@@ -346,10 +347,11 @@ async fn presign_for_picture_list(
         } else {
             let owner_username = pic.owner_username.as_deref().unwrap_or_default();
             let owner_instance = pic.owner_instance_domain.as_deref().unwrap_or_default();
-            if let Some(owner_id) =
-                find_local_user_id(cache, db, settings, owner_username, owner_instance).await?
+            if find_local_user_id(cache, db, settings, owner_username, owner_instance)
+                .await?
+                .is_some()
             {
-                same_backend_misses.push((pic, owner_id));
+                same_backend_misses.push(pic.id);
             } else {
                 cross_instance_groups
                     .entry((owner_username.to_string(), owner_instance.to_string()))
@@ -371,23 +373,19 @@ async fn presign_for_picture_list(
         urls.insert(pic.id, url);
     }
 
-    // Step 4: presign same-backend received pictures locally (using sender's key)
-    for (pic, owner_id) in same_backend_misses {
-        let remote_id: Uuid = pic
-            .remote_picture_id
-            .as_deref()
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| {
-                AppError::InternalServerError("received picture missing remote_picture_id".into())
-            })?;
-        let key = s3::picture_key(owner_id, remote_id);
+    // Step 4: presign same-backend received pictures locally (using the owner's key); one its owner
+    // did not grant gets no URL.
+    let granted =
+        ShareAnnouncementRepository::find_granted_originals(db, &same_backend_misses).await?;
+    for (picture_id, (owner_id, original_id)) in granted {
+        let key = s3::picture_key(owner_id, original_id);
         let url = storage.presign_get(&variant.bucket(settings), &key).await?;
         if ttl > 0 {
             let _ = cache
-                .set_str_ex(RedisKey::PictureUrl(pic.id, variant.as_str()), &url, ttl)
+                .set_str_ex(RedisKey::PictureUrl(picture_id, variant.as_str()), &url, ttl)
                 .await;
         }
-        urls.insert(pic.id, url);
+        urls.insert(picture_id, url);
     }
 
     // Step 5: batch-presign cross-instance pictures — one HTTP call per remote owner backend.

@@ -319,7 +319,8 @@ pub async fn receive_pictures_announcement(
         return Err(AppError::NotFound);
     }
 
-    // Loop prevention: drop any picture whose owner resolves to the local recipient.
+    // Loop prevention: drop any picture whose owner resolves to the local recipient. Also drop one
+    // claiming a local owner who did not grant it (the token is the grant, carried along re-shares).
     let mut kept: Vec<AnnouncedPicture> = Vec::with_capacity(pictures.len());
     for pic in pictures {
         if let Some(owner_id) = find_local_user_id(
@@ -332,6 +333,22 @@ pub async fn receive_pictures_announcement(
         .await?
         {
             if owner_id == incoming.recipient_id {
+                continue;
+            }
+            if !ShareAnnouncementRepository::is_granted(
+                db,
+                pic.picture_token,
+                owner_id,
+                &pic.picture_id,
+            )
+            .await?
+            {
+                warn!(
+                    sender_username,
+                    sender_instance,
+                    picture_id = %pic.picture_id,
+                    "federation: announced picture dropped: its local owner did not grant it"
+                );
                 continue;
             }
         }

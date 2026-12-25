@@ -336,6 +336,70 @@ impl ShareAnnouncementRepository {
             .collect())
     }
 
+    /// Whether `picture_token` was issued for exactly `owner_id`'s own picture `picture_id`.
+    #[tracing::instrument(skip(ex, picture_token))]
+    pub async fn is_granted<'e, E>(
+        ex: E,
+        picture_token: Uuid,
+        owner_id: Uuid,
+        picture_id: &str,
+    ) -> Result<bool, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS(
+                   SELECT 1 FROM share_announcements sa
+                   JOIN pictures p ON p.id = sa.picture_id
+                   WHERE sa.picture_token = $1 AND p.local_user_id = $2
+                     AND p.id::text = $3 AND p.remote_picture_id IS NULL
+               ) AS "granted!""#,
+            picture_token,
+            owner_id,
+            picture_id,
+        )
+        .fetch_one(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    /// Of the received pictures `picture_ids`, those whose claimed owner on this backend granted them:
+    /// one of the row's active share tokens was issued for the very picture the row names. Returns
+    /// `received id → (owner id, owned picture id)`. The claim itself comes from the announcer.
+    #[tracing::instrument(skip(ex, picture_ids), fields(count = picture_ids.len()))]
+    pub async fn find_granted_originals<'e, E>(
+        ex: E,
+        picture_ids: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, (Uuid, Uuid)>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        if picture_ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let rows = sqlx::query!(
+            r#"SELECT DISTINCT r.id AS received_id, o.local_user_id AS owner_id, o.id AS original_id
+               FROM pictures r
+               JOIN tags t ON t.picture_id = r.id AND t.source = 'incoming_share'::tag_source
+               JOIN incoming_shares ish
+                 ON ish.id = t.source_id AND ish.status = 'active'::share_status
+               JOIN share_announcements sa ON sa.picture_token = t.picture_token
+               JOIN pictures o ON o.id = sa.picture_id AND o.remote_picture_id IS NULL
+               JOIN users u ON u.id = o.local_user_id
+               WHERE r.id = ANY($1::uuid[])
+                 AND o.id::text = r.remote_picture_id
+                 AND u.username = r.owner_username"#,
+            picture_ids as &[Uuid],
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.received_id, (r.owner_id, r.original_id)))
+            .collect())
+    }
+
     /// Find downstream recipients of a set of deleted pictures, so `cleanup_incoming_share`
     /// can enqueue `UnannounceSharedPictures` tasks before deleting the tracking rows.
     #[tracing::instrument(skip(ex, picture_ids))]

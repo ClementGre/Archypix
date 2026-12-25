@@ -6,6 +6,7 @@ use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
+use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::tag::TagRepository;
 use crate::services::users::find_local_user_id;
 use archypix_common::error::AppError;
@@ -90,8 +91,8 @@ pub async fn presign_variant_for_picture(
 
     // `(url, remote_expires_at)` — the remote expiry (if any) bounds the cache lifetime (§10).
     let (url, remote_expires_at): (String, Option<i64>) =
-        match local_object_key(db, cache, settings, pic).await? {
-            Some(key) => {
+        match locate_bytes(db, cache, settings, pic).await? {
+            PictureBytes::Local(key) => {
                 let bucket = variant.bucket(settings);
                 let url = match audience {
                     PresignFor::Client => storage.presign_get(&bucket, &key).await?,
@@ -99,18 +100,10 @@ pub async fn presign_variant_for_picture(
                 };
                 (url, None)
             }
-            None => {
+            PictureBytes::Remote(picture_token) => {
                 // Owner is on a different backend — authorise via the picture's own token and call
                 // remote. A transient owner-unreachable failure surfaces as `503` (§3.3), distinct from
                 // `Ok(None)` (no thumbnail exists), so the frontend shows a retryable error.
-                let picture_token = TagRepository::find_active_picture_token(db, pic.id)
-                    .await?
-                    .ok_or_else(|| {
-                        AppError::Unauthorized(format!(
-                            "No active presign token for picture {}",
-                            pic.id
-                        ))
-                    })?;
                 let mut urls = federation
                     .presign_remote_pictures(
                         pic.owner_username.as_deref().unwrap_or_default(),
@@ -144,33 +137,47 @@ pub async fn presign_variant_for_picture(
     Ok(Some(url))
 }
 
-/// The S3 key (in any variant bucket) of `pic`'s bytes when they live in this backend's storage:
-/// owned, or received from a user of this same backend. `None` for a cross-instance received picture.
-async fn local_object_key(
+/// Where a picture's bytes are read from.
+pub(super) enum PictureBytes {
+    /// This backend's storage, under this key in any variant bucket.
+    Local(String),
+    /// The owner's backend, which presigns against this token.
+    Remote(Uuid),
+}
+
+/// Locate `pic`'s bytes. A received row only names its owner; the grant is the token, checked here
+/// for an owner on this backend and by the owner's backend otherwise. `401` without one.
+pub(super) async fn locate_bytes(
     db: &PgPool,
     cache: &dyn Cache,
     settings: &Settings,
     pic: &Picture,
-) -> Result<Option<String>, AppError> {
+) -> Result<PictureBytes, AppError> {
     if pic.is_owned() {
-        return Ok(Some(s3::picture_key(pic.local_user_id, pic.id)));
+        return Ok(PictureBytes::Local(s3::picture_key(pic.local_user_id, pic.id)));
     }
-    // The remote picture's UUID on the owner's backend is stored as remote_picture_id.
-    let remote_id: Uuid = pic
-        .remote_picture_id
-        .as_deref()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| {
-            AppError::InternalServerError("received picture missing remote_picture_id".into())
-        })?;
+    let no_grant =
+        || AppError::Unauthorized(format!("No active presign token for picture {}", pic.id));
     // The resolver setup allows multiple backends per global domain; the lookup is cached.
-    let owner = find_local_user_id(
+    let owner_is_local = find_local_user_id(
         cache,
         db,
         settings,
         pic.owner_username.as_deref().unwrap_or_default(),
         pic.owner_instance_domain.as_deref().unwrap_or_default(),
     )
-    .await?;
-    Ok(owner.map(|owner_id| s3::picture_key(owner_id, remote_id)))
+    .await?
+    .is_some();
+    if owner_is_local {
+        let (owner_id, original_id) =
+            ShareAnnouncementRepository::find_granted_originals(db, &[pic.id])
+                .await?
+                .remove(&pic.id)
+                .ok_or_else(no_grant)?;
+        return Ok(PictureBytes::Local(s3::picture_key(owner_id, original_id)));
+    }
+    TagRepository::find_active_picture_token(db, pic.id)
+        .await?
+        .map(PictureBytes::Remote)
+        .ok_or_else(no_grant)
 }

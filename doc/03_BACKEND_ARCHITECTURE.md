@@ -592,7 +592,7 @@ When a federation **handler** must itself make a federation call:
 4. Bob's `pictures_announce` handler registers each picture and assigns `/SharedToMe/...` tags (`source = incoming_share`). Only accepts `active`
    shares. A **stale-announcement guard** (feature 28 §7) drops a strictly-older `owner_updated_at` (dropped retry) — see
    `pictures.remote_updated_at`.
-5. When Bob accesses a picture: same-backend owner → derive S3 key locally; cross-instance owner → use the picture's `picture_token` to call
+5. When Bob accesses a picture: same-backend owner → derive the S3 key locally, once the `picture_token` proves that owner granted this picture; cross-instance owner → use the picture's `picture_token` to call
    `POST /api/federation/pictures/presign` on Alice's backend. An unreachable owner degrades the read path (list `owner_reachable=false`,
    single-picture `503`) instead of 500ing (feature 28 §3).
 

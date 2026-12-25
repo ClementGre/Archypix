@@ -689,6 +689,108 @@ async fn transitive_share_propagates_and_forwards_token(db: PgPool) {
         Some(pic),
         "forwarded token must resolve to Alice's original picture"
     );
+
+    // Carol, granted by Alice through Bob, reads and copies Alice's bytes.
+    let access = received_access(&db, &settings, "carol", carol, carol_pic).await;
+    assert!(access.url.is_some_and(|u| u.contains(&format!("{alice}/{pic}"))));
+    assert!(access.listed && access.copied);
+}
+
+/// What `user` gets for the received picture `pic`: its original's URL, a URL in the list, a copy.
+struct ReceivedAccess {
+    url: Option<String>,
+    listed: bool,
+    copied: bool,
+}
+
+async fn received_access(
+    db: &PgPool,
+    settings: &Arc<Settings>,
+    username: &str,
+    user: Uuid,
+    pic: Uuid,
+) -> ReceivedAccess {
+    let app = archypix_back::api::routes(settings.clone())
+        .with_state(common::test_app_state(db.clone(), settings));
+    let token = common::federation::user_jwt(settings, username, user);
+    let call = async |method: &str, uri: String| {
+        let req = Request::builder()
+            .method(method)
+            .uri(format!("/api/authenticated/pictures{uri}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+    };
+    sqlx::query("UPDATE pictures SET thumbnails_generated_at = now() WHERE id = $1")
+        .bind(pic)
+        .execute(db)
+        .await
+        .unwrap();
+    let (status, list) = call("GET", "?thumbnail=medium".into()).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let row = list["items"].as_array().unwrap().iter().find(|p| p["id"] == pic.to_string());
+    let listed = row.expect("listed")["thumbnail_url"].is_string();
+    let (_, url) = call("GET", format!("/{pic}/url?variant=original")).await;
+    let (copy, _) = call("POST", format!("/{pic}/copy")).await;
+    ReceivedAccess {
+        url: url["url"].as_str().map(str::to_string),
+        listed,
+        copied: copy.is_success(),
+    }
+}
+
+/// A stored row naming a local owner opens nothing by itself: the token must be that owner's grant
+/// for that very picture.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_received_row_without_its_owners_grant_opens_nothing(db: PgPool) {
+    let (settings, cache, queue, notify) = deps(&db).await;
+    let alice = common::seed_user(&db, "alice", "p").await;
+    let bob = common::seed_user(&db, "bob", "p").await;
+    let private = common::seed_picture(&db, alice).await;
+    let shared = common::seed_picture_with_tag(&db, alice, "Travel").await;
+    active_share(
+        &db, &settings, &cache, &queue, &notify, alice, "alice", bob, "bob", "Travel", true,
+    )
+    .await;
+    let received: Uuid = sqlx::query_scalar(
+        "SELECT id FROM pictures WHERE local_user_id = $1 AND remote_picture_id = $2",
+    )
+    .bind(bob)
+    .bind(shared.to_string())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let access = received_access(&db, &settings, "bob", bob, received).await;
+    assert!(access.url.is_some() && access.listed && access.copied);
+
+    // Alice's token for `shared` does not open her other picture…
+    sqlx::query("UPDATE pictures SET remote_picture_id = $2 WHERE id = $1")
+        .bind(received)
+        .bind(private.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    let access = received_access(&db, &settings, "bob", bob, received).await;
+    assert!(access.url.is_none() && !access.listed && !access.copied);
+
+    // …nor does an unknown token open the picture it was shared.
+    sqlx::query("UPDATE pictures SET remote_picture_id = $2 WHERE id = $1")
+        .bind(received)
+        .bind(shared.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tags SET picture_token = gen_random_uuid() WHERE picture_id = $1")
+        .bind(received)
+        .execute(&db)
+        .await
+        .unwrap();
+    let access = received_access(&db, &settings, "bob", bob, received).await;
+    assert!(access.url.is_none() && !access.listed && !access.copied);
 }
 
 // ── Transitive revocation (direct SharedToMe re-share) ──────────────────────────

@@ -1306,6 +1306,10 @@ async fn ml_analyze_claim_of_a_same_backend_received_picture(db: PgPool) {
     .await
     .unwrap();
 
+    let domain = settings.get(keys::GLOBAL_DOMAIN);
+    common::grant_received(&db, (alice_id, "alice", owned), (bob_id, "bob", received), &domain)
+        .await;
+
     let job_id = enqueue_ml(&db, bob_id, received).await;
     let url = format!("http://mock-s3-worker/{large}/{alice_id}/{owned}?sig=get");
     claim_and_record_ml(&app, &db, &token, job_id, "f11e:1", 1, &url).await;

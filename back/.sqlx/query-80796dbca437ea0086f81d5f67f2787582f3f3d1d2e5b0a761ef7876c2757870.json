@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT r.id AS received_id, o.local_user_id AS owner_id, o.id AS original_id\n               FROM pictures r\n               JOIN tags t ON t.picture_id = r.id AND t.source = 'incoming_share'::tag_source\n               JOIN incoming_shares ish\n                 ON ish.id = t.source_id AND ish.status = 'active'::share_status\n               JOIN share_announcements sa ON sa.picture_token = t.picture_token\n               JOIN pictures o ON o.id = sa.picture_id AND o.remote_picture_id IS NULL\n               JOIN users u ON u.id = o.local_user_id\n               WHERE r.id = ANY($1::uuid[])\n                 AND o.id::text = r.remote_picture_id\n                 AND u.username = r.owner_username",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "received_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "local_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "original_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "80796dbca437ea0086f81d5f67f2787582f3f3d1d2e5b0a761ef7876c2757870"
+}

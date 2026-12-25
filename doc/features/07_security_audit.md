@@ -244,6 +244,14 @@ but production should pin `CORS_ORIGINS` to the known frontend origins.
 **Fixed:** the backend logs a `WARN` at startup when `CORS_ORIGINS` contains `*`, flagging the
 dev-only configuration. (CORS remains permissive when explicitly configured that way.)
 
+### 2.11 — [FIXED] A received picture opens only with its owner's grant
+
+A received row names its owner; that name comes from whoever announced it. When the owner lives on this
+backend, presign, listing and copy now require one of the row's active share tokens to have been issued
+by that owner for that very picture (`locate_bytes`, `find_granted_originals`), as a remote owner already
+did. Announced pictures failing the same check are dropped. The owner's token is carried along re-shares,
+so chains keep working; revocation closes them.
+
 ---
 
 ## 3. Suggested priority
