@@ -163,6 +163,10 @@ resolver remapped them) without waiting out the 1 h cache. The re-resolve is its
 404 → "domain is its own backend" fallback is unchanged but, per feature-27-era decisions, is **not
 cached** — a transient resolver 404 must not pin a wrong backend for an hour.)
 
+Likewise a `401` to a cached token (the peer's `JWT_SECRET` changed) drops that token and retries **once**
+with a new one, instead of being refused until it expires. A second `401` reaches the caller as a `400`:
+passed on, it would read as the end of the user's own session.
+
 ---
 
 ## 5. Message transport: one typed, versioned envelope

@@ -124,6 +124,44 @@ async fn auth_grant_rejects_unsolicited_nonce(db: PgPool) {
         .expect("grant matching the pending nonce must be accepted");
 }
 
+/// A cached token that the peer no longer accepts (its `JWT_SECRET` changed) is replaced on the way.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_token_the_peer_refuses_is_renewed_once(db: PgPool) {
+    let (cache_a, cfg_a, _, cfg_b, alice_id, bob_id) = spawn_pair(db.clone()).await;
+    let fed_a = common::federation::make_client(&cfg_a, &cache_a);
+    let old_b = Arc::new(cfg_b.cloned_with(&[("JWT_SECRET", "the-previous-secret-of-backend-b".to_string())]));
+    let stale = common::federation::federation_jwt(&old_b, "a.test");
+    common::federation::seed_auth_nonce(&cache_a, "b.test", "n").await;
+    fed_a.store_federation_token("b.test", &stale, 3600, "n").await.unwrap();
+
+    common::seed_picture_with_tag(&db, alice_id, "vacation").await;
+    create_outgoing_share(
+        &db,
+        &*cache_a,
+        &fed_a,
+        &cfg_a,
+        &RoutineHandle::<Uuid>::disconnected(),
+        alice_id,
+        "alice",
+        "vacation",
+        "Test share",
+        None,
+        "bob",
+        "b.test",
+        false,
+        false,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let received = IncomingShareRepository::list_by_recipient(&db, bob_id).await.unwrap();
+    assert_eq!(received.len(), 1);
+    let token = fed_a.get_or_wait_federation_token("alice", "bob", "b.test").await.unwrap();
+    assert_ne!(token, stale);
+}
+
 /// Alice creates a share → Bob gets a Pending IncomingShare → Bob accepts →
 /// A marks the OutgoingShare Active and announces pictures → Bob has the picture.
 #[sqlx::test(migrator = "MIGRATOR")]

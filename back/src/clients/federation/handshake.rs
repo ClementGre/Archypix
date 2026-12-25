@@ -183,6 +183,15 @@ impl FederationClient {
         })?
     }
 
+    /// Drop `token` from the cache, unless another request already replaced it.
+    pub(super) async fn forget_federation_token(&self, peer_global_domain: &str, token: &str) {
+        let key = || RedisKey::FederationToken(peer_global_domain);
+        let cached = cache_get_json::<CachedFederationToken>(self.cache.as_ref(), key()).await;
+        if matches!(cached, Ok(Some(c)) if c.token == token) {
+            let _ = self.cache.del(key()).await;
+        }
+    }
+
     /// Store a federation token received via the `/api/federation/auth/grant` callback.
     /// Verifies the grant's `nonce` against the one persisted, then caches `{ token, expires_at }`
     /// with `expires_at = now + ttl_secs` against this instance's own clock (§4.4 — skew-independent).

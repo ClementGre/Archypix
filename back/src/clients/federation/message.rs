@@ -1,8 +1,8 @@
 //! The single generic outbound federation call (feature 28 §5.2). Every authenticated verb travels
 //! as a `FederationEnvelope` to `POST /api/federation/message`; `send` is the one place that fetches
 //! the token, resolves the peer backend, posts the envelope, classifies errors
-//! (transient/permanent/version — §6.2/§5.4), and busts a stale backend-URL cache once on failure
-//! (§4.5).
+//! (transient/permanent/version — §6.2/§5.4), and retries once with a fresh token when the peer refuses
+//! ours, or a fresh backend URL when it cannot be reached (§4.5).
 
 use super::FederationClient;
 use crate::clients::federation::models::{
@@ -40,11 +40,23 @@ impl FederationClient {
         let backend_base_url = self
             .resolve_backend_url(peer_username, peer_global_domain)
             .await?;
-        match self
+        let sent = match self
             .post_envelope::<M>(&backend_base_url, &token, peer_global_domain, &envelope)
             .await
         {
-            Ok(resp) => Ok(resp),
+            // The peer no longer takes the token, as when its `JWT_SECRET` changed: ask for another.
+            Err(AppError::Unauthorized(_)) => {
+                self.forget_federation_token(peer_global_domain, &token).await;
+                let token = self
+                    .get_or_wait_federation_token(
+                        token_subject_username,
+                        peer_username,
+                        peer_global_domain,
+                    )
+                    .await?;
+                self.post_envelope::<M>(&backend_base_url, &token, peer_global_domain, &envelope)
+                    .await
+            }
             // §4.5: a transient failure may mean the peer migrated backends — bust the cache and
             // re-resolve once before surfacing the error.
             Err(e) if is_transient(&e) => {
@@ -61,8 +73,13 @@ impl FederationClient {
                 self.post_envelope::<M>(&backend_base_url, &token, peer_global_domain, &envelope)
                     .await
             }
-            Err(e) => Err(e),
-        }
+            sent => sent,
+        };
+        // A 401 to our own caller would read as the end of their session.
+        sent.map_err(|e| match e {
+            AppError::Unauthorized(msg) => AppError::BadRequest(msg),
+            e => e,
+        })
     }
 
     async fn post_envelope<M: FederationMessageType>(
@@ -149,6 +166,7 @@ fn is_transient(e: &AppError) -> bool {
 /// keep their specific meaning so the caller surfaces "why" rather than "try later".
 fn classify_status(code: u16, msg: String) -> AppError {
     match code {
+        401 => AppError::Unauthorized(msg),
         404 => AppError::NotFound,
         403 => AppError::Forbidden(msg),
         409 => AppError::Conflict(msg),
