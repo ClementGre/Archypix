@@ -213,6 +213,9 @@ one tag tree under its `root` (`Kinds.Document.Receipt`); it computes nothing. R
   category (`by_category` trees nest `People.Family.Alice`), an identity and `share_name`. The face
   API pins a face to a person (adding the manual tag), flags *not a person*, or unpins. Users may
   turn faces off (`faces_enabled`), which deletes the people model; manual tags stay.
+- **Minimum face size** (people views and people rules, never the primary): a face smaller than the
+  given share of the picture (√ of its area) is ignored, unless the user placed someone on it by a
+  tag or in faces mode. It filters what a view or a rule sees, not what the model recognizes.
 - **Membership** (timeline): the routine recomputes a partition of the dated in-scope pictures —
   **zones** (places photographed over many days and months: home, work), **events** (trips: the
   out-of-zone pictures between long gaps, GPS-less ones joining by time) and **series** (events whose

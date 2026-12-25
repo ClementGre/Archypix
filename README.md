@@ -72,7 +72,7 @@ Hierarchical paths (`/Photos/Travel/Alps`), set by hand or automatically. A tag 
 
 Services that tag for you, re-run only on the affected pictures at every upload, edit or received share.
 
-- **Rules**: AND/OR/NOT conditions on date, map zone, country or city, camera, file, people, and what the picture shows.
+- **Rules**: AND/OR/NOT conditions on date, map zone, country or city, camera, file, people (optionally only those large enough in the picture), and what the picture shows.
 - **Calendar**: one date tag per picture (year, season, month…), with custom periods on top.
 - **Shared-album filing**: put received pictures under your own tags.
 
@@ -80,7 +80,8 @@ Services that tag for you, re-run only on the affected pictures at every upload,
 
 Groups learned from the pictures themselves. They produce ordinary tags, and correcting a tag teaches the group.
 
-- **People**: faces are grouped into people for you to name, merge, or link to an `@user:domain`. Can be turned off per user or for the whole
+- **People**: faces are grouped into people for you to name, merge, or link to an `@user:domain`. A view can leave out people who are
+  tiny in the background. Can be turned off per user or for the whole
   instance.
 - **Kinds**: describe a concept in words (screenshot, receipt, mountains…) and matching pictures are tagged; it learns from your corrections.
 - **Trips and places**: trips and frequent places are detected from dates and GPS, and named with an offline gazetteer (GeoNames).

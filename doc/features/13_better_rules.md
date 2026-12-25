@@ -162,6 +162,7 @@ missing prompt does.
 ```jsonc
 {"person": "<person group id>"}
 {"people_count": {"category": "Family", "min": 4}}   // or "ids": [...]; exclusive; min and/or max
+{"person": "<person group id>", "min_face_size": 0.12}  // both take it; people_count inside its object
 {"field": "face_count", "min": 1, "max": 1}          // Int: eligible, unflagged faces
 {"field": "unknown_face_count", "min": 1}            // Int: pool faces (nobody placed)
 ```
@@ -170,6 +171,9 @@ They read the people model's per-picture solution (`PipelineInput.people`, solve
 incoming-share tags, order-independent), not tags. Outside the people scope, without the model, or
 (for the counts) before the picture is analysed, they read as missing. Person ids are not checked on
 save (an unknown id never matches).
+
+`min_face_size` (in (0, 1], absent = any size) ignores a person on a smaller face, unless the user
+placed them there (feature 44 §3).
 
 ### 2.6 Place fields (feature 40 §11)
 

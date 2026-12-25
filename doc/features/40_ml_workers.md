@@ -505,7 +505,7 @@ A service of type `grouping` projects one model into one tag tree. It computes n
 
 | Kind     | Kind options                                                                                     |
 |:---------|:-------------------------------------------------------------------------------------------------|
-| people   | `by_category` (nest under the category; no category → the default category: `People.Family.Alice`, `People.Others.Carol`); `select.categories`; `faces_per_picture {min, max}` over eligible unflagged faces |
+| people   | `by_category` (nest under the category; no category → the default category: `People.Family.Alice`, `People.Others.Carol`); `select.categories`; `faces_per_picture {min, max}` over eligible unflagged faces; `min_face_size` (views only, feature 44) |
 | concepts | `select.subtree` (a concept); the concept tree is the layout                                     |
 | timeline | `select.kinds` (events / zones); `select.min_days`; `select.abroad_only` (country ≠ the main zone's); `layout` ⊂ {`country`, `region`, `year`, `series`} in any order; `leaf: event \| series` |
 
@@ -518,7 +518,7 @@ A service of type `grouping` projects one model into one tag tree. It computes n
 - **A primary is never filtered:** every group must be represented, else a manual tag would keep a
   group the tree drops. Its `select` (but `subtree`, which is layout: it roots the paths),
   `faces_per_picture`, `min_group_size` and `unnamed: false` are cleared on save, also when an
-  existing tree becomes primary. Tree gates are **refused** (`400`: dropping them would tag pictures
+  existing tree becomes primary; `min_face_size` is refused (`400`, feature 44 §4.1). Tree gates are **refused** (`400`: dropping them would tag pictures
   they kept out); they belong in the model's scope gates. Migration 0035 cleared the existing
   primaries and ANDed their gates into their model's scope. Filtered views are non-primary trees.
   Hiding a group on the board still applies.
@@ -809,6 +809,7 @@ the batch:
 
 - **No leaves name a concept or timeline group.** Concepts are queried by text, and those results
   are tags that rules reach through gates.
+- `person` and `people_count` take an optional `min_face_size` (feature 44 §5).
 - People leaves need no service reference (one people model per user).
 - They are order-independent: they read the per-picture solution, not tags.
 - A picture outside the people scope, or with ML off, reads as missing.

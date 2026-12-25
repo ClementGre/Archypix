@@ -427,7 +427,9 @@ primary grouping minus `unmatched`) drives the WebDAV 409 (`has_locked_tag_under
 rename` (slug rename, move or merge) and rewrites a tree's `root`. **People:** the batch also loads
 the pictures' faces; `domain::grouping::people` solves pins → asserted people (`kuhn_munkres`) →
 automatic people, and its face counts drive the `unmatched` bucket, `faces_per_picture` and the
-people rule leaves (`PipelineInput::people`, solved on the base tags). Removals also drop the removed
+people rule leaves (`PipelineInput::people`, solved on the base tags). A view's or a leaf's
+`min_face_size` filters that solution afterwards (`Solution::without_small_faces`,
+`PersonFact::counts`), so the solver, `derived_members` and the handshake never see it. Removals also drop the removed
 people's pins (or hold the face, `after_removal: hold`). The people refresh loops (≤ 4 rounds): after
 re-solving, it rebuilds the prototypes (k-medoids over `derived_members.anchored` faces) of the
 people whose rows changed — kept unless they move materially — and re-solves the pictures near their

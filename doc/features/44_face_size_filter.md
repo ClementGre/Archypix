@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-Approved for V1; the frontend half is built, the backend half is not. Not available on a primary tree in V1 (§4.1). Depends on 40 (people
+Approved for V1; built except the check on real pictures (B5). Not available on a primary tree in V1 (§4.1). Depends on 40 (people
 model, grouping trees) and 13 (rules).
 
 ## 1. Motivation
@@ -220,11 +220,11 @@ the API (§2.1).
 
 Backend:
 
-1. [ ] B1 — `Face::size`, `FaceSolution` entries, `without_small_faces`, unit tests.
-2. [ ] B2 — `GroupingConfig.min_face_size`: validation, `people_options`, `400` on a primary (§4.1),
+1. [x] B1 — `Face::size`, `FaceSolution` entries, `without_small_faces`, unit tests.
+2. [x] B2 — `GroupingConfig.min_face_size`: validation, `people_options`, `400` on a primary (§4.1),
    used in `project`; DB tests.
-3. [ ] B3 — predicate leaves, `PeopleFacts` sizes, parsing and tests.
-4. [ ] B4 — documentation (§11).
+3. [x] B3 — predicate leaves, `PeopleFacts` sizes, parsing and tests.
+4. [x] B4 — documentation (§11).
 5. [ ] B5 — check the presets on real pictures (the sizes of a real library's `ml_faces` against what
    the eye says); adjust the constants in `lib/faces.ts` and §2.1.
 

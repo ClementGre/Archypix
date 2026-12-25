@@ -1649,10 +1649,16 @@ interface GroupingConfig {
     };
     by_category?: boolean;    // people: People.<category>.<person>; the level is renamed only via display_name (409)
     faces_per_picture?: { min?: number; max?: number };  // people: eligible unflagged faces
+    min_face_size?: number;   // people views: in (0, 1], see below; absent = any size
     layout?: ("country" | "region" | "year" | "series")[];  // timeline: distinct levels, any order
     leaf?: "event" | "series";  // timeline: "series" tags a whole series in place of its events
 }
 ```
+
+`min_face_size` ignores the faces whose size, √(w · h) of the normalised box, is below it, unless the
+user placed someone on them (tag or pin); members, `unmatched` and `faces_per_picture` read what is
+left (feature 44). On a primary tree it is a `400`, not cleared: a view turned primary must drop it in
+the same save, and so must a model's first tree.
 
 A people primary tree created without `unmatched` gets `"Unknown"`. A primary tree takes no
 filtering: `select` (but `select.subtree`, which roots its paths), `faces_per_picture`,
@@ -1678,10 +1684,12 @@ type RulePredicate =
         | { gps_radius: { lat; lng; km } }
         | { concept_score: { prompt: string; min?: number } }  // feature 40 §11, see below
         | { similar_to: { picture_id: string; min: number } }   // feature 40 §11, see below
-        | { person: string }                    // a member of the people model (group id; 400 if unknown, merged ids resolve)
-        | { people_count: { ids?: string[]; category?: string; min?: number; max?: number } }
+        | { person: string; min_face_size?: number }  // a member of the people model (group id; 400 if unknown, merged ids resolve)
+        | { people_count: { ids?: string[]; category?: string; min?: number; max?: number; min_face_size?: number } }
         | ({ field: string } & Record<string, unknown>);  // typed field condition leaf
 ```
+
+`min_face_size` (∈ (0, 1]) makes a people leaf ignore a person on a smaller face, as in a view tree above.
 
 `concept_score` matches when the picture's SigLIP 2 zero-shot score on `prompt` (trimmed, 1–200
 chars, any language) is ≥ `min` (∈ [0, 1], default `0.003`); a picture without an analysis never
