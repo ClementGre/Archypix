@@ -9,6 +9,8 @@ pub mod version;
 // ── Feature 23 shared modules (feature-gated so lean consumers like the worker opt in) ──────────
 #[cfg(feature = "auth")]
 pub mod auth;
+#[cfg(feature = "backend-key")]
+pub mod backend_key;
 #[cfg(feature = "client-ip")]
 pub mod client_ip;
 #[cfg(feature = "error")]

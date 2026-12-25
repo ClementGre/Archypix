@@ -71,12 +71,20 @@ must have 24 characters and not be an example value (`common::secrets`). **Runti
 (`delegation_token`, `delegation_expires_at`, `user_count`/`picture_count`/`storage_bytes`,
 `last_heartbeat_at`, `healthy`, `reachable`, `accepting_registrations`, `max_users`, `version`,
 `last_selected_at`); `resolver_settings`, `invites` (with `instance_pin`, `created_by`),
-`resolver_admin` (single-row hashed operator token + auto-rotating refresh).
+`resolver_admin` (single-row hashed operator token + auto-rotating refresh). `0003_backend_push_key` —
+`backends.push_key` (§E).
 
 ## E) Auth (feature 23 §3)
 
 - **`Resolver` push token** (shared `RESOLVER_JWT_SECRET`, verified by `AuthPush`) — backend→resolver
-  pushes only (self-register / update / heartbeat).
+  pushes only (self-register / update / heartbeat / invites). It admits a backend to the fleet.
+- **Backend proof** (`X-Archypix-Backend-Proof`, `common::backend_key`) — sent with every push, signed with
+  an Ed25519 key the backend derives from its own `JWT_SECRET`. The resolver binds the public key to the
+  backend's domain at its first signed push (`backends.push_key`), then refuses that domain's pushes signed
+  with another key, or unsigned, with `403`. A backend only speaks for its own domain. When its `JWT_SECRET`
+  changes, *Forget key* on the dashboard lets the next push bind the new one. Upgrade the resolver first.
+- **Username ownership** — a backend maps a free username or one it already has, else `409`, and reaches the
+  invites of its own users only.
 - **`ResolverDelegation`** (backend-signed, delivered by the heartbeat) — the resolver **replays** it
   on every call to that backend (`BackendClient`), the only credential `/api/resolver/*` takes there; the resolver never mints a token a backend trusts. A
   backend with no live token (never/stale heartbeat, or a registration that changed its address since) is
@@ -112,7 +120,7 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 | `POST /api/public/register`                                 | none                      | Per-client-IP limit (`429`) → mode+invite gate → strategy pick → forward (delegation) → map. |
 | `GET /api/public/registration-info`                         | none                      | `{ mode }` — lets register/profile UIs adapt.                                             |
 | `GET /api/public/invites/{code}`                            | none                      | `{ valid, invited_by }` invite preview for the register page.                             |
-| `POST /api/update`                                          | `AuthPush`                | Update `username→backend` mapping + invalidate cache.                                     |
+| `POST /api/update`                                          | `AuthPush`                | Reserve a username for the calling backend; `409` when another one has it.                |
 | `POST /api/backends` / `GET`                                | `AuthPush`                | Self-register / list backend domains.                                                     |
 | `POST /api/backends/heartbeat`                              | `AuthPush`                | Store delegation token + metrics, mark reachable.                                         |
 | `POST\|GET /api/backends/invites`, `DELETE …/{code}`        | `AuthPush`                | Backend-driven invite CRUD (user mints on their backend, pushed up; `created_by` filter). |
@@ -124,6 +132,7 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 | `GET /api/resolver-admin/routines`, `POST …/{name}/trigger` | `AuthAdmin`               | Resolver routine status (prune/cleanup) + manual trigger.                                 |
 | `GET\|POST /api/resolver-admin/invites`, `DELETE …/{code}`  | `AuthAdmin`               | Invite CRUD (with `instance_pin`).                                                        |
 | `PATCH /api/resolver-admin/backends/{d}/capacity`           | `AuthAdmin`               | Per-backend accepting/max_users.                                                          |
+| `POST /api/resolver-admin/backends/{d}/forget-key`          | `AuthAdmin`               | Unbind the backend's key (§E); unreachable until it is bound again.                       |
 | `GET /api/resolver-admin/config-matrix`                     | `AuthAdmin`               | Fan-out `GET /api/admin/settings` across backends.                                        |
 | `ANY /api/resolver-admin/instances/{d}/api/admin/{*path}`   | `AuthAdmin`               | Delegation-replay proxy.                                                                  |
 | `GET /health`                                               | none                      | `{ status, service }`.                                                                    |
@@ -134,9 +143,9 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 its stored delegation token is past expiry. `InviteCleanup` (interval `invite_cleanup_interval_secs`)
 deletes expired / fully-consumed invites. **`MappingReconcile`** (interval
 `mapping_reconcile_interval_secs`, startup, feature 24) reconciles `username → backend` mappings against
-each **reachable** backend's authoritative `/api/admin/users` list (delegation replay): it adds/fixes a
-mapping a backend claims and **prunes** one only when its own backend was reachable+queried and the user
-is absent from every reachable backend (users on an unreachable backend are never pruned). Cache
+each **reachable** backend's `/api/admin/users` list (delegation replay). The mapped backend keeps a name
+while it lists it or cannot be queried, and for 10 minutes after the name was reserved; otherwise the name
+goes to the only backend that lists it. Claimed by several, it is mapped to none and logged. Cache
 coherence is left to the moka TTL. All three on `common::routine`, spawned with a `RoutineStatus` handle
 collected into `AppState.routine_registry` so the dashboard's `GET /api/resolver-admin/routines` reports
 live status + can trigger them.

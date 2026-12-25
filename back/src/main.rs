@@ -101,7 +101,7 @@ async fn main() -> anyhow::Result<()> {
         jwt.clone(),
         Arc::new(redis.clone()),
     );
-    let resolver = ResolverClient::new(http, settings.clone(), resolver_jwt, jwt.clone());
+    let resolver = ResolverClient::new(http, settings.clone(), resolver_jwt, jwt.clone())?;
 
     // Register with the resolver so it can route user registrations to this backend.
     resolver.self_register().await?;

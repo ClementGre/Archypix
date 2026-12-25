@@ -95,6 +95,9 @@ pub struct Invite {
 }
 
 impl Invite {
+    /// `created_by` of an invite minted from the fleet dashboard, by no user.
+    pub const OPERATOR: &str = "operator";
+
     /// A **tracking referral link** (`max_uses = None`): unlimited, valid only in `open` mode, purely
     /// for provenance. (An uncapped *invitation* is `Some(0)`.)
     pub fn is_tracking(&self) -> bool {

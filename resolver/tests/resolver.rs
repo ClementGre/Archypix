@@ -77,7 +77,7 @@ async fn heartbeat_unknown_backend_returns_false(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn heartbeat_stores_metrics_and_marks_reachable(db: PgPool) {
-    repository::upsert_backend(&db, "b1.example.com", false, "http://b1")
+    repository::upsert_backend(&db, "b1.example.com", false, "http://b1", None)
         .await
         .unwrap();
     let before = repository::get_backend(&db, "b1.example.com")
@@ -138,7 +138,7 @@ async fn a_changed_address_waits_for_a_new_delegation_token(db: PgPool) {
     let config = cfg(&[]);
     let backends = archypix_resolver::clients::BackendClient::new(db.clone(), reqwest::Client::new());
     let register = async |https: bool, url: &str| {
-        repository::upsert_backend(&db, domain, https, url).await.unwrap()
+        repository::upsert_backend(&db, domain, https, url, None).await.unwrap()
     };
     let heartbeat = async |token: &str| {
         let expires = Utc::now() + Duration::seconds(360);
@@ -179,7 +179,7 @@ async fn a_changed_address_waits_for_a_new_delegation_token(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn stale_prune_flips_reachability_only_when_expired(db: PgPool) {
     // Fresh token → stays reachable.
-    repository::upsert_backend(&db, "fresh.example.com", false, "http://fresh")
+    repository::upsert_backend(&db, "fresh.example.com", false, "http://fresh", None)
         .await
         .unwrap();
     repository::record_heartbeat(
@@ -196,7 +196,7 @@ async fn stale_prune_flips_reachability_only_when_expired(db: PgPool) {
         .await
         .unwrap();
     // Expired token → gets pruned.
-    repository::upsert_backend(&db, "stale.example.com", false, "http://stale")
+    repository::upsert_backend(&db, "stale.example.com", false, "http://stale", None)
         .await
         .unwrap();
     repository::record_heartbeat(
@@ -599,7 +599,7 @@ async fn backend_client_reports_unreachable(db: PgPool) {
     ));
 
     // Registered but never heartbeated (reachable=false, no delegation token) → 503.
-    repository::upsert_backend(&db, "silent.example.com", false, "http://silent")
+    repository::upsert_backend(&db, "silent.example.com", false, "http://silent", None)
         .await
         .unwrap();
     assert!(matches!(
@@ -782,4 +782,160 @@ async fn the_operator_token_is_rotated_from_the_dashboard(db: PgPool) {
     let bearer = session["session_token"].as_str().unwrap();
     assert_eq!(post(&base, ROTATE, bearer, json!({})).await.0, 409);
     assert_eq!(post(&base, "login", "", login).await.0, 200);
+}
+
+// ── Per-backend key and ownership (feature 23 §3.1) ───────────────────────────────
+
+/// A backend of the fleet, pushing as `domain` with the key of `secret`.
+struct Pusher<'a> {
+    base: &'a str,
+    domain: &'a str,
+    secret: Option<&'a str>,
+}
+
+impl Pusher<'_> {
+    async fn send(&self, method: &str, path: &str, body: serde_json::Value) -> u16 {
+        use archypix_common::backend_key::{BackendKey, PROOF_HEADER};
+        let c = cfg(&[]);
+        let gd = c.get(sk::GLOBAL_DOMAIN);
+        let shared = JwtService::new(&c.get(sk::RESOLVER_JWT_SECRET), self.domain);
+        let token = shared.issue("push", None, "", TokenType::Resolver, false, &gd, 60).unwrap();
+        let mut request = reqwest::Client::new()
+            .request(method.parse().unwrap(), format!("{}{path}", self.base))
+            .bearer_auth(token)
+            .json(&body);
+        if let Some(secret) = self.secret {
+            let proof = BackendKey::derive(secret).unwrap().prove(self.domain, &gd).unwrap();
+            request = request.header(PROOF_HEADER, proof);
+        }
+        request.send().await.unwrap().status().as_u16()
+    }
+
+    async fn register(&self, internal_url: &str) -> u16 {
+        let body = serde_json::json!({
+            "back_domain": self.domain, "use_https": false, "internal_url": internal_url,
+        });
+        self.send("POST", "/backends", body).await
+    }
+}
+
+async fn fleet(db: &PgPool) -> String {
+    use archypix_resolver::state::{AppState, RoutineRegistry};
+    serve(AppState::new(db.clone(), cfg(&[]), RoutineRegistry::default())).await
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_backends_pushes_are_signed_with_its_own_key(db: PgPool) {
+    let base = fleet(&db).await;
+    let b1 = |secret| Pusher { base: &base, domain: "b1.example.com", secret };
+    let url = async || {
+        repository::get_backend(&db, "b1.example.com").await.unwrap().unwrap().internal_url
+    };
+
+    // An existing backend is bound at its first signed push.
+    assert_eq!(b1(None).register("http://b1").await, 200);
+    assert_eq!(b1(None).register("http://b1").await, 200);
+    assert_eq!(b1(Some("one")).register("http://b1").await, 200);
+    for other in [None, Some("two")] {
+        assert_eq!(b1(other).register("http://elsewhere").await, 403);
+    }
+    assert_eq!(url().await, "http://b1");
+    assert_eq!(b1(Some("one")).register("http://b1-moved").await, 200);
+    assert_eq!(url().await, "http://b1-moved");
+
+    // A new backend is bound as it registers, and speaks for itself alone.
+    let b2 = Pusher { base: &base, domain: "b2.example.com", secret: Some("two") };
+    assert_eq!(b2.register("http://b2").await, 200);
+    let as_b1 = serde_json::json!({
+        "back_domain": "b1.example.com", "use_https": false, "internal_url": "http://b2",
+    });
+    assert_eq!(b2.send("POST", "/backends", as_b1).await, 403);
+    let heartbeat = |domain| {
+        serde_json::json!({
+            "back_domain": domain, "delegation_token": "t", "user_count": 0, "picture_count": 0,
+            "storage_bytes": 0, "healthy": true, "version": "1",
+        })
+    };
+    assert_eq!(b2.send("POST", "/backends/heartbeat", heartbeat("b1.example.com")).await, 403);
+    assert_eq!(b2.send("POST", "/backends/heartbeat", heartbeat("b2.example.com")).await, 200);
+
+    // After Forget key, nothing is sent there until a backend is bound again.
+    assert!(repository::forget_push_key(&db, "b2.example.com").await.unwrap());
+    let forgotten = repository::get_backend(&db, "b2.example.com").await.unwrap().unwrap();
+    assert!(!forgotten.reachable && forgotten.delegation_token.is_none());
+    let renewed = Pusher { secret: Some("changed"), ..b2 };
+    assert_eq!(renewed.register("http://b2").await, 200);
+    assert_eq!(Pusher { secret: Some("two"), ..renewed }.register("http://b2").await, 403);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_backend_reaches_the_names_and_invites_of_its_own_users(db: PgPool) {
+    let base = fleet(&db).await;
+    let b1 = Pusher { base: &base, domain: "b1.example.com", secret: Some("one") };
+    let b2 = Pusher { base: &base, domain: "b2.example.com", secret: Some("two") };
+    assert_eq!(b1.register("http://b1").await, 200);
+    assert_eq!(b2.register("http://b2").await, 200);
+
+    let claim = async |b: &Pusher<'_>, name: &str| {
+        let body = serde_json::json!({ "username": name, "back_domain": b.domain });
+        b.send("POST", "/update", body).await
+    };
+    assert_eq!(claim(&b1, "alice").await, 200);
+    assert_eq!(claim(&b1, "alice").await, 200);
+    assert_eq!(claim(&b2, "alice").await, 409);
+    assert!(repository::is_mapped_to(&db, "alice", "b1.example.com").await.unwrap());
+
+    let invite = |by: &str| serde_json::json!({ "created_by": by, "max_uses": 0 });
+    assert_eq!(b1.send("POST", "/backends/invites", invite("alice")).await, 200);
+    assert_eq!(b2.send("POST", "/backends/invites", invite("alice")).await, 403);
+    let code = repository::list_invites(&db).await.unwrap()[0].code.clone();
+    let none = serde_json::json!({});
+    let list = "/backends/invites?created_by=alice";
+    assert_eq!(b2.send("GET", list, none.clone()).await, 403);
+    assert_eq!(b1.send("GET", list, none.clone()).await, 200);
+    let one = format!("/backends/invites/{code}");
+    assert_eq!(b2.send("DELETE", &one, none.clone()).await, 403);
+    assert_eq!(b1.send("DELETE", &one, none.clone()).await, 200);
+
+    // A user who is called "operator" has no hold on the dashboard's invites.
+    assert_eq!(claim(&b2, "operator").await, 200);
+    assert_eq!(b2.send("GET", "/backends/invites?created_by=operator", none).await, 403);
+}
+
+/// The name is taken before the account is created, and given back when that fails.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_signup_reserves_its_username(db: PgPool) {
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    let backend = Router::new().route(
+        "/api/resolver/users",
+        post(async |Json(user): Json<serde_json::Value>| match user["email"].as_str() {
+            Some("bad") => StatusCode::BAD_REQUEST,
+            _ => {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                StatusCode::OK
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, backend).await });
+    repository::upsert_backend(&db, "b1.example.com", false, &url, None).await.unwrap();
+    let expires = Utc::now() + Duration::minutes(5);
+    repository::record_heartbeat(&db, "b1.example.com", "t", expires, 0, 0, 0, true, "1")
+        .await
+        .unwrap();
+    let base = fleet(&db).await;
+    let signup = async |email: &str| {
+        let body = serde_json::json!({
+            "username": "alice", "display_name": "Alice", "email": email, "password": "secret123",
+        });
+        let url = format!("{base}/public/register");
+        reqwest::Client::new().post(url).json(&body).send().await.unwrap().status().as_u16()
+    };
+
+    assert_eq!(signup("bad").await, 400);
+    assert!(!repository::username_exists(&db, "alice").await.unwrap());
+    let (a, b) = tokio::join!(signup("a@test.com"), signup("b@test.com"));
+    assert_eq!([a.min(b), a.max(b)], [200, 400]);
+    assert!(repository::is_mapped_to(&db, "alice", "b1.example.com").await.unwrap());
 }

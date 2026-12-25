@@ -178,6 +178,17 @@
             "name": "last_selected_at"
           }
         }
+      },
+      {
+        "ordinal": 16,
+        "name": "push_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backends",
+            "name": "push_key"
+          }
+        }
       }
     ],
     "parameters": {
@@ -197,6 +208,7 @@
       false,
       false,
       false,
+      true,
       true,
       true,
       true

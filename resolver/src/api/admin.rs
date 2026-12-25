@@ -164,6 +164,20 @@ pub async fn set_capacity(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+/// Unbind a backend's key: the next one to push for this domain is bound to it. Until then nothing is
+/// sent there.
+pub async fn forget_key(
+    _a: AuthAdmin,
+    State(state): State<AppState>,
+    Path(back_domain): Path<String>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    if !repository::forget_push_key(&state.db, &back_domain).await? {
+        return Err(AppError::NotFound);
+    }
+    tracing::info!(%back_domain, "backend key forgotten");
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 // ── Resolver's own settings ──────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -267,7 +281,7 @@ pub async fn mint_invite(
         &code,
         p.max_uses,
         expires_at,
-        "operator",
+        Invite::OPERATOR,
         p.instance_pin.as_deref(),
     )
         .await?;

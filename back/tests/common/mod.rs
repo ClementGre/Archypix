@@ -359,7 +359,8 @@ pub fn test_app_state_with_storage(
         settings.clone(),
         resolver_jwt,
         jwt.clone(),
-    );
+    )
+    .unwrap();
 
     // Run the unannounce routine so same-backend / cross-instance unannounce triggers execute.
     let (unannounce, pipeline) = test_task_queue_with_federation(&db, settings, federation.clone());

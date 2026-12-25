@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO backends AS b (back_domain, use_https, internal_url, push_key)\n         VALUES ($1, $2, $3, $4)\n         ON CONFLICT (back_domain) DO UPDATE SET use_https = $2, internal_url = $3,\n             delegation_token = NULL, delegation_expires_at = NULL, reachable = false\n         WHERE (b.use_https, b.internal_url) IS DISTINCT FROM ($2, $3)\n           AND b.push_key IS NOT DISTINCT FROM $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Bool",
+        "Varchar",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "22c71422ab8b8d689e13ee1ab0342cf2734d31c9fc7ec0eec1d18274270fd320"
+}

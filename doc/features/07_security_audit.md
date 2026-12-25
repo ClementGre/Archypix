@@ -312,6 +312,12 @@ The backend and the resolver refuse to start when a JWT secret (or a plaintext o
 shorter than 24 characters or an example value (`common::secrets::check_secret`). Wrong operator tokens are
 counted per client IP (feature 43 §4.5).
 
+### 2.20 — [FIXED] Each backend of a fleet proves its identity to the resolver
+
+A push is signed with a key of the backend's own, bound to its domain at its first push, on top of the
+secret the fleet shares. Usernames and invites are changed only by the backend that has the user, and a
+signup reserves its username before the account is created (doc/07 §E, §H).
+
 ---
 
 ## 3. Suggested priority

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-archypix-common = { path = "../common", features = ["sqlx", "auth", "routine", "settings", "registration", "error", "client-ip", "net-guard", "password"] }
+archypix-common = { path = "../common", features = ["sqlx", "auth", "backend-key", "routine", "settings", "registration", "error", "client-ip", "net-guard", "password"] }
 archypix-ml = { path = "../ml" }
 arc-swap = "1"
 strum = { version = "0.26", features = ["derive"] }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE backends SET push_key = $2 WHERE back_domain = $1 AND push_key IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "329335b5daea4f3a105d85d67d7718b109c344f9f84ef4c0b9aab1bccd6b9ebb"
+}

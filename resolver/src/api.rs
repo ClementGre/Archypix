@@ -79,6 +79,7 @@ fn admin_routes() -> Router<AppState> {
             "/backends/{back_domain}/capacity",
             patch(admin::set_capacity),
         )
+        .route("/backends/{back_domain}/forget-key", post(admin::forget_key))
         .route(
             "/settings",
             get(admin::get_settings).patch(admin::patch_setting),

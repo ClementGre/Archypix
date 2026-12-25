@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM user_mappings WHERE username = $1 AND back_domain = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "76aa09ec98c0639cc437b27ca6aeaf3dd3688950733e5172cf8180d4f51db03f"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT back_domain FROM user_mappings WHERE username = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "back_domain",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "user_mappings",
+            "name": "back_domain"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "96730053c9a62666f3c3e0f621de3ad1f18602183d99051e51fd551f14367e27"
+}

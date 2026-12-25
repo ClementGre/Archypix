@@ -19,7 +19,7 @@
       `username → back_domain` mapping.
       - Backend self-registration: `POST /api/backends` — backends call this at startup; the resolver stores `back_domain`, `use_https`, and
         `internal_url`.
-      - Mapping update: `POST /api/update` — called by backends when a user migrates to another instance.
+      - Mapping update: `POST /api/update` — a backend reserves a free username for itself.
       - Heartbeat consumer: `POST /api/backends/heartbeat` — each backend periodically pushes a fresh **backend-signed delegation token** + fleet
         metrics (users/pictures/storage); the resolver stores them and marks the backend reachable. Metric selection strategies read these metrics.
       - Fleet admin dashboard (`/api/resolver-admin/*`, operator-token auth): aggregate/self-monitoring views, resolver-own runtime config, invite +
@@ -28,7 +28,7 @@
         **replays** that backend's stored delegation token (the backend is the sole token authority; the resolver never mints a token a backend
         trusts).
     - Key env vars: `GLOBAL_DOMAIN`, `RESOLVER_JWT_SECRET`, `RESOLVER_ADMIN_TOKEN`, `TRUSTED_PROXIES`, `DB_HOST/DB_USER/DB_PASSWORD/DB_NAME`. `RESOLVER_JWT_SECRET` now
-      authenticates the backend→resolver *push* direction only (self-register / update / heartbeat); it no longer authenticates resolver→backend
+      authenticates the backend→resolver *push* direction only (self-register / update / heartbeat); each push is also signed with a key of the backend's own (07 §E). It no longer authenticates resolver→backend
       calls.
       Most operational config is runtime-editable from the dashboard, not env (feature 23 §4).
 
@@ -122,6 +122,7 @@
 
 - Each backend is authoritative for its users (Postgres is the single source of truth per instance).
 - Backend databases need the `ltree` and **pgvector** extensions; the composes use `pgvector/pgvector:*-pg18-trixie` (feature 40 §6.1).
+- Behind a resolver, a username belongs to the backend it is mapped to until that backend no longer has the user (07 §H).
 - Workers publish results; backends persist — workers never write to backend databases or S3 directly.
 - All persistent storage uses the **global domain**. Backend domains are resolved on demand via `/archypix-resolver/resolve` and cached in Redis.
 - Job queue transport is Postgres (`SELECT FOR UPDATE SKIP LOCKED`). Workers are stateless HTTP clients.

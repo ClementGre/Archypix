@@ -183,6 +183,7 @@ dependencies = [
  "async-trait",
  "axum 0.8.9",
  "chrono",
+ "ed25519-dalek",
  "ipnet",
  "jsonwebtoken",
  "mime_guess",

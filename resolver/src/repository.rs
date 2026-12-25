@@ -46,6 +46,9 @@ pub struct Backend {
     /// Never serialised to the dashboard.
     #[serde(skip)]
     pub delegation_token: Option<String>,
+    /// Public key its pushes are signed with; the dashboard only learns whether there is one.
+    #[serde(rename = "key_bound", serialize_with = "is_some")]
+    pub push_key: Option<String>,
     pub delegation_expires_at: Option<DateTime<Utc>>,
     pub user_count: i64,
     pub picture_count: i64,
@@ -58,6 +61,10 @@ pub struct Backend {
     pub version: Option<String>,
     pub last_selected_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+fn is_some<S: serde::Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_bool(v.is_some())
 }
 
 impl Backend {
@@ -81,19 +88,57 @@ pub async fn upsert_backend(
     back_domain: &str,
     use_https: bool,
     internal_url: &str,
+    push_key: Option<&str>,
 ) -> Result<(), AppError> {
     sqlx::query!(
-        "INSERT INTO backends AS b (back_domain, use_https, internal_url) VALUES ($1, $2, $3)
+        "INSERT INTO backends AS b (back_domain, use_https, internal_url, push_key)
+         VALUES ($1, $2, $3, $4)
          ON CONFLICT (back_domain) DO UPDATE SET use_https = $2, internal_url = $3,
              delegation_token = NULL, delegation_expires_at = NULL, reachable = false
-         WHERE (b.use_https, b.internal_url) IS DISTINCT FROM ($2, $3)",
+         WHERE (b.use_https, b.internal_url) IS DISTINCT FROM ($2, $3)
+           AND b.push_key IS NOT DISTINCT FROM $4",
         back_domain,
         use_https,
         internal_url,
+        push_key,
     )
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// The key bound to a backend, after binding `offered` if there is none. Outer `None`: not registered.
+pub async fn bind_push_key(
+    db: &PgPool,
+    back_domain: &str,
+    offered: Option<&str>,
+) -> Result<Option<Option<String>>, AppError> {
+    if let Some(key) = offered {
+        sqlx::query!(
+            "UPDATE backends SET push_key = $2 WHERE back_domain = $1 AND push_key IS NULL",
+            back_domain,
+            key,
+        )
+        .execute(db)
+        .await?;
+    }
+    Ok(
+        sqlx::query_scalar!("SELECT push_key FROM backends WHERE back_domain = $1", back_domain)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
+pub async fn forget_push_key(db: &PgPool, back_domain: &str) -> Result<bool, AppError> {
+    let res = sqlx::query!(
+        "UPDATE backends SET push_key = NULL, delegation_token = NULL, delegation_expires_at = NULL,
+            reachable = false
+         WHERE back_domain = $1",
+        back_domain,
+    )
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() > 0)
 }
 
 /// Store a heartbeat: delegation token + metrics, and mark the backend reachable (feature 23 §3.2).
@@ -229,12 +274,63 @@ pub async fn upsert_mapping(
     Ok(())
 }
 
-/// All `(username, back_domain)` mappings — the reconcile routine's current-state snapshot.
-pub async fn list_mappings(db: &PgPool) -> Result<Vec<(String, String)>, AppError> {
-    let rows = sqlx::query!("SELECT username, back_domain FROM user_mappings")
-        .fetch_all(db)
-        .await?;
-    Ok(rows.into_iter().map(|r| (r.username, r.back_domain)).collect())
+/// Map a username nobody has; `false` when it is taken, by this backend included.
+pub async fn claim_username(
+    db: &PgPool,
+    username: &str,
+    back_domain: &str,
+) -> Result<bool, AppError> {
+    let res = sqlx::query!(
+        "INSERT INTO user_mappings (username, back_domain) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        username,
+        back_domain,
+    )
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+pub async fn release_username(
+    db: &PgPool,
+    username: &str,
+    back_domain: &str,
+) -> Result<(), AppError> {
+    sqlx::query!(
+        "DELETE FROM user_mappings WHERE username = $1 AND back_domain = $2",
+        username,
+        back_domain,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn is_mapped_to(
+    db: &PgPool,
+    username: &str,
+    back_domain: &str,
+) -> Result<bool, AppError> {
+    let mapped = sqlx::query_scalar!(
+        "SELECT back_domain FROM user_mappings WHERE username = $1",
+        username,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(mapped.as_deref() == Some(back_domain))
+}
+
+pub struct Mapping {
+    pub username: String,
+    pub back_domain: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+pub async fn list_mappings(db: &PgPool) -> Result<Vec<Mapping>, AppError> {
+    Ok(
+        sqlx::query_as!(Mapping, "SELECT username, back_domain, updated_at FROM user_mappings")
+            .fetch_all(db)
+            .await?,
+    )
 }
 
 /// Delete the given usernames' mappings (reconcile pruning of deleted users). Returns rows affected.

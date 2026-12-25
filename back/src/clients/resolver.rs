@@ -1,11 +1,12 @@
 use crate::domain::auth::TokenType;
 use crate::infra::crypto::JwtService;
 use crate::infra::settings::keys;
+use archypix_common::backend_key::{BackendKey, PROOF_HEADER};
 use archypix_common::error::AppError;
 use archypix_common::registration::{Invite, RegistrationMode};
 use archypix_common::settings::Settings;
 use chrono::{DateTime, Utc};
-use reqwest::Client as HttpClient;
+use reqwest::{Client as HttpClient, Method, RequestBuilder, Response, StatusCode};
 use serde::Serialize;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
@@ -17,6 +18,8 @@ pub struct ResolverClient {
     settings: Arc<Settings>,
     /// Signs the shared-secret `Resolver` **push** tokens (self-register, update, heartbeat).
     jwt: JwtService,
+    /// Proves that they come from this backend (feature 23 §3.1).
+    key: BackendKey,
     /// The backend's own token authority (signed with `JWT_SECRET`) — mints the `ResolverDelegation`
     /// token the resolver replays back at this backend (feature 23 §3.2).
     back_jwt: JwtService,
@@ -28,13 +31,9 @@ impl ResolverClient {
         settings: Arc<Settings>,
         jwt: JwtService,
         back_jwt: JwtService,
-    ) -> Self {
-        Self {
-            http,
-            settings,
-            jwt,
-            back_jwt,
-        }
+    ) -> Result<Self, AppError> {
+        let key = BackendKey::derive(&settings.get(keys::JWT_SECRET))?;
+        Ok(Self { http, settings, jwt, key, back_jwt })
     }
 
     /// Mint a fresh backend-signed `ResolverDelegation` token (feature 23 §3.2): `is_admin`,
@@ -62,19 +61,8 @@ impl ResolverClient {
             return Ok(());
         }
         let delegation_token = self.mint_delegation_token()?;
-        let push_token = self.jwt.issue(
-            "heartbeat",
-            None,
-            &self.settings.get(keys::BACK_DOMAIN),
-            TokenType::Resolver,
-            false,
-            &self.settings.get(keys::GLOBAL_DOMAIN),
-            300,
-        )?;
-        let url = self.resolver_url("/api/backends/heartbeat");
-        self.http
-            .post(&url)
-            .bearer_auth(push_token)
+        let request = self
+            .push(Method::POST, "/api/backends/heartbeat")?
             .json(&HeartbeatRequest {
                 back_domain: self.settings.get(keys::BACK_DOMAIN).clone(),
                 delegation_token,
@@ -83,15 +71,8 @@ impl ResolverClient {
                 storage_bytes: metrics.storage_bytes,
                 healthy: metrics.healthy,
                 version: env!("CARGO_PKG_VERSION").to_string(),
-            })
-            .send()
-            .await
-            .map_err(|e| {
-                warn!(error = %e, "resolver: heartbeat request failed");
-                AppError::InternalServerError(format!("Resolver heartbeat: {e}"))
-            })?
-            .error_for_status()
-            .map_err(|e| AppError::InternalServerError(format!("Resolver heartbeat: {e}")))?;
+            });
+        send(request, "heartbeat").await?;
         debug!("resolver: heartbeat delivered");
         Ok(())
     }
@@ -101,65 +82,38 @@ impl ResolverClient {
     /// Sends `back_domain`, `use_https`, and `internal_url` so the resolver can:
     /// - Return the correct public URL when resolving `@user:domain`.
     /// - Use the internal URL to forward user registration requests.
-    #[tracing::instrument(skip(self), fields(otel.kind = "client", back_domain = %self.settings.get(keys::BACK_DOMAIN), resolver_url))]
+    #[tracing::instrument(skip(self), fields(otel.kind = "client", back_domain = %self.settings.get(keys::BACK_DOMAIN)))]
     pub async fn self_register(&self) -> Result<(), AppError> {
         if !self.settings.get(keys::USE_RESOLVER) {
             debug!("resolver: use_resolver=false, skipping self-registration");
             return Ok(());
         }
 
-        let token = self.jwt.issue(
-            "self-register",
-            None,
-            &self.settings.get(keys::BACK_DOMAIN),
-            TokenType::Resolver,
-            false,
-            &self.settings.get(keys::GLOBAL_DOMAIN),
-            300,
-        )?;
-
-        let url = self.resolver_url("/api/backends");
-        tracing::Span::current().record("resolver_url", url.as_str());
-
         let internal_url = self.settings.get(keys::BACK_INTERNAL_URL);
-
-        self.http
-            .post(&url)
-            .bearer_auth(token)
-            .json(&SelfRegisterRequest {
-                back_domain: self.settings.get(keys::BACK_DOMAIN).clone(),
-                use_https: self.settings.get(keys::BACK_USE_HTTPS),
-                internal_url: internal_url.clone(),
-            })
-            .send()
-            .await
-            .map_err(|e| {
-                warn!(error = %e, "resolver: self-registration request failed");
-                AppError::InternalServerError(format!("Resolver self-register: {e}"))
-            })?
-            .error_for_status()
-            .map_err(|e| {
-                warn!(error = %e, "resolver: self-registration rejected");
-                AppError::InternalServerError(format!("Resolver self-register: {e}"))
-            })?;
+        let request = self.push(Method::POST, "/api/backends")?.json(&SelfRegisterRequest {
+            back_domain: self.settings.get(keys::BACK_DOMAIN).clone(),
+            use_https: self.settings.get(keys::BACK_USE_HTTPS),
+            internal_url: internal_url.clone(),
+        });
+        send(request, "self-register").await?;
 
         info!(internal_url, "Registered with resolver");
         Ok(())
     }
 
-    /// Mint a short-lived shared-secret `Resolver` push token (feature 23 §3.1 row 1).
-    fn push_token(&self) -> Result<String, AppError> {
-        self.jwt
-            .issue(
-                "resolver-push",
-                None,
-                &self.settings.get(keys::BACK_DOMAIN),
-                TokenType::Resolver,
-                false,
-                &self.settings.get(keys::GLOBAL_DOMAIN),
-                300,
-            )
-            .map_err(Into::into)
+    /// A push request: the shared secret admits this backend, its own key proves which one it is.
+    fn push(&self, method: Method, path: &str) -> Result<RequestBuilder, AppError> {
+        let (back_domain, global_domain) =
+            (self.settings.get(keys::BACK_DOMAIN), self.settings.get(keys::GLOBAL_DOMAIN));
+        let token = self.jwt.issue(
+            "resolver-push", None, &back_domain, TokenType::Resolver, false, &global_domain, 300,
+        )?;
+        let proof = self.key.prove(&back_domain, &global_domain)?;
+        Ok(self
+            .http
+            .request(method, self.resolver_url(path))
+            .bearer_auth(token)
+            .header(PROOF_HEADER, proof))
     }
 
     /// Build a URL to the resolver, prepending the `/archypix-resolver` mount prefix (feature 25) to
@@ -209,22 +163,16 @@ impl ResolverClient {
         expires_at: Option<DateTime<Utc>>,
         instance_pin: Option<&str>,
     ) -> Result<Invite, AppError> {
-        let resp = self
-            .http
-            .post(self.resolver_url("/api/backends/invites"))
-            .bearer_auth(self.push_token()?)
-            .json(&CreateInviteRequest {
+        let request =
+            self.push(Method::POST, "/api/backends/invites")?.json(&CreateInviteRequest {
                 created_by: created_by.to_string(),
                 max_uses,
                 expires_at,
                 instance_pin: instance_pin.map(str::to_string),
-            })
-            .send()
-            .await
-            .map_err(|e| AppError::InternalServerError(format!("Resolver create_invite: {e}")))?
-            .error_for_status()
-            .map_err(|e| AppError::InternalServerError(format!("Resolver create_invite: {e}")))?;
-        resp.json::<Invite>()
+            });
+        send(request, "create_invite")
+            .await?
+            .json::<Invite>()
             .await
             .map_err(|e| AppError::InternalServerError(format!("Resolver create_invite: {e}")))
     }
@@ -232,17 +180,12 @@ impl ResolverClient {
     /// List the invites minted by `created_by` (resolver mode).
     #[tracing::instrument(skip(self), fields(otel.kind = "client", created_by = %created_by))]
     pub async fn list_invites(&self, created_by: &str) -> Result<Vec<Invite>, AppError> {
-        let resp = self
-            .http
-            .get(self.resolver_url("/api/backends/invites"))
-            .query(&[("created_by", created_by)])
-            .bearer_auth(self.push_token()?)
-            .send()
-            .await
-            .map_err(|e| AppError::InternalServerError(format!("Resolver list_invites: {e}")))?
-            .error_for_status()
-            .map_err(|e| AppError::InternalServerError(format!("Resolver list_invites: {e}")))?;
-        resp.json::<Vec<Invite>>()
+        let request = self
+            .push(Method::GET, "/api/backends/invites")?
+            .query(&[("created_by", created_by)]);
+        send(request, "list_invites")
+            .await?
+            .json::<Vec<Invite>>()
             .await
             .map_err(|e| AppError::InternalServerError(format!("Resolver list_invites: {e}")))
     }
@@ -250,18 +193,12 @@ impl ResolverClient {
     /// Revoke a resolver-stored invite.
     #[tracing::instrument(skip(self), fields(otel.kind = "client", code = %code))]
     pub async fn delete_invite(&self, code: &str) -> Result<(), AppError> {
-        self.http
-            .delete(self.resolver_url(&format!("/api/backends/invites/{code}")))
-            .bearer_auth(self.push_token()?)
-            .send()
-            .await
-            .map_err(|e| AppError::InternalServerError(format!("Resolver delete_invite: {e}")))?
-            .error_for_status()
-            .map_err(|e| AppError::InternalServerError(format!("Resolver delete_invite: {e}")))?;
+        let request = self.push(Method::DELETE, &format!("/api/backends/invites/{code}"))?;
+        send(request, "delete_invite").await?;
         Ok(())
     }
 
-    /// Register or update the username→backend mapping in the resolver.
+    /// Reserve `username` for this backend; `Conflict` when another one has it.
     /// No-op when `use_resolver=false`.
     #[tracing::instrument(skip(self), fields(otel.kind = "client", username = %username, back_domain = %self.settings.get(keys::BACK_DOMAIN)))]
     pub async fn update_mapping(&self, username: &str) -> Result<(), AppError> {
@@ -270,36 +207,31 @@ impl ResolverClient {
         }
         debug!("resolver: update_mapping");
 
-        let token = self.jwt.issue(
-            "resolver-update",
-            None,
-            &self.settings.get(keys::BACK_DOMAIN),
-            TokenType::Resolver,
-            false,
-            &self.settings.get(keys::GLOBAL_DOMAIN),
-            300,
-        )?;
-
-        let url = self.resolver_url("/api/update");
-
-        self.http
-            .post(&url)
-            .bearer_auth(token)
-            .json(&UpdateMappingRequest {
-                username: username.to_string(),
-                back_domain: self.settings.get(keys::BACK_DOMAIN).clone(),
-            })
-            .send()
-            .await
-            .map_err(|e| {
-                warn!(error = %e, "resolver: update_mapping request failed");
-                AppError::InternalServerError(e.to_string())
-            })?
-            .error_for_status()
-            .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-
+        let request = self.push(Method::POST, "/api/update")?.json(&UpdateMappingRequest {
+            username: username.to_string(),
+            back_domain: self.settings.get(keys::BACK_DOMAIN).clone(),
+        });
+        send(request, "update_mapping").await?;
         Ok(())
     }
+}
+
+/// Send a push; a refusal carries what the resolver said about it.
+async fn send(request: RequestBuilder, what: &str) -> Result<Response, AppError> {
+    let response = request.send().await.map_err(|e| {
+        warn!(error = %e, what, "resolver: push failed");
+        AppError::InternalServerError(format!("Resolver {what}: {e}"))
+    })?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let reason = response.text().await.unwrap_or_default();
+    warn!(%status, reason, what, "resolver: push refused");
+    Err(match status {
+        StatusCode::CONFLICT => AppError::Conflict(format!("Resolver {what}: {reason}")),
+        _ => AppError::InternalServerError(format!("Resolver {what}: {status}: {reason}")),
+    })
 }
 
 /// Fleet metrics gathered per heartbeat (feature 23 §3.2), used by the resolver's placement

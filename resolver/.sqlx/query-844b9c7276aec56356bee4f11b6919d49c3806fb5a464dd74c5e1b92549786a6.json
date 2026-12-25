@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE backends SET push_key = NULL, delegation_token = NULL, delegation_expires_at = NULL,\n            reachable = false\n         WHERE back_domain = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "844b9c7276aec56356bee4f11b6919d49c3806fb5a464dd74c5e1b92549786a6"
+}

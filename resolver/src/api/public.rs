@@ -31,6 +31,10 @@ pub struct RegisterResponse {
     pub message: String,
 }
 
+fn taken(username: &str) -> AppError {
+    AppError::BadRequest(format!("Username '{username}' is already taken"))
+}
+
 pub async fn register(
     State(state): State<AppState>,
     ClientIp(client_ip): ClientIp,
@@ -50,10 +54,7 @@ pub async fn register(
         ));
     }
     if repository::username_exists(&state.db, &payload.username).await? {
-        return Err(AppError::BadRequest(format!(
-            "Username '{}' is already taken",
-            payload.username
-        )));
+        return Err(taken(&payload.username));
     }
 
     // Mode + invite gate (atomic redemption). Yields an instance_pin + invited_by, if any.
@@ -72,12 +73,14 @@ pub async fn register(
         "password": payload.password,
         "invited_by": authorized.invited_by(),
     });
-    state
-        .backends
-        .register_user(&backend.back_domain, &body)
-        .await?;
-
-    repository::upsert_mapping(&state.db, &payload.username, &backend.back_domain).await?;
+    // Reserved first: of two signups for one name, on any backends, one goes through.
+    if !repository::claim_username(&state.db, &payload.username, &backend.back_domain).await? {
+        return Err(taken(&payload.username));
+    }
+    if let Err(e) = state.backends.register_user(&backend.back_domain, &body).await {
+        repository::release_username(&state.db, &payload.username, &backend.back_domain).await?;
+        return Err(e);
+    }
 
     debug!(user = %payload.username, back_domain = %backend.back_domain, "registered");
     Ok(Json(RegisterResponse {

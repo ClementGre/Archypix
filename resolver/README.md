@@ -49,7 +49,9 @@ cp .env.example .env
 app's origin for browsers to register or open the dashboard. Everything else (registration, placement, routine intervals, CORS) can be edited in the
 dashboard; setting its env var locks the field.
 
-`RESOLVER_JWT_SECRET` must be set to the same value on every backend that registers with this resolver.
+`RESOLVER_JWT_SECRET` must be set to the same value on every backend that registers with this resolver. It lets a backend join; each one then signs its
+requests with a key derived from its own `JWT_SECRET`, which the resolver remembers. After changing a backend's `JWT_SECRET`, use *Forget key* on the
+fleet dashboard and restart that backend. When upgrading, upgrade the resolver first.
 
 Log level:
 

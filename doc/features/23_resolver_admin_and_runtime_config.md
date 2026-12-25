@@ -58,6 +58,7 @@ config on its own `/admin`.
 | Token                  | Signed with                  | Verified by  | Carries                                                  | Used for                                                       |
 |------------------------|------------------------------|--------------|----------------------------------------------------------|----------------------------------------------------------------|
 | `Resolver` (push)      | shared `RESOLVER_JWT_SECRET` | resolver     | `iss=back_domain`                                        | backend→resolver: self-register, mapping update, **heartbeat** |
+| Backend proof          | key derived from `JWT_SECRET` (Ed25519) | resolver | `iss=back_domain`, the public key                | beside every push: which backend sends it                      |
 | `ResolverDelegation`   | backend `JWT_SECRET`         | that backend | `is_admin=true`, `iss=aud=back_domain`, `sub="resolver"` | **all** resolver→backend calls (provisioning, admin, config)   |
 | `ResolverAdminSession` | resolver start-up key        | resolver     | operator session                                         | the dashboard frontend → resolver native endpoints             |
 
@@ -95,7 +96,8 @@ first heartbeat delivers the first delegation token. Until then the backend is *
 - A leaked backend `JWT_SECRET` was already game-over for that backend; nothing new is exposed.
 - A leaked `RESOLVER_JWT_SECRET` now only lets an attacker *impersonate a backend pushing to the
   resolver* (poison metrics / register a rogue backend) — it can no longer mint anything a backend
-  trusts. Rogue-backend registration is gated by the resolver operator approving backends (out-of-band).
+  trusts. It is the permission to join the fleet; it does not let its holder push as a backend whose key is
+  bound (07 §E).
 - A compromised resolver: ≤ 1 delegation-TTL of admin replay per backend; no token forgery; can still
   provision/repoint (intrinsic to its role).
 
@@ -353,6 +355,7 @@ the worker lacks today.)
   `accepting_registrations BOOL DEFAULT true`, `max_users BIGINT NULL`.
 - `resolver_settings` (key/value JSONB) — resolver runtime config.
 - `invites` — with `instance_pin` and `created_by`.
+- `backends.push_key` — the public key a backend's pushes are signed with.
 - `resolver_admin` — the hashed operator token (single row) + rotation timestamp.
 
 ---
@@ -388,8 +391,10 @@ the worker lacks today.)
 - **All instances full/closed:** `503` on register with an operator-facing reason.
 - **Pin vs capacity:** capacity/reachability always win over a pin.
 - **Standalone → resolver migration:** local invites don't carry pins; document the switch.
-- **Rogue backend heartbeat** (leaked `RESOLVER_JWT_SECRET`): mitigated by operator-approved backend
-  registration; metrics from unknown backends are ignored.
+- **Leaked `RESOLVER_JWT_SECRET`:** known backends are protected by their own key; metrics from unknown
+  backends are ignored. Change the secret on the resolver and every backend.
+- **Fleet upgraded from a version without backend keys:** each backend is bound at its first push; one that
+  is not upgraded yet keeps working unsigned.
 
 ## 14. Testing
 
@@ -433,6 +438,7 @@ the worker lacks today.)
 6. Resolver registration/selection: modes, invites (+ `instance_pin`), strategies, pin-delta, capacity.
 7. Frontend: `/admin/resolver`, config matrix, settings panels, invitation graph, env-lock/restart UI.
 8. Tests (§14) + doc updates (§15).
+9. [x] Per-backend push key, username and invite ownership, *Forget key* endpoint (07 §E).
 
 ## 17. Open questions
 
