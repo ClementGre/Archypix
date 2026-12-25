@@ -17,9 +17,8 @@ use uuid::Uuid;
 #[derive(Debug, Deserialize)]
 pub struct CreateUploadRequest {
     pub filename: String,
-    /// Client-declared byte size, enabling the presign-time storage-quota reservation (feature 22).
-    #[serde(default)]
-    pub size: Option<i64>,
+    /// Byte size of the file: the upload URL accepts exactly that (feature 22 §5.3).
+    pub size: i64,
 }
 
 #[derive(Debug, Serialize)]

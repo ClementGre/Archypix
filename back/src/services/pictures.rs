@@ -240,17 +240,15 @@ pub struct PictureDetails {
     pub sensitive: bool,
 }
 
-/// One requested upload slot in a batch presign: a filename and, optionally, the client-computed
+/// One requested upload slot in a batch presign: a filename, its size and, optionally, the client-computed
 /// SHA-256 (lowercase hex) of the bytes about to be uploaded. The hash drives upload-time
 /// deduplication against the user's existing owned pictures.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BatchUploadFile {
     pub filename: String,
     pub file_hash: Option<String>,
-    /// Client-declared byte size, enabling the presign-time quota reservation (feature 22 §5.3).
-    /// When absent, only the coarse `at-or-over-quota` gate applies and the `complete_upload` hard
-    /// check is the backstop.
-    pub size: Option<i64>,
+    /// Byte size of the file: the upload URL accepts exactly that (feature 22 §5.3).
+    pub size: i64,
 }
 
 /// The outcome of one batch presign slot: either a fresh upload slot (PUT the bytes to

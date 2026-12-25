@@ -364,7 +364,7 @@ pub struct UploadSession {
     pub picture_id: Uuid,
     pub s3_key_staging: String,
     pub filename: String,
-    pub declared_size: Option<i64>,
+    pub declared_size: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

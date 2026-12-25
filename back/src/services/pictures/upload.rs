@@ -169,56 +169,46 @@ pub async fn begin_upload(
     settings: &Settings,
     user_id: Uuid,
     filename: &str,
-    declared_size: Option<i64>,
+    size: i64,
 ) -> Result<(Uuid, String), AppError> {
     if filename.trim().is_empty() {
         return Err(AppError::BadRequest("Filename cannot be empty".to_string()));
     }
 
-    // Quota gate (feature 22 §5.3): with a declared size, reject if it would push the effective
-    // usage over quota, then reserve the slot; without one, apply the coarse at-quota gate.
-    match declared_size {
-        Some(size) => {
-            if !crate::services::storage::fits(cache, db, user_id, size).await? {
-                return Err(AppError::PayloadTooLarge(
-                    "upload would exceed your storage quota".to_string(),
-                ));
-            }
-        }
-        None => {
-            if crate::services::storage::at_or_over_quota(cache, db, user_id).await? {
-                return Err(AppError::PayloadTooLarge(
-                    "storage quota reached".to_string(),
-                ));
-            }
-        }
+    if size < 0 {
+        return Err(AppError::BadRequest("Invalid file size".to_string()));
+    }
+
+    // Quota gate (feature 22 §5.3): the URL below accepts exactly `size` bytes.
+    if !crate::services::storage::fits(cache, db, user_id, size).await? {
+        return Err(AppError::PayloadTooLarge(
+            "upload would exceed your storage quota".to_string(),
+        ));
     }
 
     let picture_id = Uuid::new_v4();
     let s3_key_staging = s3::staging_key(user_id, picture_id);
 
     let presigned_url = storage
-        .presign_put(&settings.get(keys::S3_BUCKET_STAGING), &s3_key_staging, declared_size)
+        .presign_put(&settings.get(keys::S3_BUCKET_STAGING), &s3_key_staging, Some(size))
         .await?;
 
     // Reserve the declared bytes for the presign→complete window (auto-releases on TTL).
-    if let Some(size) = declared_size {
-        crate::services::storage::reserve(
-            cache,
-            user_id,
-            picture_id,
-            size,
-            settings.get(keys::STORAGE_RESERVATION_TTL_SECS),
-        )
-        .await?;
-    }
+    crate::services::storage::reserve(
+        cache,
+        user_id,
+        picture_id,
+        size,
+        settings.get(keys::STORAGE_RESERVATION_TTL_SECS),
+    )
+    .await?;
 
     let session = UploadSession {
         user_id,
         picture_id,
         s3_key_staging,
         filename: filename.to_string(),
-        declared_size,
+        declared_size: size,
     };
     cache_set_json_ex(
         cache,
@@ -275,7 +265,7 @@ pub async fn complete_upload(
     let staging = settings.get(keys::S3_BUCKET_STAGING);
     let file_size = storage.object_size(&staging, &session.s3_key_staging).await?;
     crate::services::storage::release(cache, user_id, picture_id).await;
-    let refused = if session.declared_size.is_some_and(|declared| file_size > declared) {
+    let refused = if file_size > session.declared_size {
         Some("the uploaded file is larger than announced")
     } else if !crate::services::storage::fits(cache, db, user_id, file_size).await? {
         Some("upload would exceed your storage quota")

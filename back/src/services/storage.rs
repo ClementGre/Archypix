@@ -97,20 +97,6 @@ pub async fn available(
     }
 }
 
-/// Whether the user is already at or over quota, ignoring `incoming` (the coarse gate used when a
-/// presign slot declares no size — the `complete_upload` hard check is the backstop).
-pub async fn at_or_over_quota(
-    cache: &dyn Cache,
-    db: &PgPool,
-    user_id: Uuid,
-) -> Result<bool, AppError> {
-    match UserStorageRepository::get_quota(db, user_id).await? {
-        None => Ok(false),
-        Some(quota) if quota <= 0 => Ok(false),
-        Some(quota) => Ok(effective_usage(cache, db, user_id).await? >= quota),
-    }
-}
-
 /// Add a reservation sub-key for bytes not billed yet: an in-flight presigned upload (§5.2) or a WebDAV
 /// scratch file. Auto-releases after `ttl_secs`.
 pub async fn reserve(

@@ -288,7 +288,7 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   the coverage-intersected explicit selection (view-only drops the EXIF section).
 - `POST /api/public/shares/{token}/uploads` `{ files: [{ filename, file_hash?, size }] }`
   → per-file `{ picture_id|null, presigned_url|null, rejected }` (`rejected` = a dedup hit; not stored, and
-  both others are `null`). `size` is required (`400`), and `complete` refuses a larger file (`413`).
+  both others are `null`). `size` is required (`422`), and `complete` refuses a larger file (`413`).
   The contributor's name is carried by `complete`, not here.
   Gated by `allow_upload`; enforces the owner's quota, size/count caps, and a per-IP+share rate limit.
 - `POST /api/public/shares/{token}/uploads/{id}/complete` `{ contributor_name, mime_type, file_size?,
@@ -604,7 +604,7 @@ combined for all files in a single call.
 ```ts
 {
     filename: string;  // must be non-empty
-    size?: number;     // declared byte size — enables the storage-quota reservation (feature 22)
+    size: number;      // byte size of the file — the URL accepts exactly that many bytes
 }
 ```
 
@@ -617,10 +617,9 @@ combined for all files in a single call.
 }
 ```
 
-**Storage quota (feature 22).** When `size` is provided the backend rejects the presign with `413`
-if it would push the caller over quota, and otherwise reserves the bytes for the presign→complete
-window. Without `size`, only a coarse at-quota gate applies and the `complete` hard check is the
-backstop. `NULL` quota = unlimited.
+**Storage quota (feature 22).** The backend rejects the presign with `413` if `size` would push the
+caller over quota, and otherwise reserves the bytes for the presign→complete window. A request without
+`size` is refused (`422`), a negative one too (`400`). `NULL` quota = unlimited.
 
 #### Step 1b (batch): `POST /api/authenticated/pictures/uploads/batch`
 
@@ -633,7 +632,7 @@ Presigns multiple upload slots in one round-trip. Returns results in the same or
   files: Array<{
     filename: string;       // non-empty
     file_hash?: string;     // SHA-256 lowercase hex of the bytes — enables upload-time dedup
-    size?: number;          // declared byte size — enables the storage-quota reservation (feature 22)
+    size: number;           // byte size of the file — the URL accepts exactly that many bytes
   }>;                         // 1–100 entries
   initial_tags ? : string[];    // ltree wire-form paths — assigned (manual) to deduplicated pictures
   upload_label ? : string;      // single ltree label (`Uploaded.YYYY_MM_DD_HH_MM`), fixed per batch

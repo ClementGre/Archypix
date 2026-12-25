@@ -248,7 +248,7 @@ async fn anonymous_contribution_lands_owned_tagged_and_credited(db: PgPool) {
     let files = vec![BatchUploadFile {
         filename: "beach.jpg".to_string(),
         file_hash: Some("hash-new".to_string()),
-        size: Some(3),
+        size: 3,
     }];
     let slots = public::public_upload_batch(
         &db,
@@ -344,7 +344,7 @@ async fn contribution_dedup_rejects_hash_collision(db: PgPool) {
     let files = vec![BatchUploadFile {
         filename: "same.jpg".to_string(),
         file_hash: Some("dup-hash".to_string()),
-        size: Some(100),
+        size: 100,
     }];
     let slots = public::public_upload_batch(
         &db,
@@ -389,7 +389,7 @@ async fn upload_rejected_when_uploads_disabled(db: PgPool) {
     let files = vec![BatchUploadFile {
         filename: "x.jpg".to_string(),
         file_hash: None,
-        size: Some(1),
+        size: 1,
     }];
     assert!(matches!(
         public::public_upload_batch(
@@ -775,7 +775,7 @@ async fn contributions_are_held_to_their_announced_size(db: PgPool) {
         post_json(&app, &base, None, json!({ "files": [file] })).await
     };
 
-    assert_eq!(begin(json!({ "filename": "a.jpg" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(begin(json!({ "filename": "a.jpg" })).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(begin(json!({ "filename": "a.jpg", "size": -1 })).await.0, StatusCode::BAD_REQUEST);
     let (_, slots) = begin(json!({ "filename": "a.jpg", "size": 5, "file_hash": "known" })).await;
     assert_eq!(slots[0], json!({ "picture_id": null, "presigned_url": null, "rejected": true }));

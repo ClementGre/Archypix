@@ -188,11 +188,7 @@ async fn complete_upload_hard_check_rejects_over_quota(db: PgPool) {
     let storage_mock = MockStorage::new();
     let user = common::seed_user(&db, "alice", "pw").await;
 
-    UserStorageRepository::set_quota(&db, user, Some(500))
-        .await
-        .unwrap();
-
-    // Presign a slot, then stage bytes larger than the quota under the staging key.
+    // Presign a slot, then lower the quota below what was staged.
     let (picture_id, _url) = archypix_back::services::pictures::begin_upload(
         &db,
         cache.as_ref(),
@@ -200,10 +196,13 @@ async fn complete_upload_hard_check_rejects_over_quota(db: PgPool) {
         &settings,
         user,
         "big.jpg",
-        None, // no declared size → coarse gate only, hard check is the backstop
+        800,
     )
     .await
     .unwrap();
+    UserStorageRepository::set_quota(&db, user, Some(500))
+        .await
+        .unwrap();
     let staging_key = format!("staging/{}/{}", user, picture_id);
     storage_mock
         .put_object(
@@ -257,4 +256,18 @@ async fn complete_upload_hard_check_rejects_over_quota(db: PgPool) {
             )
             .is_none()
     );
+}
+
+/// Every upload names its size, which its URL then holds it to.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_upload_needs_its_size(db: PgPool) {
+    use archypix_back::services::pictures::{BatchUploadFile, begin_upload};
+    let unsized_file = serde_json::json!({ "filename": "a.jpg" });
+    assert!(serde_json::from_value::<BatchUploadFile>(unsized_file).is_err());
+
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let (cache, storage) = (InMemoryCache::new(), MockStorage::new());
+    let refused =
+        begin_upload(&db, &cache, &storage, &test_settings_with(&[]), user, "a.jpg", -1).await;
+    assert!(matches!(refused, Err(AppError::BadRequest(_))), "got {refused:?}");
 }

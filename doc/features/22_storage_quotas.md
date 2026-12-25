@@ -157,9 +157,8 @@ Presigned uploads PUT to S3 staging *before* `complete_upload`, so N parallel pr
 an isolated check yet collectively exceed the quota. Reservations close the gap:
 
 1. **Presign** (`begin_upload` / `begin_upload_batch`): reject if
-   `committed + reserved + Σ declared_sizes > quota`; otherwise add a reservation per slot. The batch
-   presign slot gains an **optional `size`** field to enable this; when absent, only the coarse
-   `committed ≥ quota` gate applies and the hard check (below) is the backstop.
+   `committed + reserved + Σ declared_sizes > quota`; otherwise add a reservation per slot. Every
+   slot declares its `size`, which is signed into its URL.
 2. **`complete_upload`**: the authoritative S3 size is known → hard check
    `committed + size > quota`; if over (or larger than declared), delete the staged object, release
    the reservation, return `413`. On success the trigger commits the size (via the INSERT) and the
@@ -171,7 +170,7 @@ an isolated check yet collectively exceed the quota. Reservations close the gap:
 
 | Path                           | When size is known                | Action on over-quota                      |
 |--------------------------------|-----------------------------------|-------------------------------------------|
-| `begin_upload` / batch presign | client-declared (optional)        | reject presign `413`; reserve on success  |
+| `begin_upload` / batch presign | client-declared, signed in the URL | reject presign `413`; reserve on success  |
 | `complete_upload`              | authoritative S3 HEAD             | delete object, abort, release, `413`      |
 | WebDAV `PUT`                   | `Content-Length` / streamed bytes | `507 Insufficient Storage` before promote |
 | `copy_picture`                 | `source.file_size` (upfront)      | `507` before the S3 copy                  |

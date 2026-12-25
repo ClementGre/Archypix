@@ -325,7 +325,7 @@ async fn upload(
     let size = tokio::fs::metadata(&path).await.map_err(|e| AppError::InternalServerError(format!("{name}: {e}")))?.len() as i64;
     let mime = archypix_common::mime::infer_mime_from_filename(name);
     let (picture_id, _) =
-        services::pictures::begin_upload(&state.db, state.cache.as_ref(), state.storage.as_ref(), &state.settings, user_id, name, Some(size)).await?;
+        services::pictures::begin_upload(&state.db, state.cache.as_ref(), state.storage.as_ref(), &state.settings, user_id, name, size).await?;
     state
         .storage
         .put_object_file(&state.settings.get(keys::S3_BUCKET_STAGING), &s3::staging_key(user_id, picture_id), &path, mime.as_deref())
