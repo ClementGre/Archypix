@@ -10,7 +10,8 @@
 
 import {useEffect, useRef, useState} from 'react'
 import {Check, Crosshair, LocateFixed, Maximize2, Minus, Pencil, Plus, Star, Trash2, X} from 'lucide-react'
-import {basemapById, BASEMAPS, type LatLng, type LCircle, type LLayer, type LMap, type LMarker, loadLeaflet, type LRectangle,} from '@/lib/leaflet'
+import type {Circle, LatLng, Map as LMap, Marker, Rectangle, TileLayer} from 'leaflet'
+import {basemapById, BASEMAPS, dotIcon, type Leaflet, loadLeaflet, starIcon, textNode} from '@/lib/leaflet'
 import {Dialog, DialogContent} from '@/components/ui/dialog'
 import {useMapStyle} from '@/stores/mapStyle'
 import {coordName, type FavoriteLocation, useFavoriteLocations} from '@/stores/favoriteLocations'
@@ -53,16 +54,12 @@ interface MapViewProps {
     pointRadiusM?: number | null
 }
 
-const HANDLE_HTML = (color: string) =>
-    `<div style="width:14px;height:14px;border-radius:9999px;background:${color};border:2px solid white;box-shadow:0 0 0 1px rgba(0,0,0,.4)"></div>`
-const FAV_HTML =
-    `<div style="font-size:18px;line-height:14px;color:#f59e0b;text-shadow:0 0 2px rgba(0,0,0,.6),0 0 2px rgba(0,0,0,.6)">★</div>`
-
 export function MapView(props: MapViewProps) {
     const {mode, point, onPoint, bbox, onBbox, circle, onCircle, className, expandable = true, interactive = true, extraMarkers, pointRadiusM} = props
     const containerRef = useRef<HTMLDivElement>(null)
     const mapRef = useRef<LMap | null>(null)
-    const tileRef = useRef<LLayer | null>(null)
+    const leafletRef = useRef<Leaflet | null>(null)
+    const tileRef = useRef<TileLayer | null>(null)
 
     const basemap = useMapStyle((s) => s.basemap)
     const setBasemap = useMapStyle((s) => s.setBasemap)
@@ -83,14 +80,14 @@ export function MapView(props: MapViewProps) {
     const basemapRef = useRef(basemap)
     basemapRef.current = basemap
 
-    const pin = useRef<LMarker | null>(null)
-    const rect = useRef<LRectangle | null>(null)
-    const circ = useRef<LCircle | null>(null)
-    const handles = useRef<LMarker[]>([])
-    const favMarkers = useRef<LMarker[]>([])
+    const pin = useRef<Marker | null>(null)
+    const rect = useRef<Rectangle | null>(null)
+    const circ = useRef<Circle | null>(null)
+    const handles = useRef<Marker[]>([])
+    const favMarkers = useRef<Marker[]>([])
     const favoritesRef = useRef<FavoriteLocation[]>(favorites)
     favoritesRef.current = favorites
-    const extraLayers = useRef<LMarker[]>([])
+    const extraLayers = useRef<Marker[]>([])
     const extraRef = useRef(extraMarkers)
     extraRef.current = extraMarkers
 
@@ -99,14 +96,14 @@ export function MapView(props: MapViewProps) {
     })
     renderExtra.current = () => {
         const map = mapRef.current
-        const L = window.L
+        const L = leafletRef.current
         if (!map || !L) return
         extraLayers.current.forEach((m) => m.remove())
         // Skip non-finite coords: `L.marker([null, …])` yields a marker with a null `_latlng` (Leaflet's
         // toLatLng treats `null` as an object), which then throws on add and on every fitBounds/pan.
         extraLayers.current = (extraRef.current ?? []).filter((e) => Number.isFinite(e.lat) && Number.isFinite(e.lng)).map((e) =>
             L.marker([e.lat, e.lng], {
-                icon: L.divIcon({className: '', html: HANDLE_HTML(e.color ?? '#64748b'), iconSize: [14, 14], iconAnchor: [7, 7]}),
+                icon: dotIcon(L, e.color ?? '#64748b', 14),
                 interactive: false,
                 // Keep these static markers (GPS-fix reference points) below the draggable pin so the
                 // picture's own point is always visible where they overlap.
@@ -115,7 +112,7 @@ export function MapView(props: MapViewProps) {
         )
     }
 
-    const radiusLayer = useRef<LCircle | null>(null)
+    const radiusLayer = useRef<Circle | null>(null)
     const radiusRef = useRef(pointRadiusM)
     radiusRef.current = pointRadiusM
 
@@ -124,7 +121,7 @@ export function MapView(props: MapViewProps) {
     })
     renderRadius.current = () => {
         const map = mapRef.current
-        const L = window.L
+        const L = leafletRef.current
         if (!map || !L) return
         radiusLayer.current?.remove()
         radiusLayer.current = null
@@ -164,14 +161,14 @@ export function MapView(props: MapViewProps) {
     })
     renderFavorites.current = () => {
         const map = mapRef.current
-        const L = window.L
+        const L = leafletRef.current
         if (!map || !L) return
         favMarkers.current.forEach((m) => m.remove())
         favMarkers.current = favoritesRef.current.map((f) => {
             const m = L.marker([f.lat, f.lng], {
-                icon: L.divIcon({className: '', html: FAV_HTML, iconSize: [18, 18], iconAnchor: [9, 9]}),
+                icon: starIcon(L),
             }).addTo(map)
-            m.bindTooltip(f.name, {direction: 'top'})
+            m.bindTooltip(textNode(f.name), {direction: 'top'})
             m.on('click', () => applyRef.current(f.lat, f.lng))
             return m
         })
@@ -249,9 +246,9 @@ export function MapView(props: MapViewProps) {
             const bm = basemapById(basemapRef.current)
             tileRef.current = L.tileLayer(bm.url, {maxZoom: bm.maxZoom}).addTo(map)
             mapRef.current = map
+            leafletRef.current = L
 
-            const dot = (color: string) =>
-                L.divIcon({className: '', html: HANDLE_HTML(color), iconSize: [16, 16], iconAnchor: [8, 8]})
+            const dot = (color: string) => dotIcon(L, color)
 
             if (mode === 'point') {
                 const p = latest.current.point
@@ -398,7 +395,7 @@ export function MapView(props: MapViewProps) {
     // Swap tiles when the user picks a different basemap.
     useEffect(() => {
         const map = mapRef.current
-        const L = window.L
+        const L = leafletRef.current
         if (!map || !L) return
         const bm = basemapById(basemap)
         tileRef.current?.remove()
@@ -408,7 +405,7 @@ export function MapView(props: MapViewProps) {
     // Reflect external value changes (manual inputs) onto the existing layers.
     useEffect(() => {
         const map = mapRef.current
-        const L = window.L
+        const L = leafletRef.current
         if (!map || !L) return
         if (mode === 'point' && point) {
             if (point.lat != null && point.lng != null) {
@@ -416,7 +413,7 @@ export function MapView(props: MapViewProps) {
                 else {
                     pin.current = L.marker([point.lat, point.lng], {
                         draggable: true,
-                        icon: L.divIcon({className: '', html: HANDLE_HTML('#10b981'), iconSize: [16, 16], iconAnchor: [8, 8]}),
+                        icon: dotIcon(L, '#10b981'),
                     }).addTo(map)
                     pin.current.on('dragend', () => {
                         const ll = pin.current!.getLatLng()

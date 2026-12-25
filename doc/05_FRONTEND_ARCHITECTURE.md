@@ -339,7 +339,7 @@ with drag-and-drop, per-file progress, and initial
 tag assignment — see §9; its upload backend + which sections show (tags / storage / import summary /
 contributor name / dedup message) come from an `UploadSource` prop, default = the authenticated library
 upload, so the public share page reuses the same dialog for anonymous contributions), `MediaPlayer` (Vidstack wrapper — picks the default video/audio
-layout from the picture's mime; used by the
+layout from the picture's mime; no Google Cast, whose remote SDK the CSP blocks (02); used by the
 Lightbox and the details panel — see §9).
 `CoverThumb` → `OrientedCoverImage` (a tag's cover by picture id; a feature-40 `focus` box crops to a square around it inside
 the orientation transform, on the smallest variant giving ≥ 96 px across). `grouped/FlatStream` is the one flat paged card run
@@ -427,10 +427,10 @@ dirty/save flow** — `rotate` updates the draft for instant feedback and auto-c
 `set: { orientation }`),
 so the rotate buttons never leave the EXIF section "dirty".
 
-**Leaflet is loaded from CDN at runtime** (vanilla `leaflet` via a one-time injected `<script>`/`<link>`, no npm package) — the `react-leaflet`
-wrapper
-pulled a duplicate React copy under the project's mixed npm/pnpm `node_modules` and crashed with "Invalid hook call". Vanilla Leaflet has no React
-dependency, so the map is driven imperatively. The loader + typed surface live in `lib/leaflet.ts`; the factored
+**Leaflet is bundled as a lazy chunk** (`loadLeaflet` in `lib/leaflet.ts` imports the pinned vanilla package and its CSS when the first map
+mounts) — the `react-leaflet` wrapper pulled a duplicate React copy and crashed with "Invalid hook call". Vanilla Leaflet has no React
+dependency, so the map is driven imperatively. It parses strings as HTML, so marker icons and tooltips are passed as DOM nodes (`textNode`,
+`dotIcon`, `starIcon`). The factored
 `components/common/MapView` renders it in three modes — **point** (a draggable pin; EXIF GPS picking), **bbox** (a
 rectangle with draggable corner + centre handles), **circle** (centre + radius handles) — reused by both `GpsPickerPopover`
 (point) and the rules' `MapZonePopover` (bbox/circle). The **basemap is user-selectable** (`BASEMAPS` in `lib/leaflet.ts`:
