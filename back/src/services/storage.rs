@@ -66,13 +66,20 @@ pub async fn fits(
     user_id: Uuid,
     incoming: i64,
 ) -> Result<bool, AppError> {
+    Ok(available(cache, db, user_id).await?.is_none_or(|left| incoming.max(0) <= left))
+}
+
+/// Bytes left under the user's quota, negative when over it; `None` when unlimited.
+pub async fn available(
+    cache: &dyn Cache,
+    db: &PgPool,
+    user_id: Uuid,
+) -> Result<Option<i64>, AppError> {
     match UserStorageRepository::get_quota(db, user_id).await? {
-        None => Ok(true), // unlimited
-        Some(quota) if quota <= 0 => Ok(true),
-        Some(quota) => {
-            let used = effective_usage(cache, db, user_id).await?;
-            Ok(used.saturating_add(incoming.max(0)) <= quota)
+        Some(quota) if quota > 0 => {
+            Ok(Some(quota.saturating_sub(effective_usage(cache, db, user_id).await?)))
         }
+        _ => Ok(None), // unlimited
     }
 }
 

@@ -117,6 +117,9 @@ pub async fn presign_variant_for_picture(
                         pic.id
                     ))
                 })?;
+                if audience == PresignFor::Worker {
+                    federation.outbound().check(&remote.url).await?;
+                }
                 (remote.url, remote.expires_at)
             }
         };

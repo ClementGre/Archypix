@@ -29,8 +29,19 @@ const MAX_ML_ANALYSES_BATCH: usize = 1_000;
 #[tracing::instrument(skip(state, payload), fields(peer_user = %payload.username, peer_domain = %payload.requester_instance))]
 pub async fn auth_request(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<FederationAuthRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    // Anyone can call this, and it makes this backend call out.
+    ratelimit::check_categorized(
+        state.cache.as_ref(),
+        category::FEDERATION,
+        &format!("federation_auth:{}", ip_bucket(client_ip)),
+        state.settings.get(keys::FEDERATION_AUTH_RATE_MAX),
+        state.settings.get(keys::FEDERATION_RATE_WINDOW_SECS),
+        state.settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
+    )
+    .await?;
     let token = state
         .federation
         .issue_federation_token(&payload.requester_instance)?;
@@ -48,7 +59,14 @@ pub async fn auth_request(
                 nonce: payload.nonce,
             },
         )
-        .await?;
+        .await
+        // The caller learns nothing about what the named domain answered.
+        .map_err(|e| match e {
+            AppError::BadRequest(msg) => AppError::BadRequest(msg),
+            _ => AppError::ServiceUnavailable(
+                "The requester's instance could not be reached at its domain.".to_string(),
+            ),
+        })?;
     Ok(Json(serde_json::json!({ "accepted": true })))
 }
 

@@ -2,10 +2,11 @@
 //! (doc/features/43_self_hosting_hardening.md §4).
 
 use crate::error::AppError;
+use crate::ip_net::parse_nets;
 use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
 use axum::http::HeaderMap;
 use axum::http::request::Parts;
-use ipnet::{IpNet, Ipv4Net, Ipv6Net};
+use ipnet::{IpNet, Ipv6Net};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
@@ -21,38 +22,17 @@ pub struct TrustedProxies(Arc<[IpNet]>);
 impl TrustedProxies {
     /// Parse a list of IPs and CIDRs. Refuses `/0`: trusting everyone lets clients pick their own IP.
     pub fn parse(entries: &[String]) -> Result<Self, String> {
-        entries
-            .iter()
-            .map(|entry| {
-                let net = entry
-                    .parse::<IpNet>()
-                    .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
-                    .map_err(|_| format!("TRUSTED_PROXIES: {entry:?} is not an IP or a CIDR"))?;
-                match canonical_net(net) {
-                    net if net.prefix_len() == 0 => Err(format!(
-                        "TRUSTED_PROXIES: {entry:?} trusts every address; list only your proxies"
-                    )),
-                    net => Ok(net),
-                }
-            })
-            .collect::<Result<_, _>>()
-            .map(Self)
+        let nets = parse_nets("TRUSTED_PROXIES", entries)?;
+        if let Some(net) = nets.iter().find(|net| net.prefix_len() == 0) {
+            return Err(format!(
+                "TRUSTED_PROXIES: {net} trusts every address; list only your proxies"
+            ));
+        }
+        Ok(Self(nets.into()))
     }
 
     fn contains(&self, ip: &IpAddr) -> bool {
         self.0.iter().any(|net| net.contains(ip))
-    }
-}
-
-/// An IPv4-mapped network as plain IPv4, since addresses are compared in canonical form.
-fn canonical_net(net: IpNet) -> IpNet {
-    match net {
-        IpNet::V6(v6) if v6.prefix_len() >= 96 => v6
-            .addr()
-            .to_ipv4_mapped()
-            .and_then(|v4| Ipv4Net::new(v4, v6.prefix_len() - 96).ok())
-            .map_or(net, IpNet::V4),
-        _ => net,
     }
 }
 

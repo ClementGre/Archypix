@@ -39,6 +39,7 @@ services:
       BACK_INTERNAL_URL: http://backend1
       GLOBAL_DOMAIN: archypix.com
       TRUSTED_PROXIES: ${TRUSTED_PROXIES}
+      FEDERATION_ALLOWED_PRIVATE_NETWORKS: ${FEDERATION_ALLOWED_PRIVATE_NETWORKS:-}
       CORS_ORIGINS: "https://archypix.com"
       USE_RESOLVER: "true"
       RESOLVER_INTERNAL_URL: http://resolver
@@ -90,6 +91,7 @@ services:
       BACK_INTERNAL_URL: http://backend2
       GLOBAL_DOMAIN: archypix.com
       TRUSTED_PROXIES: ${TRUSTED_PROXIES}
+      FEDERATION_ALLOWED_PRIVATE_NETWORKS: ${FEDERATION_ALLOWED_PRIVATE_NETWORKS:-}
       CORS_ORIGINS: "https://archypix.com"
       USE_RESOLVER: "true"
       RESOLVER_INTERNAL_URL: http://resolver

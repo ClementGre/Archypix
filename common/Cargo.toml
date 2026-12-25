@@ -23,7 +23,10 @@ registration = ["dep:strum", "dep:rand"]
 # `map_sqlx_error`/`From<sqlx::Error>` only when `sqlx` is also enabled.
 error = ["dep:axum", "dep:thiserror", "dep:tracing", "dep:anyhow"]
 # Client address behind a reverse proxy (feature 43 §4). Consumers: back, resolver.
-client-ip = ["error", "dep:ipnet"]
+client-ip = ["error", "ip-net"]
+# Which addresses a server may contact for someone else (feature 07 §2.13). Consumer: back.
+net-guard = ["ip-net"]
+ip-net = ["dep:ipnet"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

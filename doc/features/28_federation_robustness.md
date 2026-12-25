@@ -96,6 +96,9 @@ error rather than a broken image. (Thumbnail-absent still returns `Ok(None)`.)
 
 ### 4.1 Timeouts — three distinct clocks
 
+The client is `clients::outbound::OutboundClient`, which also keeps these calls off private networks
+(`07_security_audit.md` §2.13).
+
 Build the federation `reqwest::Client` (in `main.rs`) with an explicit connect + request timeout
 instead of `HttpClient::new()`, and give the async-grant wait its own budget. Replace the single
 overloaded `FEDERATION_REQUEST_TIMEOUT_MS` with:

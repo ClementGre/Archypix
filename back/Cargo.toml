@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-archypix-common = { path = "../common", features = ["sqlx", "auth", "routine", "settings", "registration", "error", "client-ip"] }
+archypix-common = { path = "../common", features = ["sqlx", "auth", "routine", "settings", "registration", "error", "client-ip", "net-guard"] }
 archypix-ml = { path = "../ml" }
 arc-swap = "1"
 strum = { version = "0.26", features = ["derive"] }
@@ -35,7 +35,8 @@ aws-sdk-s3 = "1.64"
 md5 = "0.7"
 base64 = "0.22"
 http = "1"
-reqwest = { version = "0.13", features = ["json", "query"] }
+reqwest = { version = "0.13", features = ["json", "query", "stream"] }
+url = "2"
 sha2 = "0.11"
 hex = "0.4"
 toml = "0.9"

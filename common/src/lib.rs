@@ -12,6 +12,10 @@ pub mod auth;
 pub mod client_ip;
 #[cfg(feature = "error")]
 pub mod error;
+#[cfg(feature = "ip-net")]
+mod ip_net;
+#[cfg(feature = "net-guard")]
+pub mod net_guard;
 #[cfg(feature = "registration")]
 pub mod registration;
 #[cfg(feature = "routine")]

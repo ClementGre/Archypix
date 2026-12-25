@@ -83,6 +83,16 @@ pub async fn copy_covered_picture(
     .await
 }
 
+fn over_quota_or_too_large(over_quota: bool) -> AppError {
+    if over_quota {
+        AppError::InsufficientStorage(
+            "copying this picture would exceed your storage quota".to_string(),
+        )
+    } else {
+        AppError::PayloadTooLarge("this picture is too large to copy".to_string())
+    }
+}
+
 /// Shared physical-copy core (feature 11 §3 + feature 27 §8): quota-gate, copy the source bytes into
 /// `dest_user_id`'s library (S3 copy for a local source, presign+fetch for a cross-instance owner),
 /// root-resolve `copy_source_*` provenance, carry the source's creator (attribution travels), and
@@ -111,13 +121,12 @@ async fn copy_source_into_library(
     // Quota gate (feature 22 §6): a copy becomes a new owned picture — bill it upfront. `507` before
     // the S3 copy so no bytes are written when over quota.
     if !crate::services::storage::fits(cache, db, user_id, source.file_size.unwrap_or(0)).await? {
-        return Err(AppError::InsufficientStorage(
-            "copying this picture would exceed your storage quota".to_string(),
-        ));
+        return Err(over_quota_or_too_large(true));
     }
 
     let new_id = Uuid::new_v4();
     let new_key = s3::picture_key(user_id, new_id);
+    let mut file_size = source.file_size;
 
     // ── Copy the bytes into the destination's pictures object ─────────────────
     match locate_bytes(db, cache, settings, source).await? {
@@ -136,24 +145,23 @@ async fn copy_source_into_library(
             let url = urls.remove(&token).map(|r| r.url).ok_or_else(|| {
                 AppError::InternalServerError("owner backend returned no presigned URL".into())
             })?;
-            let resp = reqwest::get(&url)
-                .await
-                .map_err(|e| AppError::InternalServerError(format!("copy fetch failed: {e}")))?
-                .error_for_status()
-                .map_err(|e| AppError::InternalServerError(format!("copy fetch status: {e}")))?;
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| AppError::InternalServerError(format!("copy read failed: {e}")))?
-                .to_vec();
+            // The declared size is the owner's word: the real one is capped, then recorded.
+            let max_file = settings.get(keys::WEBDAV_MAX_UPLOAD_BYTES);
+            let left = crate::services::storage::available(cache, db, user_id).await?;
+            let max = left.map_or(max_file, |left| max_file.min(left.max(0) as u64));
+            let (file, size) = federation
+                .outbound()
+                .download(&url, max, || over_quota_or_too_large(max < max_file))
+                .await?;
             storage
-                .put_object(
+                .put_object_file(
                     &settings.get(keys::S3_BUCKET_PICTURES),
                     &new_key,
-                    bytes,
+                    file.path(),
                     source.mime_type.as_deref(),
                 )
                 .await?;
+            file_size = Some(size as i64);
         }
     }
 
@@ -211,7 +219,7 @@ async fn copy_source_into_library(
         user_id,
         source.filename.as_deref(),
         source.mime_type.as_deref(),
-        source.file_size,
+        file_size,
         source.width,
         source.height,
         &eff,

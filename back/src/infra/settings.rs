@@ -83,6 +83,8 @@ pub mod keys {
 
     // ── Federation ──
     pub const FEDERATION_USE_HTTPS: SettingKey<bool> = SettingKey::new("federation_use_https");
+    pub const FEDERATION_ALLOWED_PRIVATE_NETWORKS: SettingKey<Vec<String>> =
+        SettingKey::new("federation_allowed_private_networks");
     pub const FEDERATION_JWT_TTL_SECS: SettingKey<i64> = SettingKey::new("federation_jwt_ttl_secs");
     pub const FEDERATION_BACKEND_CACHE_TTL_SECS: SettingKey<u64> =
         SettingKey::new("federation_backend_cache_ttl_secs");
@@ -173,6 +175,7 @@ pub mod keys {
     pub const FEDERATION_RATE_MAX: SettingKey<u64> = SettingKey::new("federation_rate_max");
     pub const FEDERATION_RATE_WINDOW_SECS: SettingKey<u64> =
         SettingKey::new("federation_rate_window_secs");
+    pub const FEDERATION_AUTH_RATE_MAX: SettingKey<u64> = SettingKey::new("federation_auth_rate_max");
     pub const FEDERATION_PRESIGN_RATE_MAX: SettingKey<u64> =
         SettingKey::new("federation_presign_rate_max");
     pub const FEDERATION_PRESIGN_RATE_WINDOW_SECS: SettingKey<u64> =
@@ -285,6 +288,8 @@ pub fn registry() -> Vec<SettingSpec> {
         // ── Federation ──
         SettingSpec::new(FEDERATION_USE_HTTPS, group::FEDERATION).core().default("true")
             .doc("Use HTTPS for the initial /archypix-resolver/resolve query when resolving remote backends (subsequent calls use the scheme in the returned backend_url). Set false in local/Docker (HTTP) environments.", "true"),
+        SettingSpec::new(FEDERATION_ALLOWED_PRIVATE_NETWORKS, group::FEDERATION).core().default("").restart_required()
+            .doc("Private networks (IPs or CIDRs, comma-separated) this backend may contact as federation peers or their storage. Empty = public addresses only. Needed when another instance, its S3 or this instance's own domain resolves to a private address, as on a LAN.", "192.168.1.20,10.0.0.0/24"),
         SettingSpec::new(FEDERATION_JWT_TTL_SECS, group::FEDERATION).default("86400").doc("TTL of pairwise federation JWTs.", "86400"),
         SettingSpec::new(FEDERATION_BACKEND_CACHE_TTL_SECS, group::FEDERATION).default("3600").doc("TTL of the resolved backend-URL cache.", "3600"),
         SettingSpec::new(FEDERATION_REQUEST_TIMEOUT_MS, group::FEDERATION).default("10000").restart_required()
@@ -375,6 +380,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(MAX_PENDING_INCOMING_SHARES, group::RATE_LIMITS).default("200").doc("Max pending incoming shares per recipient.", "200"),
         SettingSpec::new(FEDERATION_RATE_MAX, group::RATE_LIMITS).default("6000").doc("Max authenticated federation messages per peer domain per window (never trips normal behaviour).", "6000"),
         SettingSpec::new(FEDERATION_RATE_WINDOW_SECS, group::RATE_LIMITS).default("60").doc("Window (seconds) for the per-peer federation-message rate limit.", "60"),
+        SettingSpec::new(FEDERATION_AUTH_RATE_MAX, group::RATE_LIMITS).default("60").doc("Max federation token requests per source IP per FEDERATION_RATE_WINDOW_SECS (a peer asks once per token lifetime).", "60"),
         SettingSpec::new(FEDERATION_PRESIGN_RATE_MAX, group::RATE_LIMITS).default("12000").doc("Max federation presign requests per source IP per window (never trips normal behaviour).", "12000"),
         SettingSpec::new(FEDERATION_PRESIGN_RATE_WINDOW_SECS, group::RATE_LIMITS).default("60").doc("Window (seconds) for the per-IP federation presign rate limit.", "60"),
         SettingSpec::new(RATE_LIMIT_EVENT_RETENTION_SECS, group::RATE_LIMITS).default("86400").doc("Retention (seconds) of the per-minute recent-rate-limit-rejection buckets surfaced in the admin dashboard.", "86400"),
@@ -673,6 +679,7 @@ fn validate(s: &Settings) -> anyhow::Result<()> {
         anyhow::bail!("RESOLVER_JWT_SECRET must be set when USE_RESOLVER=true.");
     }
     TrustedProxies::parse(&s.get(TRUSTED_PROXIES)).map_err(anyhow::Error::msg)?;
+    crate::clients::outbound::allowed_private_networks(s).map_err(anyhow::Error::msg)?;
     ml_thresholds(s).validate().map_err(anyhow::Error::msg)?;
     Ok(())
 }
@@ -691,6 +698,8 @@ pub fn test_settings_with(overrides: &[(&str, &str)]) -> Arc<Settings> {
         ("GLOBAL_DOMAIN", "test.com"),
         ("USE_RESOLVER", "false"),
         ("FEDERATION_USE_HTTPS", "false"),
+        // The test servers listen on 127.0.0.1.
+        ("FEDERATION_ALLOWED_PRIVATE_NETWORKS", "127.0.0.0/8"),
         (
             "JWT_SECRET",
             "test_jwt_secret_must_be_long_enough_for_hmac_sha256",
@@ -733,8 +742,10 @@ mod tests {
     }
 
     #[test]
-    fn validate_rejects_an_unparsable_trusted_proxy() {
+    fn validate_rejects_unparsable_networks() {
         assert!(validate(&test_settings_with(&[("TRUSTED_PROXIES", "172.30.0.10, fd00::/8")])).is_ok());
         assert!(validate(&test_settings_with(&[("TRUSTED_PROXIES", "traefik")])).is_err());
+        let nets = test_settings_with(&[("FEDERATION_ALLOWED_PRIVATE_NETWORKS", "lan")]);
+        assert!(validate(&nets).unwrap_err().to_string().contains("FEDERATION_ALLOWED"));
     }
 }

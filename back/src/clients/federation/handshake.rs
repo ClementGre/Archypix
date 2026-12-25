@@ -116,7 +116,7 @@ impl FederationClient {
         debug!(backend_base_url, "federation: requesting auth token");
         let request_url = format!("{}/api/federation/auth/request", backend_base_url);
         self.http
-            .post(&request_url)
+            .post(&request_url)?
             .headers(self.trace_headers_for(recipient_global_domain))
             .json(&FederationAuthRequest {
                 requester_instance: self.settings.get(keys::GLOBAL_DOMAIN).clone(),
@@ -271,7 +271,7 @@ impl FederationClient {
         let callback_url = format!("{}/api/federation/auth/grant", backend_base_url);
         let resp = self
             .http
-            .post(callback_url)
+            .post(&callback_url)?
             .headers(self.trace_headers_for(requester_global_domain))
             .json(grant)
             .send()

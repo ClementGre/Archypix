@@ -1,5 +1,6 @@
 use super::FederationClient;
 use crate::clients::federation::models::{PresignRequest, PresignRequestItem, PresignResponse};
+use crate::clients::outbound::OutboundClient;
 use archypix_common::error::AppError;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -44,7 +45,7 @@ impl FederationClient {
 
         let resp = self
             .http
-            .post(&url)
+            .post(&url)?
             .headers(self.trace_headers_for(owner_global_domain))
             .json(&PresignRequest { pictures: items })
             .send()
@@ -68,10 +69,7 @@ impl FederationClient {
             });
         }
 
-        let body: PresignResponse = resp
-            .json()
-            .await
-            .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+        let body: PresignResponse = OutboundClient::json(resp).await?;
 
         Ok(body
             .urls

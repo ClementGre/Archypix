@@ -3108,7 +3108,7 @@ All require a federation JWT (pairwise, issued by the target instance).
 
 | Method | Path                               | Description                                                                          |
 |--------|------------------------------------|--------------------------------------------------------------------------------------|
-| `POST` | `/api/federation/auth/request`     | Request a federation JWT from another instance                                       |
+| `POST` | `/api/federation/auth/request`     | Request a federation JWT from another instance (`400` for anything but a plain domain, `429` per client IP, `503` when the domain cannot be reached) |
 | `POST` | `/api/federation/auth/grant`       | Receive a federation JWT (`ttl_secs`, relative — feature 28 §4.4)                    |
 | `POST` | `/api/federation/message`          | The single typed, versioned message envelope (feature 28 §5) — see below             |
 | `POST` | `/api/federation/pictures/presign` | Get presigned URLs using per-picture tokens (no JWT required); response `expires_at` |

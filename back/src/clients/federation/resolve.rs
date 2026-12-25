@@ -1,4 +1,6 @@
 use super::FederationClient;
+use crate::clients::outbound::OutboundClient;
+use crate::domain::validation::validate_federation_domain;
 use crate::infra::redis::RedisKey;
 use crate::infra::settings;
 use crate::infra::settings::keys;
@@ -38,12 +40,13 @@ impl FederationClient {
             return Ok(cached);
         }
 
+        validate_federation_domain(global_domain).map_err(AppError::BadRequest)?;
         let scheme = settings::federation_scheme(&self.settings);
         debug!("federation: resolving backend URL via /archypix-resolver/resolve");
         let resolve_url = format!("{}://{}/archypix-resolver/resolve", scheme, global_domain);
         let response = match self
             .http
-            .get(&resolve_url)
+            .get(&resolve_url)?
             .query(&[("user", username), ("domain", global_domain)])
             .send()
             .await
@@ -78,12 +81,10 @@ impl FederationClient {
                 false,
             )
         } else {
-            let body: ResolveResponse = response
+            let response = response
                 .error_for_status()
-                .map_err(|e| AppError::InternalServerError(e.to_string()))?
-                .json()
-                .await
                 .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+            let body: ResolveResponse = OutboundClient::json(response).await?;
             (normalize_base_url(&body.backend_url), true)
         };
 

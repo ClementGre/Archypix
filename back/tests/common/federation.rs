@@ -11,6 +11,7 @@
 
 use super::InMemoryCache;
 use archypix_back::clients::federation::FederationClient;
+use archypix_back::clients::outbound::OutboundClient;
 use archypix_back::domain::auth::TokenType;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::infra::redis::{Cache, RedisKey};
@@ -133,7 +134,7 @@ pub async fn drop_second_db(db: &PgPool, second: PgPool) {
 /// are resolved without a real resolver lookup.
 pub fn make_client(settings: &Arc<Settings>, cache: &Arc<InMemoryCache>) -> FederationClient {
     FederationClient::new(
-        reqwest::Client::new(),
+        OutboundClient::from_settings(settings).unwrap(),
         settings.clone(),
         JwtService::new(
             &settings.get(keys::JWT_SECRET),

@@ -5,11 +5,13 @@
 //!   `rejection` — security boundaries and error paths in federation API handlers.
 //!   `presign`   — the share-presign endpoint (authorised by share_token, not a JWT).
 //!   `ml_pull`   — the owner pull of ML analyses and hints, one database per backend.
+//!   `outbound`  — requests this backend makes to a URL or domain a peer named.
 
 #[path = "../common/mod.rs"]
 mod common;
 mod contract;
 mod ml_pull;
+mod outbound;
 mod presign;
 mod rejection;
 

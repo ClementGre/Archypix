@@ -4,18 +4,18 @@ pub mod models;
 mod resolve;
 mod shares;
 
+use crate::clients::outbound::OutboundClient;
 use crate::infra::crypto::JwtService;
 use crate::infra::observability;
 use crate::infra::redis::Cache;
 use crate::infra::settings::keys;
 use archypix_common::settings::Settings;
-use reqwest::Client as HttpClient;
 use std::sync::Arc;
 
 /// Outbound client for backend resolution, federation auth, and protocol messages.
 #[derive(Clone)]
 pub struct FederationClient {
-    pub(super) http: HttpClient,
+    pub(super) http: OutboundClient,
     pub(super) settings: Arc<Settings>,
     pub(super) jwt: JwtService,
     pub(super) cache: Arc<dyn Cache>,
@@ -23,7 +23,7 @@ pub struct FederationClient {
 
 impl FederationClient {
     pub fn new(
-        http: HttpClient,
+        http: OutboundClient,
         settings: Arc<Settings>,
         jwt: JwtService,
         cache: Arc<dyn Cache>,
@@ -34,6 +34,11 @@ impl FederationClient {
             jwt,
             cache,
         }
+    }
+
+    /// The client for URLs a peer gave us (presigned originals and thumbnails).
+    pub fn outbound(&self) -> &OutboundClient {
+        &self.http
     }
 
     /// Build a `HeaderMap` with the current trace context injected, if `recipient_global_domain`

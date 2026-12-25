@@ -7,6 +7,7 @@
 pub mod federation;
 
 use archypix_back::clients::federation::FederationClient;
+use archypix_back::clients::outbound::OutboundClient;
 use archypix_back::clients::resolver::ResolverClient;
 use archypix_back::domain::routine::UnannounceInput;
 use archypix_back::domain::share::ShareStatus;
@@ -260,7 +261,7 @@ impl Storage for MockStorage {
 pub fn make_federation(settings: &Arc<Settings>) -> (FederationClient, Arc<InMemoryCache>) {
     let cache = Arc::new(InMemoryCache::new());
     let fed = FederationClient::new(
-        reqwest::Client::new(),
+        OutboundClient::from_settings(settings).unwrap(),
         settings.clone(),
         JwtService::new(
             &settings.get(keys::JWT_SECRET),
@@ -341,7 +342,7 @@ pub fn test_app_state_with_storage(
     );
 
     let federation = FederationClient::new(
-        reqwest::Client::new(),
+        OutboundClient::from_settings(settings).unwrap(),
         settings.clone(),
         jwt.clone(),
         cache.clone(),
@@ -598,15 +599,26 @@ pub async fn grant_received(
     .await
     .unwrap();
     let token = ShareAnnouncementRepository::insert(db, share.id, owner.2).await.unwrap();
+    receive_from_peer(db, (recipient.0, recipient.2), owner.1, domain, token).await;
+}
+
+/// Tag a hand-seeded received row `(user id, picture id)` under an active incoming share, with `token`.
+pub async fn receive_from_peer(
+    db: &PgPool,
+    recipient: (Uuid, Uuid),
+    sender: &str,
+    domain: &str,
+    token: Uuid,
+) {
     let incoming = IncomingShareRepository::create(
-        db, recipient.0, owner.1, domain, "Test share", None, share.id, false, false, false, None,
-        None,
+        db, recipient.0, sender, domain, "Test share", None, Uuid::new_v4(), false, false, false,
+        None, None,
     )
     .await
     .unwrap();
     IncomingShareRepository::set_status(db, incoming.id, ShareStatus::Active).await.unwrap();
-    let tag = shared_to_me_tag(owner.1, domain, "Shared");
-    TagRepository::assign_incoming_share_tag(db, recipient.2, &tag, incoming.id, token)
+    let tag = shared_to_me_tag(sender, domain, "Shared");
+    TagRepository::assign_incoming_share_tag(db, recipient.1, &tag, incoming.id, token)
         .await
         .unwrap();
 }

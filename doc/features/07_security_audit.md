@@ -258,6 +258,25 @@ Subscribe, Save a copy and the federated `public_share_claim` take the unlock JW
 through the same gate as viewing (`convertible_share`). Contributions send it as their bearer, so uploading
 to a protected share works.
 
+### 2.13 — [FIXED] Outbound requests stay off private networks
+
+Every request to a domain or URL a peer or a user names goes through one client
+(`clients::outbound::OutboundClient`): federation calls, backend resolution and the download behind a
+cross-instance copy.
+
+- It connects to public addresses only. The check runs on the addresses the name resolved to, which are
+  the ones connected to, on literal addresses, and on each redirect (at most 3). Proxy variables are not
+  used, since a proxy would resolve the name itself.
+- `FEDERATION_ALLOWED_PRIVATE_NETWORKS` (IPs or CIDRs, empty by default) lists the exceptions: instances
+  on a LAN, split DNS, the dev setup. A refusal is logged with the address and this setting's name.
+- `https` only when `FEDERATION_USE_HTTPS` is on; no credentials in URLs. Domains are validated before
+  they are resolved (`validate_federation_domain`), wherever they come from.
+- JSON answers are capped at 32 MiB. A copied original is streamed to disk, capped by
+  `WEBDAV_MAX_UPLOAD_BYTES` and the quota left, and recorded with its real size.
+- `POST /api/federation/auth/request` is limited per client IP (`FEDERATION_AUTH_RATE_MAX`) and does not
+  relay what the named domain answered.
+- A presigned URL handed to a worker is checked first; the worker resolves the name again itself.
+
 ---
 
 ## 3. Suggested priority
@@ -267,9 +286,7 @@ All MEDIUM items and the easy LOW/INFO items were addressed in this PR (§2.1–
 
 1. **§2.6 — per-user storage quotas** (roadmap): enforce a byte quota at upload-complete and
    WebDAV `PUT`, plus a max object size.
-2. **§2.4 follow-up**: optional DNS-rebinding defence (re-check the resolved IP after resolution),
-   on top of the `recipient_instance` syntactic validation now in place.
-3. **§2.7 follow-up**: a real email-verification (confirmation link) flow.
+2. **§2.7 follow-up**: a real email-verification (confirmation link) flow.
 
 None of these block correctness of the current authorization model; they further harden
 availability and abuse resistance.

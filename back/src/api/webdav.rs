@@ -6,6 +6,7 @@
 //! Finder): LOCK returns a token, nothing is enforced.
 
 use crate::infra::settings::keys;
+use crate::infra::spool;
 use crate::services::vfs::{ReadTarget, Vfs, VfsEntry};
 use crate::services::webdav;
 use crate::state::AppState;
@@ -18,8 +19,6 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use base64::Engine as _;
-use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
 use tracing::{trace, warn};
 use uuid::Uuid;
 
@@ -221,33 +220,13 @@ async fn stream_to_temp(
     body: Body,
     max_bytes: u64,
 ) -> Result<(tempfile::NamedTempFile, String, u64), AppError> {
-    let tmp = tokio::task::spawn_blocking(tempfile::NamedTempFile::new)
-        .await
-        .map_err(|e| AppError::InternalServerError(format!("temp file task: {e}")))?
-        .map_err(|e| AppError::InternalServerError(format!("create temp file: {e}")))?;
+    let (tmp, size) = spool::to_temp_file(body.into_data_stream(), max_bytes, || {
+        AppError::PayloadTooLarge(format!(
+            "upload exceeds WEBDAV_MAX_UPLOAD_BYTES ({max_bytes} bytes)"
+        ))
+    })
+    .await?;
     let path = tmp.path().to_path_buf();
-
-    let mut file = tokio::fs::File::create(&path)
-        .await
-        .map_err(|e| AppError::InternalServerError(format!("open temp file: {e}")))?;
-    let mut stream = body.into_data_stream();
-    let mut size: u64 = 0;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| AppError::BadRequest(format!("failed to read body: {e}")))?;
-        size += chunk.len() as u64;
-        if size > max_bytes {
-            return Err(AppError::PayloadTooLarge(format!(
-                "upload exceeds WEBDAV_MAX_UPLOAD_BYTES ({max_bytes} bytes)"
-            )));
-        }
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| AppError::InternalServerError(format!("write temp file: {e}")))?;
-    }
-    file.flush()
-        .await
-        .map_err(|e| AppError::InternalServerError(format!("flush temp file: {e}")))?;
-    drop(file);
 
     let hash = tokio::task::spawn_blocking(move || archypix_common::hash::hash_file(&path))
         .await

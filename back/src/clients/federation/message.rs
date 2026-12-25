@@ -8,6 +8,7 @@ use super::FederationClient;
 use crate::clients::federation::models::{
     FederationEnvelope, FederationMessageType, FederationResponse,
 };
+use crate::clients::outbound::OutboundClient;
 use crate::infra::redis::RedisKey;
 use archypix_common::error::AppError;
 use tracing::warn;
@@ -74,7 +75,7 @@ impl FederationClient {
         let url = format!("{}/api/federation/message", backend_base_url);
         let resp = self
             .http
-            .post(&url)
+            .post(&url)?
             .bearer_auth(token)
             .headers(self.trace_headers_for(peer_global_domain))
             .json(envelope)
@@ -91,9 +92,7 @@ impl FederationClient {
 
         let status = resp.status();
         if status.is_success() {
-            let wire: FederationResponse = resp.json().await.map_err(|e| {
-                AppError::InternalServerError(format!("federation: bad response body: {e}"))
-            })?;
+            let wire: FederationResponse = OutboundClient::json(resp).await?;
             // Re-encode the tagged response and decode into the concrete per-message shape (the
             // extra `type` tag is ignored). Cheap and keeps `send` fully generic.
             let value = serde_json::to_value(&wire)
@@ -105,7 +104,7 @@ impl FederationClient {
 
         // 426: protocol-version mismatch — produce a directional message (§5.4).
         if status.as_u16() == 426 {
-            let body: VersionMismatchBody = resp.json().await.unwrap_or_default();
+            let body: VersionMismatchBody = OutboundClient::json(resp).await.unwrap_or_default();
             let ours = M::VERSION;
             let message = match body.receiver_version {
                 Some(theirs) if theirs < ours => {
@@ -122,8 +121,7 @@ impl FederationClient {
 
         // Everything else: map by status, preferring the peer's `{error}` body message.
         let code = status.as_u16();
-        let peer_msg = resp
-            .json::<PeerError>()
+        let peer_msg = OutboundClient::json::<PeerError>(resp)
             .await
             .ok()
             .and_then(|p| p.error)

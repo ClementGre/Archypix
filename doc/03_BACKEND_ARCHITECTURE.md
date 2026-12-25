@@ -85,7 +85,7 @@ repository/
   demo.rs         # feature 42: the single demo_seed row
 
 clients/
-  federation.rs     # FederationClient struct (bounded reqwest client, feature 28 §4.1) + trace headers
+  federation.rs     # FederationClient struct (over OutboundClient, feature 28 §4.1) + trace headers
   federation/
     handshake.rs    # token: store-with-expiry, proactive refresh, single-flight handshake (§4.2–4.4)
     resolve.rs      # resolver `/resolve` lookup + cache; serves a stale URL on resolver outage (§4.5)
@@ -93,6 +93,7 @@ clients/
                     #   errors (transient/permanent/426), bust-on-failure re-resolve
     shares.rs       # presign_remote_pictures (unauthenticated, token-gated; carries expiry §10)
     models.rs       # FederationEnvelope + FederationMessage/FederationResponse + per-type VERSION
+  outbound.rs       # OutboundClient: the only client for URLs/domains a peer or user names (07 §2.13)
   resolver.rs       # self_register, update_mapping, verify_token
 
 services/
