@@ -2,19 +2,17 @@
 
 ## 0. Status
 
-Spec only, nothing built. Planned for V1. Depends on 40 (people model, grouping trees) and 13 (rules).
+Approved for V1, nothing built. Not available on a primary tree in V1 (§4.1). Depends on 40 (people
+model, grouping trees) and 13 (rules).
 
 ## 1. Motivation
 
 Someone tiny in the background of a landscape is recognised like anyone else, so the picture gets
 `People.Alice` and matches rules about Alice. The user wants a **minimum face size**: three presets
-plus a manual value, in people rules, in the trees that turn the people model into tags, and "maybe
-even in the root tree if possible".
+plus a manual value, in people rules and in the **view trees** (non-primary) that turn the people
+model into tags. The primary tree (*Main view*, `People`) keeps showing everyone recognised.
 
-**Interpretation of "root tree".** A grouping service has one config for its whole tree. There are no
-per-node settings, so there is no root-to-node inheritance to build. What the request points at is the
-model's **primary** tree (*Main view*, `People`): the one whose filters are locked today (40 §8).
-It is possible there, because this filter never drops a person the user placed (§3).
+A grouping service has one config for its whole tree, so there is no root-to-node inheritance.
 
 **Non-goals.** This filters what is *projected*. Detection, eligibility, clustering, prototypes, faces
 mode, the model's board and federation see every face, as today.
@@ -81,47 +79,50 @@ not a placement.
 | `NOT` in a rule | `not (Alice ≥ m)` matches when Alice is absent **or only small**. As today, missing people data makes the leaf false, so its `not` is true |
 | received picture | same rule on the recipient's own model and threshold. An owner's identity hint gives an automatic placement, so it is filtered. Tags arriving by share are not |
 
-**Why a user decision wins.** A manual tag keeps `People.Alice` on the picture anyway, so a primary
-that dropped its half would be the disagreement 40 §8 forbids. Using the same rule in view trees and
-rules gives one answer everywhere, and a way to keep an exception: tag the person.
+**Why a user decision wins.** The user already said this person matters on this picture. One rule in
+every view and rule gives one answer, and a way to keep an exception: tag the person under the main
+view, or name the face in faces mode.
 
 ## 4. Grouping trees
 
-`GroupingConfig` gains one optional field, for people trees only:
+`GroupingConfig` gains one optional field, for non-primary people trees only:
 
 ```jsonc
-{ "model_id": "<people>", "primary": true,  "root": "People",   "min_face_size": 0.07 }
 { "model_id": "<people>", "primary": false, "root": "Portraits_of", "min_face_size": 0.25,
   "faces_per_picture": { "min": 1, "max": 1 } }
 ```
 
 - **Members, `unmatched` and `faces_per_picture` all read the reduced face list.** A picture with only
-  tiny strangers gets no `People.Unknown`, and a portrait with a tiny passer-by still has one face.
-  A picture with a small automatic Alice and a large unknown face gets `Unknown`.
-- **Allowed on the primary**, unlike the filters it clears. Those can drop a group the user's manual
-  tag still names; this one cannot. `without_filters` keeps it.
-- **Independent per tree.** No inheritance: a view tree reads the model, not the primary's tags. A
-  service gated on `People.Alice` follows the primary's threshold through the tag, with no setting.
-- **Concepts and timeline trees** have no faces: the field is a `400` there, as for the other people
-  options (`people_options`).
+  tiny strangers does not get the view's bucket, and a portrait with a tiny passer-by still has one
+  face. A small automatic Alice next to a large unknown face gives the bucket.
+- **Independent per tree.** A view reads the model, not another tree's tags. A service that should
+  follow a view's minimum gates on that view's tag (`requires: [Portraits_of.Alice]`).
+- **Concepts and timeline trees** have no faces: the field is a `400`, as for the other people options
+  (`people_options`).
 
-**No flapping.** The solver never reads the threshold, so `derived_members`, prototypes and the
+**No flapping.** The solver never reads the minimum, so `derived_members`, prototypes and the
 pipeline ↔ routine handshake are unaffected. Projection stays a pure function of the solution and the
-config.
-
-| Action on a picture whose small Alice is filtered out | Result |
-|:-----|:-------|
-| tag or drag it into `People/Alice` | the solver places Alice from the tag: `People.Alice` (M+S), stable |
-| then remove `People.Alice` | manual deleted + rejection, as P12. The face goes to the next person, filtered if small |
-| label the face in faces mode | pin + manual tag: counts |
-| raise or lower the threshold | only automatic placements move; no rejection is recorded |
+config. Tagging a small Alice under the primary (tag, WebDAV drag, faces mode) makes her appear in the
+views; removing that tag is a rejection, as today, and she leaves them.
 
 **Unchanged:** `member_count`, the board grids, `min_group_size`, derived covers and suggestions
-describe the model, so the board may list more pictures than the tag holds. The editor says so.
+describe the model. Raising a view's minimum removes automatic tags of that view only: its WebDAV
+folders and the shares on its tag follow, as with any projection change.
 
-**Visible consequence.** Raising the threshold on `People` removes automatic tags, so those files leave
-the matching WebDAV folders and pictures shared through the tag are unannounced. This is ordinary
-projection (nothing is deleted, lowering it restores them), but the editor hint mentions it.
+### 4.1 Primary trees
+
+- **Setting it on a primary is a `400`** (*min_face_size is not available on the main view*), not a
+  silent clear: a caller must not believe a filter is active.
+- **A view that becomes primary** must drop the field in the same save, else the `400` above. The
+  editor clears it along with the other filters. Every recognised person is tagged on the next run.
+- **A primary that becomes a view** has no minimum: *Any size* until the user sets one.
+- `primary` resolves on save (on for a model's first tree), so the check runs on the resolved value: a
+  first people tree created with a minimum and no explicit `primary` is a `400` too.
+- **To filter what others see,** make a view with a minimum and share or gate on that one.
+
+**Later, if asked for:** the primary could take a minimum provided hand-placed people stay pinned in
+it, which §3 already guarantees. It is left out because automatic tags would then come and go beside
+manual ones under the same root, which is hard to read.
 
 ## 5. Rules
 
@@ -134,8 +135,7 @@ not tags (13 §2.5). They take the same optional key:
 ```
 
 - For `person` it is a sibling key, like `ignore_case` on a field leaf.
-- **Independent of the trees:** a rule with no minimum still matches a small Alice even when the primary
-  filters her. To follow the primary, gate the service on `People.Alice` and position it later.
+- **Independent of the trees:** a rule uses its own minimum only, whatever the views use.
 - Pipeline order is unchanged: people are solved once per picture on the base tags, before services run.
 - `prune_shadowed_manual_tags` (39 §4) reacts as to any edit that makes a rule stop matching.
 - `face_count` / `unknown_face_count` keep counting every eligible face in V1 (§9).
@@ -151,7 +151,8 @@ not tags (13 §2.5). They take the same optional key:
 - **Rules:** `PeopleFacts.persons` entries gain `size: Option<f64>` (`None`: the user placed them, always
   counts). `Predicate::Person` becomes `{ id, min_face_size }`, and `PeopleCount` gains the field.
 - **Validation:** one shared `parse_min_face_size`: a finite number in (0, 1], else `400`. *Any size* is
-  the absent key, never 0.
+  the absent key, never 0. The primary check (§4.1) sits in `validate_tree`, after `primary` resolves
+  and before `without_filters`.
 - **Type:** `f64` in config and predicate. An `f32` would turn 0.07 into 0.07000000029… through
   `serde_json::to_value`, and the client's preset match would fail. Comparison is `size >= min`.
 - **Re-evaluation:** nothing new. Saving a config or a rule already calls `touch_invalidated`, which
@@ -174,10 +175,9 @@ One control, `components/grouping/FaceSizeSelect.tsx`, `{value?: number, onChang
 
 Placement:
 
-- **`GroupingEditor`:** *Smallest face to count* in the *People* card, **outside** `PrimaryLocked`, next
-  to *By category*. `GroupingBasics` clears it on a model change, like the other people options.
-  Becoming primary keeps it. On the main view, the hint adds that the smart group still lists every
-  picture, and that folders and shares follow the tags.
+- **`GroupingEditor`:** *Smallest face to count* in the *People* card, inside `PrimaryLocked`, next to
+  *Faces on the picture*. A model change and turning *Main view* on both clear it (`GroupingBasics`,
+  `setBasics`). The hint adds that the smart group still lists every picture.
 - **`PredicateBuilder`:** the compact select on the `person` and `people_count` rows.
 - **`lib/predicate.ts`:** `serialize` and `deserialize` must carry the key (a dropped key would silently
   widen the rule on the next save). `describePredicate` adds *(face ≥ 12 %)*.
@@ -191,8 +191,9 @@ edits only). See §9 for the cheap version.
   a face exactly at the minimum counts; `min = None` returns the solution unchanged.
 - **Predicate:** parse errors (0, negative, > 1, string, key on another leaf); both leaves with and
   without the key; `not`; a merged person id; `reads_people` / `person_ids` still see the leaf.
-- **DB, `back/tests/people.rs`:** primary with a minimum (small automatic face → no tag, no `Unknown`;
-  add then remove the manual tag, two runs each, no flap); becoming primary keeps the field;
+- **DB, `back/tests/people.rs`:** a view with a minimum (small automatic face → no tag there, still
+  tagged by the primary; no bucket; add then remove the manual tag, two runs each, no flap); `400` on a
+  primary, on a view turned primary with the field, and on a first tree with `primary` unset;
   `faces_per_picture` with a small passer-by; a config change re-tags; `400` on concepts and timeline;
   0.07 reads back as 0.07; `derived_members` identical before and after.
 - **Regression:** existing people and rule tests pass unedited, apart from the `Person` shape.
@@ -206,6 +207,7 @@ edits only). See §9 for the cheap version.
 - **Live count:** one query over `derived_members` ⋈ `ml_faces` returning a size histogram of the
   automatic placements; the client then counts for any value without a round trip.
 - **Face size in faces mode** (popover: *Face size 7 %*), computed client-side, to help choose a value.
+- **A minimum on the primary** (§4.1).
 - **A maximum size**, or a minimum per person or category.
 
 **Rejected:** a model-level default with per-tree override (a second place to look, for one field);
@@ -214,14 +216,13 @@ the API (§2.1).
 
 ## 10. Work-breakdown
 
-**V1 cut:** everything below. If time runs short, drop F3 with B3: trees alone cover the request in
-part, and rules can gate on the filtered tag.
+**V1 cut:** everything below. New accounts stay on *Any size*.
 
 Backend:
 
 1. [ ] B1 — `Face::size`, `FaceSolution` entries, `without_small_faces`, unit tests.
-2. [ ] B2 — `GroupingConfig.min_face_size`: validation, `people_options`, kept by the primary, used in
-   `project`; DB tests.
+2. [ ] B2 — `GroupingConfig.min_face_size`: validation, `people_options`, `400` on a primary (§4.1),
+   used in `project`; DB tests.
 3. [ ] B3 — predicate leaves, `PeopleFacts` sizes, parsing and tests.
 4. [ ] B4 — documentation (§11).
 5. [ ] B5 — check the presets on real pictures (the sizes of a real library's `ml_faces` against what
@@ -236,7 +237,6 @@ Frontend (F2 needs B2 deployed, F3 needs B3: older backends refuse the key):
 ## 11. Documentation updates
 
 - **This repo:** 01 §3.7 (the filter, the user-decision rule); 03 §E (people projection); 05 §7
-  (`FaceSizeSelect`, the two editors); 06 (`GroupingConfig`, the primary-filter paragraph,
-  `RulePredicate`); feature 13 §2.5; feature 40 §8 (option table, and the exception to *a primary is
-  never filtered*) and §11; README (People and Rules lines); 99_ROADMAP.
+  (`FaceSizeSelect`, the two editors); 06 (`GroupingConfig`, the primary `400`,
+  `RulePredicate`); feature 13 §2.5; feature 40 §8 (option table) and §11; README (People and Rules lines); 99_ROADMAP.
 - **Website repo:** the people and rules pages (presets, what a manual tag overrides).

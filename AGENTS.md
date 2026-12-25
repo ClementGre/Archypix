@@ -128,4 +128,4 @@ What each one is, since that is not derivable from its headings. Use the grep ab
 - **43_self_hosting_hardening** — resolver operator token lifecycle (rotate, CLI reset), client IP
   behind a proxy (`TRUSTED_PROXIES`, failures-only login buckets), `archypix-back create-admin`.
 - **44_face_size_filter** — minimum face size (√ of the box's picture share, presets + manual) on people
-  trees (primary included) and the `person` / `people_count` rule leaves; user-placed people always count.
+  view trees (not the primary) and the `person` / `people_count` rule leaves; user-placed people always count.
