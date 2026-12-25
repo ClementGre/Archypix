@@ -34,12 +34,23 @@ if [ "$BASE" != "/" ]; then
         try_files \$uri /index.html;
     }"
 fi
+# Security headers, rationale in doc/02. Backends, S3 and map tiles are only known at runtime, hence the
+# open connect/img/media; styles are injected inline by the UI libraries.
+CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+CSP="$CSP; connect-src 'self' http: https:; img-src 'self' http: https: data: blob:; media-src 'self' http: https: blob:"
+CSP="$CSP; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 cat > /etc/nginx/conf.d/default.conf <<EOF
 server {
     listen 80;
     server_name _;
     root $HTML;
     index index.html;
+
+    # Inherited by every location below only as long as none declares an add_header of its own.
+    add_header Content-Security-Policy "$CSP" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    # Origin only: share-link tokens stay out of it, and OSM tiles refuse requests without a referrer.
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 $PREFIXED
     location = /share { return 303 $BASE; }
     location / {

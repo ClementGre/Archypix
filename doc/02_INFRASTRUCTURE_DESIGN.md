@@ -95,6 +95,13 @@
     and the root (so a proxy may strip it or not). The manifest and service worker use only relative
     URLs, so a prefix or domain change needs no rebuild; the service worker caches the app shell only,
     never API, resolver or presigned-picture responses.
+  - **Security headers**: the entrypoint's nginx config sends a CSP, `nosniff` and
+    `Referrer-Policy: strict-origin-when-cross-origin` on every response (an `add_header` inside a
+    location would drop them all there). Scripts, workers and `<base>` are same-origin only, objects,
+    frames and embedding the app are forbidden; `connect`/`img`/`media` allow any http(s) host, since
+    backends, S3 endpoints and map tiles are only known at runtime. So nothing may load a script from
+    a CDN: bundle it. HSTS is left to the TLS proxy, which must set it (Traefik `stsSeconds`, Caddy /
+    nginx `Strict-Transport-Security`), and must not strip or duplicate the CSP.
   - **Sessions** (feature 42 §8.2): tokens are stored per instance, so the same-origin public website
     and a session on another instance never overwrite each other.
   - **Menu links**: `VITE_MENU_LINKS` (JSON `[{label, url, icon?}]`, written to `env.js` like the other

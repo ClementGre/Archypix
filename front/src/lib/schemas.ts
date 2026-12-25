@@ -1,5 +1,8 @@
 import {z} from 'zod'
 
+// The CSP forbids the `new Function` zod would otherwise compile parsers with.
+z.config({jitless: true})
+
 // Zod schemas mirroring API request shapes; double as form validation contracts.
 
 /** Username label rules: backend allows lowercase letters, digits, underscores. */

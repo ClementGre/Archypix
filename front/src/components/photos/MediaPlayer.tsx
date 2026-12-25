@@ -9,6 +9,9 @@ import {MediaPlayer as VidstackPlayer, MediaProvider} from '@vidstack/react'
 import {DefaultAudioLayout, defaultLayoutIcons, DefaultVideoLayout} from '@vidstack/react/player/layouts/default'
 import {cn, isAudioMime} from '@/lib/utils'
 
+// Google Cast would load its SDK from gstatic.com, which the CSP forbids (doc/02).
+const SLOTS = {googleCastButton: null}
+
 export function MediaPlayer({src, mime, title, autoPlay = false, aspectRatio, keyTarget, keyShortcuts, className}: {
     src: string
     mime: string | null
@@ -44,8 +47,8 @@ export function MediaPlayer({src, mime, title, autoPlay = false, aspectRatio, ke
         >
             <MediaProvider/>
             {audio
-                ? <DefaultAudioLayout icons={defaultLayoutIcons}/>
-                : <DefaultVideoLayout icons={defaultLayoutIcons}/>}
+                ? <DefaultAudioLayout icons={defaultLayoutIcons} slots={SLOTS}/>
+                : <DefaultVideoLayout icons={defaultLayoutIcons} slots={SLOTS}/>}
         </VidstackPlayer>
     )
 }
