@@ -1,5 +1,6 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {
+    forgetBackendKey,
     getBackends,
     getConfigMatrix,
     getNextBackend,
@@ -93,19 +94,26 @@ export function useResolverInviteMutations() {
     return {mint, revoke}
 }
 
-export function useResolverCapacityMutation() {
+/** A write on one backend's fleet record: its row refreshes everywhere. */
+function useBackendWrite<V>(mutationFn: (v: V) => Promise<void>) {
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: ({backDomain, body}: {
-            backDomain: string
-            body: { accepting_registrations: boolean; max_users: number | null }
-        }) => setCapacity(backDomain, body),
-        onSuccess: () => {
-            void qc.invalidateQueries({queryKey: queryKeys.resolverAdmin.backends()})
-            void qc.invalidateQueries({queryKey: queryKeys.resolverAdmin.overview()})
-        },
+        mutationFn,
+        onSuccess: () => Promise.all([
+            qc.invalidateQueries({queryKey: queryKeys.resolverAdmin.backends()}),
+            qc.invalidateQueries({queryKey: queryKeys.resolverAdmin.overview()}),
+        ]),
     })
 }
+
+export function useResolverCapacityMutation() {
+    return useBackendWrite(({backDomain, body}: {
+        backDomain: string
+        body: { accepting_registrations: boolean; max_users: number | null }
+    }) => setCapacity(backDomain, body))
+}
+
+export const useForgetBackendKey = () => useBackendWrite(forgetBackendKey)
 
 export function useResolverRoutines(opts: { refetchInterval?: number | false } = {}) {
     return useQuery({

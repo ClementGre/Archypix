@@ -1451,6 +1451,8 @@ export interface ResolverBackend {
     last_heartbeat_at: string | null
     healthy: boolean
     reachable: boolean
+    /** The resolver knows the key this backend signs its pushes with. */
+    key_bound: boolean
     accepting_registrations: boolean
     max_users: number | null
     version: string | null

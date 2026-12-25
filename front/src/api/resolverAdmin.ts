@@ -107,6 +107,11 @@ export async function setCapacity(
     await resolverClient.patch(`/api/resolver-admin/backends/${encodeURIComponent(backDomain)}/capacity`, body)
 }
 
+/** Lets a backend whose `JWT_SECRET` changed register again with its new key. */
+export async function forgetBackendKey(backDomain: string): Promise<void> {
+    await resolverClient.post(`/api/resolver-admin/backends/${encodeURIComponent(backDomain)}/forget-key`)
+}
+
 // ── Resolver's own settings ───────────────────────────────────────────────────────
 
 export async function getSettings(): Promise<FieldMeta[]> {

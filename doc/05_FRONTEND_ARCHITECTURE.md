@@ -683,7 +683,7 @@ Settings/Routines tab set) renders identically for `/admin` and a fleet drill-do
 with
 per-backend capacity %), `ResolverBackendsTab` (master list → a selected backend's **full `AdminDashboard`** proxied via delegation replay — the
 second
-tab bar; its capacity editor + fleet-side backend state — heartbeat / delegation expiry / reachability / version / last-selected — live in an injected
+tab bar; its capacity editor + fleet-side backend state — heartbeat / delegation expiry / reachability / version / last-selected — and *Forget key* (while `key_bound`) live in an injected
 **Resolver** `extraTab` so they don't crowd the top), `ResolverUsersTab` (**reuses the backend `UsersTab` verbatim per reachable backend** inside a
 proxy `AdminClientProvider`, so create/edit/quota/delete/audit route to the right instance), `ResolverConfigMatrixTab` (group-headed, diff-first
 field×backend table with an info popover + per-field set-all fan-out), `ResolverSettingsTab`, `ResolverRoutinesTab` (reuses the shared

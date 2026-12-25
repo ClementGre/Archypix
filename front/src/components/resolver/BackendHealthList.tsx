@@ -18,6 +18,7 @@ export function relTime(iso: string | null): string {
 /** Why a backend is unreachable — surfaced so the operator knows what to fix (feature 24 §5). */
 export function unreachableReason(b: ResolverBackend): string {
     if (!b.last_heartbeat_at) return 'never sent a heartbeat'
+    if (!b.key_bound) return 'waiting for it to register its key'
     if (b.delegation_expires_at && new Date(b.delegation_expires_at).getTime() < Date.now()) return 'delegation token expired'
     return 'no recent heartbeat'
 }

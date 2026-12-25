@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {AlertTriangle, Save} from 'lucide-react'
+import {AlertTriangle, KeyRound, Save} from 'lucide-react'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
@@ -7,9 +7,10 @@ import {Switch} from '@/components/ui/switch'
 import {Badge} from '@/components/ui/badge'
 import {NumberInput} from '@/components/ui/number-input'
 import {AdminClientProvider, proxyAdminClient} from '@/api/adminClient'
+import {ConfirmDialog} from '@/components/common/ConfirmDialog'
 import {AdminDashboard} from '@/components/admin/AdminDashboard'
 import {relTime, unreachableReason} from '@/components/resolver/BackendHealthList'
-import {useResolverCapacityMutation} from '@/hooks/useResolverAdmin'
+import {useForgetBackendKey, useResolverCapacityMutation} from '@/hooks/useResolverAdmin'
 import {apiErrorMessage} from '@/api/client'
 import type {ResolverBackend} from '@/lib/types'
 
@@ -47,6 +48,30 @@ function CapacityEditor({b}: { b: ResolverBackend }) {
                 <Save className="h-3.5 w-3.5"/> Save
             </Button>
         </div>
+    )
+}
+
+/** Unbinds the key the resolver knows this backend by. */
+function ForgetKey({b}: { b: ResolverBackend }) {
+    const forget = useForgetBackendKey()
+    const run = () => forget.mutate(b.back_domain, {
+        onSuccess: () => toast.success('Key forgotten. Restart the backend to register its new one.'),
+        onError: (e) => toast.error('Could not forget the key', {description: apiErrorMessage(e)}),
+    })
+    if (!b.key_bound) return null
+    return (
+        <ConfirmDialog
+            trigger={
+                <Button variant="outline" size="sm" className="h-8 gap-1.5" disabled={forget.isPending}>
+                    <KeyRound className="h-3.5 w-3.5"/> Forget key
+                </Button>
+            }
+            title={`Forget the key of ${b.back_domain}?`}
+            description="Use this after changing this backend's JWT_SECRET. It is unreachable until it restarts, and the next backend to register under this address is trusted."
+            confirmLabel="Forget key"
+            destructive
+            onConfirm={run}
+        />
     )
 }
 
@@ -94,6 +119,7 @@ export function BackendDrillDown({b}: { b: ResolverBackend }) {
                 </p>
                 <CapacityEditor b={b}/>
                 <ResolverInfo b={b}/>
+                <ForgetKey b={b}/>
             </div>
         )
     }
@@ -107,7 +133,7 @@ export function BackendDrillDown({b}: { b: ResolverBackend }) {
                 extraTabs={[{
                     value: 'resolver',
                     label: 'Resolver',
-                    content: <div className="space-y-4"><CapacityEditor b={b}/><ResolverInfo b={b}/></div>,
+                    content: <div className="space-y-4"><CapacityEditor b={b}/><ResolverInfo b={b}/><ForgetKey b={b}/></div>,
                 }]}
             />
         </AdminClientProvider>
