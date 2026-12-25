@@ -261,6 +261,19 @@ async fn reconcile_share(
     let same_backend = recipient_local_id.is_some();
     let mut ok = true;
 
+    // A remote recipient may use a token, or re-share it back to this backend, before it has even
+    // answered: an owned picture's grant exists first, still marked as to announce (features/02 §4).
+    if !same_backend {
+        let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+        for (pic, token, _) in &announce_tokens {
+            if !tracking_map.contains_key(pic) && meta_by_id[pic].is_owned() {
+                ShareAnnouncementRepository::insert_with_token(&mut *tx, share.id, *pic, *token, None)
+                    .await?;
+            }
+        }
+        tx.commit().await.map_err(map_sqlx_error)?;
+    }
+
     if !announce_items.is_empty() {
         match deliver_announce(run, share, sender_username, same_backend, announce_items).await {
             Ok(()) => {

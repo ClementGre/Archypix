@@ -1,6 +1,7 @@
 //! Federation integration suite.
 //!
 //! Sub-modules:
+//!   `announce`  — the pipeline announcing to a remote backend: grants and retries.
 //!   `contract`  — end-to-end protocol flows with two real Axum servers.
 //!   `rejection` — security boundaries and error paths in federation API handlers.
 //!   `presign`   — the share-presign endpoint (authorised by share_token, not a JWT).
@@ -9,6 +10,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod announce;
 mod contract;
 mod ml_pull;
 mod outbound;

@@ -114,10 +114,11 @@ For the cross-instance path:
 
 ```
 mint token (in memory)
+  → owned pictures not tracked yet: BEGIN; insert tracking rows, announced_updated_at NULL; COMMIT
   → build announce payload carrying that token
   → federation call (NO transaction open)
-  → on success: BEGIN; insert tracking rows; flip status; COMMIT
-  → on failure: set Errored (+ next_retry_at); leave tracking untouched
+  → on success: BEGIN; set announced_updated_at; flip status; COMMIT
+  → on failure: set Errored (+ next_retry_at); the rows stay, still to announce
 ```
 
 The federation HTTP call is **not** inside a transaction — holding a pooled connection and row
@@ -125,19 +126,22 @@ locks across a cross-instance call would let one slow/unreachable recipient drai
 block unrelated queries (the classic "I/O inside a transaction" trap, which hurts most on a bulk
 background loop).
 
+The row comes first because it is the grant: the recipient may use the token, or re-share the picture
+back to a user of the owner's backend, before it has answered. A row without `announced_updated_at` is
+announced again with the same token, whatever the share's `future`; if the picture leaves the share
+first, the recipient gets an unannounce it ignores when it never had the picture.
+
 This is safe even in the "call succeeded but our commit/process died" window because the token
 machinery reconverges:
 
 - The reconcile **skips owned pictures that already have a tracking row** (re-announce only fires for
   new coverage or a received picture whose upstream token moved), so an owned picture's token is
   stable once recorded.
-- A re-announce after a lost commit re-mints a fresh `Uuid` and writes it with
-  `insert_with_token` (`ON CONFLICT DO UPDATE SET picture_token = EXCLUDED.picture_token`); the
-  recipient's `register_received_pictures` is likewise last-writer-wins, so it adopts the new token
-  and the sender's tracking table (the authority) and the recipient agree again.
+- A re-announce after a lost commit carries the recorded token; the recipient's
+  `register_received_pictures` is last-writer-wins.
 
-Tokens are therefore minted client-side (`Uuid::new_v4()` → payload → `insert_with_token` on
-success) — the same pattern already used for forwarded/received tokens.
+Relayed pictures are tracked on success only: their token is the owner's, whose row is the grant.
+Same-backend delivery registers directly in the database and records on success too.
 
 Unannounce is symmetric: call first, delete the tracking rows on success; on failure set `Errored`
 and keep the rows for retry.
