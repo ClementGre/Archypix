@@ -150,6 +150,7 @@ keys on it.
 | Login failures                 | (username, client IP)                  | `RATE_LIMIT_LOGIN_MAX` (10), `RATE_LIMIT_LOGIN_WINDOW_SECS`  |
 | Login failures, backstop       | username                               | **new** `RATE_LIMIT_LOGIN_USER_MAX` (100), same window       |
 | Share-password failures        | share + client IP; backstop: share     | `RATE_LIMIT_UNLOCK_MAX` (10), `RATE_LIMIT_UNLOCK_SHARE_MAX` (100), same window |
+| Operator login failures (resolver) | client IP                          | resolver `RATE_LIMIT_LOGIN_MAX` (10), `RATE_LIMIT_LOGIN_WINDOW_SECS` (300) |
 | Registration (standalone back) | client IP                              | `RATE_LIMIT_REGISTER_*` (unchanged)                          |
 | Registration (resolver)        | client IP                              | **new** resolver `RATE_LIMIT_REGISTER_*` (5 / 3600 s)        |
 | Public-share upload            | share + client IP                      | `PUBLIC_UPLOAD_RATE_*` (unchanged)                           |

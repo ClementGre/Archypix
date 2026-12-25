@@ -2710,6 +2710,17 @@ async fn a_revoked_mount_is_refused_at_once(db: PgPool) {
     assert_eq!(old.status("PROPFIND", "", b"").await, 401);
     let new = Mount::open(&state, user, h).await;
     assert_eq!(new.status("PROPFIND", "", b"").await, 207);
+
+    // After a change of JWT_SECRET the stored token is unreadable: refused, then replaced.
+    let secret = "another_secret_long_enough_for_hmac_sha256";
+    let cfg = archypix_back::infra::settings::test_settings_with(&[("JWT_SECRET", secret)]);
+    let changed = common::test_app_state(db.clone(), &cfg);
+    let mut kept = Mount::open(&state, user, h).await;
+    kept.app = archypix_back::api::routes(cfg.clone()).with_state(changed.clone());
+    assert_eq!(kept.status("PROPFIND", "", b"").await, 401);
+    let new = Mount::open(&changed, user, h).await;
+    assert_eq!(new.status("PROPFIND", "", b"").await, 207);
+
     sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
     assert_eq!(new.status("PROPFIND", "", b"").await, 401);
 }

@@ -9,6 +9,7 @@
 use crate::repository::app_settings::AppSettingsRepository;
 use archypix_common::client_ip::TrustedProxies;
 use archypix_common::registration::RegistrationMode;
+use archypix_common::secrets::check_secret;
 use archypix_common::settings::{SettingSpec, Settings};
 use archypix_ml::thresholds as th;
 use serde_json::Value;
@@ -683,6 +684,16 @@ fn validate(s: &Settings) -> anyhow::Result<()> {
     if s.get(USE_RESOLVER) && s.get(RESOLVER_JWT_SECRET).is_none() {
         anyhow::bail!("RESOLVER_JWT_SECRET must be set when USE_RESOLVER=true.");
     }
+    let resolver_secret = s.get(USE_RESOLVER).then(|| s.get(RESOLVER_JWT_SECRET)).flatten();
+    for (name, secret) in [
+        (JWT_SECRET.env_name(), Some(s.get(JWT_SECRET))),
+        (WORKER_JWT_SECRET.env_name(), Some(s.get(WORKER_JWT_SECRET))),
+        (RESOLVER_JWT_SECRET.env_name(), resolver_secret),
+    ] {
+        if let Some(secret) = secret {
+            check_secret(&name, &secret).map_err(anyhow::Error::msg)?;
+        }
+    }
     TrustedProxies::parse(&s.get(TRUSTED_PROXIES)).map_err(anyhow::Error::msg)?;
     crate::clients::outbound::allowed_private_networks(s).map_err(anyhow::Error::msg)?;
     ml_thresholds(s).validate().map_err(anyhow::Error::msg)?;
@@ -744,6 +755,17 @@ mod tests {
         assert!(err.contains("S3_BUCKET_PICTURES and S3_BUCKET_LARGE"), "{err}");
         let staging = test_settings_with(&[("S3_BUCKET_STAGING", "archypix-versions")]);
         assert!(validate(&staging).is_err());
+    }
+
+    #[test]
+    fn validate_rejects_weak_secrets() {
+        for (name, value) in [("JWT_SECRET", "short"), ("WORKER_JWT_SECRET", "change-me-in-production")] {
+            let err = validate(&test_settings_with(&[(name, value)])).unwrap_err().to_string();
+            assert!(err.starts_with(name), "{err}");
+        }
+        let fleet = |on| test_settings_with(&[("USE_RESOLVER", on), ("RESOLVER_JWT_SECRET", "short")]);
+        assert!(validate(&fleet("true")).is_err());
+        assert!(validate(&fleet("false")).is_ok(), "unused");
     }
 
     #[test]

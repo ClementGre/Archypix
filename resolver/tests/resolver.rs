@@ -619,10 +619,7 @@ async fn the_shared_secret_does_not_open_the_dashboard(db: PgPool) {
     let gd = c.get(sk::GLOBAL_DOMAIN);
     let shared = JwtService::new(&c.get(sk::RESOLVER_JWT_SECRET), &gd);
     let state = AppState::new(db, c, RoutineRegistry::default());
-    let app = archypix_resolver::api::routes(tower_http::cors::CorsLayer::new()).with_state(state);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}/archypix-resolver/api", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let base = serve(state).await;
     let http = reqwest::Client::new();
     let get = async |path: &str, token: &str| {
         http.get(format!("{base}{path}")).bearer_auth(token).send().await.unwrap().status()
@@ -656,16 +653,10 @@ async fn register_is_limited_per_client_ip(db: PgPool) {
     for (trusted, other_client_throttled) in [("127.0.0.1", false), ("", true)] {
         let config = cfg(&[("RATE_LIMIT_REGISTER_MAX", "2"), ("TRUSTED_PROXIES", trusted)]);
         let state = AppState::new(db.clone(), config, RoutineRegistry::default());
-        let app = archypix_resolver::api::routes(tower_http::cors::CorsLayer::new()).with_state(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-        });
+        let base = serve(state).await;
         let throttled = async |client: &str| {
             reqwest::Client::new()
-                .post(format!("http://{addr}/archypix-resolver/api/public/register"))
+                .post(format!("{base}/public/register"))
                 .header("X-Forwarded-For", client)
                 .json(&serde_json::json!({
                     "username": "alice", "email": "alice@test.com",
@@ -682,4 +673,46 @@ async fn register_is_limited_per_client_ip(db: PgPool) {
         assert!(throttled("1.1.1.1, 198.51.100.1").await);
         assert_eq!(throttled("198.51.100.2").await, other_client_throttled);
     }
+}
+
+/// Serve `state` as the binary does; the base URL of its API.
+async fn serve(state: archypix_resolver::state::AppState) -> String {
+    let app = archypix_resolver::api::routes(tower_http::cors::CorsLayer::new()).with_state(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/archypix-resolver/api", listener.local_addr().unwrap());
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    base
+}
+
+/// Wrong operator tokens are counted per client; right ones never are.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn wrong_operator_tokens_are_limited_per_client_ip(db: PgPool) {
+    use archypix_resolver::state::{AppState, RoutineRegistry};
+    let c = cfg(&[
+        ("RESOLVER_ADMIN_TOKEN", "s3cret-operator-token"),
+        ("RATE_LIMIT_LOGIN_MAX", "2"),
+        ("TRUSTED_PROXIES", "127.0.0.1"),
+    ]);
+    operator::ensure_seeded(&db, &c).await.unwrap();
+    let base = serve(AppState::new(db, c, RoutineRegistry::default())).await;
+    let login = async |client: &str, token: &str| {
+        reqwest::Client::new()
+            .post(format!("{base}/resolver-admin/login"))
+            .header("X-Forwarded-For", client)
+            .json(&serde_json::json!({ "token": token }))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let (a, b) = ("198.51.100.1", "198.51.100.2");
+    for _ in 0..3 {
+        assert_eq!(login(a, "s3cret-operator-token").await, 200);
+    }
+    assert_eq!(login(a, "wrong").await, 401);
+    assert_eq!(login(a, "wrong").await, 401);
+    assert_eq!(login(a, "s3cret-operator-token").await, 429);
+    assert_eq!(login(b, "s3cret-operator-token").await, 200);
 }

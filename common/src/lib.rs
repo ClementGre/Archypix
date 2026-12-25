@@ -1,6 +1,7 @@
 pub mod hash;
 pub mod job;
 pub mod mime;
+pub mod secrets;
 pub mod serde_utils;
 pub mod transfer;
 pub mod version;

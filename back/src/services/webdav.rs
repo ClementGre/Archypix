@@ -24,7 +24,10 @@ pub async fn authenticate(
     let secret = state.settings.get(keys::JWT_SECRET);
     // Several hierarchies may slugify alike (usually one).
     for mount in mounts.into_iter().filter(|m| slugify(&m.name) == slug) {
-        let stored = crypto::decrypt_webdav_token(&secret, &mount.token_enc)?;
+        // Unreadable since JWT_SECRET changed: opening its settings page issues another.
+        let Ok(stored) = crypto::decrypt_webdav_token(&secret, &mount.token_enc) else {
+            continue;
+        };
         if constant_time_eq(stored.as_bytes(), token.as_bytes()) {
             return Ok(mount);
         }

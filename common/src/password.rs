@@ -36,6 +36,11 @@ async fn run<T: Send + 'static>(
     .map_err(internal)
 }
 
+/// Whether `value` is already a hash, for settings that take either form.
+pub fn is_hash(value: &str) -> bool {
+    value.starts_with("$argon2")
+}
+
 pub async fn hash(password: &str) -> Result<String, AppError> {
     let password = password.to_string();
     run(move || hash_now(&password)).await
@@ -63,6 +68,7 @@ mod tests {
     #[tokio::test]
     async fn verifies_only_the_hashed_password() {
         let stored = hash("right").await.unwrap();
+        assert!(is_hash(&stored) && !is_hash("right"));
         assert!(verify("right", Some(&stored)).await.unwrap());
         assert!(!verify("wrong", Some(&stored)).await.unwrap());
         assert!(verify("right", Some("not a hash")).await.is_err());

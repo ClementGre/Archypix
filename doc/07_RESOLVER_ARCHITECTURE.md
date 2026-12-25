@@ -48,7 +48,7 @@ The resolver holds **no** user content beyond the `username → backend` mapping
 | `clients/backend.rs`                                                        | `BackendClient` — resolver→backend calls **replaying the stored delegation token**; `register_user`, `get_json`, `proxy_json`.                                                                  |
 | `services/{operator,registration,selection}.rs`                             | Operator credential (seed/verify/session/refresh), registration-mode+invite gate, placement strategies.                                                                                         |
 | `api.rs` + `api/{bootstrap,public,backends,admin}.rs` + `api/middleware.rs` | Router (nested under `/archypix-resolver`) + handlers + auth extractors (`AuthPush`, `AuthAdmin`). `bootstrap` = `/info` + `/resolve` (feature 25).                                             |
-| `ratelimit.rs`                                                              | `RateLimiter` — in-process fixed-window counters (moka) for the public registration route (feature 43 §4.5).                                                                                    |
+| `ratelimit.rs`                                                              | `RateLimiter` — in-process fixed-window counters (moka) for registrations and wrong operator tokens (feature 43 §4.5).                                                                                 |
 | `routine.rs`                                                                | `StaleBackendPrune`, `InviteCleanup` on `common::routine`.                                                                                                                                      |
 | `lib.rs`                                                                    | Re-exports the modules so the binary and `tests/` share one compilation. `AppError` + `IntoResponse` (+ `From` impls) come from [`common::error`](../common/src/error.rs); no local `error.rs`. |
 
@@ -59,9 +59,10 @@ via `config.get(setting_keys::X)`. **Core** fields (env-only): DB connection, `G
 `USE_HTTPS`, `PUBLIC_URL` (the `api_url` advertised by `/archypix-resolver/info` — defaults to
 `{scheme}://{GLOBAL_DOMAIN}/archypix-resolver`, feature 25), `RESOLVER_JWT_SECRET`,
 `RESOLVER_ADMIN_TOKEN`, `LISTEN_ADDR`, cache TTL/capacity, `TRUSTED_PROXIES` (the reverse proxies whose
-`X-Forwarded-For` gives the client address, feature 43 §4; an unparsable entry refuses start-up). **Runtime**
+`X-Forwarded-For` gives the client address, feature 43 §4; an unparsable entry refuses start-up). `RESOLVER_JWT_SECRET` and a plaintext `RESOLVER_ADMIN_TOKEN`
+must have 24 characters and not be an example value (`common::secrets`). **Runtime**
 (DB-editable from the dashboard, hot): `CORS_ORIGINS`, `SELECTION_STRATEGY`, `STATIC_BACKEND`,
-`PIN_IMPORTANCE`, `REGISTRATION_MODE`, `RATE_LIMIT_REGISTER_MAX` / `_WINDOW_SECS`, `DELEGATION_STALE_SECS`, `STALE_PRUNE_INTERVAL_SECS`,
+`PIN_IMPORTANCE`, `REGISTRATION_MODE`, `RATE_LIMIT_{REGISTER,LOGIN}_MAX` / `_WINDOW_SECS`, `DELEGATION_STALE_SECS`, `STALE_PRUNE_INTERVAL_SECS`,
 `INVITE_CLEANUP_INTERVAL_SECS`. Overrides live in `resolver_settings`; `PATCH` rebuilds the snapshot.
 
 ## D) Database schema (SQLx migrations, `resolver/migrations/`)
@@ -111,7 +112,7 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 | `POST /api/backends` / `GET`                                | `AuthPush`                | Self-register / list backend domains.                                                     |
 | `POST /api/backends/heartbeat`                              | `AuthPush`                | Store delegation token + metrics, mark reachable.                                         |
 | `POST\|GET /api/backends/invites`, `DELETE …/{code}`        | `AuthPush`                | Backend-driven invite CRUD (user mints on their backend, pushed up; `created_by` filter). |
-| `POST /api/resolver-admin/login` \| `/refresh`              | operator token \| refresh | → session + rotating refresh.                                                             |
+| `POST /api/resolver-admin/login` \| `/refresh`              | operator token \| refresh | → session + rotating refresh. `429` after too many wrong tokens from one client IP.       |
 | `GET /api/resolver-admin/overview` \| `/backends`           | `AuthAdmin`               | Fleet Σ + per-backend state rows.                                                         |
 | `GET /api/resolver-admin/next-backend`                      | `AuthAdmin`               | Dry-run placement: `{ back_domain }` where the next signup lands (null if none eligible). |
 | `GET\|PATCH /api/resolver-admin/settings`, `DELETE …/{key}` | `AuthAdmin`               | Resolver's own runtime config.                                                            |
@@ -146,7 +147,7 @@ Integration tests live in `resolver/tests/resolver.rs` (ephemeral DB per test vi
 online SQLx against `DATABASE_URL` — the resolver ships an offline `.sqlx` cache so `SQLX_OFFLINE`
 builds work): heartbeat/reachability + stale-prune, the five selection strategies incl. the pin-delta
 boundary and hard capacity gates, registration modes + invite max-uses/expiry atomicity, the operator
-credential (seed/login/refresh rotation), the per-client registration limit, settings-engine env-lock precedence, and the
+credential (seed/login/refresh rotation), the per-client registration and login limits, settings-engine env-lock precedence, and the
 delegation-replay client's unreachable-backend behaviour.
 
 ## J) Frontend

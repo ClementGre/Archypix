@@ -3,10 +3,11 @@
 //! `login`/`refresh` which are the entry points.
 
 use crate::api::middleware::AuthAdmin;
-use crate::config;
+use crate::config::{self, setting_keys as sk};
 use crate::repository;
 use crate::services::operator;
 use crate::state::AppState;
+use archypix_common::client_ip::{ClientIp, ip_bucket};
 use archypix_common::error::AppError;
 use archypix_common::registration::Invite;
 use axum::Json;
@@ -43,11 +44,20 @@ fn session_json(s: operator::Session) -> Json<SessionResponse> {
 
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(p): Json<LoginRequest>,
 ) -> Result<Json<SessionResponse>, AppError> {
-    Ok(session_json(
-        operator::login(&state.db, &state.operator_jwt, &state.global_domain(), &p.token).await?,
-    ))
+    let domain = state.global_domain();
+    let session = state
+        .rate_limiter
+        .guess(
+            &format!("login:{}", ip_bucket(client_ip)),
+            state.config.get(sk::RATE_LIMIT_LOGIN_MAX),
+            state.config.get(sk::RATE_LIMIT_LOGIN_WINDOW_SECS),
+            operator::login(&state.db, &state.operator_jwt, &domain, &p.token),
+        )
+        .await?;
+    Ok(session_json(session))
 }
 
 pub async fn refresh(

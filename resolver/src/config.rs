@@ -4,7 +4,9 @@
 //! dashboard and read live. Read via `config.get(setting_keys::GLOBAL_DOMAIN)`.
 
 use archypix_common::client_ip::{TRUSTED_PROXIES_DOC, TrustedProxies};
+use archypix_common::password;
 use archypix_common::registration::RegistrationMode;
+use archypix_common::secrets::check_secret;
 use archypix_common::settings::{SettingKey, SettingSpec, Settings};
 use archypix_common::wire_enum;
 use std::collections::HashMap;
@@ -81,6 +83,9 @@ pub mod setting_keys {
     pub const PIN_IMPORTANCE: SettingKey<i64> = SettingKey::new("pin_importance");
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
         SettingKey::new("registration_mode");
+    pub const RATE_LIMIT_LOGIN_MAX: SettingKey<u64> = SettingKey::new("rate_limit_login_max");
+    pub const RATE_LIMIT_LOGIN_WINDOW_SECS: SettingKey<u64> =
+        SettingKey::new("rate_limit_login_window_secs");
     pub const RATE_LIMIT_REGISTER_MAX: SettingKey<u64> = SettingKey::new("rate_limit_register_max");
     pub const RATE_LIMIT_REGISTER_WINDOW_SECS: SettingKey<u64> =
         SettingKey::new("rate_limit_register_window_secs");
@@ -115,6 +120,8 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(STATIC_BACKEND, group::PLACEMENT).nullable().doc("The pinned back_domain used by the 'static' strategy.", "backend1.example.com"),
         SettingSpec::new(PIN_IMPORTANCE, group::PLACEMENT).default("0").doc("Weight of an invite's instance_pin (metric-units delta; round-robin/static: ≥1 follows the pin).", "100"),
         SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open").doc("Who may register across the fleet: open (anyone; a single tracking referral link per user), invite (any user mints invitations), admin_invite (only operators/admins mint).", "open"),
+        SettingSpec::new(RATE_LIMIT_LOGIN_MAX, group::RATE_LIMITS).default("10").doc("Max wrong operator tokens per client IP per window, before logins from it are refused.", "10"),
+        SettingSpec::new(RATE_LIMIT_LOGIN_WINDOW_SECS, group::RATE_LIMITS).default("300").doc("Operator login rate-limit window (seconds).", "300"),
         SettingSpec::new(RATE_LIMIT_REGISTER_MAX, group::RATE_LIMITS).default("5").doc("Max registrations per client IP per window.", "5"),
         SettingSpec::new(RATE_LIMIT_REGISTER_WINDOW_SECS, group::RATE_LIMITS).default("3600").doc("Registration rate-limit window (seconds).", "3600"),
         SettingSpec::new(DELEGATION_STALE_SECS, group::ROUTINES).default("360").doc("A backend is marked unreachable once its delegation token is this many seconds old.", "360"),
@@ -177,8 +184,20 @@ fn build_pg_url(host: &str, port: u16, user: &str, password: Option<&str>, db: &
 pub fn load_env_only() -> anyhow::Result<Config> {
     dotenvy::dotenv().ok();
     let settings = Settings::load(&registry(), &HashMap::new())?;
-    TrustedProxies::parse(&settings.get(setting_keys::TRUSTED_PROXIES)).map_err(anyhow::Error::msg)?;
+    validate(&settings)?;
     Ok(Arc::new(settings))
+}
+
+fn validate(s: &Settings) -> anyhow::Result<()> {
+    use setting_keys::*;
+    TrustedProxies::parse(&s.get(TRUSTED_PROXIES)).map_err(anyhow::Error::msg)?;
+    check_secret(&RESOLVER_JWT_SECRET.env_name(), &s.get(RESOLVER_JWT_SECRET))
+        .map_err(anyhow::Error::msg)?;
+    // An argon2 hash says nothing of the token's strength.
+    if let Some(token) = s.get(RESOLVER_ADMIN_TOKEN).filter(|t| !password::is_hash(t)) {
+        check_secret(&RESOLVER_ADMIN_TOKEN.env_name(), &token).map_err(anyhow::Error::msg)?;
+    }
+    Ok(())
 }
 
 pub async fn reload_from_db(settings: &Settings, db: &sqlx::PgPool) -> anyhow::Result<()> {
@@ -209,4 +228,18 @@ pub fn test_settings_with(overrides: &[(&str, &str)]) -> Config {
         Settings::load_with_env(&registry(), &HashMap::new(), &lookup)
             .expect("test settings must load"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_rejects_weak_secrets() {
+        let check = |name, value| validate(&test_settings_with(&[(name, value)]));
+        assert!(validate(&test_settings_with(&[])).is_ok());
+        assert!(check("RESOLVER_JWT_SECRET", "change-me-in-production").is_err());
+        assert!(check("RESOLVER_ADMIN_TOKEN", "Test").is_err());
+        assert!(check("RESOLVER_ADMIN_TOKEN", "$argon2id$v=19$m=1").is_ok());
+    }
 }

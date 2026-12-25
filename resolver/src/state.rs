@@ -43,7 +43,7 @@ pub struct AppState {
     pub backends: BackendClient,
     /// Spawned routines with live status + manual-trigger handles (feature 24 Routines tab).
     pub routine_registry: RoutineRegistry,
-    /// Per-client counters of the public registration route (feature 43 §4.5).
+    /// Per-client counters of the registration and operator login routes (feature 43 §4.5).
     pub rate_limiter: RateLimiter,
 }
 

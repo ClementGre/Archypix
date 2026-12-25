@@ -1,3 +1,4 @@
+use crate::infra::crypto::{decrypt_webdav_token, encrypt_webdav_token, generate_webdav_token};
 use crate::infra::settings;
 use crate::infra::settings::keys;
 use crate::repository::hierarchy::HierarchyRepository;
@@ -38,19 +39,12 @@ pub async fn get_webdav_info(
     let row = HierarchyRepository::get_webdav(db, user_id, hierarchy_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let token = match row.webdav_token_enc {
-        Some(blob) => {
-            crate::infra::crypto::decrypt_webdav_token(&settings.get(keys::JWT_SECRET), &blob)?
-        }
-        None => {
-            let token = crate::infra::crypto::generate_webdav_token();
-            let blob = crate::infra::crypto::encrypt_webdav_token(
-                &settings.get(keys::JWT_SECRET),
-                &token,
-            )?;
-            HierarchyRepository::set_webdav_token(db, user_id, hierarchy_id, &blob).await?;
-            token
-        }
+    let secret = settings.get(keys::JWT_SECRET);
+    // Unreadable once JWT_SECRET has changed: issue another.
+    let current = row.webdav_token_enc.and_then(|blob| decrypt_webdav_token(&secret, &blob).ok());
+    let token = match current {
+        Some(token) => token,
+        None => issue_token(db, &secret, user_id, hierarchy_id).await?,
     };
     Ok(WebdavInfo {
         url: webdav_url(settings, &row.name),
@@ -58,6 +52,18 @@ pub async fn get_webdav_info(
         use_redirect: row.webdav_use_redirect,
         enabled: row.enabled,
     })
+}
+
+async fn issue_token(
+    db: &PgPool,
+    secret: &str,
+    user_id: Uuid,
+    hierarchy_id: Uuid,
+) -> Result<String, AppError> {
+    let token = generate_webdav_token();
+    let blob = encrypt_webdav_token(secret, &token)?;
+    HierarchyRepository::set_webdav_token(db, user_id, hierarchy_id, &blob).await?;
+    Ok(token)
 }
 
 /// Rotate the WebDAV token (invalidates any mounted client).
@@ -71,9 +77,7 @@ pub async fn regenerate_webdav_token(
     let row = HierarchyRepository::get_webdav(db, user_id, hierarchy_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let token = crate::infra::crypto::generate_webdav_token();
-    let blob = crate::infra::crypto::encrypt_webdav_token(&settings.get(keys::JWT_SECRET), &token)?;
-    HierarchyRepository::set_webdav_token(db, user_id, hierarchy_id, &blob).await?;
+    let token = issue_token(db, &settings.get(keys::JWT_SECRET), user_id, hierarchy_id).await?;
     Ok(WebdavInfo {
         url: webdav_url(settings, &row.name),
         token,

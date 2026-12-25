@@ -26,8 +26,8 @@
 #
 # Usage:
 #   docker compose -f docker/docker-compose.dev.yml up --build
-#   Frontend: open front-test/index.html — set backend to http://b1.archypix.test,
-#             http://b2.archypix.test, or http://solo.archypix.test
+#   Frontend: run front/ from source (front/README.md); the demo front is http://demo.archypix.test
+#   Fleet dashboard: /admin/resolver, with RESOLVER_ADMIN_TOKEN below
 
 # ── Shared volume mounts ──────────────────────────────────────────────────────
 # All workspace services (back + worker) share the same mount list and the same
@@ -107,11 +107,11 @@ services:
       DB_PASSWORD: archypix
       DB_NAME: archypix_resolver
       GLOBAL_DOMAIN: archypix.test
-      RESOLVER_JWT_SECRET: devsecret
+      RESOLVER_JWT_SECRET: dev-only-resolver-jwt-secret
       CORS_ORIGINS: "*"
       RUST_LOG: info,archypix_resolver=trace
       USE_HTTPS: "false"
-      RESOLVER_ADMIN_TOKEN: "Test"
+      RESOLVER_ADMIN_TOKEN: dev-only-resolver-operator-token
       TRUSTED_PROXIES: 172.30.0.10
     volumes: *workspace-volumes
     extra_hosts: *backend-extra-hosts
@@ -141,8 +141,8 @@ services:
       GLOBAL_DOMAIN: archypix.test
       USE_RESOLVER: "true"
       RESOLVER_INTERNAL_URL: http://resolver
-      RESOLVER_JWT_SECRET: devsecret
-      JWT_SECRET: devjwtsecret1
+      RESOLVER_JWT_SECRET: dev-only-resolver-jwt-secret
+      JWT_SECRET: dev-only-user-jwt-secret-1
       DB_HOST: postgres
       DB_USER: archypix
       DB_PASSWORD: archypix
@@ -186,8 +186,8 @@ services:
       GLOBAL_DOMAIN: archypix.test
       USE_RESOLVER: "true"
       RESOLVER_INTERNAL_URL: http://resolver
-      RESOLVER_JWT_SECRET: devsecret
-      JWT_SECRET: devjwtsecret2
+      RESOLVER_JWT_SECRET: dev-only-resolver-jwt-secret
+      JWT_SECRET: dev-only-user-jwt-secret-2
       DB_HOST: postgres
       DB_USER: archypix
       DB_PASSWORD: archypix
@@ -229,7 +229,7 @@ services:
       BACK_DOMAIN: solo.archypix.test
       GLOBAL_DOMAIN: solo.archypix.test
       USE_RESOLVER: "false"
-      JWT_SECRET: devjwtsecret3
+      JWT_SECRET: dev-only-user-jwt-secret-3
       DB_HOST: postgres
       DB_USER: archypix
       DB_PASSWORD: archypix
@@ -312,7 +312,7 @@ services:
       BACK_DOMAIN: demo-back.archypix.test
       GLOBAL_DOMAIN: demo.archypix.test
       USE_RESOLVER: "false"
-      JWT_SECRET: devjwtsecretdemo
+      JWT_SECRET: dev-only-user-jwt-secret-demo
       DB_HOST: postgres
       DB_USER: archypix
       DB_PASSWORD: archypix

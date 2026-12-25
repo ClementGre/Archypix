@@ -306,6 +306,12 @@ Proxied reads are streamed and sidecars buffered up to their 1 MiB limit. Scratc
 hold a quota reservation while they exist (feature 22 §5.2). Credentials are checked on every request
 (feature 06 §3.3).
 
+### 2.19 — [FIXED] Weak deployment secrets are refused, operator logins are limited
+
+The backend and the resolver refuse to start when a JWT secret (or a plaintext operator token) is empty,
+shorter than 24 characters or an example value (`common::secrets::check_secret`). Wrong operator tokens are
+counted per client IP (feature 43 §4.5).
+
 ---
 
 ## 3. Suggested priority

@@ -15,10 +15,6 @@ use sqlx::PgPool;
 const SESSION_TTL_SECS: i64 = 900;
 const REFRESH_TTL_DAYS: i64 = 30;
 
-fn is_argon_hash(s: &str) -> bool {
-    s.starts_with("$argon2")
-}
-
 pub(crate) fn random_token() -> String {
     let b: [u8; 32] = rand::random();
     hex::encode(b)
@@ -33,7 +29,7 @@ pub async fn ensure_seeded(db: &PgPool, config: &Config) -> anyhow::Result<()> {
     let current_hash = repository::get_admin(db).await?.map(|c| c.token_hash);
 
     let token_hash = match config.get(sk::RESOLVER_ADMIN_TOKEN) {
-        Some(t) if is_argon_hash(&t) => t,
+        Some(t) if password::is_hash(&t) => t,
         Some(t) => {
             tracing::warn!("RESOLVER_ADMIN_TOKEN is plaintext; storing an argon2 hash of it.");
             password::hash(&t).await.map_err(|e| anyhow::anyhow!(e.to_string()))?
