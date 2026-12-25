@@ -1,4 +1,5 @@
 import axios, {type AxiosError, type InternalAxiosRequestConfig} from 'axios'
+import {apiErrorMessage, errorStatus} from '@/api/client'
 import {useResolverAuthStore} from '@/stores/resolverAuth'
 import type {ConfigMatrixPatchResult, FieldMeta, Invite, ResolverBackend, ResolverOverview, ResolverSession, RoutineInfo,} from '@/lib/types'
 
@@ -76,9 +77,16 @@ export async function refresh(refresh_token: string): Promise<ResolverSession> {
     return data
 }
 
+/** Why the resolver refused an operator token, at login or to rotate it. */
+export function operatorTokenError(e: unknown): string {
+    if (errorStatus(e) === 429) return 'Too many wrong tokens. Try again in a few minutes.'
+    if (errorStatus(e) === 409) return 'It is set by RESOLVER_ADMIN_TOKEN: change it there and restart the resolver.'
+    return apiErrorMessage(e)
+}
+
 /** Replaces the operator token (`409` when the environment sets it); the response continues this session. */
-export async function rotateOperatorToken(): Promise<ResolverSession & { token: string }> {
-    const {data} = await resolverClient.post<ResolverSession & { token: string }>('/api/resolver-admin/operator-token/rotate')
+export async function rotateOperatorToken(current_token: string): Promise<ResolverSession & { token: string }> {
+    const {data} = await resolverClient.post<ResolverSession & { token: string }>('/api/resolver-admin/operator-token/rotate', {current_token})
     return data
 }
 

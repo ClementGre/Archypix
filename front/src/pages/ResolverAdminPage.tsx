@@ -121,7 +121,7 @@ export default function ResolverAdminPage() {
                     <TabsContent value="backends" className="mt-6"><ResolverBackendsTab refetchInterval={interval}/></TabsContent>
                     <TabsContent value="users" className="mt-6"><ResolverUsersTab refetchInterval={interval}/></TabsContent>
                     <TabsContent value="matrix" className="mt-6"><ResolverConfigMatrixTab/></TabsContent>
-                    <TabsContent value="settings" className="mt-6"><ResolverSettingsTab/></TabsContent>
+                    <TabsContent value="settings" className="mt-6"><ResolverSettingsTab resolver={resolverLabel}/></TabsContent>
                     <TabsContent value="routines" className="mt-6"><ResolverRoutinesTab refetchInterval={interval}/></TabsContent>
                     <TabsContent value="invites" className="mt-6"><ResolverInvitesTab/></TabsContent>
                 </Tabs>

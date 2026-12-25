@@ -1,12 +1,13 @@
 import {useEffect, useState} from 'react'
 import {TriangleAlert} from 'lucide-react'
+import {getInfoAt} from '@/api/resolve'
 import {originFor} from '@/lib/constants'
 
 type Health = 'checking' | 'ok' | 'cors' | 'down'
 
 /**
  * Actively probes an instance (feature 25) instead of showing a blanket CORS caveat: it pings
- * `{instance}/archypix-resolver/info` and reports only a *real* problem — the instance is unreachable,
+ * its public API and reports only a *real* problem — the instance is unreachable,
  * or it is reachable but rejects this app's origin (CORS). Renders nothing while checking or when the
  * instance is reachable with a valid CORS config.
  */
@@ -58,22 +59,14 @@ export function InstanceHealthWarning({instance, origin, corsHint = ''}: {
 }
 
 /**
- * Classify an instance's reachability. A normal (CORS) fetch that *resolves* — even to a 404 — means
- * CORS is fine; a throw means CORS blocked or the host is down. A follow-up `no-cors` probe (opaque,
- * ignores CORS) distinguishes the two: it succeeds if the host is up but CORS-blocked, throws if down.
+ * Classify an instance's reachability on its public API: `/info` answers any origin (feature 25), so it only says where
+ * the API is. A fetch that resolves, whatever the status, means CORS is fine; when it throws, an opaque `no-cors` one
+ * still succeeds if the host is up but refuses this origin.
  */
 async function probe(origin: string): Promise<Health> {
-    const url = `${origin}/archypix-resolver/info`
-    try {
-        await fetch(url, {headers: {Accept: 'application/json'}})
-        return 'ok'
-    } catch {
-        // CORS-blocked or unreachable — disambiguate below.
-    }
-    try {
-        await fetch(url, {mode: 'no-cors'})
-        return 'cors'
-    } catch {
-        return 'down'
-    }
+    const info = await getInfoAt(origin).catch(() => null)
+    const url = info ? `${info.api_url}/api/public/registration-info` : `${origin}/archypix-resolver/info`
+    const reaches = (init?: RequestInit) => fetch(url, init).then(() => true, () => false)
+    if (await reaches()) return 'ok'
+    return await reaches({mode: 'no-cors'}) ? 'cors' : 'down'
 }

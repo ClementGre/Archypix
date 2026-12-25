@@ -36,7 +36,7 @@ export interface UploadSlot {
 export interface BatchUploadFileInput {
     filename: string
     file_hash?: string
-    size?: number
+    size: number
 }
 
 export interface CompleteUploadBody {

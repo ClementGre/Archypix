@@ -4,7 +4,7 @@ import {RotateOperatorToken} from '@/components/resolver/RotateOperatorToken'
 import {useResolverSettings, useResolverSettingMutations} from '@/hooks/useResolverAdmin'
 
 /** The resolver's own runtime config (selection strategy, registration mode, CORS, routine intervals…). */
-export function ResolverSettingsTab() {
+export function ResolverSettingsTab({resolver}: { resolver: string }) {
     const {data, isLoading} = useResolverSettings()
     const {patch, reset} = useResolverSettingMutations()
 
@@ -18,7 +18,7 @@ export function ResolverSettingsTab() {
                 <p className="text-sm text-muted-foreground">
                     The resolver's own configuration. Fields set by an environment variable are locked and read-only.
                 </p>
-                <RotateOperatorToken/>
+                <RotateOperatorToken resolver={resolver}/>
             </div>
             <SettingsPanel
                 fields={data}

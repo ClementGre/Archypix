@@ -23,6 +23,9 @@ export function unreachableReason(b: ResolverBackend): string {
     return 'no recent heartbeat'
 }
 
+/** A backend joins closed, until the operator lets signups land on it. */
+const isAwaitingApproval = (b: ResolverBackend) => !b.accepting_registrations && !b.last_selected_at
+
 function Dot({ok}: { ok: boolean }) {
     return <span className={`inline-block h-2 w-2 rounded-full ${ok ? 'bg-emerald-500' : 'bg-red-500'}`}/>
 }
@@ -44,8 +47,10 @@ export function BackendHealthRow({b, children}: { b: ResolverBackend; children?:
                     unreachable · {unreachableReason(b)}
                 </Badge>
             )}
-            {b.reachable && !b.accepting_registrations && (
-                <Badge variant="secondary" className="h-5 bg-amber-500/15 text-[10px] text-amber-600 dark:text-amber-500">closed</Badge>
+            {!b.accepting_registrations && (
+                <Badge variant="secondary" className="h-5 bg-amber-500/15 text-[10px] text-amber-600 dark:text-amber-500">
+                    {isAwaitingApproval(b) ? 'new · waiting for you to accept registrations' : 'closed'}
+                </Badge>
             )}
             <div className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
                 <span title="Users">{capacityLabel} users</span>

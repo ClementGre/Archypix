@@ -47,6 +47,9 @@ function CapacityEditor({b}: { b: ResolverBackend }) {
             <Button size="sm" className="h-8 gap-1.5" onClick={save} disabled={!dirty || mutation.isPending}>
                 <Save className="h-3.5 w-3.5"/> Save
             </Button>
+            {!b.accepting_registrations && (
+                <p className="w-full text-xs text-muted-foreground">New backends start closed: turn this on to let new accounts land here.</p>
+            )}
         </div>
     )
 }

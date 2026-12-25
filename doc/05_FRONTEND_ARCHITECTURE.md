@@ -108,7 +108,7 @@ The **login and register pages** share the handle as an editable control: `@<use
 `GLOBAL_DOMAIN`,
 so a user can authenticate or register against any instance. The field is remembered per tab (`getFormInstance`/`setFormInstance` in
 `lib/constants.ts`, `sessionStorage`, defaulting to the active instance) so the two pages stay in sync without switching other tabs. Both render `InstanceHealthWarning`
-(`components/common/`, feature 25), which actively **pings** `{instance}/archypix-resolver/info` and shows a message only on a *real* problem —
+(`components/common/`, feature 25), which actively **pings** the instance's public API (`/info`, open to any origin, says where it is) and shows a message only on a *real* problem —
 unreachable, or reachable-but-CORS-blocked (a normal fetch that resolves ⇒ CORS ok; a throw + a `no-cors` probe that succeeds ⇒ CORS blocked;
 both throw ⇒ down) — and nothing when the instance is healthy.
 
@@ -681,7 +681,7 @@ Settings/Routines tab set) renders identically for `/admin` and a fleet drill-do
 `InstanceHealthWarning`; bootstraps `/info` to find the resolver `api_url`, then operator-token → session, feature 25), `ResolverOverviewTab` (fleet
 Σ + `BackendHealthList`
 with
-per-backend capacity %), `ResolverBackendsTab` (master list → a selected backend's **full `AdminDashboard`** proxied via delegation replay — the
+per-backend capacity %; a backend that has just joined is marked as waiting for the operator to accept registrations), `ResolverBackendsTab` (master list → a selected backend's **full `AdminDashboard`** proxied via delegation replay — the
 second
 tab bar; its capacity editor + fleet-side backend state — heartbeat / delegation expiry / reachability / version / last-selected — and *Forget key* (while `key_bound`) live in an injected
 **Resolver** `extraTab` so they don't crowd the top), `ResolverUsersTab` (**reuses the backend `UsersTab` verbatim per reachable backend** inside a
@@ -689,7 +689,7 @@ proxy `AdminClientProvider`, so create/edit/quota/delete/audit route to the righ
 field×backend table with an info popover + per-field set-all fan-out), `ResolverSettingsTab`, `ResolverRoutinesTab` (reuses the shared
 `RoutinesView`),
 `ResolverInvitesTab` (grouped by creator + instance-pin). The header is compact with an auto-refresh toggle, a cache-clearing refresh, and a
-back-to-{instance}-admin button when a user session exists. `RotateOperatorToken` (Settings tab, feature 43 §3.2) replaces the operator token and shows the new one once. `AdminDashboard` takes an `extraTabs` callback slot so resolver-specific tabs inject
+back-to-{instance}-admin button when a user session exists. `RotateOperatorToken` (Settings tab, feature 43 §3.2) asks for the current operator token, replaces it and shows the new one once. `AdminDashboard` takes an `extraTabs` callback slot so resolver-specific tabs inject
 without
 leaking into the shared dashboard.
 
