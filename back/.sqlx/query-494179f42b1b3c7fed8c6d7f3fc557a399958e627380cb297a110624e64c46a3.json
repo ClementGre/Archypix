@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pictures\n         SET mime_type = 'image/bmp', thumbnails_generated_at = (now() AT TIME ZONE 'utc')\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "494179f42b1b3c7fed8c6d7f3fc557a399958e627380cb297a110624e64c46a3"
+}
