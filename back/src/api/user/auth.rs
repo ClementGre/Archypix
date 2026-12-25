@@ -2,6 +2,7 @@ use crate::api::middleware::auth_user::AuthUser;
 use crate::repository::user::UserRepository;
 use crate::services;
 use crate::state::AppState;
+use archypix_common::client_ip::ClientIp;
 use archypix_common::error::AppError;
 use axum::extract::State;
 use axum::Json;
@@ -32,6 +33,7 @@ pub struct TokenResponse {
 #[tracing::instrument(skip(state, payload), fields(user = %payload.username))]
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<TokenResponse>, AppError> {
     let tokens = services::auth::login(
@@ -39,6 +41,7 @@ pub async fn login(
         state.cache.as_ref(),
         &state.jwt,
         &state.settings,
+        client_ip,
         &payload.username,
         &payload.password,
     )
@@ -107,6 +110,7 @@ pub struct ChangePasswordRequest {
 pub async fn change_password(
     auth: AuthUser,
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<Json<TokenResponse>, AppError> {
     let user = UserRepository::find_by_id(&state.db, auth.user_id()?)
@@ -117,6 +121,7 @@ pub async fn change_password(
         state.cache.as_ref(),
         &state.jwt,
         &state.settings,
+        client_ip,
         &user,
         &payload.current_password,
         &payload.new_password,

@@ -7,6 +7,7 @@
 //! read live from the snapshot each request/tick.
 
 use crate::repository::app_settings::AppSettingsRepository;
+use archypix_common::client_ip::TrustedProxies;
 use archypix_common::registration::RegistrationMode;
 use archypix_common::settings::{SettingSpec, Settings};
 use archypix_ml::thresholds as th;
@@ -63,6 +64,7 @@ pub mod keys {
     pub const BACK_USE_HTTPS: SettingKey<bool> = SettingKey::new("back_use_https");
     pub const GLOBAL_DOMAIN: SettingKey<String> = SettingKey::new("global_domain");
     pub const USE_RESOLVER: SettingKey<bool> = SettingKey::new("use_resolver");
+    pub const TRUSTED_PROXIES: SettingKey<Vec<String>> = SettingKey::new("trusted_proxies");
 
     // ── Resolver ──
     pub const RESOLVER_INTERNAL_URL: SettingKey<String> = SettingKey::new("resolver_internal_url");
@@ -156,6 +158,8 @@ pub mod keys {
 
     // ── Rate limits & caps ──
     pub const RATE_LIMIT_LOGIN_MAX: SettingKey<u64> = SettingKey::new("rate_limit_login_max");
+    pub const RATE_LIMIT_LOGIN_USER_MAX: SettingKey<u64> =
+        SettingKey::new("rate_limit_login_user_max");
     pub const RATE_LIMIT_LOGIN_WINDOW_SECS: SettingKey<u64> =
         SettingKey::new("rate_limit_login_window_secs");
     pub const RATE_LIMIT_REGISTER_MAX: SettingKey<u64> = SettingKey::new("rate_limit_register_max");
@@ -252,6 +256,8 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Shared identity domain — the part after ':' in @user:global_domain. All backends sharing a user namespace must agree. May differ from BACK_DOMAIN (forward /archypix-resolver/ on it to this backend via a reverse proxy).", "example.com"),
         SettingSpec::new(USE_RESOLVER, group::IDENTITY).core().restart_required()
             .doc("Whether multiple backends share GLOBAL_DOMAIN behind a resolver. false = standalone (serves its own /archypix-resolver/resolve + enforces registration locally); true = a resolver owns resolution and routes lookups + new-user registration across the pool.", "true"),
+        SettingSpec::new(TRUSTED_PROXIES, group::IDENTITY).core().default("").restart_required()
+            .doc(archypix_common::client_ip::TRUSTED_PROXIES_DOC, "172.30.0.10"),
 
         // ── Resolver ──
         SettingSpec::new(RESOLVER_INTERNAL_URL, group::RESOLVER).core().default_computed(|s| {
@@ -360,7 +366,8 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(WEBDAV_DROP_VERIFY_WINDOW_SECS, group::WEBDAV).default("600").doc("How long a drop inbox lists a file it received, so a client can verify its upload (seconds).", "600"),
 
         // ── Rate limits & caps ──
-        SettingSpec::new(RATE_LIMIT_LOGIN_MAX, group::RATE_LIMITS).default("10").doc("Max failed/attempted logins per username per window.", "10"),
+        SettingSpec::new(RATE_LIMIT_LOGIN_MAX, group::RATE_LIMITS).default("10").doc("Max failed logins per username and client IP per window.", "10"),
+        SettingSpec::new(RATE_LIMIT_LOGIN_USER_MAX, group::RATE_LIMITS).default("100").doc("Max failed logins per username per window, from all addresses together.", "100"),
         SettingSpec::new(RATE_LIMIT_LOGIN_WINDOW_SECS, group::RATE_LIMITS).default("300").doc("Login rate-limit window (seconds).", "300"),
         SettingSpec::new(RATE_LIMIT_REGISTER_MAX, group::RATE_LIMITS).default("5").doc("Max registrations per client IP per window.", "5"),
         SettingSpec::new(RATE_LIMIT_REGISTER_WINDOW_SECS, group::RATE_LIMITS).default("3600").doc("Registration rate-limit window (seconds).", "3600"),
@@ -665,6 +672,7 @@ fn validate(s: &Settings) -> anyhow::Result<()> {
     if s.get(USE_RESOLVER) && s.get(RESOLVER_JWT_SECRET).is_none() {
         anyhow::bail!("RESOLVER_JWT_SECRET must be set when USE_RESOLVER=true.");
     }
+    TrustedProxies::parse(&s.get(TRUSTED_PROXIES)).map_err(anyhow::Error::msg)?;
     ml_thresholds(s).validate().map_err(anyhow::Error::msg)?;
     Ok(())
 }
@@ -722,5 +730,11 @@ mod tests {
         assert!(err.contains("S3_BUCKET_PICTURES and S3_BUCKET_LARGE"), "{err}");
         let staging = test_settings_with(&[("S3_BUCKET_STAGING", "archypix-versions")]);
         assert!(validate(&staging).is_err());
+    }
+
+    #[test]
+    fn validate_rejects_an_unparsable_trusted_proxy() {
+        assert!(validate(&test_settings_with(&[("TRUSTED_PROXIES", "172.30.0.10, fd00::/8")])).is_ok());
+        assert!(validate(&test_settings_with(&[("TRUSTED_PROXIES", "traefik")])).is_err());
     }
 }

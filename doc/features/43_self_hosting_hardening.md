@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-Spec only, nothing built. Three gaps found while writing the v1.0 self-hosting docs (website repo,
+**Rate limits and client IP (§4) built**; operator token (§3) and first admin (§5) not started. Three gaps found while writing the v1.0 self-hosting docs (website repo,
 `content/docs/self-hosting/`). Each was checked in the code (§1).
 
 ## 1. Problems (verified)
@@ -118,8 +118,10 @@ The setting's help text and doc/07 §E are corrected to match.
 
 `TRUSTED_PROXIES` (backend and resolver): a list of IPs or CIDRs, v4 or v6, default empty.
 Env-only (core): it is topology, and a wrong value lets clients pick their own IP. An unparsable
-entry refuses start-up. A typical compose value is the proxy's Docker network
-(`172.16.0.0/12`) or its container address.
+entry refuses start-up, and so does a `/0`. A typical compose value is the proxy's container address or
+its Docker network (`172.16.0.0/12`). Prefer the address: hops inside a trusted range are skipped, so a
+client that reaches the proxy from that range (another container, or Docker's gateway when the proxy sees
+it as the source) can forge its address if the proxy appends to `X-Forwarded-For` instead of replacing it.
 
 ### 4.2 Resolution (one function in `archypix-common`, used by both services)
 
@@ -143,9 +145,10 @@ keys on it.
 
 ### 4.4 Where it is used
 
-- Backend: an axum `ClientIp` extractor (reads `ConnectInfo` + headers + `TRUSTED_PROXIES`) replaces
-  `ConnectInfo` in `register`, `public_view::uploads`, `presign_pictures` and `login`.
-- Resolver: serve with `into_make_service_with_connect_info` and use the same extractor shape.
+- An axum `ClientIp` extractor in `common::client_ip` (reads `ConnectInfo` + headers + `TRUSTED_PROXIES`),
+  shared by both services.
+- Backend: `register`, `public_view::uploads`, `presign_pictures`, `login` and `change_password`.
+- Resolver: `register`; served with `into_make_service_with_connect_info`.
 
 ### 4.5 Limiters after this feature
 
@@ -160,8 +163,10 @@ keys on it.
 | Federation message             | JWT peer domain                        | unchanged                                                    |
 
 - **Login failures only.** Before verifying, read both counters and refuse (`429`) if either is at its
-  max. On a failed verify, increment both. Concurrent attempts can overshoot by the concurrency,
-  which is acceptable. This needs a read primitive on `Cache` next to `incr_ex`. Password change
+  max. On a failed verify, increment both. Guesses sent together all pass the first read, so the
+  counters are checked again after the verify, whatever its outcome: a burst gets no more answers than the
+  maximum, only `429`s. The username is hashed in the bucket name. `Cache::get_count` reads what `incr_ex`
+  counts. Password change
   shares both buckets.
 - **Resolver limiter.** A fixed-window counter in a moka cache with per-entry TTL, in-process (the
   resolver is one process), same fail-safe semantics as `infra::ratelimit::check`. Runtime-editable
@@ -213,11 +218,11 @@ Security: it needs shell access to the host or container, which already implies 
 1. [ ] `ensure_seeded` per §3.1 (verify instead of comparing salted hashes; clear refresh on replace).
 2. [ ] Rotate endpoint + dashboard action (§3.2).
 3. [ ] `archypix-resolver reset-operator-token` (§3.3); fix the setting's help text.
-4. [ ] `common`: `client_ip` + `ip_bucket` + `TRUSTED_PROXIES` parsing, unit-tested (§4.2–4.3).
-5. [ ] Backend `ClientIp` extractor; switch the three per-IP limiters to it (§4.4).
-6. [ ] Login failures-only, two buckets, `Cache` read primitive, `RATE_LIMIT_LOGIN_USER_MAX` (§4.5);
+4. [x] `common`: `client_ip` + `ip_bucket` + `TRUSTED_PROXIES` parsing, unit-tested (§4.2–4.3).
+5. [x] Backend `ClientIp` extractor; switch the per-IP limiters to it (§4.4).
+6. [x] Login failures-only, two buckets, `Cache` read primitive, `RATE_LIMIT_LOGIN_USER_MAX` (§4.5);
    drop the demo's `RATE_LIMIT_LOGIN_MAX` override.
-7. [ ] Resolver: `ConnectInfo`, in-memory limiter, register limit + settings (§4.5).
+7. [x] Resolver: `ConnectInfo`, in-memory limiter, register limit + settings (§4.5).
 8. [ ] Backend `create-admin` subcommand + shared state construction (§5).
 
 ## 9. Documentation updates

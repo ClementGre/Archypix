@@ -88,8 +88,13 @@ input.
 ```
 
 **Errors:** `401` on invalid credentials (timing-equalized — the response does not reveal whether
-the username exists). `429` when too many attempts are made for the same username within the
-rate-limit window.
+the username exists). `429` when too many logins failed for this username from the same client address
+(`RATE_LIMIT_LOGIN_MAX`), or from all addresses together (`RATE_LIMIT_LOGIN_USER_MAX`), within
+`RATE_LIMIT_LOGIN_WINDOW_SECS` — the right password included, and whether or not the username exists.
+Successful logins are not counted.
+
+**Client address.** Every per-IP limit uses the TCP peer or, when the peer is in `TRUSTED_PROXIES`, the
+right-most untrusted hop of `X-Forwarded-For`; IPv6 clients are grouped by /64 (feature 43 §4).
 
 ---
 
@@ -164,7 +169,8 @@ Register a new user. This is the **single registration path the frontend uses** 
 serves it directly, and the resolver exposes the same path on its registration handler (picks a backend and forwards). On a backend running behind a
 resolver (`USE_RESOLVER=true`) this route returns 400 — but the frontend targets the *global domain*, which is the resolver in that topology.
 Passwords
-must be at least 8 characters and the email must be syntactically valid (`400` otherwise). Rate-limited per source IP (`429` past the window).
+must be at least 8 characters and the email must be syntactically valid (`400` otherwise). Rate-limited per client IP on
+both (`RATE_LIMIT_REGISTER_*`, `429` past the window).
 
 **Registration mode (feature 23 §6).** The current `registration_mode` runtime setting gates signup: `open` (no invite), `invite` / `admin_invite`
 (a valid `invite_code` is required — `400` otherwise). Standalone backends enforce this here; behind a resolver the resolver enforces it and this
@@ -309,7 +315,7 @@ Update the current user's profile.
 
 #### `POST /api/authenticated/me/password`
 
-Change the caller's password. Rate-limited with login (same per-username bucket, `429`); refused in demo mode.
+Change the caller's password. A wrong current password counts as a failed login (same limits, `429`); refused in demo mode.
 Every refresh token of the user is revoked (the access JWT names no session), so the reply is a fresh
 pair for the calling client.
 

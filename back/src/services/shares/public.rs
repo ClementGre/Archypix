@@ -38,12 +38,14 @@ use crate::services::pictures::{
 use crate::services::selection::PictureSelection;
 use crate::services::shares::revoke_outgoing_share;
 use crate::services::users::find_local_user_id;
+use archypix_common::client_ip::ip_bucket;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
 use chrono::{NaiveDateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
+use std::net::IpAddr;
 use uuid::Uuid;
 
 // ── Shared helpers ─────────────────────────────────────────────────────────────
@@ -414,7 +416,7 @@ pub async fn public_upload_batch(
     settings: &Settings,
     waker: &RoutineHandle<Uuid>,
     share: &PublicShare,
-    client_ip: &str,
+    client_ip: IpAddr,
     files: &[BatchUploadFile],
 ) -> Result<Vec<BatchUploadOutcome>, AppError> {
     if !share.allow_upload {
@@ -437,7 +439,7 @@ pub async fn public_upload_batch(
     ratelimit::check_categorized(
         cache,
         ratelimit::category::PUBLIC_UPLOAD,
-        &format!("pubup:{}:{}", share.id, client_ip),
+        &format!("pubup:{}:{}", share.id, ip_bucket(client_ip)),
         settings.get(keys::PUBLIC_UPLOAD_RATE_MAX),
         settings.get(keys::PUBLIC_UPLOAD_RATE_WINDOW_SECS),
         settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),

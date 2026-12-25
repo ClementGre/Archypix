@@ -3,6 +3,7 @@
 //! (selection strategy, registration mode, routine intervals, CORS) are DB-editable from the fleet
 //! dashboard and read live. Read via `config.get(setting_keys::GLOBAL_DOMAIN)`.
 
+use archypix_common::client_ip::{TRUSTED_PROXIES_DOC, TrustedProxies};
 use archypix_common::registration::RegistrationMode;
 use archypix_common::settings::{SettingKey, SettingSpec, Settings};
 use archypix_common::wire_enum;
@@ -44,6 +45,7 @@ pub mod group {
     pub const REGISTRATION: &str = "Registration";
     pub const ROUTINES: &str = "Routines";
     pub const CACHE: &str = "Cache";
+    pub const RATE_LIMITS: &str = "Rate limits";
 }
 
 pub mod setting_keys {
@@ -62,6 +64,7 @@ pub mod setting_keys {
     /// Externally-reachable base URL of this resolver (incl. the `/archypix-resolver` prefix), what
     /// the frontend uses for register/dashboard. Unset ⇒ `{scheme}://{GLOBAL_DOMAIN}/archypix-resolver`.
     pub const PUBLIC_URL: SettingKey<Option<String>> = SettingKey::new("public_url");
+    pub const TRUSTED_PROXIES: SettingKey<Vec<String>> = SettingKey::new("trusted_proxies");
     /// Shared secret authenticating backend→resolver pushes; also signs operator session tokens.
     pub const RESOLVER_JWT_SECRET: SettingKey<String> = SettingKey::new("resolver_jwt_secret");
     /// Operator dashboard token (plaintext or argon2 hash). Unset ⇒ generated + printed once at boot.
@@ -78,6 +81,9 @@ pub mod setting_keys {
     pub const PIN_IMPORTANCE: SettingKey<i64> = SettingKey::new("pin_importance");
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
         SettingKey::new("registration_mode");
+    pub const RATE_LIMIT_REGISTER_MAX: SettingKey<u64> = SettingKey::new("rate_limit_register_max");
+    pub const RATE_LIMIT_REGISTER_WINDOW_SECS: SettingKey<u64> =
+        SettingKey::new("rate_limit_register_window_secs");
     pub const DELEGATION_STALE_SECS: SettingKey<u64> = SettingKey::new("delegation_stale_secs");
     pub const STALE_PRUNE_INTERVAL_SECS: SettingKey<u64> =
         SettingKey::new("stale_prune_interval_secs");
@@ -99,6 +105,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(GLOBAL_DOMAIN, group::IDENTITY).core().doc("The global identity domain this resolver fronts — the part after ':' in @user:global_domain. Must match GLOBAL_DOMAIN on every backend that registers here.", "example.com"),
         SettingSpec::new(USE_HTTPS, group::IDENTITY).core().default("true").doc("Serve the public api_url (advertised by /archypix-resolver/info) over HTTPS. Set false in local/Docker (HTTP) environments.", "true"),
         SettingSpec::new(PUBLIC_URL, group::IDENTITY).core().nullable().doc("Externally-reachable base URL of this resolver including the /archypix-resolver prefix — what the frontend and browsers use for registration and the fleet dashboard. Defaults to {scheme}://{GLOBAL_DOMAIN}/archypix-resolver; override when the resolver is served on a different host/path than the identity domain.", "https://example.com/archypix-resolver"),
+        SettingSpec::new(TRUSTED_PROXIES, group::IDENTITY).core().default("").restart_required().doc(TRUSTED_PROXIES_DOC, "172.30.0.10"),
         SettingSpec::new(RESOLVER_JWT_SECRET, group::AUTH).secret().doc("Shared HS256 secret authenticating backend→resolver PUSHES (self-register / mapping update / heartbeat) and signing operator dashboard sessions. Every registered backend must set this same value as its RESOLVER_JWT_SECRET.", ""),
         SettingSpec::new(RESOLVER_ADMIN_TOKEN, group::AUTH).secret().nullable().doc("Operator token for the fleet dashboard (plaintext or an argon2 hash). If unset, one is generated and printed to the console ONCE at first startup. Stored hashed; rotatable from the dashboard unless env-set.", ""),
         SettingSpec::new(CACHE_TTL_SECS, group::CACHE).core().default("3600").doc("username→backend cache TTL (seconds).", "3600"),
@@ -108,6 +115,8 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(STATIC_BACKEND, group::PLACEMENT).nullable().doc("The pinned back_domain used by the 'static' strategy.", "backend1.example.com"),
         SettingSpec::new(PIN_IMPORTANCE, group::PLACEMENT).default("0").doc("Weight of an invite's instance_pin (metric-units delta; round-robin/static: ≥1 follows the pin).", "100"),
         SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open").doc("Who may register across the fleet: open (anyone; a single tracking referral link per user), invite (any user mints invitations), admin_invite (only operators/admins mint).", "open"),
+        SettingSpec::new(RATE_LIMIT_REGISTER_MAX, group::RATE_LIMITS).default("5").doc("Max registrations per client IP per window.", "5"),
+        SettingSpec::new(RATE_LIMIT_REGISTER_WINDOW_SECS, group::RATE_LIMITS).default("3600").doc("Registration rate-limit window (seconds).", "3600"),
         SettingSpec::new(DELEGATION_STALE_SECS, group::ROUTINES).default("360").doc("A backend is marked unreachable once its delegation token is this many seconds old.", "360"),
         SettingSpec::new(STALE_PRUNE_INTERVAL_SECS, group::ROUTINES).default("60").routine("stale_backend_prune").doc("How often the stale-backend prune runs.", "60"),
         SettingSpec::new(INVITE_CLEANUP_INTERVAL_SECS, group::ROUTINES).default("3600").routine("invite_cleanup").doc("How often expired/exhausted invites are deleted.", "3600"),
@@ -167,7 +176,9 @@ fn build_pg_url(host: &str, port: u16, user: &str, password: Option<&str>, db: &
 
 pub fn load_env_only() -> anyhow::Result<Config> {
     dotenvy::dotenv().ok();
-    Ok(Arc::new(Settings::load(&registry(), &HashMap::new())?))
+    let settings = Settings::load(&registry(), &HashMap::new())?;
+    TrustedProxies::parse(&settings.get(setting_keys::TRUSTED_PROXIES)).map_err(anyhow::Error::msg)?;
+    Ok(Arc::new(settings))
 }
 
 pub async fn reload_from_db(settings: &Settings, db: &sqlx::PgPool) -> anyhow::Result<()> {

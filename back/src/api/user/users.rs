@@ -5,11 +5,11 @@ use crate::repository::invite::InviteRepository;
 use crate::repository::user::UserRepository;
 use crate::services;
 use crate::state::AppState;
+use archypix_common::client_ip::{ClientIp, ip_bucket};
 use archypix_common::error::AppError;
 use axum::Json;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
@@ -37,10 +37,10 @@ pub struct UpdateMeRequest {
     pub email: Option<String>,
 }
 
-#[tracing::instrument(skip(state, payload, addr), fields(user = %payload.username))]
+#[tracing::instrument(skip(state, payload), fields(user = %payload.username))]
 pub async fn register(
     State(state): State<AppState>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<Json<UserResponse>, AppError> {
     if state.settings.get(keys::USE_RESOLVER) {
@@ -48,11 +48,11 @@ pub async fn register(
             "Registration is handled by the resolver".to_string(),
         ));
     }
-    // Throttle account-creation spam per source IP (07_security_audit.md §2.2).
+    // Throttle account-creation spam per client IP (07_security_audit.md §2.2).
     ratelimit::check_categorized(
         state.cache.as_ref(),
         ratelimit::category::REGISTER,
-        &format!("register:{}", addr.ip()),
+        &format!("register:{}", ip_bucket(client_ip)),
         state.settings.get(keys::RATE_LIMIT_REGISTER_MAX),
         state.settings.get(keys::RATE_LIMIT_REGISTER_WINDOW_SECS),
         state.settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),

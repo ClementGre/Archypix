@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
     info!("Starting Archypix Resolver");
     info!("Listen address: {}", config.get(sk::LISTEN_ADDR));
     info!("Global domain:  {}", config.get(sk::GLOBAL_DOMAIN));
+    info!("Trusted proxies: {:?}", config.get(sk::TRUSTED_PROXIES));
     info!("Database:       {}", config::database_url_masked(&config));
 
     let db = PgPoolOptions::new()
@@ -120,12 +121,16 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
     info!("Server listening on {}", listen_addr);
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            let _ = shutdown_tx.send(true);
-        })
-        .await?;
+    // `ClientIp` (the register limit) needs the peer address.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        let _ = shutdown_tx.send(true);
+    })
+    .await?;
 
     for j in joins {
         let _ = j.await;

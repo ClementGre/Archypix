@@ -4,7 +4,7 @@ use archypix_common::settings::Settings;
 use async_trait::async_trait;
 use bb8_redis::{
     RedisConnectionManager, bb8,
-    redis::{AsyncCommands, cmd},
+    redis::{AsyncCommands, cmd, pipe},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::fmt;
@@ -28,7 +28,7 @@ pub enum RedisKey<'a> {
     /// (prevents unsolicited grant injection / token-cache poisoning).
     FederationAuthNonce(&'a str),
     /// Fixed-window rate-limit counter. The string is an opaque `category:id` bucket
-    /// (e.g. `login:alice`, `register:1.2.3.4`).
+    /// (e.g. `register:1.2.3.4`).
     RateLimit(&'a str),
     /// Per-peer single-flight handshake lock (feature 28 §4.3). Held via `SET NX EX` while one
     /// cold request performs the `auth/request` handshake so a burst collapses to one.
@@ -150,6 +150,14 @@ pub trait Cache: Send + Sync {
     /// counter that resets after the window. The expiry is set only on creation, so a sustained
     /// burst cannot keep extending the window. Used by the rate limiter (`infra::ratelimit`).
     async fn incr_ex(&self, key: RedisKey<'_>, ttl_secs: u64) -> Result<u64, AppError>;
+    /// Read a counter written by [`Cache::incr_ex`]; zero when absent.
+    async fn get_count(&self, key: RedisKey<'_>) -> Result<u64, AppError> {
+        Ok(self
+            .get_str(key)
+            .await?
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0))
+    }
     /// Sum the integer values of every key whose name starts with `prefix`. Non-integer or missing
     /// values count as zero. Used to total a user's in-flight storage reservations (feature 22 §5.2).
     async fn sum_int_by_prefix(&self, prefix: &str) -> Result<i64, AppError>;
@@ -281,18 +289,21 @@ impl Cache for RedisClient {
             .get()
             .await
             .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-        let count: i64 = conn
+        // One transaction: a counter left without its TTL would lock the bucket out for good.
+        let (count,): (u64,) = pipe()
+            .atomic()
+            .cmd("SET")
+            .arg(&k)
+            .arg(0)
+            .arg("EX")
+            .arg(ttl_secs.max(1))
+            .arg("NX")
+            .ignore()
             .incr(&k, 1)
+            .query_async(&mut *conn)
             .await
             .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-        // Set the TTL only when the key was just created, so the window does not slide.
-        if count == 1 {
-            let _: bool = conn
-                .expire(&k, ttl_secs as i64)
-                .await
-                .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-        }
-        Ok(count.max(0) as u64)
+        Ok(count)
     }
 
     async fn sum_int_by_prefix(&self, prefix: &str) -> Result<i64, AppError> {

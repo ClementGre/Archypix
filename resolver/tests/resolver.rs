@@ -549,3 +549,41 @@ async fn backend_client_reports_unreachable(db: PgPool) {
         Err(AppError::ServiceUnavailable(_))
     ));
 }
+
+// ── Registration limit (feature 43 §4.5) ─────────────────────────────────────────
+
+/// Behind a trusted proxy each forwarded client has its own limit; without the setting the header is
+/// ignored. No backend is registered, so an admitted signup is refused later, for another reason.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn register_is_limited_per_client_ip(db: PgPool) {
+    use archypix_resolver::state::{AppState, RoutineRegistry};
+    for (trusted, other_client_throttled) in [("127.0.0.1", false), ("", true)] {
+        let config = cfg(&[("RATE_LIMIT_REGISTER_MAX", "2"), ("TRUSTED_PROXIES", trusted)]);
+        let state = AppState::new(db.clone(), config, RoutineRegistry::default());
+        let app = archypix_resolver::api::routes(tower_http::cors::CorsLayer::new()).with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .await
+        });
+        let throttled = async |client: &str| {
+            reqwest::Client::new()
+                .post(format!("http://{addr}/archypix-resolver/api/public/register"))
+                .header("X-Forwarded-For", client)
+                .json(&serde_json::json!({
+                    "username": "alice", "email": "alice@test.com",
+                    "display_name": "Alice", "password": "secret123",
+                }))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                == 429
+        };
+        assert!(!throttled("198.51.100.1").await);
+        assert!(!throttled("198.51.100.1").await);
+        assert!(throttled("1.1.1.1, 198.51.100.1").await);
+        assert_eq!(throttled("198.51.100.2").await, other_client_throttled);
+    }
+}

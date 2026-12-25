@@ -72,7 +72,7 @@ pub async fn spawn_backend(
     let app = archypix_back::api::routes(final_settings.clone()).with_state(state);
 
     tokio::spawn(async move {
-        axum::serve(listener, app)
+        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
             .await
             .expect("federation test server crashed");
     });

@@ -12,11 +12,11 @@ use crate::infra::ratelimit::{self, category};
 use crate::infra::settings::keys;
 use crate::services::federation::{self as fed, PresignTokenItem};
 use crate::state::AppState;
+use archypix_common::client_ip::{ClientIp, ip_bucket};
 use archypix_common::error::AppError;
 use axum::Json;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
-use std::net::SocketAddr;
 use tracing::debug;
 
 /// Structural batch ceilings (feature 28 §9.1). Hardcoded, never DB-editable — they must never
@@ -302,17 +302,17 @@ fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T,
         .map_err(|e| AppError::BadRequest(format!("malformed federation message: {e}")))
 }
 
-#[tracing::instrument(skip(state, payload, addr))]
+#[tracing::instrument(skip(state, payload))]
 pub async fn presign_pictures(
     State(state): State<AppState>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<PresignRequest>,
 ) -> Result<Json<PresignResponse>, AppError> {
-    // Per-source-IP presign frequency limit (§9.1). Very generous — per-IP ≈ per-peer-backend here.
+    // Per-client-IP presign frequency limit (§9.1). Very generous — per-IP ≈ per-peer-backend here.
     ratelimit::check_categorized(
         state.cache.as_ref(),
         category::PRESIGN,
-        &format!("presign:{}", addr.ip()),
+        &format!("presign:{}", ip_bucket(client_ip)),
         state.settings.get(keys::FEDERATION_PRESIGN_RATE_MAX),
         state.settings.get(keys::FEDERATION_PRESIGN_RATE_WINDOW_SECS),
         state.settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),

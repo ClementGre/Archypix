@@ -112,6 +112,7 @@ services:
       RUST_LOG: info,archypix_resolver=trace
       USE_HTTPS: "false"
       RESOLVER_ADMIN_TOKEN: "Test"
+      TRUSTED_PROXIES: 172.30.0.10
     volumes: *workspace-volumes
     extra_hosts: *backend-extra-hosts
     networks:
@@ -326,7 +327,6 @@ services:
       S3_BUCKET_MEDIUM: demo-archypix-medium
       S3_BUCKET_LARGE: demo-archypix-large
       DEMO_FIXTURE_DIR: /demo-fixture
-      RATE_LIMIT_LOGIN_MAX: "1000"
     volumes: # *workspace-volumes plus the fixture (YAML cannot append to an alias)
       - ../back/.sqlx:/workspace/back/.sqlx
       - ../back/migrations:/workspace/back/migrations

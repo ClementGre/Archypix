@@ -8,13 +8,13 @@ use crate::services::pictures::{
 };
 use crate::services::shares::public;
 use crate::state::AppState;
+use archypix_common::client_ip::ClientIp;
 use archypix_common::error::AppError;
 use axum::Json;
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use serde::Deserialize;
-use std::net::SocketAddr;
 use uuid::Uuid;
 
 /// Parse an optional `Authorization: Bearer <jwt>` (the unlock session for a password-gated share).
@@ -212,10 +212,10 @@ pub struct UploadSlot {
     pub rejected: bool,
 }
 
-#[tracing::instrument(skip(state, addr, body))]
+#[tracing::instrument(skip(state, body))]
 pub async fn uploads(
     State(state): State<AppState>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     Path(token): Path<String>,
     Json(body): Json<UploadsBody>,
 ) -> Result<Json<Vec<UploadSlot>>, AppError> {
@@ -230,7 +230,7 @@ pub async fn uploads(
         &state.settings,
         &state.routines.pipeline,
         &share,
-        &addr.ip().to_string(),
+        client_ip,
         &body.files,
     )
     .await?;

@@ -385,6 +385,12 @@ pub fn test_app_state(db: PgPool, settings: &Arc<Settings>) -> AppState {
     test_app_state_with_cache(db, settings, cache)
 }
 
+/// The `ConnectInfo` production gets from `into_make_service_with_connect_info`, for `oneshot` requests
+/// to routes that read the client address.
+pub fn local_peer() -> axum::extract::ConnectInfo<std::net::SocketAddr> {
+    axum::extract::ConnectInfo(([127, 0, 0, 1], 12345).into())
+}
+
 /// The authenticated API router acting as one user, for endpoint tests.
 pub struct Api {
     app: axum::Router,
@@ -432,6 +438,7 @@ impl Api {
             .uri(path)
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
             .header(header::CONTENT_TYPE, "application/json")
+            .extension(local_peer())
             .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();

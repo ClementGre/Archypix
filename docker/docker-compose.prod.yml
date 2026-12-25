@@ -16,6 +16,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: archypix_resolver
       GLOBAL_DOMAIN: archypix.com
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES}
       RESOLVER_JWT_SECRET: ${RESOLVER_JWT_SECRET}
     networks:
       - archypix
@@ -37,6 +38,7 @@ services:
       BACK_DOMAIN: back1.archypix.com
       BACK_INTERNAL_URL: http://backend1
       GLOBAL_DOMAIN: archypix.com
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES}
       CORS_ORIGINS: "https://archypix.com"
       USE_RESOLVER: "true"
       RESOLVER_INTERNAL_URL: http://resolver
@@ -87,6 +89,7 @@ services:
       BACK_DOMAIN: back2.archypix.com
       BACK_INTERNAL_URL: http://backend2
       GLOBAL_DOMAIN: archypix.com
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES}
       CORS_ORIGINS: "https://archypix.com"
       USE_RESOLVER: "true"
       RESOLVER_INTERNAL_URL: http://resolver

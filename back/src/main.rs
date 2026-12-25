@@ -64,6 +64,7 @@ async fn main() -> anyhow::Result<()> {
         settings::database_url_masked(&settings)
     );
     info!("Redis:         {}", settings::redis_url_masked(&settings));
+    info!("Trusted proxies: {:?}", settings.get(keys::TRUSTED_PROXIES));
 
     archypix_back::services::ml::geo::configure(settings.get(keys::ML_MODELS_DIR).into());
     let db = infra::db::connect(&settings).await?;
@@ -176,7 +177,7 @@ async fn main() -> anyhow::Result<()> {
         .with_state(state);
 
     // `into_make_service_with_connect_info` exposes the peer `SocketAddr` to handlers via
-    // `ConnectInfo`, used by the per-IP registration rate limiter.
+    // `ConnectInfo`, from which `ClientIp` derives the address the per-IP rate limiters use.
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),

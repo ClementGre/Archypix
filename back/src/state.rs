@@ -7,10 +7,13 @@ use crate::domain::routine::ExifRecheckInput;
 use crate::domain::routine::TagRenameInput;
 use crate::domain::routine::UnannounceInput;
 use crate::infra::s3::Storage;
+use crate::infra::settings::keys;
 use crate::routines::models::ModelRoutines;
 use crate::services::ml::text::TextEncoder;
 use archypix_common::routine::{RoutineStatus, TriggerAny};
+use archypix_common::client_ip::TrustedProxies;
 use archypix_common::settings::Settings;
+use axum::extract::FromRef;
 use sqlx::PgPool;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -115,5 +118,12 @@ impl AppState {
             text,
             demo: None,
         }
+    }
+}
+
+impl FromRef<AppState> for TrustedProxies {
+    /// Validated at start-up; an unreadable list trusts nobody.
+    fn from_ref(state: &AppState) -> Self {
+        Self::parse(&state.settings.get(keys::TRUSTED_PROXIES)).unwrap_or_default()
     }
 }

@@ -8,6 +8,8 @@ pub mod version;
 // ── Feature 23 shared modules (feature-gated so lean consumers like the worker opt in) ──────────
 #[cfg(feature = "auth")]
 pub mod auth;
+#[cfg(feature = "client-ip")]
+pub mod client_ip;
 #[cfg(feature = "error")]
 pub mod error;
 #[cfg(feature = "registration")]

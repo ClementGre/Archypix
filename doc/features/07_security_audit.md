@@ -138,7 +138,8 @@ when the user is not found so login latency is uniform.
 throttled per username (`RATE_LIMIT_LOGIN_*`) and registration per source IP
 (`RATE_LIMIT_REGISTER_*`), both returning `429`. Login now always runs exactly one Argon2 verify —
 a dummy one (`verify_password_dummy`) when the user is absent — closing the enumeration timing
-side-channel. The limiter fails open if Redis is down.
+side-channel. The limiter fails open if Redis is down. Login counts failures only, per (username, client
+IP) and per username, and per-IP limits read the client address through `TRUSTED_PROXIES` (feature 43 §4).
 
 ### 2.3 — MEDIUM — [FIXED] No cap on pending shares (outgoing or incoming) → share spam
 

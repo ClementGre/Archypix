@@ -2,9 +2,11 @@
 //! the configured strategy (honouring an invite's `instance_pin`), forwards the signup to that backend
 //! (replaying its delegation token), and records the `username → back_domain` mapping.
 
+use crate::config::setting_keys as sk;
 use crate::repository;
 use crate::services::{registration, selection};
 use crate::state::AppState;
+use archypix_common::client_ip::{ClientIp, ip_bucket};
 use archypix_common::error::AppError;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -31,8 +33,17 @@ pub struct RegisterResponse {
 
 pub async fn register(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<Json<RegisterResponse>, AppError> {
+    state
+        .rate_limiter
+        .check(
+            &format!("register:{}", ip_bucket(client_ip)),
+            state.config.get(sk::RATE_LIMIT_REGISTER_MAX),
+            state.config.get(sk::RATE_LIMIT_REGISTER_WINDOW_SECS),
+        )
+        .await?;
     if payload.username.is_empty() || payload.email.is_empty() {
         return Err(AppError::BadRequest(
             "username and email are required".to_string(),
@@ -84,7 +95,7 @@ pub struct RegistrationInfo {
 /// `GET /api/public/registration-info` — the effective mode the resolver enforces (feature 23 §6).
 pub async fn registration_info(State(state): State<AppState>) -> Json<RegistrationInfo> {
     Json(RegistrationInfo {
-        mode: state.config.get(crate::config::setting_keys::REGISTRATION_MODE),
+        mode: state.config.get(sk::REGISTRATION_MODE),
     })
 }
 
@@ -103,7 +114,7 @@ pub async fn preview_invite(
     let invite = repository::get_invite(&state.db, &code).await?;
     // A tracking referral is inactive in gated modes — reflect that in `valid` so the register page
     // treats it as invalid (feature 24 fix).
-    let mode = state.config.get(crate::config::setting_keys::REGISTRATION_MODE);
+    let mode = state.config.get(sk::REGISTRATION_MODE);
     Ok(Json(match invite {
         Some(i) => InvitePreview {
             valid: i.is_active(mode, Utc::now()),

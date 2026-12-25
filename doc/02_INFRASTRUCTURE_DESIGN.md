@@ -27,7 +27,7 @@
         call
         **replays** that backend's stored delegation token (the backend is the sole token authority; the resolver never mints a token a backend
         trusts).
-    - Key env vars: `GLOBAL_DOMAIN`, `RESOLVER_JWT_SECRET`, `RESOLVER_ADMIN_TOKEN`, `DB_HOST/DB_USER/DB_PASSWORD/DB_NAME`. `RESOLVER_JWT_SECRET` now
+    - Key env vars: `GLOBAL_DOMAIN`, `RESOLVER_JWT_SECRET`, `RESOLVER_ADMIN_TOKEN`, `TRUSTED_PROXIES`, `DB_HOST/DB_USER/DB_PASSWORD/DB_NAME`. `RESOLVER_JWT_SECRET` now
       authenticates the backend→resolver *push* direction only (self-register / update / heartbeat); it no longer authenticates resolver→backend
       calls.
       Most operational config is runtime-editable from the dashboard, not env (feature 23 §4).

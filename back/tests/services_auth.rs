@@ -6,7 +6,11 @@ use archypix_back::services::auth;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+
+/// The client address when a test does not care.
+const IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
@@ -24,7 +28,7 @@ async fn login_correct_credentials_returns_tokens(db: PgPool) {
     let jwt = test_jwt(&settings);
     let cache = common::InMemoryCache::new();
 
-    let tokens = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123")
+    let tokens = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123")
         .await
         .expect("login should succeed");
 
@@ -39,7 +43,7 @@ async fn login_wrong_password_is_rejected(db: PgPool) {
     let jwt = test_jwt(&settings);
     let cache = common::InMemoryCache::new();
 
-    let result = auth::login(&db, &cache, &jwt, &settings, "alice", "wrong_password").await;
+    let result = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "wrong_password").await;
     assert!(result.is_err());
 }
 
@@ -49,29 +53,127 @@ async fn login_unknown_user_is_rejected(db: PgPool) {
     let jwt = test_jwt(&settings);
     let cache = common::InMemoryCache::new();
 
-    let result = auth::login(&db, &cache, &jwt, &settings, "nobody", "any").await;
+    let result = auth::login(&db, &cache, &jwt, &settings, IP, "nobody", "any").await;
     assert!(result.is_err());
 }
 
+/// Failures throttle one (user, address) pair, right password included; the user can still log in from
+/// elsewhere, and other users from the same address.
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn login_is_rate_limited_per_username(db: PgPool) {
+async fn failed_logins_are_limited_per_username_and_ip(db: PgPool) {
     common::seed_user(&db, "alice", "secret123").await;
+    common::seed_user(&db, "bob", "secret456").await;
     let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "2")]);
-    let jwt = test_jwt(&settings);
-    let cache = common::InMemoryCache::new();
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
 
-    // First two (wrong) attempts are allowed through to credential verification → Unauthorized.
     for _ in 0..2 {
-        let r = auth::login(&db, &cache, &jwt, &settings, "alice", "wrong").await;
+        let r = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "wrong").await;
         assert!(matches!(r, Err(AppError::Unauthorized(_))));
     }
-    // The third attempt is throttled before any verification → TooManyRequests, even with the
-    // correct password.
-    let r = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await;
-    assert!(
-        matches!(r, Err(AppError::TooManyRequests(_))),
-        "third attempt must be rate limited even with the correct password"
-    );
+    let r = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await;
+    assert!(matches!(r, Err(AppError::TooManyRequests(_))));
+
+    let elsewhere = "198.51.100.7".parse().unwrap();
+    auth::login(&db, &cache, &jwt, &settings, elsewhere, "alice", "secret123").await.expect("another address");
+    auth::login(&db, &cache, &jwt, &settings, IP, "bob", "secret456").await.expect("another user");
+}
+
+/// A /64 is one client.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn failed_logins_are_limited_per_ipv6_prefix(db: PgPool) {
+    common::seed_user(&db, "alice", "secret123").await;
+    let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "2")]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    for (ip, throttled) in [("2001:db8::1", false), ("2001:db8::2", false), ("2001:db8::3", true)] {
+        let r = auth::login(&db, &cache, &jwt, &settings, ip.parse().unwrap(), "alice", "wrong").await;
+        assert_eq!(matches!(r, Err(AppError::TooManyRequests(_))), throttled, "{ip}");
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn successful_logins_never_throttle(db: PgPool) {
+    common::seed_user(&db, "alice", "secret123").await;
+    let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "2"), ("RATE_LIMIT_LOGIN_USER_MAX", "2")]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    for _ in 0..5 {
+        auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await.expect("costs nothing");
+    }
+}
+
+/// Guesses from many addresses trip the per-username limit, for every address.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn failed_logins_are_limited_per_username(db: PgPool) {
+    common::seed_user(&db, "alice", "secret123").await;
+    let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "2"), ("RATE_LIMIT_LOGIN_USER_MAX", "3")]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    for i in 1..=3 {
+        let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, i));
+        let r = auth::login(&db, &cache, &jwt, &settings, ip, "alice", "wrong").await;
+        assert!(matches!(r, Err(AppError::Unauthorized(_))));
+    }
+    let r = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await;
+    assert!(matches!(r, Err(AppError::TooManyRequests(_))));
+}
+
+/// The answers are the same, `429` included, whether or not the username exists.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn throttling_does_not_reveal_whether_a_username_exists(db: PgPool) {
+    common::seed_user(&db, "alice", "secret123").await;
+    let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "2")]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    for _ in 0..4 {
+        let known = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "wrong").await.err().unwrap();
+        let unknown = auth::login(&db, &cache, &jwt, &settings, IP, "nobody", "wrong").await.err().unwrap();
+        assert_eq!(known.to_string(), unknown.to_string());
+    }
+}
+
+/// Guesses sent together all pass the first check: past the limit none may learn its outcome.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_burst_of_guesses_gets_no_more_answers_than_the_limit(db: PgPool) {
+    common::seed_user(&db, "alice", "secret123").await;
+    let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "2")]);
+    let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
+    let guesses = (0..8).map(|_| auth::login(&db, &cache, &jwt, &settings, IP, "alice", "wrong"));
+    let answered = futures_util::future::join_all(guesses)
+        .await
+        .into_iter()
+        .filter(|r| matches!(r, Err(AppError::Unauthorized(_))))
+        .count();
+    assert_eq!(answered, 2);
+}
+
+/// Over HTTP: behind a trusted proxy each forwarded client has its own registration limit; without the
+/// setting the header is ignored.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn registration_limit_follows_the_client_ip(db: PgPool) {
+    for (trusted, expected) in [("127.0.0.1", 200), ("", 429)] {
+        let settings = test_settings_with(&[
+            ("USE_RESOLVER", "false"),
+            ("RATE_LIMIT_REGISTER_MAX", "1"),
+            ("STARTER_PACK", ""),
+            ("TRUSTED_PROXIES", trusted),
+        ]);
+        let (addr, _, _) = common::federation::spawn_backend(db.clone(), settings).await;
+        let register = async |name: String, client: &str| {
+            reqwest::Client::new()
+                .post(format!("http://{addr}/api/public/register"))
+                .header("X-Forwarded-For", client)
+                .json(&serde_json::json!({
+                    "username": name, "email": format!("{name}@test.com"),
+                    "display_name": name, "password": "secret123",
+                }))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        };
+        let prefix = if trusted.is_empty() { "p" } else { "t" };
+        assert_eq!(register(format!("{prefix}1"), "198.51.100.1").await, 200);
+        assert_eq!(register(format!("{prefix}2"), "1.1.1.1, 198.51.100.1").await, 429);
+        assert_eq!(register(format!("{prefix}3"), "198.51.100.2").await, expected);
+    }
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -81,7 +183,7 @@ async fn refresh_rotates_token(db: PgPool) {
     let jwt = test_jwt(&settings);
     let cache = common::InMemoryCache::new();
 
-    let first = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123")
+    let first = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123")
         .await
         .unwrap();
 
@@ -103,7 +205,7 @@ async fn refresh_old_token_after_rotation_is_rejected(db: PgPool) {
     let jwt = test_jwt(&settings);
     let cache = common::InMemoryCache::new();
 
-    let first = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123")
+    let first = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123")
         .await
         .unwrap();
 
@@ -124,7 +226,7 @@ async fn logout_specific_token_revokes_it(db: PgPool) {
     let jwt = test_jwt(&settings);
     let cache = common::InMemoryCache::new();
 
-    let tokens = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123")
+    let tokens = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123")
         .await
         .unwrap();
 
@@ -162,9 +264,9 @@ async fn change_password_rejects_a_wrong_current_password(db: PgPool) {
     let settings = test_settings_with(&[]);
     let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
 
-    let r = auth::change_password(&db, &cache, &jwt, &settings, &user, "wrong", "brand-new-pw").await;
+    let r = auth::change_password(&db, &cache, &jwt, &settings, IP, &user, "wrong", "brand-new-pw").await;
     assert!(matches!(r, Err(AppError::Forbidden(_))));
-    auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.expect("password unchanged");
+    auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await.expect("password unchanged");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -173,7 +275,7 @@ async fn change_password_enforces_the_policy(db: PgPool) {
     let settings = test_settings_with(&[]);
     let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
 
-    let r = auth::change_password(&db, &cache, &jwt, &settings, &user, "secret123", "short").await;
+    let r = auth::change_password(&db, &cache, &jwt, &settings, IP, &user, "secret123", "short").await;
     assert!(matches!(r, Err(AppError::BadRequest(_))));
 }
 
@@ -183,16 +285,16 @@ async fn change_password_revokes_other_sessions(db: PgPool) {
     let user = alice(&db).await;
     let settings = test_settings_with(&[]);
     let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
-    let other = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.unwrap();
+    let other = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await.unwrap();
 
-    let fresh = auth::change_password(&db, &cache, &jwt, &settings, &user, "secret123", "brand-new-pw")
+    let fresh = auth::change_password(&db, &cache, &jwt, &settings, IP, &user, "secret123", "brand-new-pw")
         .await
         .expect("change should succeed");
 
     assert!(auth::refresh(&db, &jwt, &settings, &other.refresh_token).await.is_err());
     auth::refresh(&db, &jwt, &settings, &fresh.refresh_token).await.expect("fresh session lives");
-    assert!(auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.is_err());
-    auth::login(&db, &cache, &jwt, &settings, "alice", "brand-new-pw").await.expect("new password");
+    assert!(auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await.is_err());
+    auth::login(&db, &cache, &jwt, &settings, IP, "alice", "brand-new-pw").await.expect("new password");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -201,8 +303,8 @@ async fn change_password_shares_the_login_rate_limit(db: PgPool) {
     let settings = test_settings_with(&[("RATE_LIMIT_LOGIN_MAX", "1")]);
     let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
 
-    assert!(auth::login(&db, &cache, &jwt, &settings, "alice", "wrong").await.is_err());
-    let r = auth::change_password(&db, &cache, &jwt, &settings, &user, "secret123", "brand-new-pw").await;
+    assert!(auth::login(&db, &cache, &jwt, &settings, IP, "alice", "wrong").await.is_err());
+    let r = auth::change_password(&db, &cache, &jwt, &settings, IP, &user, "secret123", "brand-new-pw").await;
     assert!(matches!(r, Err(AppError::TooManyRequests(_))));
 }
 
@@ -223,7 +325,7 @@ async fn admin_password_reset_revokes_sessions(db: PgPool) {
     let user = alice(&db).await;
     let settings = test_settings_with(&[]);
     let (jwt, cache) = (test_jwt(&settings), common::InMemoryCache::new());
-    let session = auth::login(&db, &cache, &jwt, &settings, "alice", "secret123").await.unwrap();
+    let session = auth::login(&db, &cache, &jwt, &settings, IP, "alice", "secret123").await.unwrap();
     let admin = common::Api::with(
         &db,
         &settings,
@@ -237,5 +339,5 @@ async fn admin_password_reset_revokes_sessions(db: PgPool) {
     assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
 
     assert!(auth::refresh(&db, &jwt, &settings, &session.refresh_token).await.is_err());
-    auth::login(&db, &cache, &jwt, &settings, "alice", "reset-by-admin").await.expect("new password");
+    auth::login(&db, &cache, &jwt, &settings, IP, "alice", "reset-by-admin").await.expect("new password");
 }

@@ -2,9 +2,12 @@
 
 use crate::clients::BackendClient;
 use crate::config::{Config, setting_keys as sk};
+use crate::ratelimit::RateLimiter;
 use archypix_common::auth::JwtService;
+use archypix_common::client_ip::TrustedProxies;
 use archypix_common::routine::{RoutineStatus, TriggerAny};
 use moka::future::Cache;
+use axum::extract::FromRef;
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -37,6 +40,8 @@ pub struct AppState {
     pub backends: BackendClient,
     /// Spawned routines with live status + manual-trigger handles (feature 24 Routines tab).
     pub routine_registry: RoutineRegistry,
+    /// Per-client counters of the public registration route (feature 43 §4.5).
+    pub rate_limiter: RateLimiter,
 }
 
 impl AppState {
@@ -59,10 +64,18 @@ impl AppState {
             jwt,
             backends,
             routine_registry,
+            rate_limiter: RateLimiter::default(),
         }
     }
 
     pub fn global_domain(&self) -> String {
         self.config.get(sk::GLOBAL_DOMAIN)
+    }
+}
+
+impl FromRef<AppState> for TrustedProxies {
+    /// Validated at start-up; an unreadable list trusts nobody.
+    fn from_ref(state: &AppState) -> Self {
+        Self::parse(&state.config.get(sk::TRUSTED_PROXIES)).unwrap_or_default()
     }
 }

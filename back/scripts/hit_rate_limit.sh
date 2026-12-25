@@ -2,10 +2,9 @@
 #
 # Trip the login rate limiter on an open endpoint (feature 28 §9).
 #
-# Targets POST /api/auth/login, which is rate-limited per-username at
-# RATE_LIMIT_LOGIN_MAX attempts / RATE_LIMIT_LOGIN_WINDOW_SECS (defaults: 10 / 300s).
-# The limiter runs *before* credential verification, so wrong passwords still count —
-# we just fire the same username repeatedly and watch for the first HTTP 429.
+# Targets POST /api/auth/login, which counts failed logins per (username, client IP), at most
+# RATE_LIMIT_LOGIN_MAX per RATE_LIMIT_LOGIN_WINDOW_SECS (defaults: 10 / 300s).
+# We just fire the same username repeatedly and watch for the first HTTP 429.
 #
 # Usage:
 #   ./hit_rate_limit.sh                       # defaults: b1.archypix.test, 15 attempts
@@ -21,7 +20,7 @@ ATTEMPTS="${ATTEMPTS:-15}"
 URL="$BASE/api/auth/login"
 
 echo "→ Target:   $URL"
-echo "→ Username: $USERNAME  (bucket: login:$USERNAME)"
+echo "→ Username: $USERNAME"
 echo "→ Attempts: $ATTEMPTS"
 echo
 

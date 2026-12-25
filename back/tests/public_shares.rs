@@ -226,7 +226,7 @@ async fn anonymous_contribution_lands_owned_tagged_and_credited(db: PgPool) {
         &s,
         &state.routines.pipeline,
         &share,
-        "1.2.3.4",
+        "1.2.3.4".parse().unwrap(),
         &files,
     )
     .await
@@ -322,7 +322,7 @@ async fn contribution_dedup_rejects_hash_collision(db: PgPool) {
         &s,
         &state.routines.pipeline,
         &share,
-        "1.2.3.4",
+        "1.2.3.4".parse().unwrap(),
         &files,
     )
     .await
@@ -368,7 +368,7 @@ async fn upload_rejected_when_uploads_disabled(db: PgPool) {
             &s,
             &state.routines.pipeline,
             &share,
-            "1.2.3.4",
+            "1.2.3.4".parse().unwrap(),
             &files,
         )
         .await,

@@ -4,6 +4,7 @@
 pub mod api;
 pub mod clients;
 pub mod config;
+pub mod ratelimit;
 pub mod repository;
 pub mod routine;
 pub mod services;

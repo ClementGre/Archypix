@@ -76,7 +76,7 @@ account to brute-force.
 - **Allowed:** `GET`, `HEAD`, `OPTIONS`, and WebDAV `PROPFIND`.
 - **Allowed POSTs that only read**, matched on the full request path:
   - `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout` — they write refresh tokens to Postgres;
-    login is rate-limited per username (raise `RATE_LIMIT_LOGIN_MAX` on a demo, §10.1), and a daily
+    only failed logins are rate-limited, so the shared account is not throttled by use, and a daily
     `refresh_token_cleanup` routine deletes expired and revoked tokens;
   - `/api/authenticated/pictures/aggregate` (`PictureSelection` aggregates, feature 14);
   - `/api/public/shares/{token}/unlock`, `/api/public/shares/{token}/aggregate`;
@@ -409,8 +409,8 @@ several jobs concurrently. The script reports `warnings`.
 - The demo backend's `CORS_ORIGINS` must include `https://demo.archypix.com`, the demo front's origin.
 - The demo needs the ML worker with its models: without it nobody is named, the run never leaves
   `naming` before its timeout, and *Kinds* stays empty.
-- Login is rate-limited per username (`RATE_LIMIT_LOGIN_MAX`, default 10 per 5 min) and every
-  visitor signs in as the demo account: raise it on the demo backend.
+- Set `TRUSTED_PROXIES` as on any instance: failed logins are limited per client address, and every
+  visitor signs in as the demo account (feature 43 §4).
 
 ## 11. Open questions
 
