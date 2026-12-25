@@ -15,7 +15,7 @@ use crate::repository::pipeline::PipelineRepository;
 use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::user_settings::UserSettingsRepository;
 use crate::services;
-use crate::services::pictures::{self, PictureVariant, PresignFor};
+use crate::services::pictures::{self, PictureVariant, WorkerRead};
 use crate::state::AppState;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::transfer::ClaimQuery;
@@ -61,8 +61,8 @@ pub async fn claim_next_job(
         .map_err(|e| AppError::InternalServerError(format!("failed to parse job config: {e}")))?;
 
     if let JobConfig::MlAnalyze(ml) = &mut config {
-        let presigned_read = match bind_ml_analyze(&state, &picture, ml).await {
-            Ok(url) => url,
+        let read = match bind_ml_analyze(&state, &picture, ml).await {
+            Ok(read) => read,
             Err(e) => {
                 // Transient (owner unreachable): back to pending while the retry budget lasts.
                 JobRepository::fail(&state.db, job.id, claim_token, &e.to_string(), false).await?;
@@ -70,6 +70,7 @@ pub async fn claim_next_job(
             }
         };
         JobRepository::update_config(&state.db, job.id, &config).await?;
+        let (presigned_read, peer_read) = read.map(|r| (r.url, r.peer)).unzip();
         return Ok(Json(Some(ClaimJobResponse {
             job_id: job.id,
             job_type: job.job_type,
@@ -78,6 +79,7 @@ pub async fn claim_next_job(
             mime_type: None,
             config,
             presigned_read,
+            peer_read: peer_read.flatten(),
             presigned_writes: PresignedWrites::default(),
             claim_token,
             trace_context,
@@ -201,6 +203,7 @@ pub async fn claim_next_job(
         mime_type: picture.mime_type.clone(),
         config,
         presigned_read: Some(presigned_read),
+        peer_read: None,
         presigned_writes,
         claim_token,
         trace_context,
@@ -215,14 +218,14 @@ async fn bind_ml_analyze(
     state: &AppState,
     picture: &Picture,
     ml: &mut MlAnalyzeConfig,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<WorkerRead>, AppError> {
     *ml = services::ml::analyze_config(
         picture.id,
         picture.ml_key.clone(),
         picture.orientation,
         &state.settings,
     );
-    let presigned = pictures::presign_variant_for_picture(
+    let presigned = pictures::presign_for_worker(
         &state.db,
         state.cache.as_ref(),
         state.storage.as_ref(),
@@ -230,7 +233,6 @@ async fn bind_ml_analyze(
         &state.federation,
         picture,
         PictureVariant::Large,
-        PresignFor::Worker,
     )
     .await;
     match presigned {

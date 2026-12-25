@@ -316,7 +316,6 @@ pub async fn presign_public_picture(
         federation,
         &pic,
         variant,
-        pictures::PresignFor::Client,
     )
     .await
 }

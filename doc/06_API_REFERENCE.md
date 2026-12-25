@@ -3191,7 +3191,9 @@ All require a worker JWT (`WORKER_JWT_SECRET`, 300s TTL).
 An `ml_analyze` claim (feature 40 §5.2) binds `config.ml_key` / `config.orientation` to the picture's
 live state and `config.faces` to the instance `ml_faces_enabled` (persisted on the job), and sets
 `presigned_read` to the **`large` thumbnail** (`mime_type` is `null`), or `null` when there is none or it
-cannot be presigned. The product is recorded for the bound key (every row carrying it turns `analyzed`);
+cannot be presigned. When another instance gave that URL, the claim has `peer_read: { allowed_networks:
+string[]; https_only: boolean }`, the rules the worker must fetch it under (feature 07 §2.13); the field is
+absent for a file in the backend's own storage. The product is recorded for the bound key (every row carrying it turns `analyzed`);
 an analysis from another model set, with wrong dimensions or non-finite values is a `400`, and a dead
 job fails the key's pending rows:
 

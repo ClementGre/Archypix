@@ -4,6 +4,8 @@ pub mod models;
 mod resolve;
 mod shares;
 
+pub use shares::RemotePresign;
+
 use crate::clients::outbound::OutboundClient;
 use crate::infra::crypto::JwtService;
 use crate::infra::observability;

@@ -8,7 +8,7 @@ use crate::{body_json, post_no_auth};
 use archypix_back::infra::settings::{keys, test_settings_with};
 use archypix_back::repository::picture::PictureRepository;
 use archypix_back::repository::user_storage::UserStorageRepository;
-use archypix_back::services::pictures::{self, PictureVariant, PresignFor};
+use archypix_back::services::pictures::{self, PictureVariant};
 use archypix_back::state::AppState;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -155,7 +155,7 @@ async fn a_worker_is_not_given_a_private_address(db: PgPool) {
         sqlx::query("DELETE FROM users").execute(&db).await.unwrap();
         let Bob { received, state, .. } = bob_receiving_from(&db, peer).await;
         let pic = PictureRepository::find_by_id(&db, received).await.unwrap().unwrap();
-        let url = pictures::presign_variant_for_picture(
+        let url = pictures::presign_for_worker(
             &db,
             state.cache.as_ref(),
             state.storage.as_ref(),
@@ -163,7 +163,6 @@ async fn a_worker_is_not_given_a_private_address(db: PgPool) {
             &state.federation,
             &pic,
             PictureVariant::Large,
-            PresignFor::Worker,
         )
         .await;
         assert_eq!(url.is_ok_and(|u| u.is_some()), given, "{host}");

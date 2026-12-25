@@ -1,6 +1,6 @@
 use super::listing::truthful_cache_ttl;
 use super::*;
-use crate::clients::federation::FederationClient;
+use crate::clients::federation::{FederationClient, RemotePresign};
 use crate::domain::picture::Picture;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
@@ -11,6 +11,7 @@ use crate::repository::tag::TagRepository;
 use crate::services::users::find_local_user_id;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
+use archypix_common::transfer::PeerRead;
 use sqlx::PgPool;
 use tracing::trace;
 use uuid::Uuid;
@@ -34,33 +35,13 @@ pub async fn presign_picture_variant(
         return Err(AppError::NotFound);
     }
 
-    presign_variant_for_picture(
-        db,
-        cache,
-        storage,
-        settings,
-        federation,
-        &pic,
-        variant,
-        PresignFor::Client,
-    )
-    .await
+    presign_variant_for_picture(db, cache, storage, settings, federation, &pic, variant).await
 }
 
-/// Who will fetch a presigned URL: a client (public S3 endpoint, cached) or a worker
-/// (`S3_WORKERS_ENDPOINT`, never cached).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresignFor {
-    Client,
-    Worker,
-}
-
-/// Presign one already-authorized picture at `variant` (owned → local S3 key; same-backend received →
-/// the sender's key; cross-instance received → the picture's token + a remote presign). The single
-/// owned/received branch shared by the authenticated `presign_picture_variant` (ownership-gated) and
-/// the public-share presign (coverage-gated) — the caller does the authorization, this does the S3
-/// work + cache. Returns `None` for a thumbnail variant that doesn't exist yet. A cross-instance row is
-/// presigned by its owner whoever the URL is for.
+/// Presign one already-authorized picture at `variant` for a client. Shared by the authenticated
+/// `presign_picture_variant` (ownership-gated) and the public-share presign (coverage-gated) — the
+/// caller does the authorization, this does the S3 work + cache. Returns `None` for a thumbnail variant
+/// that doesn't exist yet.
 #[tracing::instrument(skip(db, cache, storage, settings, federation, pic), fields(picture_id = %pic.id))]
 pub async fn presign_variant_for_picture(
     db: &PgPool,
@@ -70,74 +51,108 @@ pub async fn presign_variant_for_picture(
     federation: &FederationClient,
     pic: &Picture,
     variant: PictureVariant,
-    audience: PresignFor,
 ) -> Result<Option<String>, AppError> {
-    // No thumbnail to presign (pending, or a non-thumbnailable format) → `None` so the client shows
-    // a file-type placeholder. The `original` always exists.
-    if variant.is_thumbnail() && pic.thumbnails_generated_at.is_none() {
+    if !variant_exists(pic, variant) {
         return Ok(None);
     }
 
     // Single cache check for all picture types (owned, same-backend share, cross-instance share).
-    let cached = audience == PresignFor::Client;
-    if cached
-        && let Some(url) = cache
-            .get_str(RedisKey::PictureUrl(pic.id, variant.as_str()))
-            .await?
-    {
+    let key = RedisKey::PictureUrl(pic.id, variant.as_str());
+    if let Some(url) = cache.get_str(key).await? {
         trace!("presign cache hit");
         return Ok(Some(url));
     }
 
-    // `(url, remote_expires_at)` — the remote expiry (if any) bounds the cache lifetime (§10).
-    let (url, remote_expires_at): (String, Option<i64>) =
-        match locate_bytes(db, cache, settings, pic).await? {
-            PictureBytes::Local(key) => {
-                let bucket = variant.bucket(settings);
-                let url = match audience {
-                    PresignFor::Client => storage.presign_get(&bucket, &key).await?,
-                    PresignFor::Worker => storage.presign_get_worker(&bucket, &key).await?,
-                };
-                (url, None)
-            }
-            PictureBytes::Remote(picture_token) => {
-                // Owner is on a different backend — authorise via the picture's own token and call
-                // remote. A transient owner-unreachable failure surfaces as `503` (§3.3), distinct from
-                // `Ok(None)` (no thumbnail exists), so the frontend shows a retryable error.
-                let mut urls = federation
-                    .presign_remote_pictures(
-                        pic.owner_username.as_deref().unwrap_or_default(),
-                        pic.owner_instance_domain.as_deref().unwrap_or_default(),
-                        &[(picture_token, variant.as_str())],
-                    )
-                    .await?;
-                let remote = urls.remove(&picture_token).ok_or_else(|| {
-                    AppError::InternalServerError(format!(
-                        "Remote backend did not return presigned URL for picture {}",
-                        pic.id
-                    ))
-                })?;
-                if audience == PresignFor::Worker {
-                    federation.outbound().check(&remote.url).await?;
-                }
-                (remote.url, remote.expires_at)
-            }
-        };
+    // The remote expiry (if any) bounds the cache lifetime (§10).
+    let (url, remote_expires_at) = match locate_bytes(db, cache, settings, pic).await? {
+        PictureBytes::Local(key) => {
+            (storage.presign_get(&variant.bucket(settings), &key).await?, None)
+        }
+        PictureBytes::Remote(token) => {
+            let remote = presign_at_owner(federation, pic, token, variant).await?;
+            (remote.url, remote.expires_at)
+        }
+    };
 
     let ttl = settings
         .get(keys::S3_PRESIGN_TTL_SECS)
         .saturating_sub(settings.get(keys::S3_PRESIGN_CACHE_MARGIN_SECS));
     let cache_ttl = truthful_cache_ttl(ttl, remote_expires_at);
-    if cached && cache_ttl > 0 {
-        cache
-            .set_str_ex(
-                RedisKey::PictureUrl(pic.id, variant.as_str()),
-                &url,
-                cache_ttl,
-            )
-            .await?;
+    if cache_ttl > 0 {
+        let key = RedisKey::PictureUrl(pic.id, variant.as_str());
+        cache.set_str_ex(key, &url, cache_ttl).await?;
     }
     Ok(Some(url))
+}
+
+/// A URL for a worker to read, and the rules it must follow when another instance named that URL.
+#[derive(Debug)]
+pub struct WorkerRead {
+    pub url: String,
+    pub peer: Option<PeerRead>,
+}
+
+/// [`presign_variant_for_picture`] for a worker: own storage through `S3_WORKERS_ENDPOINT`, no cache.
+#[tracing::instrument(skip(db, cache, storage, settings, federation, pic), fields(picture_id = %pic.id))]
+pub async fn presign_for_worker(
+    db: &PgPool,
+    cache: &dyn Cache,
+    storage: &dyn Storage,
+    settings: &Settings,
+    federation: &FederationClient,
+    pic: &Picture,
+    variant: PictureVariant,
+) -> Result<Option<WorkerRead>, AppError> {
+    if !variant_exists(pic, variant) {
+        return Ok(None);
+    }
+    Ok(Some(match locate_bytes(db, cache, settings, pic).await? {
+        PictureBytes::Local(key) => WorkerRead {
+            url: storage.presign_get_worker(&variant.bucket(settings), &key).await?,
+            peer: None,
+        },
+        PictureBytes::Remote(token) => {
+            let remote = presign_at_owner(federation, pic, token, variant).await?;
+            federation.outbound().check(&remote.url).await?;
+            WorkerRead {
+                url: remote.url,
+                peer: Some(PeerRead {
+                    allowed_networks: settings.get(keys::FEDERATION_ALLOWED_PRIVATE_NETWORKS),
+                    https_only: settings.get(keys::FEDERATION_USE_HTTPS),
+                }),
+            }
+        }
+    }))
+}
+
+/// No thumbnail to presign (pending, or a non-thumbnailable format) → the client shows a file-type
+/// placeholder. The `original` always exists.
+fn variant_exists(pic: &Picture, variant: PictureVariant) -> bool {
+    !variant.is_thumbnail() || pic.thumbnails_generated_at.is_some()
+}
+
+/// Ask the owner's backend, authorised by the picture's own token. A transient owner-unreachable
+/// failure surfaces as `503` (§3.3), distinct from "no thumbnail exists", so the frontend can retry.
+async fn presign_at_owner(
+    federation: &FederationClient,
+    pic: &Picture,
+    token: Uuid,
+    variant: PictureVariant,
+) -> Result<RemotePresign, AppError> {
+    federation
+        .presign_remote_pictures(
+            pic.owner_username.as_deref().unwrap_or_default(),
+            pic.owner_instance_domain.as_deref().unwrap_or_default(),
+            &[(token, variant.as_str())],
+        )
+        .await?
+        .remove(&token)
+        .ok_or_else(|| {
+            AppError::InternalServerError(format!(
+                "Remote backend did not return presigned URL for picture {}",
+                pic.id
+            ))
+        })
 }
 
 /// Where a picture's bytes are read from.

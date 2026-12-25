@@ -275,7 +275,8 @@ cross-instance copy.
   `WEBDAV_MAX_UPLOAD_BYTES` and the quota left, and recorded with its real size.
 - `POST /api/federation/auth/request` is limited per client IP (`FEDERATION_AUTH_RATE_MAX`) and does not
   relay what the named domain answered.
-- A presigned URL handed to a worker is checked first; the worker resolves the name again itself.
+- A presigned URL handed to a worker is checked first, and the claim carries the same rules (`peer_read`):
+  the worker applies them when it connects and on each redirect.
 
 ### 2.14 — [FIXED] The shared resolver secret only signs pushes
 

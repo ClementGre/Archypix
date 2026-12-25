@@ -1218,6 +1218,7 @@ async fn claim_and_record_ml(
     let body = claim_ml(app, token).await;
     assert_eq!(body["job_id"], job_id.to_string());
     assert_eq!(body["presigned_read"], read_url);
+    assert!(body.get("peer_read").is_none(), "this backend's own storage");
     assert!(
         body["mime_type"].is_null(),
         "the read is the WebP thumbnail"
@@ -1313,6 +1314,53 @@ async fn ml_analyze_claim_of_a_same_backend_received_picture(db: PgPool) {
     let job_id = enqueue_ml(&db, bob_id, received).await;
     let url = format!("http://mock-s3-worker/{large}/{alice_id}/{owned}?sig=get");
     claim_and_record_ml(&app, &db, &token, job_id, "f11e:1", 1, &url).await;
+}
+
+/// A picture of another instance is read at the URL that instance gave: the claim says so and carries
+/// the rules, or the worker would fetch it unguarded.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ml_analyze_claim_of_a_peers_picture_carries_the_read_rules(db: PgPool) {
+    let peer = axum::Router::new().fallback(async |axum::Json(body): axum::Json<Value>| {
+        let token = &body["pictures"][0]["picture_token"];
+        let url = "http://127.0.0.1:1/large";
+        axum::Json(serde_json::json!({
+            "urls": [{ "picture_token": token, "url": url, "expires_at": null }]
+        }))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, peer).await });
+
+    let settings = test_settings_with(&[
+        ("FEDERATION_ALLOWED_PRIVATE_NETWORKS", "127.0.0.1,10.0.0.0/8"),
+        ("FEDERATION_USE_HTTPS", "false"),
+    ]);
+    let cache = std::sync::Arc::new(common::InMemoryCache::new());
+    common::federation::seed_backend_url(&cache, "alice", "a.test", &peer_url).await;
+    let app = archypix_back::api::routes(settings.clone())
+        .with_state(common::test_app_state_with_cache(db.clone(), &settings, cache));
+    let bob = common::seed_user(&db, "bob", "pass").await;
+    let received = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pictures (id, local_user_id, remote_picture_id, owner_username,
+                owner_instance_domain, thumbnails_generated_at, exif_sync_status)
+         VALUES ($1, $2, $3, 'alice', 'a.test', now(), 'synced')",
+    )
+    .bind(received)
+    .bind(bob)
+    .bind(Uuid::new_v4().to_string())
+    .execute(&db)
+    .await
+    .unwrap();
+    common::receive_from_peer(&db, (bob, received), "alice", "a.test", Uuid::new_v4()).await;
+    enqueue_ml(&db, bob, received).await;
+
+    let claim = claim_ml(&app, &worker_token(&settings)).await;
+    assert_eq!(claim["presigned_read"], "http://127.0.0.1:1/large");
+    assert_eq!(
+        claim["peer_read"],
+        serde_json::json!({ "allowed_networks": ["127.0.0.1", "10.0.0.0/8"], "https_only": false })
+    );
 }
 
 /// No thumbnail → no read URL (the worker fails the job), and a mismatched product is refused.

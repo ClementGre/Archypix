@@ -47,6 +47,9 @@ pub struct ClaimJobResponse {
     /// Presigned GET URL of the file the job reads: the original (thumbnail, edit) or the `large`
     /// thumbnail (`ml_analyze`). `None` when there is nothing to read.
     pub presigned_read: Option<String>,
+    /// Set when `presigned_read` was named by another instance: how the worker must fetch it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_read: Option<PeerRead>,
     /// Presigned PUT URLs for output artifacts the worker must upload.
     pub presigned_writes: PresignedWrites,
     /// One-time token issued at claim time. The worker must echo it back in every
@@ -57,6 +60,15 @@ pub struct ClaimJobResponse {
     /// `None` when tracing is disabled or no context was active at enqueue time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace_context: Option<std::collections::HashMap<String, String>>,
+}
+
+/// The backend's rules for a URL another instance named (feature 07 §2.13).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeerRead {
+    /// `FEDERATION_ALLOWED_PRIVATE_NETWORKS`.
+    pub allowed_networks: Vec<String>,
+    /// `FEDERATION_USE_HTTPS`.
+    pub https_only: bool,
 }
 
 /// Typed presigned PUT URL map.
