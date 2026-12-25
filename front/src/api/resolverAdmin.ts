@@ -22,11 +22,7 @@ async function refreshSession(): Promise<string> {
     const {data} = await axios.post<ResolverSession>(`${resolverBase()}/api/resolver-admin/refresh`, {
         refresh_token: refreshToken,
     })
-    useResolverAuthStore.getState().setSession({
-        sessionToken: data.session_token,
-        refreshToken: data.refresh_token,
-        expiresInSecs: data.expires_in_secs,
-    })
+    useResolverAuthStore.getState().setSession(data)
     return data.session_token
 }
 
@@ -77,6 +73,12 @@ export async function login(token: string): Promise<ResolverSession> {
 
 export async function refresh(refresh_token: string): Promise<ResolverSession> {
     const {data} = await axios.post<ResolverSession>(`${resolverBase()}/api/resolver-admin/refresh`, {refresh_token})
+    return data
+}
+
+/** Replaces the operator token (`409` when the environment sets it); the response continues this session. */
+export async function rotateOperatorToken(): Promise<ResolverSession & { token: string }> {
+    const {data} = await resolverClient.post<ResolverSession & { token: string }>('/api/resolver-admin/operator-token/rotate')
     return data
 }
 

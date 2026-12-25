@@ -1,15 +1,14 @@
 import {type ReactNode, useState} from 'react'
-import {Check, Copy, Eye, EyeOff, Loader2, RefreshCw} from 'lucide-react'
+import {Loader2, RefreshCw} from 'lucide-react'
 import {toast} from 'sonner'
 import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,} from '@/components/ui/dialog'
 import {Button} from '@/components/ui/button'
-import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Switch} from '@/components/ui/switch'
+import {CopyField} from '@/components/common/CopyField'
 import {useWebdav, useWebdavMutations} from '@/hooks/useHierarchies'
 import {apiErrorMessage} from '@/api/client'
 import {useAuthStore} from '@/stores/auth'
-import {copyText} from '@/lib/utils'
 
 /** Mount-info popup: the WebDAV URL + token (hidden by default), a regenerate button and a use_redirect toggle. */
 export function WebdavDialog({hierarchyId, trigger}: { hierarchyId: string; trigger: ReactNode }) {
@@ -37,7 +36,6 @@ function WebdavBody({hierarchyId}: { hierarchyId: string }) {
     const {regenerate, setUseRedirect} = useWebdavMutations(hierarchyId)
     const username = useAuthStore((s) => s.user?.username)
     const [showToken, setShowToken] = useState(false)
-    const [copied, setCopied] = useState<'url' | 'username' | 'token' | null>(null)
 
     if (isPending) {
         return (
@@ -50,16 +48,6 @@ function WebdavBody({hierarchyId}: { hierarchyId: string }) {
         return <p className="py-4 text-sm text-muted-foreground">{apiErrorMessage(error)}</p>
     }
 
-    const webdavUsername = username ? `@${username}` : ''
-
-    const copy = (what: 'url' | 'username' | 'token', value: string) => {
-        void copyText(value).then((ok) => {
-            if (!ok) return toast.error('Could not copy to clipboard')
-            setCopied(what)
-            setTimeout(() => setCopied((c) => (c === what ? null : c)), 1500)
-        })
-    }
-
     return (
         <div className="space-y-4">
             {!data.enabled && (
@@ -68,74 +56,12 @@ function WebdavBody({hierarchyId}: { hierarchyId: string }) {
                 </p>
             )}
 
-            {/* Mount URL */}
-            <div className="space-y-1.5">
-                <Label htmlFor="webdav-url">Mount URL</Label>
-                <div className="flex gap-2">
-                    <Input id="webdav-url" readOnly value={data.url} className="font-mono text-xs"/>
-                    <Button
-                        variant="outline"
-                        size="icon"
-                        className="shrink-0"
-                        onClick={() => copy('url', data.url)}
-                        aria-label="Copy URL"
-                        title="Copy URL"
-                    >
-                        {copied === 'url' ? <Check className="h-4 w-4"/> : <Copy className="h-4 w-4"/>}
-                    </Button>
-                </div>
-            </div>
-
-            {/* Username */}
-            <div className="space-y-1.5">
-                <Label htmlFor="webdav-username">Username</Label>
-                <div className="flex gap-2">
-                    <Input id="webdav-username" readOnly value={webdavUsername} className="font-mono text-xs"/>
-                    <Button
-                        variant="outline"
-                        size="icon"
-                        className="shrink-0"
-                        onClick={() => copy('username', webdavUsername)}
-                        aria-label="Copy username"
-                        title="Copy username"
-                    >
-                        {copied === 'username' ? <Check className="h-4 w-4"/> : <Copy className="h-4 w-4"/>}
-                    </Button>
-                </div>
-            </div>
+            <CopyField id="webdav-url" label="Mount URL" value={data.url}/>
+            <CopyField id="webdav-username" label="Username" value={username ? `@${username}` : ''}/>
 
             {/* Token */}
             <div className="space-y-1.5">
-                <Label htmlFor="webdav-token">Password (token)</Label>
-                <div className="flex gap-2">
-                    <Input
-                        id="webdav-token"
-                        readOnly
-                        type={showToken ? 'text' : 'password'}
-                        value={data.token}
-                        className="font-mono text-xs"
-                    />
-                    <Button
-                        variant="outline"
-                        size="icon"
-                        className="shrink-0"
-                        onClick={() => setShowToken((s) => !s)}
-                        aria-label={showToken ? 'Hide token' : 'Show token'}
-                        title={showToken ? 'Hide token' : 'Show token'}
-                    >
-                        {showToken ? <EyeOff className="h-4 w-4"/> : <Eye className="h-4 w-4"/>}
-                    </Button>
-                    <Button
-                        variant="outline"
-                        size="icon"
-                        className="shrink-0"
-                        onClick={() => copy('token', data.token)}
-                        aria-label="Copy token"
-                        title="Copy token"
-                    >
-                        {copied === 'token' ? <Check className="h-4 w-4"/> : <Copy className="h-4 w-4"/>}
-                    </Button>
-                </div>
+                <CopyField id="webdav-token" label="Password (token)" value={data.token} shown={showToken} onShownChange={setShowToken}/>
                 <Button
                     variant="ghost"
                     size="sm"

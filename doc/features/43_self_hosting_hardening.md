@@ -346,7 +346,7 @@ A fresh install has no users when the migration runs, so it gets the closed defa
 ## 8. Work-breakdown
 
 1. [ ] `ensure_seeded` per §3.1 (verify instead of comparing salted hashes; clear refresh on replace).
-2. [ ] Rotate endpoint + dashboard action (§3.2).
+2. [ ] Rotate endpoint + dashboard action (§3.2). The dashboard action is built.
 3. [ ] `archypix-resolver reset-operator-token` (§3.3); fix the setting's help text.
 4. [x] `common`: `client_ip` + `ip_bucket` + `TRUSTED_PROXIES` parsing, unit-tested (§4.2–4.3).
 5. [x] Backend `ClientIp` extractor; switch the per-IP limiters to it (§4.4).

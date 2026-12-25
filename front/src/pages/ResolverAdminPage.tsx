@@ -30,12 +30,7 @@ function useSessionKeepAlive() {
         const delay = Math.max(5_000, expiresAt - Date.now() - 60_000)
         const t = setTimeout(async () => {
             try {
-                const s = await refreshSession(refreshToken)
-                useResolverAuthStore.getState().setSession({
-                    sessionToken: s.session_token,
-                    refreshToken: s.refresh_token,
-                    expiresInSecs: s.expires_in_secs,
-                })
+                useResolverAuthStore.getState().setSession(await refreshSession(refreshToken))
             } catch {
                 // The 401 interceptor handles a hard expiry; nothing to do here.
             }

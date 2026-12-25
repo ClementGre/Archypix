@@ -689,11 +689,11 @@ proxy `AdminClientProvider`, so create/edit/quota/delete/audit route to the righ
 field×backend table with an info popover + per-field set-all fan-out), `ResolverSettingsTab`, `ResolverRoutinesTab` (reuses the shared
 `RoutinesView`),
 `ResolverInvitesTab` (grouped by creator + instance-pin). The header is compact with an auto-refresh toggle, a cache-clearing refresh, and a
-back-to-{instance}-admin button when a user session exists. `AdminDashboard` takes an `extraTabs` callback slot so resolver-specific tabs inject
+back-to-{instance}-admin button when a user session exists. `RotateOperatorToken` (Settings tab, feature 43 §3.2) replaces the operator token and shows the new one once. `AdminDashboard` takes an `extraTabs` callback slot so resolver-specific tabs inject
 without
 leaking into the shared dashboard.
 
-**`common/`** — `ConfirmDialog` (AlertDialog wrapper gating sensitive actions), `InfoPopover` (the (i) button + popover,
+**`common/`** — `ConfirmDialog` (AlertDialog wrapper gating sensitive actions), `Notice` (a boxed message in a form or card), `CopyField` (a read-only value to copy, optionally masked), `InfoPopover` (the (i) button + popover,
 also behind the admin `FieldInfoPopover`), `ScoreInput` (an ML score threshold edited as a percentage on a `ScoreScale`, the raw
 score stored), `ContactInput` (feature 26 — a `@user:domain`
 contact autocomplete drawn from the user's incoming + outgoing share partners, with a best-effort existence check

@@ -1,4 +1,5 @@
 import {create} from 'zustand'
+import type {ResolverSession} from '@/lib/types'
 
 /**
  * Resolver operator session (feature 24 §2/§4) — a *separate* identity from user auth. The operator
@@ -18,7 +19,7 @@ interface ResolverAuthState {
     resolverUrl: string | null
 
     setResolverUrl: (url: string) => void
-    setSession: (s: { sessionToken: string; refreshToken: string; expiresInSecs: number }) => void
+    setSession: (s: ResolverSession) => void
     clear: () => void
 }
 
@@ -50,8 +51,8 @@ export const useResolverAuthStore = create<ResolverAuthState>((set, get) => ({
         const {sessionToken, refreshToken, expiresAt} = get()
         persist({sessionToken, refreshToken, expiresAt, resolverUrl})
     },
-    setSession: ({sessionToken, refreshToken, expiresInSecs}) => {
-        const expiresAt = Date.now() + expiresInSecs * 1000
+    setSession: ({session_token: sessionToken, refresh_token: refreshToken, expires_in_secs}) => {
+        const expiresAt = Date.now() + expires_in_secs * 1000
         set({sessionToken, refreshToken, expiresAt})
         persist({sessionToken, refreshToken, expiresAt, resolverUrl: get().resolverUrl})
     },

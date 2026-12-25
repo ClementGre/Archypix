@@ -12,6 +12,7 @@ import {
     patchSetting,
     resetSetting,
     revokeInvite,
+    rotateOperatorToken,
     setCapacity,
     triggerRoutine,
 } from '@/api/resolverAdmin'
@@ -21,6 +22,15 @@ import {useResolverAuthStore} from '@/stores/resolverAuth'
 /** Whether the operator has a live resolver session (drives the dashboard vs. login gate). */
 export function useResolverSession() {
     return useResolverAuthStore((s) => s.sessionToken)
+}
+
+export function useRotateOperatorToken() {
+    return useMutation({
+        mutationFn: rotateOperatorToken,
+        onSuccess: (data) => useResolverAuthStore.getState().setSession(data),
+        // The new token leaves memory with its dialog.
+        gcTime: 0,
+    })
 }
 
 export function useResolverOverview(opts: { refetchInterval?: number | false } = {}) {

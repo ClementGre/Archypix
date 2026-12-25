@@ -92,6 +92,9 @@ export function isDemoReadOnly(error: unknown): boolean {
         && (error.response.data as { error?: string } | undefined)?.error === 'demo_read_only'
 }
 
+/** The HTTP status an axios error came back with, if any. */
+export const errorStatus = (error: unknown) => (axios.isAxiosError(error) ? error.response?.status : undefined)
+
 /** Extract a human-readable message from an axios error for toasts. */
 export function apiErrorMessage(error: unknown, fallback = 'Something went wrong'): string {
     if (isDemoReadOnly(error)) return DEMO_READ_ONLY

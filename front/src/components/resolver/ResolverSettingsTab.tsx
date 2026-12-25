@@ -1,5 +1,6 @@
 import {Skeleton} from '@/components/ui/skeleton'
 import {SettingsPanel} from '@/components/admin/SettingsPanel'
+import {RotateOperatorToken} from '@/components/resolver/RotateOperatorToken'
 import {useResolverSettings, useResolverSettingMutations} from '@/hooks/useResolverAdmin'
 
 /** The resolver's own runtime config (selection strategy, registration mode, CORS, routine intervals…). */
@@ -13,9 +14,12 @@ export function ResolverSettingsTab() {
 
     return (
         <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-                The resolver's own configuration. Fields set by an environment variable are locked and read-only.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-muted-foreground">
+                    The resolver's own configuration. Fields set by an environment variable are locked and read-only.
+                </p>
+                <RotateOperatorToken/>
+            </div>
             <SettingsPanel
                 fields={data}
                 onPatch={(key, value) => patch.mutateAsync({key, value}).then(() => undefined)}

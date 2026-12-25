@@ -41,8 +41,7 @@ export function ResolverLogin() {
                 return
             }
             setResolverUrl(info.api_url)
-            const s = await login(token.trim())
-            setSession({sessionToken: s.session_token, refreshToken: s.refresh_token, expiresInSecs: s.expires_in_secs})
+            setSession(await login(token.trim()))
             toast.success('Signed in to the fleet dashboard')
         } catch (e) {
             toast.error('Login failed', {description: apiErrorMessage(e)})
