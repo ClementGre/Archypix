@@ -4,12 +4,15 @@ use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::{self, keys};
 use crate::repository::auth::{CredentialRepository, RefreshTokenRepository};
+use crate::repository::invite::InviteRepository;
 use crate::repository::picture::PictureRepository;
 use crate::repository::user::UserRepository;
 use crate::repository::user_storage::UserStorageRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
+use archypix_common::registration::{RegistrationError, RegistrationMode, authorize_registration};
 use archypix_common::settings::Settings;
-use sqlx::PgPool;
+use chrono::Utc;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 /// Cache-aside lookup: returns the local UUID for `username@instance` if that user lives
@@ -104,8 +107,52 @@ pub async fn create_user(db: &PgPool, new: NewUser<'_>) -> Result<User, AppError
             return Err(gone());
         }
     }
+    let user = insert(&mut tx, new, &password_hash).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(user)
+}
+
+/// Create the account of someone who registers. The invite is used in the same transaction: a signup that
+/// fails leaves it as it was.
+#[tracing::instrument(skip_all, fields(username = %new.username))]
+pub async fn register(
+    db: &PgPool,
+    mode: RegistrationMode,
+    invite_code: Option<&str>,
+    new: NewUser<'_>,
+) -> Result<User, AppError> {
+    new.validate()?;
+    let code = invite_code.map(str::trim).filter(|c| !c.is_empty());
+    let invite = match code {
+        Some(code) => InviteRepository::find(db, code).await?,
+        None => None,
+    };
+    let refused = |e: RegistrationError| AppError::BadRequest(e.to_string());
+    let invite = authorize_registration(mode, invite.as_ref(), code.is_some(), Utc::now())
+        .map_err(refused)?;
+    let password_hash = policy_hash(new.password).await?;
+
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    let used = match invite {
+        Some(invite) => InviteRepository::redeem(&mut *tx, &invite.code).await?,
+        None => None,
+    };
+    if used.is_none() && mode.requires_invite() {
+        return Err(refused(RegistrationError::InviteExhausted)); // taken by another signup meanwhile
+    }
+    let new = NewUser { invited_by: used.as_ref().map(|i| i.created_by.as_str()), ..new };
+    let user = insert(&mut tx, new, &password_hash).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(user)
+}
+
+async fn insert(
+    tx: &mut Transaction<'_, Postgres>,
+    new: NewUser<'_>,
+    password_hash: &str,
+) -> Result<User, AppError> {
     let user = UserRepository::create(
-        &mut *tx,
+        &mut **tx,
         new.username,
         new.email,
         new.display_name,
@@ -113,12 +160,10 @@ pub async fn create_user(db: &PgPool, new: NewUser<'_>) -> Result<User, AppError
         new.invited_by,
     )
     .await?;
-    CredentialRepository::upsert_password(&mut *tx, user.id, &password_hash).await?;
+    CredentialRepository::upsert_password(&mut **tx, user.id, password_hash).await?;
     if let Some(quota) = new.quota_bytes.filter(|q| *q > 0) {
-        UserStorageRepository::set_quota(&mut *tx, user.id, Some(quota)).await?;
+        UserStorageRepository::set_quota(&mut **tx, user.id, Some(quota)).await?;
     }
-    tx.commit().await.map_err(map_sqlx_error)?;
-
     Ok(user)
 }
 

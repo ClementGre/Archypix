@@ -112,7 +112,10 @@ impl InviteRepository {
     /// the redeemed invite (its `created_by` becomes the new user's `invited_by`). `None` means the
     /// code is unknown, expired, or exhausted. `max_uses = 0` is a **tracking invite** (open-mode
     /// referral): never exhausted, redeemed purely for provenance.
-    pub async fn redeem(db: &PgPool, code: &str) -> Result<Option<Invite>, AppError> {
+    pub async fn redeem<'e, E>(ex: E, code: &str) -> Result<Option<Invite>, AppError>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
         let row = sqlx::query!(
             r#"UPDATE invites SET uses = uses + 1
                WHERE code = $1
@@ -121,7 +124,7 @@ impl InviteRepository {
                RETURNING code, max_uses, uses, expires_at, created_by"#,
             code
         )
-            .fetch_optional(db)
+            .fetch_optional(ex)
             .await
             .map_err(|e| AppError::InternalServerError(e.to_string()))?;
         Ok(row.map(|r| Invite {

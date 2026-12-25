@@ -1,7 +1,6 @@
 use crate::api::middleware::auth_user::AuthUser;
 use crate::infra::ratelimit;
 use crate::infra::settings::keys;
-use crate::repository::invite::InviteRepository;
 use crate::repository::user::UserRepository;
 use crate::services::{self, users::NewUser};
 use crate::state::AppState;
@@ -53,16 +52,15 @@ pub async fn register(
 
     // Registration mode + invite gate (feature 23 §6). Standalone-only path; the resolver enforces
     // this in resolver deployments.
-    let invited_by = enforce_registration(&state, payload.invite_code.as_deref()).await?;
-
-    let user = services::users::create_user(
+    let user = services::users::register(
         &state.db,
+        state.settings.get(keys::REGISTRATION_MODE),
+        payload.invite_code.as_deref(),
         NewUser {
             username: &payload.username,
             email: &payload.email,
             display_name: &payload.display_name,
             password: &payload.password,
-            invited_by: invited_by.as_deref(),
             quota_bytes: Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
             ..Default::default()
         },
@@ -126,38 +124,6 @@ pub async fn setup(
         username: user.username,
         global_domain: state.settings.get(keys::GLOBAL_DOMAIN),
     }))
-}
-
-/// Enforce the current registration mode and redeem an invite if required. Returns the inviter
-/// username (the future `users.invited_by`), if any.
-async fn enforce_registration(
-    state: &AppState,
-    invite_code: Option<&str>,
-) -> Result<Option<String>, AppError> {
-    let mode = state.settings.get(keys::REGISTRATION_MODE);
-    let code = invite_code.map(str::trim).filter(|c| !c.is_empty());
-    if mode.requires_invite() {
-        let code = code.ok_or_else(|| {
-            AppError::BadRequest("an invite code is required to register".to_string())
-        })?;
-        match InviteRepository::redeem(&state.db, code).await? {
-            // A tracking referral link is not a real invite in a gated mode (feature 23 §6).
-            Some(inv) if inv.is_tracking() => Err(AppError::BadRequest(
-                "the invite code is invalid, expired, or has no remaining uses".to_string(),
-            )),
-            Some(inv) => Ok(Some(inv.created_by)),
-            None => Err(AppError::BadRequest(
-                "the invite code is invalid, expired, or has no remaining uses".to_string(),
-            )),
-        }
-    } else if let Some(code) = code {
-        // Open mode: honour a valid invite for provenance, silently ignore an invalid one.
-        Ok(InviteRepository::redeem(&state.db, code)
-            .await?
-            .map(|inv| inv.created_by))
-    } else {
-        Ok(None)
-    }
 }
 
 /// What anyone may read of a user.

@@ -1,8 +1,10 @@
 mod common;
 
 use archypix_back::infra::settings::test_settings_with;
+use archypix_back::repository::invite::InviteRepository;
 use archypix_back::services::users;
 use archypix_common::error::AppError;
+use archypix_common::registration::RegistrationMode;
 use sqlx::PgPool;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -93,4 +95,32 @@ async fn the_public_profile_holds_names_only(db: PgPool) {
     let mut fields: Vec<_> = profile.keys().map(String::as_str).collect();
     fields.sort();
     assert_eq!(fields, ["display_name", "username"]);
+}
+
+/// A single-use invite makes one account, and a signup that fails does not use it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_invite_is_used_by_the_account_it_makes(db: PgPool) {
+    common::seed_user(&db, "alice", "pw").await;
+    InviteRepository::create(&db, "one", Some(1), None, "alice").await.unwrap();
+    let register = async |name: &str, code: Option<&str>| {
+        let email = format!("{name}@test.com");
+        let new = new_user(name, &email, "New", "secret123");
+        users::register(&db, RegistrationMode::Invite, code, new).await
+    };
+    let uses = async || InviteRepository::find(&db, "one").await.unwrap().unwrap().uses;
+
+    assert!(matches!(register("bob", None).await, Err(AppError::BadRequest(_))));
+    assert!(matches!(register("alice", Some("one")).await, Err(AppError::Conflict(_))));
+    assert!(matches!(register("Bad Name", Some("one")).await, Err(AppError::BadRequest(_))));
+    assert_eq!(uses().await, 0);
+
+    let (a, b) = tokio::join!(register("bob", Some("one")), register("carol", Some("one")));
+    assert_eq!(a.is_ok() as u8 + b.is_ok() as u8, 1, "{a:?} {b:?}");
+    let invited_by: Option<String> = sqlx::query_scalar("SELECT invited_by FROM users WHERE id = $1")
+        .bind(a.or(b).unwrap().id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(invited_by.as_deref(), Some("alice"));
+    assert_eq!(uses().await, 1);
 }
