@@ -38,8 +38,8 @@ export function StatusBar() {
     return (
         <footer
             className="sticky bottom-0 z-10 shrink-0 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] text-[11px] text-muted-foreground">
-            <DemoStatus className="flex h-6 border-b border-border px-3 md:hidden"/>
-            <div className="flex h-7 items-center gap-3 px-3">
+            <DemoStatus className="demo-row flex h-6 border-b border-border px-3 md:hidden"/>
+            <div className="flex h-7 items-center gap-3 px-3 whitespace-nowrap">
                 {/* Storage usage (feature 22): segmented bar (originals/versions/trashed). Quota total only shown when set. */}
                 <button
                     onClick={() => navigate('/settings?tab=storage')}
@@ -54,7 +54,7 @@ export function StatusBar() {
                                 breakdown={storage.breakdown}
                                 quotaBytes={quota}
                                 usedBytes={used}
-                                className="w-20 rounded-full"
+                                className="w-20 rounded-full max-md:w-12"
                             />
                             {quota && quota > 0 && <span className="tabular-nums">{formatBytes(quota)}</span>}
                         </>
@@ -82,7 +82,7 @@ export function StatusBar() {
                         </span>
                     )}
                     {isGallery && selectedCount > 0 && (
-                        <span className="font-medium text-foreground tabular-nums">{selectedCount} selected</span>
+                        <span className="hidden font-medium text-foreground tabular-nums md:inline">{selectedCount} selected</span>
                     )}
                     {isGallery && <ThumbnailSizeSlider/>}
                 </div>

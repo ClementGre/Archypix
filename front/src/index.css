@@ -54,6 +54,12 @@
     :root {
         --spacing-grid: 2px;
         --spacing-grid-gap: 2px;
+        /* What a floating bar clears: the status bar, plus the demo instance's extra row. */
+        --statusbar-height: 1.75rem;
+    }
+
+    :root:has(.demo-row) {
+        --statusbar-height: 3.25rem;
     }
 }
 

@@ -1,5 +1,6 @@
 import {CheckCheck, FlipHorizontal2, Loader2, SlidersHorizontal, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
+import {FloatingBar} from '@/components/photos/FloatingBar'
 import {type SelectionScope, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {useSelectionCount} from '@/hooks/useAggregate'
@@ -52,9 +53,8 @@ export function SelectionActionBar({scope, collapsedGroups = 0, partial = false}
     const showBatchButton = isMobile || !rightSidebarOpen
 
     return (
-        // The full-width container is click-through (`pointer-events-none`); only the pill catches clicks.
-        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
-            <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/95 p-1 shadow-lg backdrop-blur">
+        <FloatingBar>
+            <div className="pointer-events-auto flex items-center whitespace-nowrap gap-1 rounded-full border border-border bg-card/95 p-1 shadow-lg backdrop-blur">
                 <span className="flex items-center gap-1 px-2 text-sm font-medium tabular-nums">
                     {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : count}
                     <span className="hidden font-normal text-muted-foreground sm:inline">selected</span>
@@ -88,6 +88,6 @@ export function SelectionActionBar({scope, collapsedGroups = 0, partial = false}
                     <X className="h-4 w-4"/>
                 </Button>
             </div>
-        </div>
+        </FloatingBar>
     )
 }

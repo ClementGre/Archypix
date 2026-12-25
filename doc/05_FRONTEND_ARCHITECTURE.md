@@ -245,7 +245,7 @@ primary
 nav collapses into the user dropdown on mobile (`< md`); **Settings** lives in the user dropdown, not the nav. On mobile the **theme toggle** also
 moves into the user dropdown and the **right-panel (details) toggle is dropped** — a single tap opens the details drawer and multi-select uses the
 floating bar (§8/§9) — so the bar stays minimal), `StatusBar` (thin footer: placeholder
-storage gauge, tagging-services count, an *N analysing* chip while `/ml/status` has pending pictures, and — on the gallery — current view, selection count, and the thumbnail-size slider), `SidePanel` (resizable
+storage gauge, tagging-services count, an *N analysing* chip while `/ml/status` has pending pictures, and — on the gallery — current view, selection count (desktop), and the thumbnail-size slider; floating bars clear it below md, `FloatingBar` + `--statusbar-height`), `SidePanel` (resizable
 workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `LeftPanel` (shadcn `Tabs`:
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,

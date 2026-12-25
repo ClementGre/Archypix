@@ -5,6 +5,7 @@
 
 import {PanelRight, Users, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
+import {FloatingBar} from '@/components/photos/FloatingBar'
 import {useFixReference} from '@/stores/fixReference'
 import {useReferencePhase} from '@/hooks/useReferencePhase'
 import {useSelectionStore} from '@/stores/selection'
@@ -27,7 +28,7 @@ export function ReferenceBar() {
     }
 
     return (
-        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4">
+        <FloatingBar>
             <div
                 className="pointer-events-auto flex items-center gap-3 rounded-full border border-primary/40 bg-background/95 px-4 py-2 text-sm shadow-lg backdrop-blur">
                 <Users className="h-4 w-4 text-primary"/>
@@ -45,6 +46,6 @@ export function ReferenceBar() {
                     <X className="h-3.5 w-3.5"/> Cancel
                 </Button>
             </div>
-        </div>
+        </FloatingBar>
     )
 }
