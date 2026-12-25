@@ -1,10 +1,11 @@
 # Archypix — Worker
 
-The image-processing worker for Archypix. It polls the backend for pending jobs, processes pictures
-(thumbnails, EXIF extraction, file hashing, BlurHash), and reports results back — without ever
-touching the database or S3 directly.
+The media-processing worker for Archypix. It polls one or more backends for pending jobs, processes pictures
+and videos (thumbnails, metadata, file hashing, BlurHash, image recognition), and reports results back — without ever
+touching the database, and reaching S3 only through presigned URLs.
 
-For a full overview of the project, see the [root README](https://github.com/ClementGre/Archypix).
+For a full overview of the project, see the [root README](https://github.com/ClementGre/Archypix). The job loop,
+claim protocol and module layout are in [doc/04_WORKER_ARCHITECTURE.md](../doc/04_WORKER_ARCHITECTURE.md).
 
 ## Tech stack
 
@@ -14,6 +15,7 @@ For a full overview of the project, see the [root README](https://github.com/Cle
 | HTTP client         | [reqwest](https://github.com/seanmonstar/reqwest)                                                     |
 | Image processing    | [magick_rust](https://github.com/nlfiedler/magick-rust) (ImageMagick bindings)                        |
 | Metadata read/write | [exiftool](https://exiftool.org/) via [exiftool](https://crates.io/crates/exiftool) stay-open wrapper |
+| Video               | `ffprobe` / `ffmpeg` binaries (metadata, frame grab)                                                  |
 | BlurHash generation | [blurhash](https://github.com/nicowillis/blurhash)                                                    |
 | File hashing        | [sha2](https://github.com/RustCrypto/hashes) (SHA-256)                                                |
 | Auth                | [jsonwebtoken](https://github.com/Keats/jsonwebtoken)                                                 |
@@ -23,7 +25,7 @@ For a full overview of the project, see the [root README](https://github.com/Cle
 
 ## System prerequisites
 
-The worker relies on native imaging libraries plus ExifTool:
+The worker needs ImageMagick at build time, and ExifTool and ffmpeg on the `PATH` at run time. `nix develop` provides all three.
 
 ### ImageMagick (for thumbnail generation)
 
@@ -59,6 +61,16 @@ apt-get install libimage-exiftool-perl
 dnf install perl-Image-ExifTool
 ```
 
+### ffmpeg (for video metadata and thumbnails)
+
+```bash
+# macOS
+brew install ffmpeg
+
+# Debian / Ubuntu
+apt-get install ffmpeg
+```
+
 ## Configuration
 
 Copy `.env.example` to `.env`. The file is fully commented and lists all available variables with their defaults.
@@ -69,8 +81,9 @@ cp .env.example .env
 
 Key variables:
 
-- **`BACK_URL`** — Base URL of the Archypix backend (e.g. `http://backend:8000`).
-- **`BACK_DOMAIN`** — The backend's public domain; used as the JWT audience. Must match the backend's `BACK_DOMAIN`.
+- **`BACK_URL`** — Base URL of the backend (e.g. `http://backend`). Comma-separated to serve several backends.
+- **`BACK_DOMAIN`** — The backend's public domain; used as the JWT audience. Must match the backend's `BACK_DOMAIN`
+  (comma-separated, same order as `BACK_URL`).
 - **`GLOBAL_DOMAIN`** — Shared identity domain; used in the JWT `instance` field. Must match the backend's `GLOBAL_DOMAIN`.
 - **`WORKER_JWT_SECRET`** — Shared HMAC secret for signing worker JWTs. Must be identical to the backend's `WORKER_JWT_SECRET`.
 - **`WORKER_ID`** — Unique name for this instance (defaults to a random short ID).
@@ -93,30 +106,29 @@ RUST_LOG=info,archypix_worker=trace    # verbose
 Prerequisites: Rust (stable, edition 2024) via [rustup](https://rustup.rs/), plus the system libraries listed above.
 
 ```bash
-# Development
+# Development, from worker/ (reads worker/.env)
 cargo run
 
-# Release
-cargo build --release
+# Release, from the repo root
+cargo build --release -p archypix-worker
 ./target/release/archypix-worker
 
-# Docker
-docker compose up
+# Docker, from the repo root (the build context is the whole workspace)
+docker build -f worker/Dockerfile --target prod -t archypix-worker .
 ```
 
 ## Job types
 
 ### `gen_thumbnail`
 
-Downloads the original picture (streaming, no full memory buffer), then:
+Downloads the original (streaming, no full memory buffer), then:
 
-1. Runs a MIME pre-flight check — rejects unsupported formats before downloading thumbnails.
-2. Extracts metadata via ExifTool (when `is_initial: true` in the job config).
-3. Computes the SHA-256 `file_hash` and reads `file_size` from disk.
-4. Generates WebP thumbnails at three sizes using ImageMagick.
-5. Computes a BlurHash from the original image.
-6. Uploads thumbnails via presigned PUT URLs.
-7. Reports all metadata to the backend.
+1. Computes the SHA-256 `file_hash`, `file_size` and a metadata-independent `content_hash`.
+2. Extracts metadata (when `is_initial: true` in the job config): ExifTool for images, `ffprobe` for videos.
+3. Generates WebP thumbnails at three sizes and a BlurHash, from the image or a frame of the video.
+4. Uploads the thumbnails via presigned PUT URLs and reports everything to the backend.
+
+A format that cannot be thumbnailed (camera raw, audio…) is not an error: its hashes and size, and its metadata when readable, are still reported.
 
 | Variant | Height  | Format |
 |---------|---------|--------|
@@ -132,14 +144,10 @@ Width is derived from the original aspect ratio. The `THUMBNAIL_VARIANTS` consta
 
 Downloads the original picture, then:
 
-1. Applies EXIF overrides into the file's embedded metadata.
-   Writes use ExifTool; a HEIF's orientation also goes to its `irot`/`imir` properties.
-   A write failure is a **permanent error** — the job is immediately marked failed without retry.
-2. Computes `file_hash` (SHA-256) and `file_size` from the modified file.
-3. Uploads the modified file via the `output` presigned PUT URL.
-4. Regenerates thumbnails and BlurHash if the backend provided thumbnail presigned URLs
-   (only for visual transform jobs; EXIF-only edits skip this step).
-5. Reports `file_size`, `file_hash`, and optionally `blurhash` to the backend.
+1. Rewrites the file's embedded metadata to the target the backend sent, with ExifTool; a HEIF's orientation also goes to its
+   `irot`/`imir` properties. Then reads it back.
+2. Regenerates thumbnails and BlurHash, for visual transform jobs only.
+3. Computes the new hash and size, uploads the modified file via its presigned PUT URL, and reports the result.
 
 Visual transforms (crop, resize, colour adjustments) are not yet implemented; the original is
 uploaded unchanged when a `visual` config is present.
@@ -151,42 +159,6 @@ canonical model set of `archypix-ml` (feature 40 §4): a SigLIP 2 image embeddin
 detection, ArcFace-style alignment and AuraFace face embeddings. Faces are reported in the raw-pixel
 frame, normalised to [0, 1]. Claimed only once the models have loaded (`/health` → `ml`). Build
 without the default `onnx` feature to drop the ONNX Runtime; the worker then never claims it.
-
-## Claim-token protocol
-
-The backend issues a one-time `claim_token` UUID when a job is claimed. The worker must include
-this token in every `complete` and `fail` call. The backend rejects calls where the token does not
-match or the job is no longer in `processing` state (returns 409). This prevents a stale worker
-(reset by the backend watchdog) from corrupting the results of a re-claimed job.
-
-## Code structure
-
-```
-src/
-  main.rs              Entry point: loads config, starts health server + job loop.
-  config.rs            Config::from_env(); all settings with defaults and validation.
-  error.rs             WorkerError enum + is_retriable() (transient vs permanent).
-  auth.rs              generate_token(): HS256 JWT generation.
-  backend.rs           BackendClient:
-                         api_http      — 10 s timeout, for claim/complete/fail API calls.
-                         presign_http  — connect-only timeout, for large-file S3 transfers.
-                         Token cache   — refreshes 30 s before expiry, shared across clones.
-                         claim_next_job / complete_job / fail_job(claim_token)
-                         download_presigned (streaming) / upload_presigned
-  imaging/
-    metadata.rs        read() / write_target(): ExifTool (metadata/exiftool.rs) + HEIF
-                       orientation boxes (metadata/bmff.rs), blocking.
-    hash.rs            hash_file() — SHA-256 hex in 64 KiB chunks, blocking.
-    resize.rs          generate_thumbnail() (ImageMagick/WebP), generate_blurhash();
-                       THUMBNAIL_VARIANTS: single source of truth for sizes.
-    thumbnailer.rs     run(): spawn_blocking for CPU work, async upload per variant.
-  jobs/
-    mod.rs             run_job_loop(): semaphore-bounded poll (blocks on semaphore,
-                       not sleep-poll); dispatch() threads claim_token to all handlers.
-    thumbnail.rs       gen_thumbnail handler.
-    edit_picture.rs    edit_picture handler.
-    ml.rs              ml_analyze handler (download, decode, archypix_ml::analyse).
-```
 
 ## Health check
 

@@ -144,7 +144,6 @@ boundary and hard capacity gates, registration modes + invite max-uses/expiry at
 credential (seed/login/refresh rotation), settings-engine env-lock precedence, and the
 delegation-replay client's unreachable-backend behaviour.
 
-## J) Not yet implemented
+## J) Frontend
 
-Only the frontend `/admin/resolver` dashboard (feature file to be written; frontend built separately).
-Everything backend-side — including config-matrix PATCH fan-out — has shipped.
+The fleet dashboard is the web app's `/admin/resolver` page (feature 24, `05_FRONTEND_ARCHITECTURE.md`).

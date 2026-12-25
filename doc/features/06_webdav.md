@@ -569,7 +569,7 @@ support). It deviates from the design above in a few deliberate MVP simplificati
   dedupe/versioning path) — an overwrite of the target picture (versioned) or a new ingest. A real
   picture moved into a scratch path records a backup reference and mutates nothing. Crash-before-rename
   needs no GC: the marker TTL and the staging bucket's lifecycle rule sweep orphans (§1.8).
-- **Frontend** token UI is not yet built (part of the broader "Full frontend" roadmap item).
+- **Frontend:** `WebdavDialog` shows a hierarchy's URL, username and token, regenerates the token and toggles `use_redirect`.
 - **Integration tests** cover the pure helpers (auth parsing, naming/collision, slug, crypto,
   PROPFIND href/XML) and the end-to-end VFS read/write taxonomy against a seeded DB
   (`back/tests/vfs.rs`): list/stat/proxy-and-redirect reads; PUT new/overwrite/dedupe/un-delete/
