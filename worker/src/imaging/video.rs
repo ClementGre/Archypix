@@ -5,46 +5,56 @@
 //! [`ExtractedExif`]/[`FullExif`] shape used for images. A still frame grabbed by `ffmpeg` feeds the
 //! existing WebP thumbnail pipeline, so videos get the three thumbnail variants like images.
 //!
-//! Both functions shell out and block — call inside `tokio::task::spawn_blocking`.
+//! Both shell out through [`tool`], under the restrictions of [`input_args`].
 
 use crate::error::{Result, WorkerError};
+use crate::tool;
 use archypix_common::job::{CameraExif, ExtractedExif, FullExif};
 use chrono::{DateTime, FixedOffset, NaiveDateTime};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 use tracing::{debug, instrument, warn};
+
+/// The demuxers behind `MIME_TYPES_VIDEO`: no playlist, concat script or image sequence, which can
+/// point at other files.
+const DEMUXERS: &str = "mov,matroska,avi,mpeg,mpegts,mpegvideo,ogg";
+/// Per frame, before decoding: 16K UHD fits.
+const MAX_FRAME_PIXELS: &str = "134217728";
+/// The largest single allocation of ffmpeg.
+const MAX_ALLOC: &str = "536870912";
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+const FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Open `src` as a local file in one of [`DEMUXERS`], and nothing it refers to elsewhere.
+fn input_args(src: &Path) -> Vec<String> {
+    [
+        "-max_alloc",
+        MAX_ALLOC,
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        DEMUXERS,
+        "-i",
+        &format!("file:{}", src.display()),
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
 
 /// Run `ffprobe` and map the container metadata onto [`ExtractedExif`].
 ///
 /// `orientation` is deliberately left `None`: the frame grabbed by [`extract_frame`] is auto-rotated
 /// upright (matching inline playback), so the thumbnail needs no display rotation.
 #[instrument(skip(path), fields(file = ?path.file_name()))]
-pub fn extract_video_metadata(path: &Path) -> Result<ExtractedExif> {
-    let out = Command::new("ffprobe")
-        .args([
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-        ])
-        .arg(path)
-        .output()
-        // Worker-environment fault, not a file verdict: retriable (feature 33 §7).
-        .map_err(|e| {
-            WorkerError::ToolUnavailable(format!(
-                "failed to spawn ffprobe (installed / on PATH?): {e}"
-            ))
-        })?;
-    if !out.status.success() {
-        return Err(WorkerError::Exif(format!(
-            "ffprobe exited with {}",
-            out.status
-        )));
-    }
-    let json: Value = serde_json::from_slice(&out.stdout)
+pub async fn extract_video_metadata(path: &Path) -> Result<ExtractedExif> {
+    let mut cmd = tool::command("ffprobe");
+    cmd.args(["-v", "error", "-print_format", "json"])
+        .args(["-show_format", "-show_streams"])
+        .args(input_args(path));
+    let out = tool::run(cmd, PROBE_TIMEOUT).await?;
+    let json: Value = serde_json::from_slice(&out)
         .map_err(|e| WorkerError::Exif(format!("ffprobe JSON parse: {e}")))?;
 
     let format_tags = json.get("format").and_then(|f| f.get("tags"));
@@ -160,23 +170,22 @@ pub fn tools_available() -> bool {
 ///
 /// Seeks ~1 s in for a representative frame; falls back to the first frame for very short clips.
 #[instrument(skip(src, dest), fields(file = ?src.file_name()))]
-pub fn extract_frame(src: &Path, dest: &Path) -> Result<()> {
+pub async fn extract_frame(src: &Path, dest: &Path) -> Result<()> {
     for seek in ["1", "0"] {
-        let status = Command::new("ffmpeg")
-            .args(["-y", "-loglevel", "error", "-ss", seek])
-            .arg("-i")
-            .arg(src)
-            .args(["-frames:v", "1", "-an", "-f", "image2"])
-            .arg(dest)
-            .status()
-            .map_err(|e| {
-                WorkerError::Imaging(format!(
-                    "failed to spawn ffmpeg (installed / on PATH?): {e}"
-                ))
-            })?;
-        if status.success() && dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+        let mut cmd = tool::command("ffmpeg");
+        cmd.args(["-nostdin", "-y", "-loglevel", "error", "-threads", "4"])
+            .args(["-max_pixels", MAX_FRAME_PIXELS, "-ss", seek])
+            .args(input_args(src))
+            .args(["-frames:v", "1", "-an", "-sn", "-dn"])
+            .args(["-f", "image2", "-update", "1"])
+            .arg(format!("file:{}", dest.display()));
+        let ran = tool::run(cmd, FRAME_TIMEOUT).await;
+        if ran.is_ok() && dest.metadata().is_ok_and(|m| m.len() > 0) {
             debug!(dest = %dest.display(), seek, "video frame extracted");
             return Ok(());
+        }
+        if let Err(e) = ran {
+            warn!(error = %e, seek, "frame grab failed");
         }
         let _ = std::fs::remove_file(dest);
     }
@@ -394,8 +403,8 @@ mod tests {
 
     /// End-to-end against a generated clip: real ffprobe metadata + ffmpeg frame-grab. Skips when
     /// ffmpeg is not installed (so the suite still passes outside `nix develop`).
-    #[test]
-    fn extract_from_generated_clip() {
+    #[tokio::test]
+    async fn extract_from_generated_clip() {
         if !tools_available() {
             eprintln!("ffmpeg/ffprobe not found; skipping");
             return;
@@ -422,7 +431,7 @@ mod tests {
             .success();
         assert!(ok, "ffmpeg failed to generate the test clip");
 
-        let meta = extract_video_metadata(&video).unwrap();
+        let meta = extract_video_metadata(&video).await.unwrap();
         assert_eq!(meta.width, Some(320));
         assert_eq!(meta.height, Some(240));
         assert_eq!(meta.exif.gps_lat, Some(45.1234));
@@ -433,7 +442,63 @@ mod tests {
         assert!(meta.exif.captured_at.is_some());
 
         let frame = dir.path().join("frame.png");
-        extract_frame(&video, &frame).unwrap();
+        extract_frame(&video, &frame).await.unwrap();
         assert!(frame.metadata().unwrap().len() > 0);
+    }
+    /// Every container behind `MIME_TYPES_VIDEO` still opens; whatever refers to other files does not.
+    #[tokio::test]
+    async fn only_plain_containers_open() {
+        if !tools_available() {
+            eprintln!("ffmpeg/ffprobe not found; skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let frame = dir.path().join("frame.png");
+        for (name, codec) in [
+            ("clip.mp4", "mpeg4"),
+            ("clip.mov", "mpeg4"),
+            ("clip.m4v", "mpeg4"),
+            ("clip.3gp", "mpeg4"),
+            ("clip.mkv", "mpeg4"),
+            ("clip.webm", "libvpx"),
+            ("clip.avi", "mpeg4"),
+            ("clip.mpg", "mpeg1video"),
+            ("clip.ts", "mpeg2video"),
+            ("clip.ogv", "libtheora"),
+        ] {
+            let video = dir.path().join(name);
+            let made = Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+                .args(["testsrc=duration=2:size=64x48:rate=25", "-c:v", codec])
+                .arg(&video)
+                .status()
+                .unwrap();
+            assert!(made.success(), "{name}");
+            // As downloaded: no extension to guess from.
+            let original = dir.path().join("original");
+            std::fs::copy(&video, &original).unwrap();
+            let meta = extract_video_metadata(&original).await.expect(name);
+            assert_eq!(meta.width, Some(64), "{name}");
+            extract_frame(&original, &frame).await.expect(name);
+        }
+
+        std::fs::remove_file(&frame).unwrap();
+        for (name, content) in [
+            ("concat", "ffconcat version 1.0\nfile clip.mp4\n"),
+            (
+                "list.m3u8",
+                "#EXTM3U\n#EXTINF:2,\nclip.ts\n#EXT-X-ENDLIST\n",
+            ),
+            ("list.m3u", "#EXTM3U\n#EXTINF:2,\nclip.mp4\n"),
+            ("subtitles", "1\n00:00:00,000 --> 00:00:01,000\ntext\n"),
+            ("text", "plain text\n"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let err = extract_video_metadata(&path).await.expect_err(name);
+            assert!(!err.is_retriable(), "{name}: {err}");
+            assert!(extract_frame(&path, &frame).await.is_err(), "{name}");
+            assert!(!frame.exists(), "{name}");
+        }
     }
 }

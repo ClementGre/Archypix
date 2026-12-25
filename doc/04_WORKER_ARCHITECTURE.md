@@ -6,7 +6,8 @@ Workers are standalone Rust processes (`archypix-worker`) that poll the backend 
 ## Module layout (`worker/src/`)
 
 ```
-main.rs              — tokio entry-point; starts health server (`ml` capability flag), the background ML
+main.rs              — entry-point: the `render` subcommand (the image child process), or the worker proper:
+                       parse + erase the secrets, then on tokio start the health server (`ml` capability flag), the background ML
                        engine load, and one job-loop task per backend
 config.rs            — Config::from_env(); BackendConfig (per-backend URL/domain); shared settings
                        (incl. ML_ENABLED / ML_MODELS_DIR / MAX_CONCURRENT_ML_JOBS)
@@ -17,6 +18,7 @@ backend.rs           — BackendClient (one per backend): two separate HTTP clie
                        per-instance JWT token cache (refreshed 30 s before expiry);
                        claim_next_job / complete_job / fail_job /
                        download_presigned (streaming) / upload_presigned
+tool.rs              — command() / run(): the child processes that open untrusted media
 
 jobs.rs              — run_job_loop(): shared semaphore → poll → spawn; dispatch(); `Ml` (loaded engines +
                        the ML slot semaphore) and claim_types()
@@ -48,7 +50,7 @@ imaging/metadata.rs  — read() / write_target() (feature 37), blocking. ExifToo
   metadata/bmff.rs     — HEIF `irot`/`imir` (viewers ignore EXIF Orientation there): reads the primary
                        item's composition, rewrites `ipco`/`ipma` in ImageIO's encoding for the
                        primary and its thumbnails, shifts `iloc`. Sniffed from the bytes, not the MIME.
-imaging/video.rs     — extract_video_metadata() / extract_frame() (ffprobe/ffmpeg, blocking).
+imaging/video.rs     — extract_video_metadata() / extract_frame() (ffprobe/ffmpeg children).
                        Maps container tags onto the image ExtractedExif/FullExif shape: capture date,
                        GPS (ISO 6709), make/model, and the read-only tech fields (duration,
                        video/audio codec, frame rate) stashed in the exif_data JSONB. Capture date is
@@ -64,12 +66,38 @@ imaging/content_hash.rs — content_hash(): SHA-256 over the image's metadata-st
                        scan. Stable across EXIF edits, changes on a visual re-encode, deterministic
                        across instances. `None` for a format it can't strip (backend falls back to
                        file_hash). edit_picture recomputes it from the result so a visual edit regroups.
-imaging/resize.rs    — generate_thumbnail() (ImageMagick/WebP), generate_blurhash(),
-                       image_dimensions() (decoded raw pixel w/h — authoritative source of
+imaging/resize.rs    — render(): one decode in a child process → the WebP variants (ImageMagick), the
+                       BlurHash and the raw pixel w/h (authoritative source of
                        pictures.width/height, EXIF only a fallback);
                        THUMBNAIL_VARIANTS const: single source of truth for sizes
-imaging/thumbnailer.rs — run(): spawn_blocking for CPU work, async upload per variant
+imaging/sniff.rs     — read_spec(): the coder to force, from the file's magic bytes
+imaging/policy.xml   — the ImageMagick policy (see "Untrusted media")
+imaging/thumbnailer.rs — run(): render, then upload each variant
 ```
+
+## Untrusted media
+
+Uploaded files are hostile input, and the declared MIME only picks a path. What a decoder may do:
+
+- **Isolation:** images are decoded in a child process, the worker's own `render` subcommand, and
+  videos by `ffprobe` / `ffmpeg` children. `tool::run` gives them an empty environment (`PATH` and
+  `LD_LIBRARY_PATH` aside), a time limit (180 s per image, 30 s per probe, 60 s per frame grab), 8 GiB of
+  address space (Linux) and capped output. A crash, timeout or refusal is a permanent failure of that
+  picture (original kept, size / hash / EXIF still reported); only a missing binary is retried.
+- **Images:** the coder is forced from the magic bytes: JPEG, PNG, GIF, WebP, TIFF, BMP, ICO, PNM, HEIC / HEIF, AVIF.
+  Anything else is refused, whatever its MIME. Only the first frame is read (every size of an icon).
+  `policy.xml` is the second line: no coder but those, no delegate, filter or indirect read, and the
+  resource limits. It is applied in-process, so it also holds outside Docker, and it is the system policy
+  of the worker images. A process can only lower the system limits: outside the image, the host's own
+  policy may cap sizes further (Debian: 32 000 px a side).
+- **Size limits:** 400 megapixels (checked on the header, before decoding) and just under 66 000 px a side. Pixels beyond
+  512 MiB per image spill to files in the job's temporary directory, so budget disk for `MAX_CONCURRENT_JOBS` large images.
+- **Videos:** only the `file` protocol and the demuxers behind `MIME_TYPES_VIDEO` (no playlist or
+  concat script), 134 megapixels per frame.
+- **Parsers in the worker:** the HEIF box parser bounds the `meta` box (16 MiB) and the box counts; no
+  `content_hash` above 512 MiB; an ML thumbnail download stops at 32 MiB.
+- **Secrets:** erased from the environment (`/proc/<pid>/environ` included) once parsed, and the
+  process is non-dumpable on Linux.
 
 ## Claim-token protocol
 

@@ -162,9 +162,15 @@ impl BackendClient {
         Ok(())
     }
 
-    /// Download a file from a presigned URL, streaming directly to disk.
+    /// Download a file from a presigned URL, streaming directly to disk; past `max_bytes` it is
+    /// refused.
     #[instrument(skip(self))]
-    pub async fn download_presigned(&self, url: &str, dest: &std::path::Path) -> Result<()> {
+    pub async fn download_presigned(
+        &self,
+        url: &str,
+        dest: &std::path::Path,
+        max_bytes: Option<u64>,
+    ) -> Result<()> {
         let resp = self.presign_http.get(url).send().await?;
         if !resp.status().is_success() {
             return Err(WorkerError::BackendError {
@@ -174,8 +180,13 @@ impl BackendClient {
         }
         let mut file = tokio::fs::File::create(dest).await?;
         let mut stream = resp.bytes_stream();
+        let mut left = max_bytes.unwrap_or(u64::MAX);
         while let Some(chunk) = stream.next().await {
-            file.write_all(&chunk?).await?;
+            let chunk = chunk?;
+            left = left
+                .checked_sub(chunk.len() as u64)
+                .ok_or_else(|| WorkerError::Imaging("download larger than allowed".into()))?;
+            file.write_all(&chunk).await?;
         }
         file.flush().await?;
         Ok(())

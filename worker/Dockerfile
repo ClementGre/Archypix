@@ -46,6 +46,7 @@ RUN apt-get update && \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+COPY worker/src/imaging/policy.xml /etc/ImageMagick-7/policy.xml
 COPY --from=builder /workspace/target/release/archypix-worker /usr/local/bin/archypix-worker
 RUN useradd -m -u 1000 archypix && mkdir -p /models && chown archypix /models
 USER archypix
@@ -67,6 +68,7 @@ RUN apt-get update && apt-get install -y \
     ffmpeg \
     curl \
     && rm -rf /var/lib/apt/lists/*
+COPY worker/src/imaging/policy.xml /etc/ImageMagick-7/policy.xml
 ENV MAGICKCORE_QUANTUM_DEPTH=16 \
     MAGICKCORE_HDRI_ENABLE=1
 WORKDIR /workspace

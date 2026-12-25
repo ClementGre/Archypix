@@ -5,21 +5,34 @@ mod error;
 mod imaging;
 mod jobs;
 mod observability;
+mod tool;
 
 use archypix_common::job::JobType;
 use backend::BackendClient;
 use config::Config;
+use imaging::resize::{RENDER_COMMAND, render_main};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == RENDER_COMMAND) {
+        return Ok(render_main(args));
+    }
     // Load .env before reading config so OTEL_EXPORTER_OTLP_ENDPOINT is available.
     dotenvy::dotenv().ok();
     let config = Config::from_env()?;
+    // SAFETY: no other thread has started yet.
+    unsafe { config::forget_secrets() };
+    serve(config)?;
+    Ok(ExitCode::SUCCESS)
+}
 
+#[tokio::main]
+async fn serve(config: Config) -> anyhow::Result<()> {
     let _guard = observability::init("archypix-worker", config.worker_id.clone());
 
     info!("Starting Archypix Worker...");

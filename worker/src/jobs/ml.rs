@@ -5,6 +5,9 @@ use archypix_ml::{Engines, MlAnalysis, MlError};
 use std::sync::Arc;
 use tracing::info;
 
+/// The `large` thumbnail of a received picture comes from another instance.
+const MAX_THUMBNAIL_BYTES: u64 = 32 << 20;
+
 /// `ml_analyze`: download the `large` thumbnail, then decode and analyse it upright (feature 40
 /// §5.2). A missing or undecodable thumbnail is permanent; a network or model fault is retried.
 pub async fn handle(
@@ -17,7 +20,9 @@ pub async fn handle(
         key: "large".into(),
     })?;
     let tmp = tempfile::NamedTempFile::new()?;
-    client.download_presigned(&url, tmp.path()).await?;
+    client
+        .download_presigned(&url, tmp.path(), Some(MAX_THUMBNAIL_BYTES))
+        .await?;
 
     let analysis = tokio::task::spawn_blocking(move || {
         let img = archypix_ml::preprocess::decode(&std::fs::read(tmp.path())?)?;

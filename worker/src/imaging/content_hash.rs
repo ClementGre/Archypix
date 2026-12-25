@@ -17,6 +17,7 @@
 //! backends.
 
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::Path;
 use tracing::{debug, instrument};
 
@@ -31,14 +32,24 @@ const PNG_METADATA_CHUNKS: [&[u8; 4]; 5] = [b"tEXt", b"zTXt", b"iTXt", b"eXIf", 
 const JPEG_SOI: [u8; 2] = [0xFF, 0xD8];
 const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
+/// No photo comes close; a constant, so every instance agrees on which files have a content hash.
+const MAX_BYTES: u64 = 512 << 20;
+
 /// Compute the metadata-stripped content hash of the file at `path`.
 ///
-/// Returns `None` for a format we cannot strip (the caller falls back to `file_hash`). Reads the
-/// whole file into memory — acceptable since `gen_thumbnail` already decodes the image. Must be
-/// called inside `tokio::task::spawn_blocking`.
+/// Returns `None` for a format we cannot strip or a file above [`MAX_BYTES`] (the caller falls back
+/// to `file_hash`). Reads the whole file into memory once its format is known. Must be called inside
+/// `tokio::task::spawn_blocking`.
 #[instrument(skip(path), fields(file = ?path.file_name()))]
 pub fn content_hash(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    (&mut file).take(8).read_to_end(&mut bytes).ok()?;
+    let strippable = bytes.starts_with(&JPEG_SOI) || bytes.starts_with(&PNG_SIG);
+    if !strippable || file.metadata().ok()?.len() > MAX_BYTES {
+        return None;
+    }
+    file.read_to_end(&mut bytes).ok()?;
     let hash = content_hash_bytes(&bytes);
     debug!(stripped = hash.is_some(), "content hash computed");
     hash

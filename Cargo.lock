@@ -261,6 +261,7 @@ dependencies = [
  "exiftool",
  "futures-util",
  "jsonwebtoken",
+ "libc",
  "magick_rust",
  "opentelemetry",
  "opentelemetry-otlp",

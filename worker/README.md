@@ -128,6 +128,9 @@ Downloads the original (streaming, no full memory buffer), then:
 3. Generates WebP thumbnails at three sizes and a BlurHash, from the image or a frame of the video.
 4. Uploads the thumbnails via presigned PUT URLs and reports everything to the backend.
 
+The image format is read from the file's content, never from its declared type; other content is refused, and decoding runs in
+restricted child processes (see "Untrusted media" in `doc/04_WORKER_ARCHITECTURE.md`).
+
 A format that cannot be thumbnailed (camera raw, audio…) is not an error: its hashes and size, and its metadata when readable, are still reported.
 
 | Variant | Height  | Format |

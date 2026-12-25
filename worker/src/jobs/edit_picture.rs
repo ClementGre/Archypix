@@ -67,7 +67,7 @@ pub async fn handle(
 
     info!("Downloading original");
     client
-        .download_presigned(&presigned_read, &file_path)
+        .download_presigned(&presigned_read, &file_path, None)
         .await?;
     debug!(
         size_bytes = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0),

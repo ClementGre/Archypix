@@ -85,6 +85,31 @@ fn registry() -> Vec<SettingSpec> {
     ]
 }
 
+/// Erase the secret settings from the environment once parsed, so neither a child process nor
+/// `/proc/<pid>/environ` exposes them (doc/04 "Untrusted media").
+///
+/// # Safety
+/// No other thread may be running: it mutates the environment.
+pub unsafe fn forget_secrets() {
+    for spec in registry().iter().filter(|s| s.secret) {
+        let c_name = std::ffi::CString::new(spec.env.as_str()).expect("no NUL in a setting name");
+        unsafe {
+            // Overwritten in place: `remove_var` leaves the initial block readable.
+            let mut p = libc::getenv(c_name.as_ptr());
+            while !p.is_null() && *p != 0 {
+                p.write_volatile(b'x' as _);
+                p = p.add(1);
+            }
+            std::env::remove_var(&spec.env);
+        }
+    }
+    // Same-user processes may not read this one's memory either.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0);
+    }
+}
+
 /// Per-backend connectivity settings.
 #[derive(Debug, Clone)]
 pub struct BackendConfig {

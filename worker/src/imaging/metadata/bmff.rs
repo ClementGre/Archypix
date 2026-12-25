@@ -33,6 +33,10 @@ const IMAGEIO: [(u8, Option<u8>); 8] = [
     (1, None),
 ];
 
+/// Far above any real `meta` (a few KB), file or box counts: what a crafted file may make us allocate.
+const MAX_META: u64 = 16 << 20;
+const MAX_TOP_LEVEL_BOXES: usize = 4096;
+
 /// A HEIF file's `meta` box, parsed down to what orientation needs.
 pub struct Heif {
     /// Where `meta` sits in the file.
@@ -42,7 +46,7 @@ pub struct Heif {
     moov_after: bool,
     primary: u32,
     /// The primary item and its thumbnails.
-    targets: Vec<u32>,
+    targets: HashSet<u32>,
     /// `ipco` children: property `i + 1` is `props[i]`.
     props: Vec<Vec<u8>>,
     ipma: Vec<Entry>,
@@ -64,7 +68,12 @@ impl Heif {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
         let (mut pos, mut span, mut moov_after) = (0u64, None, false);
+        let mut boxes = 0;
         while pos < len {
+            boxes += 1;
+            if boxes > MAX_TOP_LEVEL_BOXES {
+                return Err(malformed("too many boxes"));
+            }
             let mut head = [0u8; 16];
             let n = (len - pos).min(16) as usize;
             file.seek(SeekFrom::Start(pos))?;
@@ -90,6 +99,9 @@ impl Heif {
         let Some(span) = span else {
             return Ok(None);
         };
+        if span.end - span.start > MAX_META {
+            return Err(malformed("oversized meta"));
+        }
         let mut meta = vec![0; (span.end - span.start) as usize];
         file.seek(SeekFrom::Start(span.start))?;
         file.read_exact(&mut meta)?;
@@ -106,7 +118,7 @@ impl Heif {
 
         let pitm = find(b"pitm").ok_or_else(|| malformed("no primary item"))?;
         let primary = be(&meta, pitm.body() + 4, id_size(be(&meta, pitm.body(), 1)?))? as u32;
-        let mut targets = vec![primary];
+        let mut targets = HashSet::from([primary]);
         if let Some(iref) = find(b"iref") {
             let width = id_size(be(&meta, iref.body(), 1)?);
             for r in children(&meta, iref.body() + 4..iref.range.end)? {
@@ -117,7 +129,7 @@ impl Heif {
                 let count = be(&meta, r.body() + width, 2)? as usize;
                 for i in 0..count {
                     if be(&meta, r.body() + width + 2 + i * width, width)? == u64::from(primary) {
-                        targets.push(from);
+                        targets.insert(from);
                     }
                 }
             }
@@ -136,6 +148,9 @@ impl Heif {
                 b"ipma" => parse_ipma(&meta, &c, &mut ipma)?,
                 _ => {}
             }
+        }
+        if props.len() >= usize::from(u16::MAX) - 1 {
+            return Err(malformed("too many properties"));
         }
         if ipma
             .iter()
@@ -423,6 +438,10 @@ fn iloc_locations(b: &[u8], header: usize) -> Result<Vec<Location>> {
         pos += 2 + base_size;
         let n = be(b, pos, 2)?;
         pos += 2;
+        // A field-less extent takes no space: its count is bounded by nothing.
+        if n > 1 && index_size + offset_size + length_size == 0 {
+            return Err(malformed("empty extents"));
+        }
         let mut extents = Vec::new();
         for _ in 0..n {
             pos += index_size;
@@ -724,6 +743,26 @@ mod tests {
         let heif = open(&path);
         assert_eq!(heif.orientation(), None);
         assert!(!heif.props.iter().any(|p| is_transform(Some(p))));
+    }
+
+    #[test]
+    fn crafted_boxes_are_refused_without_allocating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(&dir, "meta.heic", b"\0\0\0\x10ftypheic\0\0\0\0\0\0\0\0meta");
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(8 << 30)
+            .unwrap();
+        assert!(Heif::open(&path).is_err());
+
+        let boxes = [&b"\0\0\0\x08ftyp"[..], &b"\0\0\0\x08free".repeat(5000)].concat();
+        assert!(Heif::open(&file(&dir, "boxes.heic", &boxes)).is_err());
+
+        // iloc v0, every field size 0: one item claiming 65535 extents.
+        let iloc = b"\0\0\0\x16iloc\0\0\0\0\0\0\0\x01\0\x01\0\0\xff\xff";
+        assert!(iloc_locations(iloc, 8).is_err());
     }
 
     #[test]

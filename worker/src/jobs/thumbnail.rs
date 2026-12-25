@@ -12,7 +12,8 @@
 //!
 //! Error policy:
 //! - Unsupported MIME for thumbnailing  → complete without thumbnails (size/hash still reported)
-//! - Image codec failure                → `WorkerError::Imaging` (permanent)
+//! - Image codec failure, or content that is not a supported raster format
+//!                                      → `WorkerError::Imaging` (permanent)
 //! - EXIF extraction failure            → a reported outcome, never a silent skip (feature 33 §6.1):
 //!   a permanent one completes as `Failed`/`UnsupportedMime`, a retriable one fails the job
 //! - BlurHash failure                   → log and continue (nice-to-have)
@@ -25,7 +26,7 @@ use archypix_common::job::GenThumbnailConfig;
 use archypix_common::mime::{supports_exif, supports_image_thumbnail, supports_video};
 use archypix_common::transfer::{ExifExtraction, PictureWork, PresignedWrites};
 use tempfile::TempDir;
-use tracing::{debug, info, warn};
+use tracing::{Instrument, debug, info, warn};
 
 #[tracing::instrument(
     skip(client, config, presigned_read, presigned_writes),
@@ -67,7 +68,7 @@ pub async fn handle(
 
     info!("Downloading original...");
     client
-        .download_presigned(&presigned_read, &original_path)
+        .download_presigned(&presigned_read, &original_path, None)
         .await?;
 
     work.file_size = std::fs::metadata(&original_path)
@@ -75,25 +76,23 @@ pub async fn handle(
         .ok();
     debug!(size_bytes = ?work.file_size, "Original downloaded");
 
-    // ── Metadata extraction (initial jobs only, blocking) ─────────────────────
+    // ── Metadata extraction (initial jobs only) ───────────────────────────────────────────────────
     // Runs before the thumbnails/hashes so a retriable failure costs one download (feature 33 §6.1).
     // Image metadata via ExifTool, or video container metadata via ffprobe; both map onto
     // ExtractedExif. The outcome — not a silent skip — is what settles the picture's state.
     // Written into the caller's product so a failure *after* this point still reports it (33 §6.5).
     work.exif = if extract_image_exif || (config.is_initial && is_video) {
-        let path = original_path.clone();
-        let span =
-            tracing::info_span!("metadata_extract", file = ?path.file_name(), video = is_video);
-        let result = tokio::task::spawn_blocking(move || {
-            let _guard = span.enter();
-            if is_video {
-                video_mod::extract_video_metadata(&path)
-            } else {
-                metadata::read(&path)
-            }
-        })
-        .await
-        .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))?;
+        let span = tracing::info_span!("metadata_extract", video = is_video);
+        let result = if is_video {
+            video_mod::extract_video_metadata(&original_path)
+                .instrument(span)
+                .await
+        } else {
+            let path = original_path.clone();
+            tokio::task::spawn_blocking(move || span.in_scope(|| metadata::read(&path)))
+                .await
+                .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))?
+        };
         match result {
             Ok(e) => {
                 debug!("metadata extracted");
@@ -145,15 +144,7 @@ pub async fn handle(
         Some(original_path.clone())
     } else if want_thumbnails && is_video {
         let frame = tmp.path().join("frame.png");
-        let src = original_path.clone();
-        let dst = frame.clone();
-        let span = tracing::info_span!("video_frame", file = ?src.file_name());
-        let grab = tokio::task::spawn_blocking(move || {
-            let _guard = span.enter();
-            video_mod::extract_frame(&src, &dst)
-        })
-        .await
-        .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))?;
+        let grab = video_mod::extract_frame(&original_path, &frame).await;
         match grab {
             Ok(()) => Some(frame),
             Err(e) => {

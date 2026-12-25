@@ -5,7 +5,7 @@
 //! passes the directory path in.
 
 use crate::backend::BackendClient;
-use crate::error::{Result, WorkerError};
+use crate::error::Result;
 use crate::imaging::resize;
 use archypix_common::transfer::PresignedWrites;
 use std::path::Path;
@@ -46,53 +46,23 @@ pub async fn run(
         });
     }
 
-    let src_c = src.to_path_buf();
-    let dir_c = tmp_dir.to_path_buf();
+    let rendered = resize::render(src, tmp_dir).await?;
+    if rendered.blurhash.is_none() {
+        warn!("blurhash generation failed; skipping");
+    }
 
-    // All image work is CPU-bound — must run on a blocking thread.
-    let span = tracing::Span::current();
-    let (paths, blurhash, dimensions) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let _enter = span.enter();
-        // Decoded dimensions first — the authoritative source for pictures.width/height.
-        let dimensions = resize::image_dimensions(&src_c)?;
-
-        let mut paths: Vec<(String, std::path::PathBuf)> = Vec::new();
-        for &(name, height) in resize::THUMBNAIL_VARIANTS {
-            let dest = dir_c.join(format!("{name}.webp"));
-            resize::generate_thumbnail(&src_c, &dest, height)
-                .map_err(|e| WorkerError::Imaging(format!("'{name}' thumbnail: {e}")))?;
-            paths.push((name.to_string(), dest.clone()));
-        }
-
-        let blurhash = match resize::generate_blurhash(
-            &dir_c.join(format!("{}.webp", resize::THUMBNAIL_SMALLER_VARIANT)),
-        ) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                warn!(error = ?e, "blurhash generation failed; skipping");
-                None
-            }
-        };
-
-        Ok((paths, blurhash, dimensions))
-    })
-    .await
-    .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))??;
-
-    // Upload each generated thumbnail to its presigned URL.
-    // thumbnail_pairs() only yields slots that are Some, and has_thumbnails()
-    // above guarantees all three are populated, so no path will be skipped.
+    // has_thumbnails() above guarantees all three slots are populated.
     for (variant, url) in writes.thumbnail_pairs() {
-        if let Some((_, path)) = paths.iter().find(|(n, _)| n == variant) {
-            debug!(variant, "uploading thumbnail");
-            client.upload_presigned(url, path).await?;
-        }
+        debug!(variant, "uploading thumbnail");
+        client
+            .upload_presigned(url, &resize::variant_path(tmp_dir, variant))
+            .await?;
     }
 
     Ok(ThumbnailOutput {
-        blurhash,
+        blurhash: rendered.blurhash,
         generated: true,
-        width: Some(dimensions.0),
-        height: Some(dimensions.1),
+        width: Some(rendered.width),
+        height: Some(rendered.height),
     })
 }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Applied in-process (imaging/resize.rs) and installed as the image's system policy (doc/04).
+     Both are needed: a process can only tighten the system limits, never raise them. -->
+<policymap>
+  <policy domain="delegate" rights="none" pattern="*"/>
+  <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="path" rights="none" pattern="@*"/>
+  <policy domain="path" rights="none" pattern="-"/>
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read" pattern="{JPEG,PNG,GIF,TIFF,BMP,HEIC,AVIF,ICO,ICON,PNM}"/>
+  <policy domain="coder" rights="read|write" pattern="WEBP"/>
+  <policy domain="module" rights="none" pattern="*"/>
+  <policy domain="module" rights="read|write" pattern="{JPEG,PNG,GIF,TIFF,BMP,HEIC,ICON,PNM,WEBP}"/>
+
+  <policy domain="resource" name="width" value="66KP"/>
+  <policy domain="resource" name="height" value="66KP"/>
+  <policy domain="resource" name="area" value="512MP"/>
+  <policy domain="resource" name="memory" value="512MiB"/>
+  <policy domain="resource" name="map" value="4GiB"/>
+  <policy domain="resource" name="disk" value="8GiB"/>
+  <policy domain="resource" name="thread" value="4"/>
+  <policy domain="resource" name="list-length" value="128"/>
+  <policy domain="system" name="max-memory-request" value="2GiB"/>
+</policymap>
