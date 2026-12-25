@@ -3,8 +3,9 @@
 
 mod bmff;
 mod exiftool;
+mod stay_open;
 
-use crate::error::Result;
+use crate::error::{Result, WorkerError};
 use archypix_common::job::{ExtractedExif, FullExif};
 use bmff::Heif;
 use std::path::Path;
@@ -30,17 +31,29 @@ pub fn read(path: &Path) -> Result<ExtractedExif> {
     Ok(extracted)
 }
 
-/// Rewrite the file's editable metadata to exactly `target` (feature 31 §3.3).
+/// Rewrite the file's editable metadata to exactly `target` (feature 31 §3.3) and return what the
+/// file then holds. `Ok` means every value was found in it.
 #[instrument(skip(path, target), fields(file = ?path.file_name()))]
-pub fn write_target(path: &Path, target: &FullExif) -> Result<()> {
+pub fn write_target(path: &Path, target: &FullExif) -> Result<ExtractedExif> {
     exiftool::write_target(path, target)?;
-    let heif = Heif::open(path)?;
-    let is_heif = heif.is_some();
-    if let Some(heif) = heif {
+    if let Some(heif) = Heif::open(path)? {
         heif.write_orientation(path, target.orientation)?;
     }
-    debug!(heif = is_heif, "metadata written");
-    Ok(())
+    // The write already succeeded, so an unreadable result is no format verdict (feature 31 §6).
+    let written = read(path).map_err(|e| match e {
+        WorkerError::UnsupportedFormat(m) => {
+            WorkerError::Exif(format!("read-back after write failed: {m}"))
+        }
+        e => e,
+    })?;
+    let missing = exiftool::missing_fields(target, &written.exif);
+    if !missing.is_empty() {
+        let missing = missing.join(", ");
+        return Err(WorkerError::Exif(format!(
+            "the file cannot hold the new {missing}"
+        )));
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -420,5 +433,101 @@ mod tests {
         let err = read(&path).expect_err("an empty file cannot be read");
         assert!(err.is_retriable(), "{err} must be retriable");
         assert_eq!(err.exif_verdict(), None);
+    }
+
+    /// A write ExifTool refuses is a write failure on the first attempt, never a silent success that
+    /// the backend would record as `synced`; the file is left as it was.
+    #[test]
+    fn a_refused_write_is_a_write_failure() {
+        if !exiftool_available() {
+            eprintln!("exiftool not found; skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt = &TINY_JPEG[..60];
+        let path = fixture(dir.path(), "original", corrupt, &[]);
+        assert_eq!(read(&path).unwrap().exif, FullExif::default());
+        let target = FullExif {
+            orientation: Some(6),
+            ..Default::default()
+        };
+        let missed = (0..200)
+            .filter(|_| !matches!(write_target(&path, &target), Err(WorkerError::Exif(_))))
+            .count();
+        assert_eq!(missed, 0, "of 200 refused writes");
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+    }
+
+    /// ExifTool reports success when it drops a value; the previous one stays in the file.
+    #[test]
+    fn a_value_the_file_cannot_hold_is_a_write_failure() {
+        if !exiftool_available() {
+            eprintln!("exiftool not found; skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(dir.path(), "a.jpg", TINY_JPEG, &["-ISO=100"]);
+        let target = FullExif {
+            camera: CameraExif {
+                iso_speed: Some(102_400),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let err = write_target(&path, &target).unwrap_err();
+        assert!(
+            matches!(&err, WorkerError::Exif(m) if m.ends_with("iso_speed")),
+            "{err}"
+        );
+    }
+
+    /// The check on the written file must not refuse what the tags merely round.
+    #[test]
+    fn rounding_is_not_a_write_failure() {
+        if !exiftool_available() {
+            eprintln!("exiftool not found; skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(dir.path(), "a.jpg", TINY_JPEG, &[]);
+        let exposures = [
+            (1, 3),
+            (3, 10),
+            (10, 13),
+            (2, 7),
+            (2, 9),
+            (10, 36),
+            (10, 25),
+            (1, 16000),
+            (0, 1),
+            (30, 1),
+            (3600, 1),
+            (13, 10),
+            (100, 6000),
+            (1, 1_000_000),
+        ];
+        for (i, (num, den)) in exposures.into_iter().enumerate() {
+            let v = i as f64 * 1.2345678;
+            let target = FullExif {
+                captured_at: at("2024-06-01 12:00:00")
+                    .map(|t| t + chrono::Duration::milliseconds(123)),
+                gps_lat: Some(-89.0 + 11.0 * v),
+                gps_lng: Some(179.99999 - 20.0 * v),
+                gps_alt: Some(i as i32 * 700 - 400),
+                gps_accuracy_m: Some(v * 1000.0),
+                orientation: Some(i as i16 % 8 + 1),
+                camera: CameraExif {
+                    camera_brand: Some(" Müller\t写真 🙂 ".into()),
+                    camera_model: Some(" ".into()),
+                    focal_length_mm: Some(v * 30.0),
+                    f_number: Some(v),
+                    iso_speed: Some(i as i32 * 5000),
+                    exposure_time_num: Some(num),
+                    exposure_time_den: Some(den),
+                    ..Default::default()
+                },
+            };
+            write_target(&path, &target).unwrap_or_else(|e| panic!("{target:?}: {e}"));
+        }
     }
 }

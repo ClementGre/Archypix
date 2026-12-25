@@ -14,7 +14,7 @@ claim protocol and module layout are in [doc/04_WORKER_ARCHITECTURE.md](../doc/0
 | Async runtime       | [Tokio](https://tokio.rs/)                                                                            |
 | HTTP client         | [reqwest](https://github.com/seanmonstar/reqwest)                                                     |
 | Image processing    | [magick_rust](https://github.com/nlfiedler/magick-rust) (ImageMagick bindings)                        |
-| Metadata read/write | [exiftool](https://exiftool.org/) via [exiftool](https://crates.io/crates/exiftool) stay-open wrapper |
+| Metadata read/write | [exiftool](https://exiftool.org/) in stay-open mode |
 | Video               | `ffprobe` / `ffmpeg` binaries (metadata, frame grab)                                                  |
 | BlurHash generation | [blurhash](https://github.com/nicowillis/blurhash)                                                    |
 | File hashing        | [sha2](https://github.com/RustCrypto/hashes) (SHA-256)                                                |

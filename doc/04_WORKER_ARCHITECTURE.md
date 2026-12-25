@@ -40,14 +40,16 @@ jobs/ml.rs           — ml_analyze: download the `large` thumbnail → decode �
 
 imaging/metadata.rs  — read() / write_target() (feature 37), blocking. ExifTool is the only engine;
                        a HEIF's orientation then comes from / goes to its container.
-  metadata/exiftool.rs — pool of stay-open processes (a call takes an idle one or spawns one; a
-                       faulted child is dropped). Read maps onto FullExif with the 33 §3.3
+  metadata/stay_open.rs — the pool of stay-open ExifTool processes (a call takes an idle one or
+                       spawns one; a dead or stuck child is dropped). A call succeeds only on the
+                       status ExifTool reports for it on stdout.
+  metadata/exiftool.rs — the engine. Read maps onto FullExif with the 33 §3.3
                        normalization (a corpus pins rexiv2's former reads); an IO or tool fault is
                        retriable, a readable file ExifTool rejects is the verdict; values are rounded
                        by FullExif::normalize, as edits are. Write rewrites the editable EXIF to a
                        FullExif target in one pass — every Some set, every None deleted, the IPTC and
                        differently named XMP date copies dropped — with control characters stripped
-                       from text values.
+                       from text values, then checks that the file read back holds each set value.
   metadata/bmff.rs     — HEIF `irot`/`imir` (viewers ignore EXIF Orientation there): reads the primary
                        item's composition, rewrites `ipco`/`ipma` in ImageIO's encoding for the
                        primary and its thumbnails, shifts `iloc`. Sniffed from the bytes, not the MIME.
@@ -85,6 +87,8 @@ Uploaded files are hostile input, and the declared MIME only picks a path. What 
   `LD_LIBRARY_PATH` aside), a time limit (180 s per image, 30 s per probe, 60 s per frame grab), 8 GiB of
   address space (Linux) and capped output. A crash, timeout or refusal is a permanent failure of that
   picture (original kept, size / hash / EXIF still reported); only a missing binary is retried.
+- **ExifTool:** its pooled processes have the same environment and address space, and 120 s per call. A
+  stuck or dead one is killed and replaced; since that says nothing about the file, the job is retried.
 - **Images:** the coder is forced from the magic bytes: JPEG, PNG, GIF, WebP, TIFF, BMP, ICO, PNM, HEIC / HEIF, AVIF.
   Anything else is refused, whatever its MIME. Only the first frame is read (every size of an icon).
   `policy.xml` is the second line: no coder but those, no delegate, filter or indirect read, and the
@@ -183,8 +187,8 @@ the fail body too, so a file that extracted fine and then failed to thumbnail ke
 feature 33 §6.5.
 
 The classification is load-bearing for the read direction (feature 33 §7), so environment faults are
-kept distinct from file verdicts: a missing/unspawnable `ffprobe` or `exiftool` is `ToolUnavailable`
-(retriable), an unreadable or empty file is `Io` (retriable), and only a readable file no engine can
+kept distinct from file verdicts: a missing/unspawnable `ffprobe` or `exiftool`, or an `exiftool` that
+dies or times out, is `ToolUnavailable` (retriable), an unreadable or empty file is `Io` (retriable), and only a readable file no engine can
 parse is `UnsupportedFormat`. Folding any of these together is what silently strips EXIF during a
 transient outage.
 
@@ -230,8 +234,9 @@ The backend applies EXIF changes to `pictures` synchronously; an `edit_picture` 
   `FullVersioning` → first edit or any visual edit (exif-only edits never add a version).
 - **Convergence / write_failed** (feature 31): the backend binds the target to the live DB state when the job is claimed and persists it on the job
   row. On completion it records the worker's read-back in `file_exif` and compares the DB against *that target*: equal → `synced`; changed (an edit
-  landed mid-flight) → `pending_job_creation`, and the drain enqueues the follow-up. The read-back is never compared field-by-field — EXIF stores
-  rationals, so a GPS round-trip never returns the exact `f64` it was given.
+  landed mid-flight) → `pending_job_creation`, and the drain enqueues the follow-up. The backend never compares the read-back field-by-field — EXIF stores
+  rationals, so a GPS round-trip never returns the exact `f64` it was given. The worker does, with a tolerance: a set value the file does not
+  hold fails the job.
 - **Failure**: the fail body's `exif: ExifExtraction` carries the verdict, same vocabulary as the read direction (feature 33 §5) — `UnsupportedMime`
   → the terminal `unsupported_mime` (the format takes no EXIF writes; reached by a preflight, before the download), `Failed` → the terminal
   `unsupported_file` (the write engine could not open these bytes), anything else → `write_failed` (the file opened, the write did not land; the DB

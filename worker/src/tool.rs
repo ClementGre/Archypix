@@ -19,16 +19,22 @@ const MAX_STDOUT: u64 = 4 << 20;
 const MAX_STDERR: u64 = 4 << 10;
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.env_clear()
-        .envs(ENV.iter().filter_map(|k| Some((k, std::env::var_os(k)?))))
-        .stdin(Stdio::null())
+    let mut cmd = Command::from(std_command(program));
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    cmd
+}
+
+/// The restrictions alone, for a caller that manages the process itself.
+pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.env_clear()
+        .envs(ENV.iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
     #[cfg(target_os = "linux")]
     unsafe {
-        cmd.pre_exec(|| {
+        std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
             let limit = libc::rlimit {
                 rlim_cur: MAX_ADDRESS_SPACE,
                 rlim_max: MAX_ADDRESS_SPACE,

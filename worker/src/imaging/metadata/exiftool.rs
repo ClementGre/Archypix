@@ -1,66 +1,34 @@
-//! The ExifTool engine (feature 37): a pool of stay-open processes. Every call blocks.
+//! The ExifTool engine (feature 37). Every call blocks.
 
+use super::stay_open::{CallError, Pool};
 use crate::error::{Result, WorkerError};
+use crate::tool;
 use archypix_common::job::{CameraExif, ExtractedExif, FullExif, drop_null_island};
 use chrono::NaiveDateTime;
-use exiftool::{ExifTool, ExifToolError};
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
-use std::sync::{Mutex, PoisonError};
+use std::process::Stdio;
+use std::time::Duration;
 
-/// Idle processes; the pool grows to peak concurrency (feature 37 §3.1).
-static POOL: Mutex<Vec<ExifTool>> = Mutex::new(Vec::new());
+/// Enough for the largest accepted file on a slow disk.
+const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How the crate reports a child that died mid-call.
-const DIED: &str = "Process terminated unexpectedly.";
+static POOL: Pool = Pool::new(|| tool::std_command("exiftool"), TIMEOUT);
 
-/// Run `call` on an idle process (or a new one); it goes back to the pool unless it faulted.
-fn with_exiftool<T>(
-    call: impl FnOnce(&ExifTool) -> std::result::Result<T, ExifToolError>,
-) -> std::result::Result<T, ExifToolError> {
-    let idle = POOL.lock().unwrap_or_else(PoisonError::into_inner).pop();
-    let tool = match idle {
-        Some(tool) => tool,
-        None => ExifTool::new()?,
-    };
-    let out = call(&tool);
-    if !matches!(&out, Err(e) if is_tool_fault(e)) {
-        POOL.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(tool);
-    }
-    out
-}
-
-/// A failure of the process rather than a verdict about the file.
-fn is_tool_fault(e: &ExifToolError) -> bool {
+/// Tool faults are retriable whatever the call (feature 31 §6); a rejection gets `verdict`.
+fn classify(e: CallError, verdict: impl FnOnce(String) -> WorkerError) -> WorkerError {
     match e {
-        ExifToolError::ExifToolNotFound(_)
-        | ExifToolError::Io(_)
-        | ExifToolError::ProcessTerminated
-        | ExifToolError::StderrDisconnected
-        | ExifToolError::MutexPoison(_) => true,
-        ExifToolError::ExifToolProcess { message, .. } => message == DIED,
-        _ => false,
-    }
-}
-
-/// Tool faults are retriable whatever the call (feature 31 §6); anything else gets `verdict`.
-fn classify(e: ExifToolError, verdict: impl FnOnce(ExifToolError) -> WorkerError) -> WorkerError {
-    match e {
-        ExifToolError::Io(io) => WorkerError::Io(io),
-        e if is_tool_fault(&e) => WorkerError::ToolUnavailable(format!("exiftool: {e}")),
-        e => verdict(e),
+        CallError::Fault(e) => WorkerError::ToolUnavailable(format!("exiftool: {e}")),
+        CallError::Rejected(e) => verdict(e),
     }
 }
 
 /// Whether `exiftool` is available on PATH.
 pub fn exiftool_available() -> bool {
-    Command::new("exiftool")
+    tool::std_command("exiftool")
         .arg("-ver")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
@@ -72,6 +40,7 @@ pub fn exiftool_available() -> bool {
 /// lookup names the exact IFD, and a trailing `#` forces the numeric value (33 §3.3). `ExposureTime`
 /// deliberately keeps its print form, which is the stored fraction.
 const READ_ARGS: &[&str] = &[
+    "-json",
     "-a",
     "-g1",
     "-Make",
@@ -97,14 +66,21 @@ const READ_ARGS: &[&str] = &[
 ];
 
 pub fn read(path: &Path) -> Result<ExtractedExif> {
-    let json = with_exiftool(|tool| tool.json(path, READ_ARGS))
+    let file = path.display().to_string();
+    let args: Vec<&str> = READ_ARGS.iter().copied().chain([file.as_str()]).collect();
+    let json = POOL
+        .execute(&args)
+        .and_then(|out| {
+            serde_json::from_slice::<[Value; 1]>(&out)
+                .map_err(|e| CallError::Rejected(format!("unexpected output: {e}")))
+        })
         .map_err(|e| classify(e, |e| classify_open_failure(path, &e)))?;
-    Ok(map_json(&json))
+    Ok(map_json(&json[0]))
 }
 
 /// An unreadable or empty file is an IO fault (retriable); a readable one ExifTool rejects is a
 /// format verdict (feature 33 §7).
-fn classify_open_failure(path: &Path, e: &dyn std::fmt::Display) -> WorkerError {
+fn classify_open_failure(path: &Path, e: &str) -> WorkerError {
     match std::fs::metadata(path) {
         Err(io) => WorkerError::Io(io),
         Ok(m) if m.len() == 0 => WorkerError::Io(std::io::Error::new(
@@ -318,14 +294,92 @@ pub fn write_target(path: &Path, target: &FullExif) -> Result<()> {
         args.push("-PhotographicSensitivity=".to_string());
     }
     args.push(path.display().to_string());
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
-    with_exiftool(|tool| tool.execute_raw(&args)).map_err(|e| {
+    POOL.execute(&args).map_err(|e| {
         classify(e, |e| {
             WorkerError::Exif(format!("exiftool write failed: {e}"))
         })
     })?;
     Ok(())
+}
+
+/// The fields `target` sets that the file does not hold. ExifTool drops a value its tag cannot take
+/// (an ISO above 65535) and still reports success. Tolerances cover the tags' own rounding.
+pub fn missing_fields(target: &FullExif, file: &FullExif) -> Vec<&'static str> {
+    fn lands<T>(want: Option<T>, got: Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+        want.is_none_or(|want| got.is_some_and(|got| same(&want, &got)))
+    }
+    let close = |tolerance: f64| move |a: &f64, b: &f64| (a - b).abs() <= tolerance;
+    let stored = |s: &Option<String>| {
+        s.as_deref()
+            .map(|s| text(s).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let seconds = |c: &CameraExif| {
+        (c.exposure_time_num.is_some() || c.exposure_time_den.is_some()).then(|| {
+            let den = c.exposure_time_den.unwrap_or(1).max(1);
+            f64::from(c.exposure_time_num.unwrap_or(0)) / f64::from(den)
+        })
+    };
+    let mut want = target.clone();
+    want.normalize();
+    drop_null_island(
+        &mut want.gps_lat,
+        &mut want.gps_lng,
+        &mut want.gps_alt,
+        &mut want.gps_accuracy_m,
+    );
+    let (w, f) = (&want.camera, &file.camera);
+    [
+        (
+            "captured_at",
+            lands(want.captured_at, file.captured_at, |a, b| {
+                a.and_utc().timestamp() == b.and_utc().timestamp()
+            }),
+        ),
+        ("gps_lat", lands(want.gps_lat, file.gps_lat, close(1e-4))),
+        ("gps_lng", lands(want.gps_lng, file.gps_lng, close(1e-4))),
+        ("gps_alt", lands(want.gps_alt, file.gps_alt, |a, b| a == b)),
+        (
+            "gps_accuracy_m",
+            lands(want.gps_accuracy_m, file.gps_accuracy_m, close(0.1)),
+        ),
+        (
+            "orientation",
+            lands(want.orientation, file.orientation, |a, b| a == b),
+        ),
+        (
+            "camera_brand",
+            lands(stored(&w.camera_brand), stored(&f.camera_brand), |a, b| {
+                a == b
+            }),
+        ),
+        (
+            "camera_model",
+            lands(stored(&w.camera_model), stored(&f.camera_model), |a, b| {
+                a == b
+            }),
+        ),
+        (
+            "focal_length_mm",
+            lands(w.focal_length_mm, f.focal_length_mm, close(0.1)),
+        ),
+        ("f_number", lands(w.f_number, f.f_number, close(0.1))),
+        (
+            "iso_speed",
+            lands(w.iso_speed.filter(|&v| v != 0), f.iso_speed, |a, b| a == b),
+        ),
+        (
+            // The print form it is read from is rounded, by up to a fifth (33 §3.3).
+            "exposure_time",
+            lands(seconds(w), seconds(f), |a, b| {
+                (a - b).abs() <= 0.2 * a.max(*b)
+            }),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, landed)| (!landed).then_some(field))
+    .collect()
 }
 
 fn hemisphere(v: f64, positive: &str, negative: &str) -> String {
@@ -357,20 +411,11 @@ mod tests {
     #[test]
     fn a_dead_or_missing_process_stays_retriable() {
         let path = Path::new("/nonexistent/x.jpg");
-        for e in [
-            ExifToolError::ProcessTerminated,
-            ExifToolError::StderrDisconnected,
-            ExifToolError::MutexPoison("poisoned".into()),
-            ExifToolError::ExifToolProcess {
-                message: DIED.into(),
-                std_err: String::new(),
-                command_args: String::new(),
-            },
-        ] {
-            let mapped = classify(e, |e| classify_open_failure(path, &e));
-            assert!(mapped.is_retriable(), "{mapped} must not be a file verdict");
-            assert_eq!(mapped.exif_verdict(), None);
-        }
+        let mapped = classify(CallError::Fault("process died".into()), |e| {
+            classify_open_failure(path, &e)
+        });
+        assert!(mapped.is_retriable(), "{mapped} must not be a file verdict");
+        assert_eq!(mapped.exif_verdict(), None);
     }
 
     /// ExifTool refuses very little (it reports "no metadata" far more often than an error), so the
@@ -382,11 +427,7 @@ mod tests {
         std::fs::write(&path, [0x37u8; 512]).unwrap();
 
         let err = classify(
-            ExifToolError::ExifToolProcess {
-                message: "Error: Unknown file type".into(),
-                std_err: "Error: Unknown file type".into(),
-                command_args: String::new(),
-            },
+            CallError::Rejected("Error: Unknown file type".into()),
             |e| classify_open_failure(&path, &e),
         );
         assert_eq!(err.exif_verdict(), Some(ExifExtraction::Failed));

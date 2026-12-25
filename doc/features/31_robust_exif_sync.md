@@ -76,7 +76,8 @@ write of the latest state, and the completion handler knows exactly which state 
 
 **At completion.**
 
-1. The worker rewrote the file to `target`, read the file back, and returned that read-back.
+1. The worker rewrote the file to `target`, read the file back, checked that every value it set is
+   there (within the tags' rounding; otherwise the write failed), and returned that read-back.
 2. The backend stores the read-back in `file_exif`.
 3. It compares the **DB row** against the **job's target**:
    - equal → `synced`;

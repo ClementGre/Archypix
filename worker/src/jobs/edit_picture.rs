@@ -17,7 +17,7 @@ use tracing::{debug, info, warn};
 /// 1. Download the original file.
 /// 2. Apply visual transforms, before the EXIF write — a re-encode strips metadata.
 /// 3. If `exif` is set: rewrite the file's embedded EXIF to match the target snapshot, then read it
-///    back so the backend can record the physical state (`file_exif`). A file the metadata library
+///    back, to check that it landed and for the backend to record (`file_exif`). A file the metadata library
 ///    cannot open at all is `Failed` (terminal `unsupported_file`); a write that fails on an
 ///    openable file is a retryable `write_failed`, and a missing tool is retried (feature 31 §6).
 ///    A HEIF's orientation is written to its container too (feature 37).
@@ -82,16 +82,18 @@ pub async fn handle(
     }
 
     // ── Apply the EXIF edit (set/clear) into the file ─────────────────────────
+    // The read-back tells the backend what the file now holds (`file_exif`).
     if let Some(ref edit) = config.exif {
         let path = file_path.clone();
         let target = edit.target.clone();
         let span = tracing::Span::current();
-        tokio::task::spawn_blocking(move || {
+        let written = tokio::task::spawn_blocking(move || {
             let _guard = span.enter();
             metadata::write_target(&path, &target)
         })
         .await
-        .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))??
+        .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))??;
+        work.exif = ExifExtraction::Extracted(written);
     }
 
     // ── Regenerate thumbnails BEFORE the original upload ─────────────────────
@@ -127,30 +129,6 @@ pub async fn handle(
     })
     .await
     .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))?;
-
-    // Read back the physical file EXIF after the write so the backend can record `file_exif`.
-    work.exif = if config.exif.is_some() {
-        let path = file_path.clone();
-        let span = tracing::Span::current();
-        ExifExtraction::Extracted(
-            tokio::task::spawn_blocking(move || {
-                let _guard = span.enter();
-                metadata::read(&path)
-            })
-            .await
-            .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))?
-            // The write already succeeded, so this is not a format verdict: downgrade a terminal
-            // `unsupported` to a retryable write failure (feature 31 §6).
-            .map_err(|e| match e {
-                WorkerError::UnsupportedFormat(m) => {
-                    WorkerError::Exif(format!("EXIF read-back after write failed: {m}"))
-                }
-                other => other,
-            })?,
-        )
-    } else {
-        ExifExtraction::NotAttempted
-    };
 
     // ── Upload modified original (last fallible step) ────────────────────────
     info!("edit_picture: uploading modified original");

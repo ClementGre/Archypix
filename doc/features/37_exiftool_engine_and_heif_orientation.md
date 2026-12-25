@@ -46,11 +46,17 @@ any other file). Both blocking.
 
 ### 3.1 Process pool
 
-Idle stay-open processes wait in a `Mutex<Vec<ExifTool>>`; a call takes one or spawns one, and puts
-it back unless the call hit a tool fault (dead child, broken pipe, poisoned lock), so the pool grows
-to peak concurrency (`max_concurrent_jobs`) and a crashed child is replaced. The crate reports a child
-that died mid-call as a process error (`"Process terminated unexpectedly."`); it is now classified
-`ToolUnavailable` (retriable) instead of falling through to a file verdict.
+`metadata/stay_open.rs`. Idle stay-open processes wait in a `Mutex<Vec<Process>>`; a call takes one or
+spawns one, and puts it back unless the call hit a tool fault (dead child, broken pipe, 120 s limit), so
+the pool grows to peak concurrency (`max_concurrent_jobs`) and a crashed or stuck child is killed and
+replaced. A tool fault is `ToolUnavailable` (retriable), never a file verdict. The processes run under
+the limits of the worker's other children (04 "Untrusted media").
+
+**The outcome comes with the output.** Each command ends with `-echo3 status=${status}`, so stdout
+carries ExifTool's status just before its `{ready}` marker, and only 0 is a success. The `exiftool`
+crate used before looked for errors on stderr after `{ready}` and waited 2 ms for them: on a busy host
+they came later and a refused write counted as done, hence `synced`. Stderr now only supplies the
+message.
 
 ### 3.2 Read
 
@@ -69,7 +75,12 @@ return the stored value.
 ExifTool writes the target in one pass — every `Some` set, every `None` deleted (31 §3.3) — then, for
 HEIF, the box writer sets the orientation on ExifTool's output. Text values are stripped of control
 characters: stay-open arguments are newline-separated, so a newline in a camera model (from the API,
-a federated proposal, or a crafted file round-tripping through the DB) would inject ExifTool options.
+a federated proposal, or a crafted file round-tripping through the DB) would inject ExifTool options. The pool refuses
+any argument that still holds one.
+
+**Then check the file.** ExifTool reports success when it drops a value its tag cannot take (an ISO
+above 65535), so `write_target` reads the file back and fails when a value it set is not there, within
+the tags' own rounding. That read is the `file_exif` the backend records.
 
 **One capture date per file.** The untagged date names also update their same-named XMP copies
 (`xmp:CreateDate`, `exif:DateTimeOriginal`); every other copy — `photoshop:DateCreated`,
@@ -122,4 +133,6 @@ zone, which Archypix does not model.
 - [x] Tests: corpus pinned to rexiv2's reads; write → read round trip (JPEG + HEIC); no stale date
   copy; ImageIO reference files 1–8; box rewrite (payload preserved, thumbnails, no growth on
   repeated writes); validation rounding.
+- [x] Own stay-open client (status on stdout, time and resource limits) instead of the `exiftool`
+  crate; written values checked in the file.
 - [ ] Flip action (§1, out of scope).
