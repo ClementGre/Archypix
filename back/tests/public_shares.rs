@@ -641,7 +641,7 @@ async fn a_protected_share_needs_its_unlock_token_everywhere(db: PgPool) {
         }
         body
     };
-    let files = json!({ "files": [{ "filename": "a.jpg" }] });
+    let files = json!({ "files": [{ "filename": "a.jpg", "size": 5 }] });
     const SAVE_COPY: &str = "/api/authenticated/shares/public/save-copy";
     const SUBSCRIBE: &str = "/api/authenticated/shares/public/subscribe";
     const MESSAGE: &str = "/api/federation/message";
@@ -684,7 +684,7 @@ async fn a_contribution_to_a_protected_share_completes(db: PgPool) {
         post_json(&app, &uri, bearer, body).await
     };
     let (status, slots) =
-        post("", Some(&unlock), json!({ "files": [{ "filename": "a.jpg" }] })).await;
+        post("", Some(&unlock), json!({ "files": [{ "filename": "a.jpg", "size": 5 }] })).await;
     assert_eq!(status, StatusCode::OK, "{slots}");
     let id: Uuid = slots[0]["picture_id"].as_str().unwrap().parse().unwrap();
     state
@@ -753,4 +753,42 @@ async fn a_share_password_follows_the_password_policy(db: PgPool) {
     ));
     let open = public::create_public_share(&db, &s, owner, with("  ")).await.unwrap();
     assert!(!open.requires_password(), "blank means no password");
+}
+
+/// A visitor's upload is held to the size it announced, and learns nothing about the owner's pictures.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn contributions_are_held_to_their_announced_size(db: PgPool) {
+    let s = settings();
+    let state = common::test_app_state(db.clone(), &s);
+    let owner = common::seed_user(&db, "alice", "pw").await;
+    let known = common::seed_picture(&db, owner).await;
+    PictureRepository::set_file_hash(&db, known, "known", Some(5)).await.unwrap();
+    let share = create(
+        &state,
+        owner,
+        PublicShareInput { allow_upload: true, ..input("Photos", "Album") },
+    )
+    .await;
+    let app = archypix_back::api::routes(s.clone()).with_state(state.clone());
+    let base = format!("/api/public/shares/{}/uploads", share.token);
+    let begin = async |file: serde_json::Value| {
+        post_json(&app, &base, None, json!({ "files": [file] })).await
+    };
+
+    assert_eq!(begin(json!({ "filename": "a.jpg" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(begin(json!({ "filename": "a.jpg", "size": -1 })).await.0, StatusCode::BAD_REQUEST);
+    let (_, slots) = begin(json!({ "filename": "a.jpg", "size": 5, "file_hash": "known" })).await;
+    assert_eq!(slots[0], json!({ "picture_id": null, "presigned_url": null, "rejected": true }));
+
+    let (status, slots) = begin(json!({ "filename": "a.jpg", "size": 5 })).await;
+    assert_eq!(status, StatusCode::OK, "{slots}");
+    assert!(slots[0]["presigned_url"].as_str().unwrap().ends_with("size=5"));
+    let id: Uuid = slots[0]["picture_id"].as_str().unwrap().parse().unwrap();
+    let bucket = s.get(keys::S3_BUCKET_STAGING);
+    let key = format!("staging/{owner}/{id}");
+    state.storage.put_object(&bucket, &key, vec![0; 6], None).await.unwrap();
+    let body = json!({ "contributor_name": "Dan", "mime_type": "image/jpeg" });
+    let (status, _) = post_json(&app, &format!("{base}/{id}/complete"), None, body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(state.storage.object_size(&bucket, &key).await.is_err(), "the bytes are dropped");
 }

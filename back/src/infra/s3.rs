@@ -12,6 +12,7 @@ use aws_sdk_s3::types::{
     BucketLifecycleConfiguration, Delete, ExpirationStatus, LifecycleExpiration, LifecycleRule,
     LifecycleRuleFilter, Object, ObjectIdentifier,
 };
+use axum::body::Body;
 use base64::Engine as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,12 +27,24 @@ pub struct PrefixUsage {
     pub total_bytes: i64,
 }
 
+/// An object being read: its size, and its bytes as they arrive.
+pub struct StoredObject {
+    pub size: u64,
+    pub body: Body,
+}
+
 /// Abstraction over the object storage layer. Implemented by `StorageClient` in production
 /// and `MockStorage` in tests.
 #[async_trait]
 pub trait Storage: Send + Sync {
     async fn presign_get(&self, bucket: &str, key: &str) -> Result<String, AppError>;
-    async fn presign_put(&self, bucket: &str, key: &str) -> Result<String, AppError>;
+    /// With `size`, the store refuses a body of any other length.
+    async fn presign_put(
+        &self,
+        bucket: &str,
+        key: &str,
+        size: Option<i64>,
+    ) -> Result<String, AppError>;
     async fn presign_get_worker(&self, bucket: &str, key: &str) -> Result<String, AppError>;
     async fn presign_put_worker(&self, bucket: &str, key: &str) -> Result<String, AppError>;
     async fn copy_object(
@@ -42,8 +55,8 @@ pub trait Storage: Send + Sync {
         dst_key: &str,
     ) -> Result<(), AppError>;
     async fn delete_object(&self, bucket: &str, key: &str) -> Result<(), AppError>;
-    /// Fetch an object's bytes (server-side, internal endpoint). Used by the WebDAV
-    async fn get_object(&self, bucket: &str, key: &str) -> Result<Vec<u8>, AppError>;
+    /// Stream an object's bytes (server-side, internal endpoint). Used by the WebDAV proxy reads.
+    async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError>;
     /// Return an object's size in bytes (a `HEAD`). Used to read the authoritative `file_size`
     async fn object_size(&self, bucket: &str, key: &str) -> Result<i64, AppError>;
     /// Upload bytes to a key (server-side, internal endpoint).
@@ -121,8 +134,13 @@ impl StorageClient {
     }
 
     #[tracing::instrument(skip(self))]
-    pub async fn presign_put(&self, bucket: &str, key: &str) -> Result<String, AppError> {
-        presign_put_with(&self.presign_client, bucket, key, self.presign_ttl).await
+    pub async fn presign_put(
+        &self,
+        bucket: &str,
+        key: &str,
+        size: Option<i64>,
+    ) -> Result<String, AppError> {
+        presign_put_with(&self.presign_client, bucket, key, size, self.presign_ttl).await
     }
 
     // ── Worker-facing presigns ────────────────────────────────────────────────
@@ -136,7 +154,7 @@ impl StorageClient {
     /// Presign a PUT URL for worker upload — uses `S3_WORKERS_ENDPOINT`.
     #[tracing::instrument(skip(self))]
     pub async fn presign_put_worker(&self, bucket: &str, key: &str) -> Result<String, AppError> {
-        presign_put_with(&self.worker_presign_client, bucket, key, self.presign_ttl).await
+        presign_put_with(&self.worker_presign_client, bucket, key, None, self.presign_ttl).await
     }
 
     #[tracing::instrument(skip(self), fields(otel.kind = "client", peer.service = "s3"))]
@@ -171,7 +189,7 @@ impl StorageClient {
     }
 
     #[tracing::instrument(skip(self), fields(otel.kind = "client", peer.service = "s3"))]
-    pub async fn get_object(&self, bucket: &str, key: &str) -> Result<Vec<u8>, AppError> {
+    pub async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError> {
         let out = self
             .client
             .get_object()
@@ -180,12 +198,15 @@ impl StorageClient {
             .send()
             .await
             .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-        let data = out
-            .body
-            .collect()
-            .await
-            .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-        Ok(data.into_bytes().to_vec())
+        let size = out.content_length().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| {
+            AppError::InternalServerError(format!("S3 GET {bucket}/{key} returned no length"))
+        })?;
+        let chunks = futures_util::stream::try_unfold(out.body, |mut body| async move {
+            Ok::<_, std::io::Error>(
+                body.try_next().await.map_err(std::io::Error::other)?.map(|chunk| (chunk, body)),
+            )
+        });
+        Ok(StoredObject { size, body: Body::from_stream(chunks) })
     }
 
     /// `HEAD` an object and return its size in bytes. Errors if the object is missing or the
@@ -334,8 +355,13 @@ impl Storage for StorageClient {
     async fn presign_get(&self, bucket: &str, key: &str) -> Result<String, AppError> {
         self.presign_get(bucket, key).await
     }
-    async fn presign_put(&self, bucket: &str, key: &str) -> Result<String, AppError> {
-        self.presign_put(bucket, key).await
+    async fn presign_put(
+        &self,
+        bucket: &str,
+        key: &str,
+        size: Option<i64>,
+    ) -> Result<String, AppError> {
+        self.presign_put(bucket, key, size).await
     }
     async fn presign_get_worker(&self, bucket: &str, key: &str) -> Result<String, AppError> {
         self.presign_get_worker(bucket, key).await
@@ -356,7 +382,7 @@ impl Storage for StorageClient {
     async fn delete_object(&self, bucket: &str, key: &str) -> Result<(), AppError> {
         self.delete_object(bucket, key).await
     }
-    async fn get_object(&self, bucket: &str, key: &str) -> Result<Vec<u8>, AppError> {
+    async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError> {
         self.get_object(bucket, key).await
     }
     async fn object_size(&self, bucket: &str, key: &str) -> Result<i64, AppError> {
@@ -496,6 +522,7 @@ async fn presign_put_with(
     client: &Client,
     bucket: &str,
     key: &str,
+    size: Option<i64>,
     ttl: Duration,
 ) -> Result<String, AppError> {
     let config = PresigningConfig::expires_in(ttl)
@@ -504,6 +531,7 @@ async fn presign_put_with(
         .put_object()
         .bucket(bucket)
         .key(key)
+        .set_content_length(size)
         .presigned(config)
         .await
         .map(|p| p.uri().to_string())
@@ -581,4 +609,26 @@ async fn ensure_buckets(client: &Client, buckets: &[&str]) -> anyhow::Result<()>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_known_size_is_part_of_the_signature() {
+        let config = aws_sdk_s3::Config::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .region(Region::new("us-east-1"))
+            .credentials_provider(Credentials::new("id", "secret", None, None, "test"))
+            .endpoint_url("http://s3.test")
+            .force_path_style(true)
+            .build();
+        let client = Client::from_conf(config);
+        let url = async |size| {
+            presign_put_with(&client, "staging", "key", size, Duration::from_secs(60)).await.unwrap()
+        };
+        assert!(url(Some(5)).await.contains("SignedHeaders=content-length%3Bhost"));
+        assert!(url(None).await.contains("SignedHeaders=host"));
+    }
 }

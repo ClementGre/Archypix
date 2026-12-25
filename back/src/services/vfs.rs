@@ -9,6 +9,7 @@ use crate::domain::hierarchy::{NamingStrategy, TagOp, TagOpKind, TrashedDuplicat
 use crate::domain::tag_metadata::{
     TagMetadataPatch, validate_display_name, validate_webdav_dir_name,
 };
+use crate::infra::s3::StoredObject;
 use crate::infra::settings::keys;
 use crate::services::hierarchy::{MirrorBase, ResolvedDir};
 use crate::state::AppState;
@@ -30,7 +31,7 @@ const TRANSIENT_TTL_SECS: u64 = 86_400;
 
 /// Upper bound on an echoed-back OS-junk sidecar (`.DS_Store`, …). Larger bodies are accepted but
 /// not stored — they are never pictures and not worth keeping in Redis.
-const SIDECAR_MAX_BYTES: usize = 1024 * 1024;
+pub const SIDECAR_MAX_BYTES: usize = 1024 * 1024;
 
 /// A brand-new path resolved against the live tree: either an existing directory, or an extension
 /// of a `mirror` node by new trailing segments that map to a deeper tag (06_webdav.md §9).
@@ -162,10 +163,10 @@ pub struct VfsEntry {
     pub writable: bool,
 }
 
-/// What a read resolves to: a redirect to a presigned URL, or proxied bytes (06_webdav.md §6).
+/// What a read resolves to: a redirect to a presigned URL, or bytes to proxy (06_webdav.md §6).
 pub enum ReadTarget {
     Redirect(String),
-    Bytes { data: Vec<u8>, mime: Option<String> },
+    Object { object: StoredObject, mime: Option<String> },
 }
 
 pub struct Vfs<'a> {

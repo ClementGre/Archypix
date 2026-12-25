@@ -464,6 +464,9 @@ pub async fn public_upload_batch(
         )));
     }
     let max_bytes = settings.get(keys::PUBLIC_UPLOAD_MAX_FILE_BYTES);
+    if files.iter().any(|f| f.size.is_none_or(|s| s < 0)) {
+        return Err(AppError::BadRequest("each file needs its size".to_string()));
+    }
     if files.iter().any(|f| f.size.is_some_and(|s| s > max_bytes)) {
         return Err(AppError::PayloadTooLarge(
             "a contributed file exceeds the size limit".to_string(),

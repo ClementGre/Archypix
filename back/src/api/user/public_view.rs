@@ -209,7 +209,8 @@ pub struct UploadsBody {
 /// Slot response mirroring the authenticated batch-upload shape.
 #[derive(Debug, serde::Serialize)]
 pub struct UploadSlot {
-    pub picture_id: Uuid,
+    /// `null` when rejected: a visitor is not told which of the owner's pictures matched.
+    pub picture_id: Option<Uuid>,
     pub presigned_url: Option<String>,
     /// A dedup hit (rejected — not stored, §7).
     pub rejected: bool,
@@ -250,12 +251,12 @@ pub async fn uploads(
                     picture_id,
                     presigned_url,
                 } => UploadSlot {
-                    picture_id,
+                    picture_id: Some(picture_id),
                     presigned_url: Some(presigned_url),
                     rejected: false,
                 },
-                BatchUploadOutcome::Duplicate { picture_id, .. } => UploadSlot {
-                    picture_id,
+                BatchUploadOutcome::Duplicate { .. } => UploadSlot {
+                    picture_id: None,
                     presigned_url: None,
                     rejected: true,
                 },

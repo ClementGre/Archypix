@@ -50,9 +50,6 @@ pub enum RedisKey<'a> {
     /// Cached enriched tag tree — one JSON blob per user, short TTL plus explicit bust
     /// (34_tag_metadata.md §4). Never holds the `with_sources` provenance.
     TagTree(Uuid),
-    /// Cached WebDAV auth resolution, keyed by the SHA-256 of the presented token
-    /// (so the plaintext token is never a Redis key). See 06_webdav.md §3.3.
-    WebdavToken(&'a str),
     /// OS-junk sidecar files (`.DS_Store`, `._*`, …) echoed back in listings but never ingested
     /// as pictures. Keyed by `(hierarchy_id, parent_path)`; value is a map of name → stored bytes
     /// (06_webdav.md §11).
@@ -92,7 +89,6 @@ impl<'a> RedisKey<'a> {
             Self::AdminStats => "admin:stats:instance".to_string(),
             Self::AdminUserStats(id) => format!("admin:stats:user:{id}"),
             Self::TagTree(id) => format!("tags:tree:{id}"),
-            Self::WebdavToken(hash) => format!("webdav:token:{hash}"),
             Self::WebdavSidecar(h, parent) => format!("webdav:sidecar:{h}:{parent}"),
             Self::WebdavStaging(h, parent) => format!("webdav:staging:{h}:{parent}"),
             Self::WebdavRecentDrop(h, node) => format!("webdav:recentdrop:{h}:{node}"),

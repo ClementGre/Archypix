@@ -38,8 +38,8 @@ Scope of this spec:
 - **Auth = one encrypted token per hierarchy (§3).** A single high-entropy token per
   hierarchy, **encrypted at rest** with an HKDF-derived sub-key of `JWT_SECRET` (no new env
   var), viewable and regeneratable by the owner, gated on `hierarchies.enabled`. Carried as
-  the HTTP **Basic password**; validated token→`(user, hierarchy, versioning_mode)` is
-  cached in Redis.
+  the HTTP **Basic password**; checked on
+  every request.
 - **Mount = `/webdav/{slug}` (§4).** One mount per hierarchy. The path segment is the
   **slugified hierarchy name** (human-readable, so the user recognises the link); the token
   alone identifies the hierarchy and user, and the slug is verified against it. Renaming a
@@ -113,24 +113,13 @@ A DB leak alone does not expose tokens; an attacker also needs `JWT_SECRET`. The
 low-stakes capabilities (scoped to one of the user's own hierarchy views) — encrypt-at-rest
 is the right balance for the "view anytime" requirement.
 
-### 3.3 Validation & cache
+### 3.3 Validation
 
-On each WebDAV request the Basic password is looked up:
-
-1. Redis `webdav:token:{sha256(token)}` → `{ hierarchy_id, owner_id, versioning_mode,
-   use_redirect, enabled }` (the cache key is the hash so the plaintext token is never a
-   Redis key). Short TTL (e.g. 300 s).
-2. On miss: scan is impossible (token is encrypted, not hashed). Instead the **slug** in the
-   path narrows the candidate set — look up the owner's hierarchies whose name slugifies to
-   that segment, decrypt each `webdav_token_enc`, and constant-time-compare. (In practice
-   the slug + owner is unique; the candidate set is ~1.) Cache the result.
-
-Because the slug alone doesn't carry the owner, the **username** in Basic auth supplies it
-(`@user` → `owner_id`); the token then confirms the specific hierarchy. Auth fails closed
-when `enabled = false`.
-
-The cache entry is invalidated on token regeneration, hierarchy rename/disable, and settings
-change (it carries `versioning_mode`/`use_redirect`).
+Every WebDAV request is checked against the database: the **username** in Basic auth gives the owner
+(`@user` → `owner_id`), the **slug** in the path narrows their enabled hierarchies to those whose name
+slugifies to it (in practice one), and the Basic password is constant-time-compared with each decrypted
+`webdav_token_enc`. Nothing is cached, so a rotated token, a disabled or deleted hierarchy and a deleted
+account are refused on the next request.
 
 ### 3.4 API surface
 
@@ -280,7 +269,7 @@ directory and can still raise the `409`).
 
 ### 7.3 Versioning on overwrite
 
-Overwrite-PUT consults the user's `versioning_mode` (cached in the §3.3 auth entry):
+Overwrite-PUT consults the user's `versioning_mode`:
 `none` → overwrite in place; `original_copy` → snapshot once; `full_versioning` → snapshot
 before each overwrite. This reuses the existing version-snapshot machinery from the upload
 path.
@@ -386,7 +375,7 @@ sub-problems:
 Finder/Explorer PUT `.DS_Store`, `._*` (AppleDouble), `.localized`, `Thumbs.db`,
 `desktop.ini`. These are not images. A PUT/PROPFIND for an ignore-listed name is **accepted**
 (returning errors makes Finder hang) and the content is **sidecar**ed in Redis
-(`webdav:sidecar:{hierarchy}:{path}` → bytes + mtime, short TTL) so a follow-up PROPFIND sees
+(`webdav:sidecar:{hierarchy}:{path}` → bytes + mtime, short TTL; a file over 1 MiB is accepted and dropped) so a follow-up PROPFIND sees
 it, but it never becomes a picture. The ignore-list is a small constant in the WebDAV layer.
 
 ## 12. Other edge cases
@@ -412,8 +401,7 @@ it, but it never becomes a picture. The ignore-list is a small constant in the W
 The webapp caches the tree client-side; WebDAV must cache server-side. Cache the **expanded
 directory tree** per hierarchy in Redis, keyed by `(hierarchy_id, config updated_at)` so a
 config edit invalidates it. PROPFIND directory listings and `stat` reuse this; per-directory
-picture **counts/listings** stay live (cheap predicate over `list_pictures`). The §3.3 auth
-entry, §11 sidecars, and the atomic-save staging markers
+picture **counts/listings** stay live (cheap predicate over `list_pictures`). The §11 sidecars, and the atomic-save staging markers
 (`webdav:staging:*`, pointing at bytes in the staging bucket — 08_webdav_issues.md §1.7) are
 the other Redis keys.
 
@@ -447,7 +435,7 @@ infra/s3.rs               # + Storage::put_object_file (stream temp file → S3)
 repository/hierarchy.rs    # + token get/set, find_by_owner_and_slug (token validation)
 services/hierarchy.rs      # resolver already here; + name↔picture resolution, write-back apply
 services/vfs.rs            # VirtualFs trait + impl over the resolver (read/write/move/copy/delete/mkdir)
-services/webdav.rs         # token issue/regenerate/validate; Redis auth cache
+services/webdav.rs         # token validation
 api/webdav.rs              # dav-server DavFileSystem + LockSystem adapter; Basic-auth layer; routes
 api/user/hierarchies.rs    # + GET/POST/PATCH webdav token endpoints (§17)
 state.rs / main.rs         # register /webdav routes; raised body limit on write routes
@@ -463,7 +451,7 @@ Added to `api/user/hierarchies.rs`, under `/api/authenticated/hierarchies/{id}`:
 | Method  | Path                      | Description                                                                                                             |
 |---------|---------------------------|-------------------------------------------------------------------------------------------------------------------------|
 | `GET`   | `/{id}/webdav`            | `{ url, token, use_redirect, enabled }` — mounts the slug; mints a token if none exists. `token` decrypted for display. |
-| `POST`  | `/{id}/webdav/regenerate` | Rotate the token (invalidates the Redis cache and any mounted client). Returns the new `{ url, token }`.                |
+| `POST`  | `/{id}/webdav/regenerate` | Rotate the token (invalidates any mounted client). Returns the new `{ url, token }`.                |
 | `PATCH` | `/{id}/webdav`            | `{ use_redirect }` — toggle read strategy.                                                                              |
 
 `url` is `{scheme}://{back_domain}/webdav/{slug}` where `slug = slugify(name)`.

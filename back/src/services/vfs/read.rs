@@ -176,13 +176,13 @@ impl<'a> Vfs<'a> {
         } else {
             trace!("vfs read: proxy bytes from S3");
             let key = s3::picture_key(pic.local_user_id, pic.id);
-            let data = self
+            let object = self
                 .state
                 .storage
                 .get_object(&self.state.settings.get(keys::S3_BUCKET_PICTURES), &key)
                 .await?;
-            Ok(ReadTarget::Bytes {
-                data,
+            Ok(ReadTarget::Object {
+                object,
                 mime: pic.mime_type,
             })
         }

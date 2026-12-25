@@ -145,7 +145,9 @@ this subquery is cheap even under the batch set-based UPDATEs used by trash/rest
 - `storage:reserved:{user_id}` — sum of declared sizes for **in-flight presigned uploads** whose bytes
   are not yet in Postgres. Incremented at presign, decremented at `complete_upload` (or on session
   expiry). One sub-key per upload session (mirrors `UploadSession`'s TTL) so an abandoned upload
-  auto-releases; the reserved value is the sum of live sub-keys.
+  auto-releases; the reserved value is the sum of live sub-keys. A WebDAV scratch file (atomic save)
+  holds one too until it is promoted or deleted; one such file at a time is let through on a full quota,
+  so that saving over a picture still works.
 
 **Effective usage** for any check = `committed + reserved`.
 
@@ -159,8 +161,8 @@ an isolated check yet collectively exceed the quota. Reservations close the gap:
    presign slot gains an **optional `size`** field to enable this; when absent, only the coarse
    `committed ≥ quota` gate applies and the hard check (below) is the backstop.
 2. **`complete_upload`**: the authoritative S3 size is known → hard check
-   `committed + size > quota`; if over, delete the promoted object, abort the row, release the
-   reservation, return `413`. On success the trigger commits the size (via the INSERT) and the
+   `committed + size > quota`; if over (or larger than declared), delete the staged object, release
+   the reservation, return `413`. On success the trigger commits the size (via the INSERT) and the
    reservation is released.
 
 ---

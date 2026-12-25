@@ -150,7 +150,6 @@ async fn reconcile_matches_trigger_counters(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn quota_and_reservation_math(db: PgPool) {
     let cache: Arc<dyn Cache> = Arc::new(InMemoryCache::new());
-    let settings = test_settings_with(&[]);
     let user = common::seed_user(&db, "alice", "pw").await;
     seed_sized_picture(&db, user, 1000).await;
 
@@ -171,7 +170,7 @@ async fn quota_and_reservation_math(db: PgPool) {
 
     // A reservation counts against the effective usage: reserve 400 → only 100 headroom left.
     let pic = Uuid::new_v4();
-    storage::reserve(cache.as_ref(), &settings, user, pic, 400)
+    storage::reserve(cache.as_ref(), user, pic, 400, 60)
         .await
         .unwrap();
     assert!(storage::fits(cache.as_ref(), &db, user, 100).await.unwrap());

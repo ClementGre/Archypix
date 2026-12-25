@@ -1,6 +1,7 @@
 
 use crate::infra::redis::{RedisKey, cache_get_json, cache_set_json_ex};
 use crate::infra::settings::keys;
+use crate::services::storage;
 use archypix_common::error::AppError;
 use chrono::Utc;
 use std::path::Path;
@@ -91,7 +92,17 @@ impl<'a> Vfs<'a> {
         content_type: Option<&str>,
     ) -> Result<(), AppError> {
         let (parent, name) = split_last(segments)?;
-        let staging_key = format!("webdav/{}/{}", self.hierarchy_id, Uuid::new_v4());
+        let earlier = self.staging_parent(parent).await?;
+        let replaced =
+            earlier.files.get(&name).filter(|f| f.staging_key.is_some()).map_or(0, |f| f.size);
+        let (cache, db) = (self.state.cache.as_ref(), &self.state.db);
+        if !storage::fits_scratch(cache, db, self.user_id, size, replaced).await? {
+            return Err(AppError::InsufficientStorage(
+                "temporary files would exceed your storage quota".into(),
+            ));
+        }
+        let staging_id = Uuid::new_v4();
+        let staging_key = format!("webdav/{}/{staging_id}", self.hierarchy_id);
         self.state
             .storage
             .put_object_file(
@@ -101,6 +112,7 @@ impl<'a> Vfs<'a> {
                 content_type,
             )
             .await?;
+        self.reserve_staged(staging_id, size).await?;
         let mut sp = self.staging_parent(parent).await?;
         // Replacing an earlier staged version — drop its now-orphaned object.
         if let Some(old) = sp.files.insert(
@@ -115,16 +127,27 @@ impl<'a> Vfs<'a> {
                 picture_ref: None,
             },
         ) {
-            if let Some(key) = old.staging_key {
-                let _ = self
-                    .state
-                    .storage
-                    .delete_object(&self.state.settings.get(keys::S3_BUCKET_STAGING), &key)
-                    .await;
-            }
+            self.drop_staged_object(&old).await;
         }
         trace!("vfs staging: stored scratch bytes");
         self.save_staging_parent(parent, &sp).await
+    }
+
+    /// Count a staged object against the quota for as long as it may exist.
+    async fn reserve_staged(&self, id: Uuid, size: i64) -> Result<(), AppError> {
+        storage::reserve(self.state.cache.as_ref(), self.user_id, id, size, TRANSIENT_TTL_SECS).await
+    }
+
+    /// Delete a scratch file's object, if it has one, and the space it held.
+    async fn drop_staged_object(&self, file: &StagedFile) {
+        let Some(key) = &file.staging_key else {
+            return;
+        };
+        let bucket = self.state.settings.get(keys::S3_BUCKET_STAGING);
+        let _ = self.state.storage.delete_object(&bucket, key).await;
+        if let Some(id) = staging_id(key) {
+            storage::release(self.state.cache.as_ref(), self.user_id, id).await;
+        }
     }
 
     /// Record a backup reference to an existing picture when a client MOVEs/COPYs a real file into a
@@ -182,13 +205,13 @@ impl<'a> Vfs<'a> {
                 .await?;
             Ok(Some(ReadTarget::Redirect(url)))
         } else {
-            let data = self
+            let object = self
                 .state
                 .storage
                 .get_object(&self.state.settings.get(keys::S3_BUCKET_STAGING), &key)
                 .await?;
-            Ok(Some(ReadTarget::Bytes {
-                data,
+            Ok(Some(ReadTarget::Object {
+                object,
                 mime: f.content_type,
             }))
         }
@@ -201,13 +224,7 @@ impl<'a> Vfs<'a> {
         let (parent, name) = split_last(segments)?;
         let mut sp = self.staging_parent(parent).await?;
         if let Some(f) = sp.files.remove(&name) {
-            if let Some(key) = f.staging_key {
-                let _ = self
-                    .state
-                    .storage
-                    .delete_object(&self.state.settings.get(keys::S3_BUCKET_STAGING), &key)
-                    .await;
-            }
+            self.drop_staged_object(&f).await;
             trace!("vfs staging: dropped scratch file");
             return self.save_staging_parent(parent, &sp).await;
         }
@@ -217,13 +234,7 @@ impl<'a> Vfs<'a> {
             // Sweep any files staged inside the removed directory.
             let inner = self.staging_parent(segments).await?;
             for f in inner.files.values() {
-                if let Some(key) = &f.staging_key {
-                    let _ = self
-                        .state
-                        .storage
-                        .delete_object(&self.state.settings.get(keys::S3_BUCKET_STAGING), key)
-                        .await;
-                }
+                self.drop_staged_object(f).await;
             }
             let _ = self
                 .state
@@ -258,7 +269,12 @@ impl<'a> Vfs<'a> {
             return Err(AppError::NotFound);
         };
         trace!("vfs staging: promoting scratch bytes to picture");
-        let created = self
+        // The write bills these bytes itself.
+        let staging_id = staging_id(&key);
+        if let Some(id) = staging_id {
+            storage::release(self.state.cache.as_ref(), self.user_id, id).await;
+        }
+        let written = self
             .finalize_write(
                 to,
                 NewFile {
@@ -270,15 +286,16 @@ impl<'a> Vfs<'a> {
                     created_at: None,
                 },
             )
-            .await?;
+            .await;
+        // Still staged after a failed write or a COPY.
+        if let Some(id) = staging_id.filter(|_| written.is_err() || !remove_source) {
+            self.reserve_staged(id, f.size).await?;
+        }
+        let created = written?;
         if remove_source {
             sp.files.remove(&name);
             self.save_staging_parent(parent, &sp).await?;
-            let _ = self
-                .state
-                .storage
-                .delete_object(&self.state.settings.get(keys::S3_BUCKET_STAGING), &key)
-                .await;
+            self.drop_staged_object(&f).await;
         }
         Ok(created)
     }
@@ -294,7 +311,9 @@ impl<'a> Vfs<'a> {
             self.save_staging_parent(fp, &src).await?;
             f.name = tname.clone();
             let mut dst = self.staging_parent(tp).await?;
-            dst.files.insert(tname, f);
+            if let Some(old) = dst.files.insert(tname, f) {
+                self.drop_staged_object(&old).await;
+            }
             return self.save_staging_parent(tp, &dst).await;
         }
         if let Some(pos) = src.dirs.iter().position(|d| d == &fname) {
@@ -308,4 +327,9 @@ impl<'a> Vfs<'a> {
         }
         Ok(())
     }
+}
+
+/// The object id a staging key ends with.
+fn staging_id(key: &str) -> Option<Uuid> {
+    key.rsplit('/').next()?.parse().ok()
 }

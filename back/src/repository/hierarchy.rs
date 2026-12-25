@@ -25,6 +25,15 @@ pub struct WebdavRow {
     pub webdav_use_redirect: bool,
 }
 
+/// What a WebDAV client can authenticate against.
+pub struct WebdavMount {
+    pub id: Uuid,
+    pub owner_id: Uuid,
+    pub name: String,
+    pub token_enc: Vec<u8>,
+    pub use_redirect: bool,
+}
+
 pub struct HierarchyRepository;
 
 impl HierarchyRepository {
@@ -124,6 +133,28 @@ impl HierarchyRepository {
             config,
         )
         .fetch_optional(ex)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    /// The enabled hierarchies of `username` that have a WebDAV token.
+    #[tracing::instrument(skip(ex))]
+    pub async fn list_webdav_mounts<'e, E>(
+        ex: E,
+        username: &str,
+    ) -> Result<Vec<WebdavMount>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_as!(
+            WebdavMount,
+            r#"SELECT h.id, h.owner_id, h.name, h.webdav_token_enc AS "token_enc!",
+                      h.webdav_use_redirect AS use_redirect
+               FROM hierarchies h JOIN users u ON u.id = h.owner_id
+               WHERE u.username = $1 AND h.enabled AND h.webdav_token_enc IS NOT NULL"#,
+            username,
+        )
+        .fetch_all(ex)
         .await
         .map_err(map_sqlx_error)
     }

@@ -15,7 +15,7 @@ use archypix_back::domain::tag::encode_sender_label;
 use archypix_back::domain::validation::MIN_PASSWORD_LEN;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::infra::redis::{Cache, RedisKey};
-use archypix_back::infra::s3::Storage;
+use archypix_back::infra::s3::{Storage, StoredObject};
 use archypix_back::infra::settings::keys;
 use archypix_back::repository::share::{IncomingShareRepository, OutgoingShareRepository};
 use archypix_back::repository::share_announcement::ShareAnnouncementRepository;
@@ -137,6 +137,11 @@ impl MockStorage {
     fn obj_key(bucket: &str, key: &str) -> String {
         format!("{bucket}/{key}")
     }
+    /// Test helper: how many objects `bucket` holds.
+    pub fn count(&self, bucket: &str) -> usize {
+        let prefix = format!("{bucket}/");
+        self.objects.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).count()
+    }
     /// Test helper: bytes currently stored at `bucket/key`, if any.
     pub fn get(&self, bucket: &str, key: &str) -> Option<Vec<u8>> {
         self.objects
@@ -152,8 +157,14 @@ impl Storage for MockStorage {
     async fn presign_get(&self, bucket: &str, key: &str) -> Result<String, AppError> {
         Ok(format!("http://mock-s3/{bucket}/{key}?sig=get"))
     }
-    async fn presign_put(&self, bucket: &str, key: &str) -> Result<String, AppError> {
-        Ok(format!("http://mock-s3/{bucket}/{key}?sig=put"))
+    async fn presign_put(
+        &self,
+        bucket: &str,
+        key: &str,
+        size: Option<i64>,
+    ) -> Result<String, AppError> {
+        let size = size.map(|s| format!("&size={s}")).unwrap_or_default();
+        Ok(format!("http://mock-s3/{bucket}/{key}?sig=put{size}"))
     }
     async fn presign_get_worker(&self, bucket: &str, key: &str) -> Result<String, AppError> {
         Ok(format!("http://mock-s3-worker/{bucket}/{key}?sig=get"))
@@ -182,13 +193,9 @@ impl Storage for MockStorage {
         Ok(())
     }
 
-    async fn get_object(&self, bucket: &str, key: &str) -> Result<Vec<u8>, AppError> {
-        self.objects
-            .lock()
-            .unwrap()
-            .get(&Self::obj_key(bucket, key))
-            .cloned()
-            .ok_or(AppError::NotFound)
+    async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError> {
+        let data = self.get(bucket, key).ok_or(AppError::NotFound)?;
+        Ok(StoredObject { size: data.len() as u64, body: data.into() })
     }
 
     async fn object_size(&self, bucket: &str, key: &str) -> Result<i64, AppError> {

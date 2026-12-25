@@ -80,12 +80,6 @@ pub fn decrypt_webdav_token(jwt_secret: &str, blob: &[u8]) -> Result<String, App
         .map_err(|_| AppError::InternalServerError("webdav token not utf-8".into()))
 }
 
-/// SHA-256 hex of a WebDAV token — used as the Redis cache key so the plaintext token
-/// never becomes a key.
-pub fn hash_webdav_token(token: &str) -> String {
-    hash_refresh_token(token)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

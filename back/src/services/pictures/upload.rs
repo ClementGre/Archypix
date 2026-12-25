@@ -198,12 +198,19 @@ pub async fn begin_upload(
     let s3_key_staging = s3::staging_key(user_id, picture_id);
 
     let presigned_url = storage
-        .presign_put(&settings.get(keys::S3_BUCKET_STAGING), &s3_key_staging)
+        .presign_put(&settings.get(keys::S3_BUCKET_STAGING), &s3_key_staging, declared_size)
         .await?;
 
     // Reserve the declared bytes for the presign→complete window (auto-releases on TTL).
     if let Some(size) = declared_size {
-        crate::services::storage::reserve(cache, settings, user_id, picture_id, size).await?;
+        crate::services::storage::reserve(
+            cache,
+            user_id,
+            picture_id,
+            size,
+            settings.get(keys::STORAGE_RESERVATION_TTL_SECS),
+        )
+        .await?;
     }
 
     let session = UploadSession {
@@ -211,6 +218,7 @@ pub async fn begin_upload(
         picture_id,
         s3_key_staging,
         filename: filename.to_string(),
+        declared_size,
     };
     cache_set_json_ex(
         cache,
@@ -262,49 +270,33 @@ pub async fn complete_upload(
         initial_tags.push(base);
     }
 
-    // S3: copy staging → pictures, then delete staging (S3 ops can't be in a DB tx)
-    let pictures_key = s3::picture_key(user_id, picture_id);
+    // The stored object's size is the authoritative one. Checked while still in staging, so a refused
+    // file never reaches the pictures bucket. This upload's reservation must not count against it.
+    let staging = settings.get(keys::S3_BUCKET_STAGING);
+    let file_size = storage.object_size(&staging, &session.s3_key_staging).await?;
+    crate::services::storage::release(cache, user_id, picture_id).await;
+    let refused = if session.declared_size.is_some_and(|declared| file_size > declared) {
+        Some("the uploaded file is larger than announced")
+    } else if !crate::services::storage::fits(cache, db, user_id, file_size).await? {
+        Some("upload would exceed your storage quota")
+    } else {
+        None
+    };
+    if let Some(reason) = refused {
+        let _ = storage.delete_object(&staging, &session.s3_key_staging).await;
+        return Err(AppError::PayloadTooLarge(reason.to_string()));
+    }
+
+    // Copy staging → pictures, then delete staging (S3 ops can't be in a DB tx).
     storage
         .copy_object(
-            &settings.get(keys::S3_BUCKET_STAGING),
+            &staging,
             &session.s3_key_staging,
             &settings.get(keys::S3_BUCKET_PICTURES),
-            &pictures_key,
+            &s3::picture_key(user_id, picture_id),
         )
         .await?;
-    storage
-        .delete_object(
-            &settings.get(keys::S3_BUCKET_STAGING),
-            &session.s3_key_staging,
-        )
-        .await?;
-
-    // Authoritative size: read it back from S3 rather than trusting the client value
-    let file_size = match storage
-        .object_size(&settings.get(keys::S3_BUCKET_PICTURES), &pictures_key)
-        .await
-    {
-        Ok(size) => Some(size),
-        Err(e) => {
-            tracing::warn!(picture_id = %picture_id, error = ?e, "complete_upload: S3 HEAD failed; falling back to client-reported size");
-            meta.file_size
-        }
-    };
-
-    // Quota hard check (feature 22 §5.3): the authoritative size is known. Release this upload's
-    // reservation first (so it is not double-counted), then verify the committed usage plus this
-    // object fits. On overflow, delete the promoted object and abort — no orphan bytes, `413`.
-    crate::services::storage::release(cache, user_id, picture_id).await;
-    if let Some(size) = file_size {
-        if !crate::services::storage::fits(cache, db, user_id, size).await? {
-            let _ = storage
-                .delete_object(&settings.get(keys::S3_BUCKET_PICTURES), &pictures_key)
-                .await;
-            return Err(AppError::PayloadTooLarge(
-                "upload would exceed your storage quota".to_string(),
-            ));
-        }
-    }
+    storage.delete_object(&staging, &session.s3_key_staging).await?;
 
     // Single DB transaction: create picture row, thumbnail job.
     let mut tx = db
@@ -318,7 +310,7 @@ pub async fn complete_upload(
         user_id,
         Some(session.filename.as_str()),
         meta.mime_type.as_deref(),
-        file_size,
+        Some(file_size),
         meta.width,
         meta.height,
         meta.exif_data.clone(),
@@ -330,7 +322,7 @@ pub async fn complete_upload(
 
     // Persist any client-computed SHA-256 as the provisional hash
     if let Some(hash) = meta.file_hash.as_deref() {
-        PictureRepository::set_file_hash(&mut *tx, picture_id, hash, file_size).await?;
+        PictureRepository::set_file_hash(&mut *tx, picture_id, hash, Some(file_size)).await?;
     }
 
     // Enqueue initial thumbnail generation + EXIF extraction inside the same transaction

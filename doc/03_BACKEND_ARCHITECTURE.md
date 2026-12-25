@@ -134,7 +134,7 @@ services/
                     #   across vfs/ (read.rs list/stat/read, write.rs PUT + finalize, dirops.rs
                     #   DELETE/MOVE/COPY/MKCOL + tag-dir ops, drop.rs drop-inbox verification
                     #   listing, sidecar.rs, staging.rs)
-  webdav.rs         # WebDAV Basic-auth resolution (token → session) + Redis cache
+  webdav.rs         # WebDAV Basic-auth resolution (token → hierarchy)
   shares/
     lifecycle.rs    # create/accept/revoke/reject + cleanup_incoming_share
     registration.rs # recipient-side received-picture register / unregister

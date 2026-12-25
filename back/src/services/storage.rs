@@ -69,6 +69,20 @@ pub async fn fits(
     Ok(available(cache, db, user_id).await?.is_none_or(|left| incoming.max(0) <= left))
 }
 
+/// Whether scratch bytes may be staged. One scratch file at a time always may, so that an application
+/// saving through a temporary file can still replace a picture when the quota is full. `replaced` is the
+/// size of the scratch file these bytes take the place of.
+pub async fn fits_scratch(
+    cache: &dyn Cache,
+    db: &PgPool,
+    user_id: Uuid,
+    incoming: i64,
+    replaced: i64,
+) -> Result<bool, AppError> {
+    Ok(reserved(cache, user_id).await <= replaced
+        || fits(cache, db, user_id, incoming - replaced).await?)
+}
+
 /// Bytes left under the user's quota, negative when over it; `None` when unlimited.
 pub async fn available(
     cache: &dyn Cache,
@@ -97,19 +111,20 @@ pub async fn at_or_over_quota(
     }
 }
 
-/// Add a reservation sub-key for an in-flight presigned upload (§5.2). Auto-releases on TTL.
+/// Add a reservation sub-key for bytes not billed yet: an in-flight presigned upload (§5.2) or a WebDAV
+/// scratch file. Auto-releases after `ttl_secs`.
 pub async fn reserve(
     cache: &dyn Cache,
-    settings: &Settings,
     user_id: Uuid,
-    picture_id: Uuid,
+    id: Uuid,
     bytes: i64,
+    ttl_secs: u64,
 ) -> Result<(), AppError> {
     cache
         .set_str_ex(
-            RedisKey::StorageReservation(user_id, picture_id),
+            RedisKey::StorageReservation(user_id, id),
             &bytes.max(0).to_string(),
-            settings.get(keys::STORAGE_RESERVATION_TTL_SECS),
+            ttl_secs,
         )
         .await
 }

@@ -294,6 +294,18 @@ once as there are cores (`common::password`, shared with the resolver).
 
 `GET /api/public/users/{username}` returns `username` and `display_name`.
 
+### 2.17 — [FIXED] Uploads are held to what they announced
+
+A declared size is signed into the presigned URL and compared with the stored object before it leaves the
+staging bucket; the quota is checked on that real size at the same point. Visitors must declare it, and a
+rejected duplicate no longer carries a picture id.
+
+### 2.18 — [FIXED] WebDAV: bounded memory, scratch files under quota, no cached credentials
+
+Proxied reads are streamed and sidecars buffered up to their 1 MiB limit. Scratch files of atomic saves
+hold a quota reservation while they exist (feature 22 §5.2). Credentials are checked on every request
+(feature 06 §3.3).
+
 ---
 
 ## 3. Suggested priority

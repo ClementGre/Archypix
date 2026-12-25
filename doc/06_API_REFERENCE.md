@@ -270,8 +270,9 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   coverage proxy to the real owner.
 - `POST /api/public/shares/{token}/aggregate` `{ include_ids, sections? }` → EXIF/summary aggregation over
   the coverage-intersected explicit selection (view-only drops the EXIF section).
-- `POST /api/public/shares/{token}/uploads` `{ files: [{ filename, file_hash?, size? }] }`
-  → per-file `{ picture_id, presigned_url|null, rejected }` (`rejected` = a dedup hit; not stored).
+- `POST /api/public/shares/{token}/uploads` `{ files: [{ filename, file_hash?, size }] }`
+  → per-file `{ picture_id|null, presigned_url|null, rejected }` (`rejected` = a dedup hit; not stored, and
+  both others are `null`). `size` is required (`400`), and `complete` refuses a larger file (`413`).
   The contributor's name is carried by `complete`, not here.
   Gated by `allow_upload`; enforces the owner's quota, size/count caps, and a per-IP+share rate limit.
 - `POST /api/public/shares/{token}/uploads/{id}/complete` `{ contributor_name, mime_type, file_size?,
@@ -690,7 +691,7 @@ invalid path returns `400`. `file_size` is **advisory**: the backend reads the r
 provisional ETag/dedupe key until `gen_thumbnail` re-confirms it.
 
 **Storage quota (feature 22).** The authoritative S3 size drives a hard check: if it would exceed the
-caller's quota the backend deletes the promoted object, aborts the row, releases the reservation, and
+caller's quota, or the size declared at `begin`, the backend deletes the staged object, releases the reservation, and
 returns `413`. On success the trigger commits the bytes and the reservation is released.
 
 The completion wakes the pipeline through the **debounced** path, so a batch upload's per-file

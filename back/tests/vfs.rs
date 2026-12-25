@@ -13,6 +13,7 @@ use archypix_back::repository::picture::PictureRepository;
 use archypix_back::repository::picture_version::PictureVersionRepository;
 use archypix_back::repository::pipeline::PipelineRepository;
 use archypix_back::repository::tag::TagRepository;
+use archypix_back::repository::user_storage::UserStorageRepository;
 use archypix_back::repository::user_settings::UserSettingsRepository;
 use archypix_back::services::hierarchy;
 use archypix_back::services::vfs::{ReadTarget, Vfs};
@@ -205,8 +206,9 @@ async fn read_proxy_returns_bytes_and_redirect_mode_redirects(db: PgPool) {
         .await
         .unwrap()
     {
-        ReadTarget::Bytes { data, mime } => {
-            assert_eq!(data, b"PNGDATA");
+        ReadTarget::Object { object, mime } => {
+            assert_eq!(object.size, 7);
+            assert_eq!(bytes_of(object.body).await, b"PNGDATA");
             assert_eq!(mime.as_deref(), Some("image/jpeg"));
         }
         ReadTarget::Redirect(_) => panic!("expected proxied bytes"),
@@ -220,7 +222,7 @@ async fn read_proxy_returns_bytes_and_redirect_mode_redirects(db: PgPool) {
         .unwrap()
     {
         ReadTarget::Redirect(url) => assert!(url.contains("mock-s3")),
-        ReadTarget::Bytes { .. } => panic!("expected redirect"),
+        ReadTarget::Object { .. } => panic!("expected redirect"),
     }
 }
 
@@ -1876,7 +1878,7 @@ async fn backup_reference_move_then_delete_is_a_no_op(db: PgPool) {
         vfs.read_staging(&seg(&["Photos", "phare.jpg.tmp"]))
             .await
             .unwrap(),
-        Some(ReadTarget::Redirect(_)) | Some(ReadTarget::Bytes { .. })
+        Some(ReadTarget::Redirect(_)) | Some(ReadTarget::Object { .. })
     ));
     // The real picture is untouched and still listed.
     assert!(
@@ -2306,7 +2308,7 @@ async fn drop_lists_recent_uploads_for_verification(db: PgPool) {
         3
     );
     match vfs.read_file(&seg(&["Inbox", "IMG_1.jpg"])).await.unwrap() {
-        ReadTarget::Bytes { data, .. } => assert_eq!(data, b"one"),
+        ReadTarget::Object { object, .. } => assert_eq!(bytes_of(object.body).await, b"one"),
         ReadTarget::Redirect(_) => panic!("expected proxied bytes"),
     }
 
@@ -2640,4 +2642,119 @@ async fn webdav_people_transitions(db: PgPool) {
         Some("Frank"),
         "W5"
     );
+}
+
+async fn bytes_of(body: axum::body::Body) -> Vec<u8> {
+    axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec()
+}
+
+// ── Over HTTP: credentials, sidecars and scratch files ─────────────────────────
+
+struct Mount {
+    app: axum::Router,
+    auth: String,
+}
+
+impl Mount {
+    /// Mount `hierarchy` as alice, with its current token.
+    async fn open(state: &AppState, user: Uuid, hierarchy: Uuid) -> Self {
+        use base64::Engine as _;
+        let info = hierarchy::get_webdav_info(&state.db, &state.settings, user, hierarchy)
+            .await
+            .unwrap();
+        let credentials = format!("alice:{}", info.token);
+        let auth = base64::engine::general_purpose::STANDARD.encode(credentials);
+        Self {
+            app: archypix_back::api::routes(state.settings.clone()).with_state(state.clone()),
+            auth: format!("Basic {auth}"),
+        }
+    }
+
+    async fn send(&self, method: &str, path: &str, body: Vec<u8>) -> axum::response::Response {
+        use tower::ServiceExt;
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(format!("/webdav/photos/{path}"))
+            .header("Authorization", &self.auth)
+            .header("Depth", "0")
+            .header("Destination", format!("/webdav/photos/{}", path.trim_end_matches(".tmp")))
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        self.app.clone().oneshot(req).await.unwrap()
+    }
+
+    async fn status(&self, method: &str, path: &str, body: &[u8]) -> u16 {
+        self.send(method, path, body.to_vec()).await.status().as_u16()
+    }
+}
+
+/// Every change to a mount's access holds for the very next request.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_revoked_mount_is_refused_at_once(db: PgPool) {
+    let (state, _) = state_with_storage(db.clone());
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let h = make_hierarchy(&db, user, mirror_config("singleBranch")).await;
+    let set_enabled = async |on: bool| {
+        sqlx::query("UPDATE hierarchies SET enabled = $2 WHERE id = $1")
+            .bind(h).bind(on).execute(&db).await.unwrap();
+    };
+
+    let old = Mount::open(&state, user, h).await;
+    assert_eq!(old.status("PROPFIND", "", b"").await, 207);
+    set_enabled(false).await;
+    assert_eq!(old.status("PROPFIND", "", b"").await, 401);
+    set_enabled(true).await;
+    assert_eq!(old.status("PROPFIND", "", b"").await, 207);
+
+    hierarchy::regenerate_webdav_token(&db, &state.settings, user, h).await.unwrap();
+    assert_eq!(old.status("PROPFIND", "", b"").await, 401);
+    let new = Mount::open(&state, user, h).await;
+    assert_eq!(new.status("PROPFIND", "", b"").await, 207);
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
+    assert_eq!(new.status("PROPFIND", "", b"").await, 401);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn sidecars_are_kept_up_to_a_small_size(db: PgPool) {
+    let (state, _) = state_with_storage(db.clone());
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let h = make_hierarchy(&db, user, mirror_config("singleBranch")).await;
+    let mount = Mount::open(&state, user, h).await;
+    let max = archypix_back::services::vfs::SIDECAR_MAX_BYTES;
+
+    assert_eq!(mount.status("PUT", "._a.jpg", &vec![7; max]).await, 201);
+    let kept = mount.send("GET", "._a.jpg", vec![]).await;
+    assert_eq!(kept.headers()["content-length"], max.to_string());
+    assert_eq!(mount.status("PUT", "._b.jpg", &vec![7; max + 1]).await, 201);
+    assert_eq!(mount.status("GET", "._b.jpg", b"").await, 404);
+}
+
+/// Scratch files count against the quota while they exist, the first excepted so that an application
+/// can still save over a picture.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn scratch_files_are_held_to_the_quota(db: PgPool) {
+    let (state, storage) = state_with_storage(db.clone());
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let h = make_hierarchy(&db, user, mirror_config("singleBranch")).await;
+    let photo =
+        seed_full_picture(&state, user, "a.jpg", "image/jpeg", b"0123456789", "Photos").await;
+    UserStorageRepository::set_quota(&db, user, Some(12)).await.unwrap();
+    let mount = Mount::open(&state, user, h).await;
+    let staged = || storage.count(&state.settings.get(keys::S3_BUCKET_STAGING));
+
+    assert_eq!(mount.status("PUT", "Photos/a.jpg.tmp", b"abcdefghij").await, 201);
+    assert_eq!(mount.status("PUT", "Photos/a.jpg.tmp", b"ABCDEFGHIJ").await, 201, "rewritten");
+    assert_eq!(staged(), 1);
+    assert_eq!(mount.status("PUT", "Photos/b.jpg.tmp", b"0123").await, 507);
+    assert_eq!(staged(), 1);
+    // The save completes: the staged bytes do not count twice.
+    assert_eq!(mount.status("MOVE", "Photos/a.jpg.tmp", b"").await, 204);
+    let key = archypix_back::infra::s3::picture_key(user, photo);
+    let bucket = state.settings.get(keys::S3_BUCKET_PICTURES);
+    assert_eq!(storage.get(&bucket, &key).unwrap(), b"ABCDEFGHIJ");
+    assert_eq!(staged(), 0);
+    // The space is free again.
+    assert_eq!(mount.status("PUT", "Photos/b.jpg.tmp", b"0123").await, 201);
+    assert_eq!(mount.status("DELETE", "Photos/b.jpg.tmp", b"").await, 204);
+    assert_eq!(mount.status("PUT", "Photos/c.jpg.tmp", b"0123").await, 201);
 }

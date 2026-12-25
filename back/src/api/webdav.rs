@@ -7,7 +7,7 @@
 
 use crate::infra::settings::keys;
 use crate::infra::spool;
-use crate::services::vfs::{ReadTarget, Vfs, VfsEntry};
+use crate::services::vfs::{ReadTarget, SIDECAR_MAX_BYTES, Vfs, VfsEntry};
 use crate::services::webdav;
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -19,6 +19,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use base64::Engine as _;
+use futures_util::StreamExt;
 use tracing::{trace, warn};
 use uuid::Uuid;
 
@@ -55,16 +56,16 @@ async fn dispatch(state: AppState, req: Request<Body>) -> Result<Response, AppEr
     }
 
     let (username, token) = basic_auth(&headers)?;
-    let session = webdav::authenticate(&state, &username, &token, &slug).await?;
+    let mount = webdav::authenticate(&state, &username, &token, &slug).await?;
     let span = tracing::Span::current();
     span.record("user", username.as_str());
-    span.record("hierarchy", tracing::field::display(session.hierarchy_id));
+    span.record("hierarchy", tracing::field::display(mount.id));
 
     let vfs = Vfs::load(
         &state,
-        session.user_id,
-        session.hierarchy_id,
-        session.use_redirect,
+        mount.owner_id,
+        mount.id,
+        mount.use_redirect,
     )
     .await?;
 
@@ -72,7 +73,7 @@ async fn dispatch(state: AppState, req: Request<Body>) -> Result<Response, AppEr
     // They are stored as transient Redis sidecars so they round-trip in listings, but never get
     // ingested as pictures (06_webdav.md §11).
     if is_ignored(&segments) {
-        return ignored(&state, &vfs, &method, &slug, &segments, &headers, req).await;
+        return ignored(&vfs, &method, &slug, &segments, &headers, req).await;
     }
 
     // Atomic-save ("safe-save") scratch paths bypass the tag tree: their bytes are staged until a
@@ -134,28 +135,35 @@ async fn read(vfs: &Vfs<'_>, segments: &[String], with_body: bool) -> Result<Res
     if segments.is_empty() || vfs.stat(segments).await.map(|e| e.is_dir).unwrap_or(false) {
         return Ok(empty(StatusCode::METHOD_NOT_ALLOWED));
     }
-    match vfs.read_file(segments).await? {
-        ReadTarget::Redirect(url) => Ok(Response::builder()
+    Ok(read_response(vfs.read_file(segments).await?, segments, with_body))
+}
+
+fn read_response(target: ReadTarget, segments: &[String], with_body: bool) -> Response {
+    match target {
+        ReadTarget::Redirect(url) => Response::builder()
             .status(StatusCode::FOUND)
             .header(header::LOCATION, url)
             .body(Body::empty())
-            .unwrap()),
-        ReadTarget::Bytes { data, mime } => {
-            let ct = response_content_type(mime.as_deref(), basename_for_segments(segments));
-            let len = data.len();
-            let body = if with_body {
-                Body::from(data)
-            } else {
-                Body::empty()
-            };
-            Ok(Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, ct)
-                .header(header::CONTENT_LENGTH, len)
-                .body(body)
-                .unwrap())
+            .unwrap(),
+        ReadTarget::Object { object, mime } => {
+            file_response(object.body, object.size, mime.as_deref(), segments, with_body)
         }
     }
+}
+
+fn file_response(
+    body: Body,
+    size: u64,
+    mime: Option<&str>,
+    segments: &[String],
+    with_body: bool,
+) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, response_content_type(mime, basename_for_segments(segments)))
+        .header(header::CONTENT_LENGTH, size)
+        .body(if with_body { body } else { Body::empty() })
+        .unwrap()
 }
 
 // ── Writes ──────────────────────────────────────────────────────────────────────
@@ -463,26 +471,7 @@ async fn staging(
             Ok(empty(StatusCode::CREATED))
         }
         "GET" | "HEAD" => match vfs.read_staging(segments).await? {
-            Some(ReadTarget::Redirect(url)) => Ok(Response::builder()
-                .status(StatusCode::FOUND)
-                .header(header::LOCATION, url)
-                .body(Body::empty())
-                .unwrap()),
-            Some(ReadTarget::Bytes { data, mime }) => {
-                let ct = response_content_type(mime.as_deref(), basename_for_segments(segments));
-                let len = data.len();
-                let body = if method == Method::GET {
-                    Body::from(data)
-                } else {
-                    Body::empty()
-                };
-                Ok(Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, ct)
-                    .header(header::CONTENT_LENGTH, len)
-                    .body(body)
-                    .unwrap())
-            }
+            Some(target) => Ok(read_response(target, segments, method == Method::GET)),
             None => Ok(empty(StatusCode::NOT_FOUND)),
         },
         // PROPFIND/stat/list surface staged entries directly (see `services::vfs`). A missing
@@ -568,7 +557,6 @@ fn is_ignored_name(name: &str) -> bool {
 /// Handle a request for an OS-junk sidecar path (06_webdav.md §11): store/serve/list it from the
 /// transient Redis sidecar cache so clients see it round-trip, but never ingest it as a picture.
 async fn ignored(
-    state: &AppState,
     vfs: &Vfs<'_>,
     method: &Method,
     slug: &str,
@@ -584,32 +572,30 @@ async fn ignored(
                     .and_then(|v| v.to_str().ok()),
                 basename_for_segments(segments),
             );
-            // Sidecars are tiny; buffer with a small cap (oversized bodies are accepted but not stored).
-            let bytes = axum::body::to_bytes(
-                req.into_body(),
-                state.settings.get(keys::WEBDAV_MAX_UPLOAD_BYTES) as usize,
-            )
-            .await
-            .map_err(|e| AppError::BadRequest(format!("failed to read body: {e}")))?;
-            vfs.put_sidecar(segments, &bytes, content_type.as_deref())
-                .await?;
+            // Read to its end either way: a client copying a folder must not fail on its sidecar.
+            let mut body = req.into_body().into_data_stream();
+            let mut bytes = Vec::new();
+            let mut fits = true;
+            while let Some(chunk) = body.next().await {
+                let chunk = chunk
+                    .map_err(|e| AppError::BadRequest(format!("failed to read body: {e}")))?;
+                fits &= bytes.len() + chunk.len() <= SIDECAR_MAX_BYTES;
+                if fits {
+                    bytes.extend_from_slice(&chunk);
+                }
+            }
+            if fits {
+                vfs.put_sidecar(segments, &bytes, content_type.as_deref()).await?;
+            } else {
+                trace!("webdav: oversized sidecar accepted without storing");
+            }
             Ok(empty(StatusCode::CREATED))
         }
         "GET" | "HEAD" => match vfs.read_sidecar(segments).await? {
             Some((data, mime)) => {
-                let ct = response_content_type(mime.as_deref(), basename_for_segments(segments));
-                let len = data.len();
-                let body = if method == Method::GET {
-                    Body::from(data)
-                } else {
-                    Body::empty()
-                };
-                Ok(Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, ct)
-                    .header(header::CONTENT_LENGTH, len)
-                    .body(body)
-                    .unwrap())
+                let size = data.len() as u64;
+                let with_body = method == Method::GET;
+                Ok(file_response(data.into(), size, mime.as_deref(), segments, with_body))
             }
             None => Ok(empty(StatusCode::NOT_FOUND)),
         },

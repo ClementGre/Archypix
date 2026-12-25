@@ -4,7 +4,6 @@ use archypix_common::error::AppError;
 use base64::Engine as _;
 use chrono::Utc;
 use std::collections::HashMap;
-use tracing::trace;
 use super::*;
 
 impl<'a> Vfs<'a> {
@@ -42,10 +41,6 @@ impl<'a> Vfs<'a> {
         content_type: Option<&str>,
     ) -> Result<(), AppError> {
         let (parent, name) = split_last(segments)?;
-        if bytes.len() > SIDECAR_MAX_BYTES {
-            trace!("vfs sidecar: oversized — accepted without storing");
-            return Ok(());
-        }
         let key = path_key(parent);
         let mut map = self.sidecar_map(parent).await?;
         map.insert(
