@@ -4,7 +4,7 @@
 /// or thumbnail generation to avoid feeding unsupported formats to native libraries.
 pub const APPLICATION_OCTET_STREAM: &str = "application/octet-stream";
 
-/// MIME types whose EXIF metadata the worker reads and writes (ExifTool).
+/// MIME types whose EXIF metadata the worker reads and writes (ExifTool). BMP is absent: it cannot hold any.
 pub const MIME_TYPES_EXIF: &[&str] = &[
     "image/jpeg",
     "image/jpg", // non-standard alias, common in the wild
@@ -15,8 +15,6 @@ pub const MIME_TYPES_EXIF: &[&str] = &[
     "image/heic",
     "image/heif",
     "image/avif",
-    "image/bmp",
-    "image/x-bmp",
     // Common camera raw formats
     "image/x-nikon-nef",
     "image/x-canon-cr2",

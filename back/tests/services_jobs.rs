@@ -165,7 +165,7 @@ async fn edit_unsupported_format_is_db_only_no_job(db: PgPool) {
     let pic_id = common::seed_picture(&db, alice_id).await;
     sqlx::query!(
         "UPDATE pictures
-         SET mime_type = 'image/gif', thumbnails_generated_at = (now() AT TIME ZONE 'utc')
+         SET mime_type = 'image/bmp', thumbnails_generated_at = (now() AT TIME ZONE 'utc')
          WHERE id = $1",
         pic_id,
     )
