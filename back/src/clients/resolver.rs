@@ -95,9 +95,19 @@ impl ResolverClient {
             use_https: self.settings.get(keys::BACK_USE_HTTPS),
             internal_url: internal_url.clone(),
         });
-        send(request, "self-register").await?;
+        #[derive(serde::Deserialize)]
+        struct Registered {
+            accepting_registrations: bool,
+        }
+        let answer = send(request, "self-register").await?.json::<Registered>().await;
 
         info!(internal_url, "Registered with resolver");
+        if answer.is_ok_and(|r| !r.accepting_registrations) {
+            warn!(
+                "The resolver places no new accounts on this backend. An operator turns \
+                 \"Accepting registrations\" on for it in the fleet dashboard."
+            );
+        }
         Ok(())
     }
 

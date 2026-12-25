@@ -105,7 +105,9 @@ must have 24 characters and not be an example value (`common::secrets`). **Runti
 
 `SELECTION_STRATEGY`: `least_users` (default), `least_pictures`, `least_storage`, `round_robin`,
 `static`. Metric strategies read the **heartbeat metrics** (authoritative over the drift-prone mapping
-count). Capacity (`accepting_registrations`, `max_users`) + reachability are **hard** gates. An
+count). Capacity (`accepting_registrations`, `max_users`) + reachability are **hard** gates. The first
+backend of a fleet accepts registrations at once; one that joins later starts closed, says so in its logs
+and in the resolver's, and is opened from the dashboard. An
 invite's `instance_pin` is honoured per `pin_importance`: metric strategies honour it iff
 `metric(pinned) − min(others) ≤ pin_importance`; round-robin/static honour it iff `pin_importance ≥ 1`.
 `round_robin` picks the least-recently-selected eligible backend (`last_selected_at`).
@@ -123,7 +125,7 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 | `GET /api/public/registration-info`                         | none                      | `{ mode }` — lets register/profile UIs adapt.                                             |
 | `GET /api/public/invites/{code}`                            | none                      | `{ valid, invited_by }` invite preview for the register page.                             |
 | `POST /api/update`                                          | `AuthPush`                | Reserve a username for the calling backend; `409` when another one has it.                |
-| `POST /api/backends` / `GET`                                | `AuthPush`                | Self-register / list backend domains.                                                     |
+| `POST /api/backends` / `GET`                                | `AuthPush`                | Self-register (→ `{ ok, accepting_registrations }`) / list backend domains.               |
 | `POST /api/backends/heartbeat`                              | `AuthPush`                | Store delegation token + metrics, mark reachable.                                         |
 | `POST\|GET /api/backends/invites`, `DELETE …/{code}`        | `AuthPush`                | Backend-driven invite CRUD (user mints on their backend, pushed up; `created_by` filter). |
 | `POST /api/resolver-admin/login` \| `/refresh`              | operator token \| refresh | → session + rotating refresh. `429` after too many wrong tokens from one client IP.       |

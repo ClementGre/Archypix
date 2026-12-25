@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT accepting_registrations FROM backends WHERE back_domain = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "accepting_registrations",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "backends",
+            "name": "accepting_registrations"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a2b27f38cd3037868433db434fd1e28530e3b353862d2e8b3ebf8a3b6cb481cd"
+}

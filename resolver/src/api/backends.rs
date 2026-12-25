@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterBackendRequest {
@@ -24,11 +24,18 @@ pub struct Ack {
     pub ok: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct Registered {
+    pub ok: bool,
+    /// Whether this resolver places new accounts on the backend.
+    pub accepting_registrations: bool,
+}
+
 pub async fn self_register(
     auth: AuthPush,
     State(state): State<AppState>,
     Json(p): Json<RegisterBackendRequest>,
-) -> Result<Json<Ack>, AppError> {
+) -> Result<Json<Registered>, AppError> {
     auth.check_domain(&p.back_domain)?;
     if p.back_domain.is_empty() || p.internal_url.is_empty() {
         return Err(AppError::BadRequest(
@@ -36,11 +43,16 @@ pub async fn self_register(
         ));
     }
     let key = auth.key.as_deref();
-    repository::upsert_backend(&state.db, &p.back_domain, p.use_https, &p.internal_url, key).await?;
+    let accepting_registrations =
+        repository::upsert_backend(&state.db, &p.back_domain, p.use_https, &p.internal_url, key).await?;
     // Two backends may have raced for a new domain.
     auth.check_key(&state.db).await?;
     info!(back_domain = %p.back_domain, "backend registered");
-    Ok(Json(Ack { ok: true }))
+    if !accepting_registrations {
+        warn!(back_domain = %p.back_domain, "this backend gets no new accounts until \
+            \"Accepting registrations\" is turned on for it in the fleet dashboard");
+    }
+    Ok(Json(Registered { ok: true, accepting_registrations }))
 }
 
 #[derive(Debug, Deserialize)]

@@ -272,7 +272,8 @@ An invite's `instance_pin` is a **suggestion** weighted by one resolver field `p
 ### 7.3 Capacity gates & reachability (hard)
 
 `accepting_registrations` (bool) and `max_users` (nullable) are **resolver** config per backend (not
-heartbeat-reported). An instance is eligible only if reachable **and** accepting **and**
+heartbeat-reported). The first backend starts accepting; one that joins a fleet starts closed until the
+operator opens it. An instance is eligible only if reachable **and** accepting **and**
 `user_count < max_users`. These are **hard** — a full/closed/unreachable instance is never chosen, even
 when pinned. If **no** instance is eligible, registration returns an error (`503`). All backends start
 **unreachable** until their first heartbeat; a backend goes unreachable when its stored delegation token

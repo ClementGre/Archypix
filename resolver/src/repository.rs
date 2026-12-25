@@ -83,16 +83,17 @@ impl Backend {
 // ── Backends ────────────────────────────────────────────────────────────────
 
 /// A changed address drops the delegation token: the next heartbeat brings one for the new address.
+/// A backend that joins others gets no new accounts until the operator says so. Returns whether it does.
 pub async fn upsert_backend(
     db: &PgPool,
     back_domain: &str,
     use_https: bool,
     internal_url: &str,
     push_key: Option<&str>,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     sqlx::query!(
-        "INSERT INTO backends AS b (back_domain, use_https, internal_url, push_key)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO backends AS b (back_domain, use_https, internal_url, push_key, accepting_registrations)
+         VALUES ($1, $2, $3, $4, NOT EXISTS (SELECT 1 FROM backends))
          ON CONFLICT (back_domain) DO UPDATE SET use_https = $2, internal_url = $3,
              delegation_token = NULL, delegation_expires_at = NULL, reachable = false
          WHERE (b.use_https, b.internal_url) IS DISTINCT FROM ($2, $3)
@@ -104,7 +105,12 @@ pub async fn upsert_backend(
     )
         .execute(db)
         .await?;
-    Ok(())
+    Ok(sqlx::query_scalar!(
+        "SELECT accepting_registrations FROM backends WHERE back_domain = $1",
+        back_domain,
+    )
+    .fetch_one(db)
+    .await?)
 }
 
 /// The key bound to a backend, after binding `offered` if there is none. Outer `None`: not registered.

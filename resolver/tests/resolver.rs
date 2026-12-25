@@ -995,6 +995,24 @@ async fn a_silent_backend_is_given_up_on(db: PgPool) {
     assert!(matches!(signup, Signup::Refused(_)));
 }
 
+/// The first backend of a fleet gets accounts at once; one that joins waits for the operator, whose
+/// choice then outlives its restarts.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_backend_that_joins_a_fleet_waits_for_the_operator(db: PgPool) {
+    let register = async |domain: &str, url: &str| {
+        repository::upsert_backend(&db, domain, false, url, None).await.unwrap()
+    };
+    assert!(register("b1.example.com", "http://b1").await);
+    assert!(!register("b2.example.com", "http://b2").await);
+    assert!(register("b1.example.com", "http://b1").await);
+    assert!(!register("b2.example.com", "http://b2").await);
+
+    repository::set_capacity(&db, "b2.example.com", true, None).await.unwrap();
+    assert!(register("b2.example.com", "http://b2-moved").await);
+    repository::set_capacity(&db, "b1.example.com", false, None).await.unwrap();
+    assert!(!register("b1.example.com", "http://b1").await);
+}
+
 /// A fleet that has users keeps the open registration it relied on, unless the environment decides.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn an_existing_fleet_keeps_its_registration_mode(db: PgPool) {
