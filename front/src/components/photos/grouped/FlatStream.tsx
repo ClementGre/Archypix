@@ -76,7 +76,7 @@ export function FlatStream({sectionKey, query: q, empty, errorTitle = 'Could not
 
     return (
         <>
-            <ul className={cn('m-0 flex list-none flex-wrap content-start gap-1.5 p-0 select-none transition-opacity', dimmed && 'opacity-50')}>
+            <ul className={cn('m-0 flex list-none flex-wrap content-start gap-grid-gap p-0 select-none transition-opacity', dimmed && 'opacity-50')}>
                 <PhotoCards items={items} sourceTag={null}/>
                 <li aria-hidden className="h-0" style={{flexGrow: 1e7, flexBasis: 0}}/>
             </ul>

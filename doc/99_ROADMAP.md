@@ -24,7 +24,7 @@ One line per item. Details live in the matching `doc/features/NN_*.md`.
 -    **Flat `query` nodes** — `keepDir: false` on a query: a filter layer with no directory of its own (39 §5.5).
 -    **WebDAV sensitive filtering** — keep sensitive pictures (feature 38) out of WebDAV mounts; postponed from 38.
 -    **Visual picture editing** — crop, brightness/contrast, resize in the `edit_picture` worker.
--    **Rate limiting & validators** — structured framework, limiters listed in the admin dashboard with window size + limit.
+-    **Shared request validators** — one structured validation framework instead of per-handler checks.
 -    **Trace sampling + OpenTelemetry Collector** — deployment hardening. See `features/16_trace_sampling_and_collector.md`.
 -    **Split `back` into crates** — extract `domain` (pure) and `repository` (95% of the query macros) so an `api`/`services` edit re-expands none of them, and the §B layer table is enforced by the compiler rather than by prose. The `routines` extraction was the prerequisite.
 -   [~] **Video & audio playback** — Tier 1 done (inline `@vidstack/react`); Tier 2 ffmpeg transcode worker todo; Tier 3 HLS later. See `05_FRONTEND_ARCHITECTURE.md §9`.
@@ -98,3 +98,4 @@ One line per item. Details live in the matching `doc/features/NN_*.md`.
 -    **Demo screenshot fixes** — view trees (`Trips`, `Places`, secondary people views) show their group's name (`group_name` in `GET /tags`); `SharedToMe` shows as *Shared with me*; covers and avatars prefer non-sensitive pictures (backend routines, read-time fallback, client child walk); the logo honours the path prefix; `uuid()` works on plain-http origins; CARTO basemaps (now key-gated) dropped for OSM + Esri; calendar preview, mobile viewer top bar and Reveal-hint layout; user-facing help examples. See features 38, 40, 41.
 -    **Password change** — `POST /api/authenticated/me/password` (current password, login rate limit, every refresh token revoked and a fresh pair returned) behind a form in *Settings → Account*; admins set a new password from the user editor (`PATCH /api/admin/users/{id}` `password`). *Deferred:* a self-service "forgot password" reset (needs outgoing email).
 -    **Distinct S3 buckets** — startup refuses two bucket settings naming the same bucket (pictures and thumbnails share their keys); the staging setting's help text no longer claims the others may share one.
+-    **Near-borderless mobile grid** — 2 px gutter and gaps below `md`, and open subtags no longer add an inset per level (05 §8).

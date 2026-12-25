@@ -240,7 +240,7 @@ function MembersGrid({model, pick}: { model: GroupingModel; pick: BoardPick }) {
     const empty = kindCopy(model.kind).lists.find(([l]) => l === state)?.[2]
     return (
         <GroupedGridProvider>
-            <div className="p-3" onMouseDown={(e) => e.target === e.currentTarget && clear()}>
+            <div className="p-grid" onMouseDown={(e) => e.target === e.currentTarget && clear()}>
                 <FlatStream sectionKey={`model:${model.id}:${group ?? ''}:${state}`} query={q}
                             empty={group ? 'No pictures here yet.' : empty ?? 'No pictures here yet.'}/>
             </div>

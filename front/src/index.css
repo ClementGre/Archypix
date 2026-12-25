@@ -38,11 +38,23 @@
     /* App bar height: below md the document scrolls, so the grid's sticky headers pin under it. */
     --spacing-topbar: 3rem;
 
+    /* Photo grid gutter (each side) and the gap between tiles; near zero below md. */
+    --spacing-grid: 0.75rem;
+    --spacing-grid-gap: 0.375rem;
+
     /* ── Radius ────────────────────────────────────────────────────────────── */
     --radius-sm: 0.25rem;
     --radius-md: 0.375rem;
     --radius-lg: 0.5rem;
     --radius-xl: 0.75rem;
+}
+
+/* The gutter is exactly a card's selection ring and an open subtag's edge line (doc/05 §8). */
+@media (width < 48rem) {
+    :root {
+        --spacing-grid: 2px;
+        --spacing-grid-gap: 2px;
+    }
 }
 
 /* Light mode overrides (activated via .light class on <html>) */

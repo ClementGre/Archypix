@@ -249,7 +249,7 @@ export const PhotoCard = memo(function PhotoCard({
             }}
             className={cn(
                 'group relative cursor-pointer overflow-hidden rounded-[3px] bg-checkerboard',
-                selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
+                selected && 'ring-2 ring-primary ring-offset-background md:ring-offset-2',
                 // Fix-mode rings compose under the selection ring (selection wins when both apply).
                 !selected && anchorRole && 'ring-2 ring-sky-400/80',
                 !selected && fixMissing && 'ring-2 ring-amber-400/80',

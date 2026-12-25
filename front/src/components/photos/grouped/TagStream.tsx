@@ -44,15 +44,6 @@ const pin = (stickyTop: number) => ({
     zIndex: Math.max(1, 30 - stickyTop / HEADER_H),
 })
 
-/** The padding a header sits inside and has to bleed back out of: the grid container's `p-3` at the
- *  top level, an expanded card's `p-1.5` for the stream nested in it. A header inset by its
- *  container's padding reads as a floating bar with the page showing down either side of it. */
-const PAD_ROOT = 12
-const PAD_CARD = 6
-
-/** Full-bleed background, content still aligned with the rows below it. */
-const bleed = (pad: number) => ({marginInline: -pad, paddingInline: pad})
-
 /** What every level of the recursion carries down unchanged. */
 export interface StreamContext {
     trash: TrashView
@@ -78,11 +69,9 @@ export interface TagStreamProps extends StreamContext {
     gated?: boolean
     /** Where this level's sticky headers pin, below the headers of every level above it. */
     stickyTop?: number
-    /** The horizontal padding this level sits inside, for its headers to bleed out of. */
-    pad?: number
 }
 
-export function TagStream({path, node, order, modeOverride, groupingOverride, gated, stickyTop = 0, pad = PAD_ROOT, ...ctx}: TagStreamProps) {
+export function TagStream({path, node, order, modeOverride, groupingOverride, gated, stickyTop = 0, ...ctx}: TagStreamProps) {
     const {trash, bucketCtx, base, hideCounts} = ctx
     const {params} = useGalleryParams()
     const {tree, metaByPath} = useTagTree(trash)
@@ -181,7 +170,6 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
                     settled={!q.hasNextPage && !q.isFetching}
                     order={[...order, i]}
                     stickyTop={stickyTop}
-                    pad={pad}
                     blocks={inSections ? dated.filter((c) => bucketKeyOf(c).key === section.key) : []}
                     sectionKey={`${path}::${section.key}`}
                     fetchNextPage={q.fetchNextPage}
@@ -210,7 +198,7 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
 
     if (enabled && q.isPending) {
         return (
-            <div ref={gateRef} className="flex flex-wrap content-start gap-1.5">
+            <div ref={gateRef} className="flex flex-wrap content-start gap-grid-gap">
                 {Array.from({length: gated ? 6 : 18}).map((_, i) => (
                     <div
                         key={i}
@@ -239,7 +227,7 @@ function Notice({icon: Icon, big, children}: {
 }) {
     if (!big) {
         return (
-            <p className="flex items-center gap-1.5 px-1 py-3 text-xs text-muted-foreground">
+            <p className="flex items-center gap-1.5 px-1 py-3 text-xs max-md:px-2 text-muted-foreground">
                 <Icon className="h-3.5 w-3.5 shrink-0"/>
                 {children}
             </p>
@@ -301,7 +289,7 @@ function Blocks({
     return (
         <>
             {collapsed.length > 0 && (
-                <ul className="m-0 grid list-none gap-1.5 p-0 select-none"
+                <ul className="m-0 grid list-none gap-grid-gap p-0 select-none"
                     style={{gridTemplateColumns: `repeat(auto-fill, minmax(${rowHeight * TILE_WIDTH[shape]}px, 1fr))`}}>
                     {collapsed.map((child) => (
                         <SubtagBlock
@@ -358,10 +346,11 @@ function ExpandedChild({child, order, stickyTop, ctx, onCollapse, onOpen}: {
     return (
         // No `overflow-hidden`: it would make this card the scrollport of its own sticky headers,
         // which then never pin. The header rounds its own top corners instead.
-        <section className="group/block relative w-full rounded-[3px] border"
+        // Below md its side borders *are* the grid gutter, so nesting never insets (doc/05 §8).
+        <section className="group/block relative rounded-[3px] border max-md:-mx-grid max-md:rounded-none max-md:border-x-(length:--spacing-grid) max-md:bg-background"
                  style={accent ? {borderColor: `${accent}80`} : undefined}>
             <div
-                className="sticky flex h-7 items-center gap-1.5 rounded-t-[2px] border-b bg-background pr-1"
+                className="sticky flex h-7 items-center gap-1.5 rounded-t-[2px] border-b bg-background pr-1 max-md:-mx-grid max-md:rounded-none"
                 style={{
                     ...pin(stickyTop),
                     backgroundImage: `linear-gradient(${tint}, ${tint})`,
@@ -388,10 +377,9 @@ function ExpandedChild({child, order, stickyTop, ctx, onCollapse, onOpen}: {
                 </button>
                 <OpenTagButton onOpen={onOpen} name={child.name}/>
             </div>
-            {/* `p-1.5` is `PAD_CARD`: the nested stream's headers bleed back out to the card edges. */}
-            <div className="p-1.5">
+            <div className="p-1.5 max-md:px-0 max-md:py-grid-gap md:[--stream-pad:--spacing(1.5)]">
                 <TagStream path={child.path} node={child} order={order} gated
-                           stickyTop={stickyTop + HEADER_H} pad={PAD_CARD} {...ctx} />
+                           stickyTop={stickyTop + HEADER_H} {...ctx} />
             </div>
         </section>
     )
@@ -404,7 +392,6 @@ function GroupSection({
                           settled,
                           order,
                           stickyTop,
-                          pad,
                           blocks,
                           sectionKey,
                           fetchNextPage,
@@ -420,7 +407,6 @@ function GroupSection({
     settled: boolean
     order: number[]
     stickyTop: number
-    pad: number
     blocks: TagNode[]
     sectionKey: string
     fetchNextPage: () => void
@@ -442,8 +428,8 @@ function GroupSection({
             {showHeader && (
                 // Opaque, full-bleed, and no margin — each of the three is a way for the page to show
                 // through around a pinned header.
-                <h4 className="sticky flex h-7 items-center gap-2 border-b border-border/60 bg-background text-xs font-medium"
-                    style={{...pin(stickyTop), ...bleed(pad)}}>
+                <h4 className="sticky -mx-(--stream-pad) flex h-7 items-center gap-2 border-b border-border/60 bg-background px-(--stream-pad) text-xs font-medium max-md:px-2"
+                    style={pin(stickyTop)}>
                     <span>{section.label}</span>
                     {settled && section.items.length > 0 && (
                         <span className="text-[10px] font-normal text-muted-foreground">{section.items.length}</span>
@@ -454,7 +440,7 @@ function GroupSection({
                 <Blocks blocks={blocks} order={[...order, 0]} autoExpand={autoExpand} shape={shape}
                         stickyTop={stickyTop + (showHeader ? HEADER_H : 0)} ctx={ctx}/>
             )}
-            <ul className="m-0 flex list-none flex-wrap content-start gap-1.5 p-0 select-none">
+            <ul className="m-0 flex list-none flex-wrap content-start gap-grid-gap p-0 select-none">
                 <PhotoCards items={section.items} sourceTag={sourceTag}/>
                 {/* Absorbs trailing space so the last row keeps natural sizing. */}
                 <li aria-hidden className="h-0" style={{flexGrow: 1e7, flexBasis: 0}}/>

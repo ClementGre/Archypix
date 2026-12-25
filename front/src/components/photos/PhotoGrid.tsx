@@ -91,7 +91,7 @@ function SearchStream({filters}: { filters: PictureFilters }) {
     )
     return (
         <>
-            <p className="mb-2 text-xs text-muted-foreground">Ranked by resemblance; only processed pictures are searched.</p>
+            <p className="mb-2 text-xs text-muted-foreground max-md:px-1.5 max-md:pt-1.5">Ranked by resemblance; only processed pictures are searched.</p>
             <FlatStream sectionKey="search" query={{...q, data}} empty="No processed picture matches these filters."
                         errorTitle="Search failed" describeError={searchError} dimmed={q.isPlaceholderData}/>
         </>
@@ -250,12 +250,12 @@ export function PhotoGrid() {
 
     // The padding is *inside* the scroll container, not on it: a sticky header offset from the top of a
     // padded scrollport leaves a strip of scrolling photos above it. Here the padding scrolls away
-    // instead, and headers bleed back out of it horizontally (`PAD_ROOT`). `min-h-full` keeps the
+    // instead, and headers bleed back out of it horizontally (`--stream-pad`). `min-h-full` keeps the
     // click-to-clear target covering the whole viewport even when the grid is short.
     // Below md the document scrolls under the app bar: headers pin beneath it, `isolate` keeps them under it.
     const body = (
         <div className="md:h-full md:overflow-y-auto">
-            <div className="isolate min-h-full p-3 max-md:[--sticky-base:var(--spacing-topbar)]"
+            <div className="isolate min-h-full p-grid [--stream-pad:var(--spacing-grid)] max-md:[--sticky-base:var(--spacing-topbar)]"
                  onMouseDown={(e) => e.target === e.currentTarget && clear()}>
                 {searching ? (
                     <SearchStream filters={filters}/>
