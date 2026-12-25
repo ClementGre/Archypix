@@ -17,12 +17,13 @@ import SettingsPage from '@/pages/SettingsPage'
 import AdminPage from '@/pages/AdminPage'
 import ResolverAdminPage from '@/pages/ResolverAdminPage'
 import PublicSharePage from '@/pages/PublicSharePage'
+import {UnlockCancelled} from '@/components/public/useUnlockSession'
 
 const queryClient = new QueryClient({
     defaultOptions: {
         queries: {
             staleTime: 30_000,
-            retry: 1,
+            retry: (failures, e) => failures < 1 && !(e instanceof UnlockCancelled),
             refetchOnWindowFocus: false,
         },
     },

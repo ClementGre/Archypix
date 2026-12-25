@@ -10,6 +10,7 @@ import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
+import {useReturnTo} from '@/hooks/useReturnTo'
 import {cn} from '@/lib/utils'
 import {getFormInstance, GLOBAL_DOMAIN, setFormInstance} from '@/lib/constants'
 import {type RegisterForm, registerFormSchema} from '@/lib/schemas'
@@ -26,6 +27,7 @@ function normalizeInviteInput(s: string): string {
 
 export default function RegisterPage() {
     const navigate = useNavigate()
+    const {from, state} = useReturnTo()
     const [searchParams, setSearchParams] = useSearchParams()
     const inviteCode = searchParams.get('invite') ?? undefined
 
@@ -74,7 +76,7 @@ export default function RegisterPage() {
             await registerUser({...payload, invite_code: inviteCode}, domain)
             await login(values.username, values.password, domain)
             toast.success('Account created')
-            navigate('/', {replace: true})
+            navigate(from, {replace: true})
         } catch (error) {
             toast.error('Registration failed', {description: apiErrorMessage(error)})
         }
@@ -249,7 +251,7 @@ export default function RegisterPage() {
 
                     <p className="text-center text-sm text-muted-foreground">
                         Already have an account?{' '}
-                        <Link to="/login" className="text-primary hover:underline">Sign in</Link>
+                        <Link to="/login" state={state} className="text-primary hover:underline">Sign in</Link>
                     </p>
                 </CardContent>
             </Card>

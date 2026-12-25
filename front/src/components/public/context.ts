@@ -1,5 +1,6 @@
 import {createContext, useContext} from 'react'
 import type {PublicShareMeta} from '@/api/publicShares'
+import type {WithSession} from '@/components/public/useUnlockSession'
 
 /** Everything the public-share components need to talk to the owner backend. */
 export interface PublicShareContext {
@@ -8,8 +9,7 @@ export interface PublicShareContext {
     ownerUsername: string
     globalDomain: string
     meta: PublicShareMeta
-    /** Unlock JWT for a password-gated share, else `null`. */
-    session: string | null
+    withSession: WithSession
 }
 
 const Ctx = createContext<PublicShareContext | null>(null)

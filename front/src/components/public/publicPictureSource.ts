@@ -2,6 +2,7 @@ import {useMemo} from 'react'
 import type {PictureDetail} from '@/lib/types'
 import type {PictureSource} from '@/components/photos/pictureSource'
 import type {PublicPictureDetail} from '@/api/publicShares'
+import type {WithSession} from '@/components/public/useUnlockSession'
 import {downloadPublicOriginal, getPublicPictureDetail, getPublicPictureUrl,} from '@/api/publicShares'
 
 /** Map a token-gated public detail into the `PictureDetail` the (read-only) lightbox reads. */
@@ -54,22 +55,26 @@ function toDetail(id: string, d: PublicPictureDetail): PictureDetail {
 export function usePublicPictureSource(args: {
     backendUrl: string
     token: string
-    session: string | null
+    withSession: WithSession
     canDownload: boolean
 }): PictureSource {
-    const {backendUrl, token, session, canDownload} = args
+    const {backendUrl, token, withSession, canDownload} = args
     return useMemo<PictureSource>(
         () => ({
-            presign: async (id, v) => ({url: await getPublicPictureUrl(backendUrl, token, id, v, session)}),
-            getDetail: async (id) => toDetail(id, await getPublicPictureDetail(backendUrl, token, id, session)),
+            presign: async (id, v) => ({
+                url: await withSession((session) => getPublicPictureUrl(backendUrl, token, id, v, session)),
+            }),
+            getDetail: async (id) =>
+                toDetail(id, await withSession((session) => getPublicPictureDetail(backendUrl, token, id, session))),
             urlKey: (id, v) => ['publicUrl', token, id, v],
             detailKey: (id) => ['publicDetail', token, id],
             readOnly: true,
             canDownload,
-            download: (id, filename) => downloadPublicOriginal(backendUrl, token, id, filename, session),
+            download: (id, filename) =>
+                withSession((session) => downloadPublicOriginal(backendUrl, token, id, filename, session)),
             // No onCloseFocus: the shared Lightbox default selects the viewed picture in the global store,
             // which is exactly what the public page now uses.
         }),
-        [backendUrl, token, session, canDownload],
+        [backendUrl, token, withSession, canDownload],
     )
 }

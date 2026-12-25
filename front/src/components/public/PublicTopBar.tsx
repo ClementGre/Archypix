@@ -1,10 +1,9 @@
 import {useMemo, useState} from 'react'
-import {Link, useNavigate} from 'react-router-dom'
+import {Link, useLocation, useNavigate} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {BookmarkPlus, Check, Copy, LogIn, LogOut, Moon, Network, PanelRight, Settings, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
 import {toast} from 'sonner'
 import {logout} from '@/api/auth'
-import {saveCopyFromPublic, subscribeToPublic} from '@/api/publicShares'
 import {apiErrorMessage} from '@/api/client'
 import {GLOBAL_DOMAIN} from '@/lib/constants'
 import {useAuthStore} from '@/stores/auth'
@@ -29,6 +28,8 @@ import {UploadDialog} from '@/components/photos/UploadDialog'
 import {usePublicShare} from '@/components/public/context'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {usePublicUploadSource} from '@/components/public/publicUploadSource'
+import {usePublicConvert} from '@/components/public/usePublicConvert'
+import {UnlockCancelled} from '@/components/public/useUnlockSession'
 import {TERMS} from '@/lib/terms'
 
 /**
@@ -37,7 +38,7 @@ import {TERMS} from '@/lib/terms'
  * info standing in for the breadcrumb. The visitor's Convert/Upload actions are hidden from the album owner.
  */
 export function PublicTopBar() {
-    const {meta, ownerUsername, globalDomain, token} = usePublicShare()
+    const {meta, ownerUsername, globalDomain} = usePublicShare()
     const selectedIds = useSelectionStore((s) => s.includeIds)
     const user = useAuthStore((s) => s.user)
     const instance = useAuthStore((s) => s.instance)
@@ -47,8 +48,10 @@ export function PublicTopBar() {
     const {rightSidebarOpen, mobileDrawer, toggleRight, toggleMobileDrawer} = useUIStore()
     const isMobile = useIsMobile()
     const navigate = useNavigate()
+    const location = useLocation()
     const queryClient = useQueryClient()
     const uploadSource = usePublicUploadSource()
+    const {subscribe, saveCopy} = usePublicConvert()
     const [uploadOpen, setUploadOpen] = useState(false)
     const [busy, setBusy] = useState(false)
     const perms = meta.permissions
@@ -78,7 +81,7 @@ export function PublicTopBar() {
     const convert = async () => {
         setBusy(true)
         try {
-            await subscribeToPublic({owner_username: ownerUsername, owner_instance: globalDomain, token})
+            await subscribe()
             toast.success(`Added to your account, under ${TERMS.sharedWithMe}.`)
         } catch (e) {
             toast.error(apiErrorMessage(e))
@@ -97,10 +100,10 @@ export function PublicTopBar() {
         let ok = 0
         for (const id of ids) {
             try {
-                await saveCopyFromPublic({owner_username: ownerUsername, owner_instance: globalDomain, token, picture_id: id})
+                await saveCopy(id)
                 ok++
-            } catch {
-                /* keep going */
+            } catch (e) {
+                if (e instanceof UnlockCancelled) break
             }
         }
         setBusy(false)
@@ -249,12 +252,12 @@ export function PublicTopBar() {
                 ) : (
                     <>
                         <Button size="sm" variant="ghost" asChild>
-                            <Link to="/login">
+                            <Link to="/login" state={{from: location}}>
                                 <LogIn className="mr-1.5 h-4 w-4"/> Sign in
                             </Link>
                         </Button>
                         <Button size="sm" variant="outline" asChild>
-                            <Link to="/register">
+                            <Link to="/register" state={{from: location}}>
                                 <UserPlus className="mr-1.5 h-4 w-4"/> Create account
                             </Link>
                         </Button>

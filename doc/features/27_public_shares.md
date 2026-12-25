@@ -361,6 +361,7 @@ Public pages are `noindex`; token lookup is constant-time-ish via the unique ind
 - [x] Frontend: public page `/s/:global_domain/:username/:token` (resolve backend, password gate, gallery + lightbox + detail/batch-EXIF panel reusing
   `OrientedContainImage`/`MediaPlayer`/`FileTypeIcon`, contributor upload, convert menu) + the owner's "Public links" manager (create dialog + list +
   copy-link + revoke-with-cascade) in the Outgoing shares panel.
+- [x] Frontend: unlock JWT sent on uploads, Subscribe and Save a copy; an expired one is renewed in place (password prompt, then the call resumes).
 - [x] Tag-rename cascade includes `public_shares.tag_path`.
 - [x] Tests (§16): `back/tests/public_shares.rs` (coverage view, token/password gating, view-only stripping, contribution + dedup-reject, same-backend
   subscribe, revoke cascade) + `domain::public_share` unit tests.

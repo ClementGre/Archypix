@@ -14,7 +14,7 @@ import {SelectionActionBar} from '@/components/photos/batch/SelectionActionBar'
 import {usePublicShare} from '@/components/public/context'
 
 export function PublicGallery() {
-    const {backendUrl, token, session} = usePublicShare()
+    const {backendUrl, token, withSession} = usePublicShare()
     const [, setSp] = useSearchParams()
     const rowHeight = useUIStore((s) => s.rowHeight)
     const openMobileDrawer = useUIStore((s) => s.openMobileDrawer)
@@ -25,7 +25,9 @@ export function PublicGallery() {
         queryKey: ['publicPictures', backendUrl, token, variant],
         initialPageParam: 1,
         queryFn: ({pageParam}) =>
-            listPublicPictures(backendUrl, token, {page: pageParam as number, thumbnail: variant, sessionJwt: session}),
+            withSession((sessionJwt) =>
+                listPublicPictures(backendUrl, token, {page: pageParam as number, thumbnail: variant, sessionJwt}),
+            ),
         getNextPageParam: (last) => (last.page * last.page_size < last.total ? last.page + 1 : undefined),
         retry: false,
     })

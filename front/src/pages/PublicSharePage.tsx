@@ -1,12 +1,11 @@
-import {useEffect, useMemo, useState} from 'react'
+import {useEffect, useMemo} from 'react'
 import {useParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
 import {Loader2, Lock} from 'lucide-react'
 import type {PublicShareMeta} from '@/api/publicShares'
-import {getPublicMeta, resolvePublicBackend, unlockPublicShare} from '@/api/publicShares'
+import {getPublicMeta, resolvePublicBackend} from '@/api/publicShares'
 import {apiErrorMessage} from '@/api/client'
-import {Button} from '@/components/ui/button'
-import {Input} from '@/components/ui/input'
+import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} from '@/components/ui/dialog'
 import {PublicTopBar} from '@/components/public/PublicTopBar'
 import {PublicGallery} from '@/components/public/PublicGallery'
 import {PublicDetailPanel} from '@/components/public/PublicDetailPanel'
@@ -15,6 +14,8 @@ import type {PublicShareContext} from '@/components/public/context'
 import {PublicShareProvider} from '@/components/public/context'
 import {PictureSourceProvider} from '@/components/photos/pictureSource'
 import {usePublicPictureSource} from '@/components/public/publicPictureSource'
+import {UnlockForm} from '@/components/public/UnlockForm'
+import {useUnlockSession} from '@/components/public/useUnlockSession'
 import {SidePanel} from '@/components/layout/SidePanel'
 import {useUIStore} from '@/stores/ui'
 import {useSelectionStore} from '@/stores/selection'
@@ -36,7 +37,6 @@ function useNoIndex() {
 export default function PublicSharePage() {
     useNoIndex()
     const {globalDomain = '', username = '', token = ''} = useParams()
-    const [session, setSession] = useState<string | null>(() => sessionStorage.getItem(`pubshare:${token}`))
 
     const backendQ = useQuery({
         queryKey: ['publicBackend', globalDomain, username],
@@ -44,6 +44,7 @@ export default function PublicSharePage() {
         retry: false,
     })
     const backendUrl = backendQ.data
+    const {session, prompting, unlock, cancel, withSession} = useUnlockSession(backendUrl, token)
     const metaQ = useQuery({
         queryKey: ['publicMeta', backendUrl, token],
         queryFn: () => getPublicMeta(backendUrl!, token),
@@ -68,43 +69,25 @@ export default function PublicSharePage() {
     const meta = metaQ.data
 
     if (meta.requires_password && !session) {
-        return (
-            <PasswordGate
-                meta={meta}
-                onUnlock={async (password) => {
-                    const jwt = await unlockPublicShare(backendUrl, token, password)
-                    sessionStorage.setItem(`pubshare:${token}`, jwt)
-                    setSession(jwt)
-                }}
-            />
-        )
+        return <PasswordGate meta={meta} onUnlock={unlock}/>
     }
 
     return (
-        <UnlockedShare
-            backendUrl={backendUrl}
-            token={token}
-            ownerUsername={username}
-            globalDomain={globalDomain}
-            meta={meta}
-            session={session}
-            onSessionExpired={() => {
-                sessionStorage.removeItem(`pubshare:${token}`)
-                setSession(null)
-            }}
-        />
+        <>
+            <UnlockedShare
+                backendUrl={backendUrl}
+                token={token}
+                ownerUsername={username}
+                globalDomain={globalDomain}
+                meta={meta}
+                withSession={withSession}
+            />
+            {prompting && <UnlockPrompt onUnlock={unlock} onCancel={cancel}/>}
+        </>
     )
 }
 
-function UnlockedShare(props: {
-    backendUrl: string
-    token: string
-    ownerUsername: string
-    globalDomain: string
-    meta: PublicShareMeta
-    session: string | null
-    onSessionExpired: () => void
-}) {
+function UnlockedShare({backendUrl, token, ownerUsername, globalDomain, meta, withSession}: PublicShareContext) {
     const rightSidebarOpen = useUIStore((s) => s.rightSidebarOpen)
     const rightSidebarWidth = useUIStore((s) => s.rightSidebarWidth)
     const setRightWidth = useUIStore((s) => s.setRightWidth)
@@ -122,22 +105,15 @@ function UnlockedShare(props: {
     }, [clearSelection])
 
     const ctx: PublicShareContext = useMemo(
-        () => ({
-            backendUrl: props.backendUrl,
-            token: props.token,
-            ownerUsername: props.ownerUsername,
-            globalDomain: props.globalDomain,
-            meta: props.meta,
-            session: props.session,
-        }),
-        [props.backendUrl, props.token, props.ownerUsername, props.globalDomain, props.meta, props.session],
+        () => ({backendUrl, token, ownerUsername, globalDomain, meta, withSession}),
+        [backendUrl, token, ownerUsername, globalDomain, meta, withSession],
     )
 
     const pictureSource = usePublicPictureSource({
-        backendUrl: props.backendUrl,
-        token: props.token,
-        session: props.session,
-        canDownload: props.meta.permissions.allow_originals,
+        backendUrl,
+        token,
+        withSession,
+        canDownload: meta.permissions.allow_originals,
     })
 
     return (
@@ -169,46 +145,35 @@ function UnlockedShare(props: {
     )
 }
 
-function PasswordGate({meta, onUnlock}: { meta: PublicShareMeta; onUnlock: (pw: string) => Promise<void> }) {
-    const [password, setPassword] = useState('')
-    const [error, setError] = useState<string | null>(null)
-    const [busy, setBusy] = useState(false)
-
-    const submit = async (e: React.FormEvent) => {
-        e.preventDefault()
-        setBusy(true)
-        setError(null)
-        try {
-            await onUnlock(password)
-        } catch (err) {
-            setError(apiErrorMessage(err, 'Incorrect password'))
-        } finally {
-            setBusy(false)
-        }
-    }
-
+function PasswordGate({meta, onUnlock}: { meta: PublicShareMeta; onUnlock: (password: string) => Promise<void> }) {
     return (
         <Centered>
-            <form onSubmit={submit} className="w-full max-w-sm rounded-lg border border-border bg-card p-6 shadow-sm">
+            <div className="w-full max-w-sm rounded-lg border border-border bg-card p-6 shadow-sm">
                 <div className="mb-4 flex items-center gap-2">
                     <Lock className="h-5 w-5 text-muted-foreground"/>
                     <h1 className="text-lg font-semibold">{meta.name}</h1>
                 </div>
                 <p className="mb-4 text-sm text-muted-foreground">This share is password-protected.</p>
-                <Input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password"
-                    autoFocus
-                />
-                {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
-                <Button type="submit" className="mt-4 w-full" disabled={busy || !password}>
-                    {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
-                    Unlock
-                </Button>
-            </form>
+                <UnlockForm onUnlock={onUnlock}/>
+            </div>
         </Centered>
+    )
+}
+
+/** Asks again over whatever is on screen, so an upload in progress keeps its files. */
+function UnlockPrompt({onUnlock, onCancel}: { onUnlock: (password: string) => Promise<void>; onCancel: () => void }) {
+    return (
+        <Dialog open onOpenChange={(open) => !open && onCancel()}>
+            <DialogContent className="max-w-sm">
+                <DialogHeader>
+                    <DialogTitle>Enter the password again</DialogTitle>
+                    <DialogDescription>
+                        Access to this share has expired. What you were doing resumes once it is unlocked.
+                    </DialogDescription>
+                </DialogHeader>
+                <UnlockForm onUnlock={onUnlock}/>
+            </DialogContent>
+        </Dialog>
     )
 }
 

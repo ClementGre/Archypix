@@ -1,10 +1,10 @@
 import {useState} from 'react'
-import {Link, useSearchParams} from 'react-router-dom'
+import {Link, useLocation, useSearchParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
 import {Copy, Download, ImageIcon, Loader2, LogIn} from 'lucide-react'
 import {toast} from 'sonner'
 import type {PublicPictureDetail} from '@/api/publicShares'
-import {downloadPublicOriginal, getPublicPictureDetail, getPublicPictureUrl, publicAggregate, saveCopyFromPublic,} from '@/api/publicShares'
+import {downloadPublicOriginal, getPublicPictureDetail, getPublicPictureUrl, publicAggregate} from '@/api/publicShares'
 import {apiErrorMessage} from '@/api/client'
 import {useAuthStore} from '@/stores/auth'
 import {useSelectionStore} from '@/stores/selection'
@@ -20,6 +20,7 @@ import {RevealToggle, SensitiveBadge, VeilFill} from '@/components/photos/Sensit
 import {useVeil} from '@/hooks/useSensitive'
 import {ReadOnlyRow} from '@/components/photos/detail/ExifInlineEditor'
 import {usePublicShare} from '@/components/public/context'
+import {usePublicConvert} from '@/components/public/usePublicConvert'
 
 /** Max height (px) of the panel preview — matches the app's SelectionPanel. */
 const PREVIEW_MAX_HEIGHT = 208
@@ -44,23 +45,25 @@ export function PublicDetailPanel() {
 // ── Single ────────────────────────────────────────────────────────────────────
 
 function SingleDetail({id}: { id: string }) {
-    const {backendUrl, token, session, meta, ownerUsername, globalDomain} = usePublicShare()
+    const {backendUrl, token, withSession, meta, ownerUsername, globalDomain} = usePublicShare()
     const user = useAuthStore((s) => s.user)
     const instance = useAuthStore((s) => s.instance)
     const isOwner = !!user && user.username === ownerUsername && (instance || GLOBAL_DOMAIN) === globalDomain
     const [, setSp] = useSearchParams()
+    const convert = usePublicConvert()
+    const location = useLocation()
     const [busy, setBusy] = useState(false)
     const canOriginals = meta.permissions.allow_originals
 
     const detailQ = useQuery({
         queryKey: ['publicDetail', backendUrl, token, id],
-        queryFn: () => getPublicPictureDetail(backendUrl, token, id, session),
+        queryFn: () => withSession((session) => getPublicPictureDetail(backendUrl, token, id, session)),
         retry: false,
     })
     const veil = useVeil(id, detailQ.data?.sensitive)
     const previewQ = useQuery({
         queryKey: ['publicUrl', token, id, 'medium'],
-        queryFn: () => getPublicPictureUrl(backendUrl, token, id, 'medium', session),
+        queryFn: () => withSession((session) => getPublicPictureUrl(backendUrl, token, id, 'medium', session)),
         retry: false,
         enabled: !!detailQ.data && veil === 'visible',
     })
@@ -81,7 +84,7 @@ function SingleDetail({id}: { id: string }) {
 
     const download = async () => {
         try {
-            await downloadPublicOriginal(backendUrl, token, id, d.filename, session)
+            await withSession((session) => downloadPublicOriginal(backendUrl, token, id, d.filename, session))
         } catch {
             toast.error('Download is not available for this album.')
         }
@@ -89,7 +92,7 @@ function SingleDetail({id}: { id: string }) {
     const saveCopy = async () => {
         setBusy(true)
         try {
-            await saveCopyFromPublic({owner_username: ownerUsername, owner_instance: globalDomain, token, picture_id: id})
+            await convert.saveCopy(id)
             toast.success('Saved a copy to your library.')
         } catch (e) {
             toast.error(apiErrorMessage(e))
@@ -184,7 +187,7 @@ function SingleDetail({id}: { id: string }) {
                         </Button>
                     ) : (
                         <Button size="sm" variant="outline" asChild>
-                            <Link to="/login">
+                            <Link to="/login" state={{from: location}}>
                                 <LogIn className="mr-1.5 h-4 w-4"/> Sign in to save a copy
                             </Link>
                         </Button>
@@ -268,11 +271,11 @@ interface ExifAgg {
 }
 
 function BatchDetail({ids}: { ids: string[] }) {
-    const {backendUrl, token, session, meta} = usePublicShare()
+    const {backendUrl, token, withSession, meta} = usePublicShare()
     const sections = meta.view_only ? ['summary'] : ['summary', 'exif']
     const aggQ = useQuery({
         queryKey: ['publicAggregate', backendUrl, token, [...ids].sort().join(','), sections.join(',')],
-        queryFn: () => publicAggregate(backendUrl, token, ids, sections, session),
+        queryFn: () => withSession((session) => publicAggregate(backendUrl, token, ids, sections, session)),
         retry: false,
     })
 

@@ -247,6 +247,7 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
     }, [])
 
     // Run one slot end-to-end: hash (lazily, reused on retry) → fresh presign → S3 PUT + complete.
+    // `false` when the queue must stop.
     // The presign is requested **just before** the upload so it can't expire while earlier files in
     // the batch are still transferring, and a retry always mints a brand-new URL.
     const processItem = useCallback(
@@ -269,11 +270,11 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                 slot = (await source.begin([{filename: file.name, file_hash: hash, size: file.size}], ctx))[0]
             } catch (e) {
                 patchItem(key, {status: 'error', error: uploadErrorMessage(e)})
-                return false
+                return !source.stopsQueue?.(e)
             }
             if (!slot) {
                 patchItem(key, {status: 'error', error: 'No upload slot returned'})
-                return false
+                return true
             }
             if (slot.duplicate) {
                 // Already on the target library — settled server-side; nothing to upload.
@@ -308,28 +309,32 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                 return true
             } catch (e) {
                 patchItem(key, {status: 'error', error: uploadErrorMessage(e)})
-                return false
+                return !source.stopsQueue?.(e)
             }
         },
         [patchItem, tags, contributor, source, queryClient],
     )
 
-    // Drain a list of slots through bounded-concurrency workers.
+    // Drain a list of slots through bounded-concurrency workers; `false` when it stopped early.
     const runQueue = useCallback(
-        async (queue: UploadItem[]) => {
+        async (queue: UploadItem[]): Promise<boolean> => {
             const work = [...queue]
+            let stopped = false
 
             async function worker() {
                 while (true) {
                     const item = work.shift()
                     if (!item) break
-                    await processItem(item)
+                    if (await processItem(item)) continue
+                    stopped = true
+                    for (const rest of work.splice(0)) patchItem(rest.key, {status: 'error', error: 'Not uploaded'})
                 }
             }
 
             await Promise.all(Array.from({length: Math.min(UPLOAD_CONCURRENCY, work.length)}, worker))
+            return !stopped
         },
-        [processItem],
+        [processItem, patchItem],
     )
 
     // Uploads can dedup onto existing pictures (re-tagging them) and trigger background re-tagging,
@@ -357,12 +362,12 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
         setItems(initialItems)
         setPhase('uploading')
 
-        await runQueue(initialItems)
+        const drained = await runQueue(initialItems)
 
         setPhase('complete')
         // The backend debounces the pipeline wake, so per-file completions coalesce on their own;
         // refresh pictures + tags (uploads may pick up pipeline tags), then again once converged.
-        invalidateAll()
+        if (drained) invalidateAll()
     }
 
     // Retry a batch of failed items (single retry passes a one-element list). Reset them to `pending`
@@ -378,9 +383,9 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                 ),
             )
             setPhase('uploading')
-            await runQueue(toRetry)
+            const drained = await runQueue(toRetry)
             setPhase('complete')
-            invalidateAll()
+            if (drained) invalidateAll()
         },
         [runQueue, invalidateAll],
     )

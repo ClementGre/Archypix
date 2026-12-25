@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react'
 import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
 import {useQueryClient} from '@tanstack/react-query'
-import {Link, useLocation, useNavigate} from 'react-router-dom'
+import {Link, useNavigate} from 'react-router-dom'
 import {Loader2, Pencil} from 'lucide-react'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
@@ -16,17 +16,15 @@ import {cn} from '@/lib/utils'
 import {getFormInstance, GLOBAL_DOMAIN, originFor, setFormInstance} from '@/lib/constants'
 import {useInstanceInfo} from '@/hooks/useInstanceInfo'
 import {useDebouncedValue} from '@/hooks/useDebouncedValue'
+import {useReturnTo} from '@/hooks/useReturnTo'
 import {type LoginForm, loginFormSchema} from '@/lib/schemas'
 import {login} from '@/api/auth'
 import {apiErrorMessage} from '@/api/client'
 
 export default function LoginPage() {
     const navigate = useNavigate()
-    const location = useLocation()
     const queryClient = useQueryClient()
-    // The query survives too (e.g. `?received=` from the share sheet, feature 41 §5.4).
-    const back = (location.state as { from?: { pathname: string; search?: string } } | null)?.from
-    const from = back ? back.pathname + (back.search ?? '') : '/'
+    const {from, state} = useReturnTo()
 
     const [editingInstance, setEditingInstance] = useState(false)
 
@@ -142,7 +140,7 @@ export default function LoginPage() {
 
                     <p className="mt-4 text-center text-sm text-muted-foreground">
                         No account?{' '}
-                        <Link to="/register" className="text-primary hover:underline">
+                        <Link to="/register" state={state} className="text-primary hover:underline">
                             Create one
                         </Link>
                     </p>

@@ -613,7 +613,9 @@ between the app and a public album), `PublicDetailPanel` (preview + sigil-parsed
 download/save-a-copy, or a batch EXIF aggregate), `PublicStatusBar` (share spec + the shared zoom slider), and the shared **`UploadDialog`** driven by
 a
 token-gated `usePublicUploadSource` (the `UploadSource` abstraction — contributor name, forced album tag,
-no storage/import/restore surface, dedup message "The owner already has this picture"). A `noindex` meta tag
+no storage/import/restore surface, dedup message "The owner already has this picture"). Every call on a share runs through
+`withSession` (`useUnlockSession`), which supplies the unlock JWT (kept per tab in `sessionStorage`); once it has expired, a password prompt
+opens over the page and the call resumes, so an upload keeps its files. Sign in / Create account come back to the share (`useReturnTo`). A `noindex` meta tag
 is injected. **`Lightbox`/`LightboxCarousel` read a `PictureSource` from context** (default
 `AUTH_PICTURE_SOURCE` = the existing keys + full read/write; the public source is read-only), so the one
 viewer serves both surfaces with no duplicate code.

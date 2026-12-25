@@ -45,6 +45,8 @@ export interface UploadSource {
     complete: (pictureId: string, meta: UploadCompleteMeta, ctx: UploadCtx) => Promise<void>
     /** Restore trashed dedup hits (auth only). */
     restore?: (pictureId: string) => Promise<void>
+    /** Errors every remaining file would hit too: the queue stops instead of trying them. */
+    stopsQueue?: (e: unknown) => boolean
     onFirstSuccess?: (qc: QueryClient) => void
     onSettled?: (qc: QueryClient) => void
     // UI capabilities ──

@@ -218,11 +218,13 @@ export async function publicUploadBatch(
     token: string,
     contributorName: string,
     files: PublicUploadFile[],
+    sessionJwt?: string | null,
 ): Promise<PublicUploadSlot[]> {
-    const {data} = await pub.post<PublicUploadSlot[]>(`${base(backendUrl, token)}/uploads`, {
-        contributor_name: contributorName,
-        files,
-    })
+    const {data} = await pub.post<PublicUploadSlot[]>(
+        `${base(backendUrl, token)}/uploads`,
+        {contributor_name: contributorName, files},
+        auth(sessionJwt),
+    )
     return data
 }
 
@@ -240,28 +242,34 @@ export async function publicCompleteUpload(
     token: string,
     pictureId: string,
     body: PublicCompleteBody,
+    sessionJwt?: string | null,
 ): Promise<{ id: string }> {
-    const {data} = await pub.post<{ id: string }>(`${base(backendUrl, token)}/uploads/${pictureId}/complete`, body)
+    const {data} = await pub.post<{ id: string }>(
+        `${base(backendUrl, token)}/uploads/${pictureId}/complete`,
+        body,
+        auth(sessionJwt),
+    )
     return data
 }
 
 // ── Convert (authenticated visitor, on their own backend via apiClient) ────────
 
-export async function saveCopyFromPublic(body: {
+export interface PublicConvertTarget {
     owner_username: string
     owner_instance: string
     token: string
-    picture_id: string
-}): Promise<{ id: string }> {
+    /** From the owner backend's `/unlock`; `null` for a share without a password. */
+    unlock_token: string | null
+}
+
+export async function saveCopyFromPublic(body: PublicConvertTarget & { picture_id: string }): Promise<{ id: string }> {
     const {data} = await apiClient.post('/api/authenticated/shares/public/save-copy', body)
     return data
 }
 
-export async function subscribeToPublic(body: {
-    owner_username: string
-    owner_instance: string
-    token: string
-}): Promise<{ outgoing_share_id: string; name: string; tag_path: string; allow_share_back: boolean }> {
+export async function subscribeToPublic(
+    body: PublicConvertTarget,
+): Promise<{ outgoing_share_id: string; name: string; tag_path: string; allow_share_back: boolean }> {
     const {data} = await apiClient.post('/api/authenticated/shares/public/subscribe', body)
     return data
 }
