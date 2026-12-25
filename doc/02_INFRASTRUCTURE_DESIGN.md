@@ -73,11 +73,16 @@
 
 - MinIO (S3-compatible object storage)
     - Purpose: durable blob store for original images, derivatives, version snapshots, and exports.
-  - Buckets: staging (short-lived; auto-expires via lifecycle rule), pictures (the current/latest
-    file — mutable: overwritten in place on edit), versions (previous versions plus the preserved
-    original), small/medium/large (thumbnails).
-      - S3 keys derived deterministically (never stored): `{user_id}/{picture_id}` for originals/thumbnails; `{user_id}/{picture_id}/{version_id}` for
-        versions.
+  - Five kinds of files: originals (the current file — mutable: overwritten in place on edit), versions (previous versions plus
+    the preserved original), small/medium/large thumbnails. Uploads in progress are apart, in `S3_BUCKET_STAGING`, which expires after a day
+    (bucket-wide lifecycle rule) and is therefore never shared with anything.
+      - One layout or the other, for the life of an instance: **`S3_BUCKET`** holds the five kinds under `originals/`, `versions/`, `small/`,
+        `medium/`, `large/`; without it, each kind has its own bucket (`S3_BUCKET_PICTURES`, `_VERSIONS`, `_SMALL`, `_MEDIUM`, `_LARGE`), as on
+        installs from before `S3_BUCKET`, which have nothing to change.
+      - Keys are derived, never stored: `{user_id}/{picture_id}`, and `{user_id}/{picture_id}/{version_id}` for versions. Bucket and key come
+        only from `infra/s3.rs` (`Kind`, `picture`, `version`, `staging`).
+      - Startup refuses buckets that would mix kinds, and settings that lead to none of the pictures looked for
+        (`S3_ALLOW_MISSING_PICTURES=true` for a database restored without its files). A storage that does not answer is no reason to refuse.
       - Three S3 endpoint slots: `S3_ENDPOINT` (server-side), `S3_PUBLIC_ENDPOINT` (browser presigns), `S3_WORKERS_ENDPOINT` (worker presigns,
         defaults to `S3_ENDPOINT`). Needed when internal/external Docker addresses differ.
 

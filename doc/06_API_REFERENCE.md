@@ -2708,8 +2708,8 @@ Per-user analytics. **Cached for 120 seconds** in Redis.
 
 ### `GET /api/admin/users/{id}/storage-audit`
 
-The S3 truth check (feature 22 §8.3). Walks the `{user_id}/` prefix in each bucket and returns
-measured `(object_count, bytes)` per bucket alongside the DB breakdown and a drift figure.
+The S3 truth check (feature 22 §8.3). Walks the user's files of each kind, whichever
+buckets hold them, and returns measured `(object_count, bytes)` per kind alongside the DB breakdown and a drift figure.
 **Redis-cached** (listing cost scales with object count); the only way to see thumbnail bytes
 (untracked in the DB).
 

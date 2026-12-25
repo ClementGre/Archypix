@@ -238,6 +238,8 @@ In `.env`, also check:
   same limits, such as 5 registrations per hour.
 - **`FEDERATION_ALLOWED_PRIVATE_NETWORKS`**: only if another instance, or your own domain, resolves to a private address (LAN, split DNS).
   Those are refused by default.
+- **`S3_BUCKET` and `S3_BUCKET_STAGING`**: the bucket of all files, and the one of uploads in progress, both created at the first start.
+  Choose the names before the first upload.
 
 Set `TAG` to a release (e.g. `0.3.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
 bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
@@ -266,7 +268,7 @@ component does.
 Once a single backend's resources become the limit, put a Resolver in front of several backends sharing one public domain
 (`@user:example.com` resolves to whichever backend owns that user). [`docker/docker-compose.prod.yml`](docker/docker-compose.prod.yml) is the
 `archypix.com` deployment and a worked example of this topology: a resolver, two backends, a shared worker and a frontend behind Traefik, with
-external Postgres/Redis/Traefik networks and per-backend MinIO buckets. Adapt its environment variables and Traefik labels to your own domains
+external Postgres/Redis/Traefik networks and per-backend MinIO buckets (one bucket per kind of file, from before `S3_BUCKET`; a new backend needs only `S3_BUCKET` and `S3_BUCKET_STAGING`). Adapt its environment variables and Traefik labels to your own domains
 and secrets.
 
 - **Secrets**: `RESOLVER_JWT_SECRET` is the same on the resolver and all backends; give each backend its own `JWT_SECRET`.

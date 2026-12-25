@@ -21,7 +21,7 @@ For existing installs. Coming from an older release, first give Postgres the pgv
 Keep `JWT_SECRET` if it is long enough. Changing it has these effects:
 
 - **WebDAV passwords stop working.** Opening the WebDAV settings of a hierarchy issues a new one, to enter again in each app.
-- Other instances can be refused for up to a day, until they ask for a new access token.
+- Other instances get a new access token at their next request; those still on 0.3.0 can be refused for up to a day.
 - Visitors of a password-protected public link enter its password again. Users stay signed in.
 - Behind a resolver, change it now, before the backend first starts on the new version. Later, the resolver refuses the
   backend until you use *Forget key* on the fleet dashboard and restart it.
@@ -67,6 +67,8 @@ Do not go back to 0.3.0 on a single backend of a fleet: once upgraded, the resol
 
 ## 5. What does not change
 
+- **Your storage buckets.** New servers use one bucket (`S3_BUCKET`) and a staging one; a server with six buckets keeps them. Do
+  not add `S3_BUCKET` to your `.env`: the backend would refuse to start, as your pictures are not in it.
 - **Registration stays open** if it was and the server has users: only new servers start closed. The admin dashboard and the logs
   now say when it is open.
 - Administrators keep their rights, and no setup link is printed. To recover from a lost administrator, set

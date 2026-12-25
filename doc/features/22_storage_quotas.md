@@ -55,7 +55,7 @@ only *seeds* a default — §9).
 | Live versions     | `picture_versions` of an owned picture with `deleted_at IS NULL`     |   ✅    |
 | Trashed versions  | `picture_versions` of an owned picture with `deleted_at IS NOT NULL` |   ✅    |
 | Received pictures | `pictures` — `remote_picture_id IS NOT NULL`                         |   ❌    |
-| Thumbnails        | S3 thumbnail bucket, key prefix `{user_id}/` — untracked in DB       |   ❌    |
+| Thumbnails        | S3, per thumbnail size, key prefix `{user_id}/` — untracked in DB |   ❌    |
 
 `file_size` is `NULL`/provisional between row creation and worker completion; the trigger treats
 `NULL` as `0`, so in-flight pictures under-count briefly and the delta lands when the worker writes the
@@ -237,9 +237,9 @@ Finder / Windows Explorer then render a native capacity bar for the mounted driv
   live `SUM(file_size)` ([admin.rs](../../back/src/repository/admin.rs)) with the maintained counter,
   and add `quota_bytes`, the four-cell breakdown, and `usage_ratio` to the per-user payloads;
   `total_storage_bytes` becomes the sum of billed counters.
-- **`GET /api/admin/users/{id}/storage-audit`** — the S3 truth check. Walks the `{user_id}/` prefix in
-  each bucket (pictures, versions, thumbnails, staging) and returns measured `(object_count, bytes)`
-  per bucket, alongside the DB breakdown and a **drift** figure (DB billed − S3 measured for
+- **`GET /api/admin/users/{id}/storage-audit`** — the S3 truth check. Walks the user's files of
+  each kind (pictures, versions, thumbnails, staging) and returns measured `(object_count, bytes)`
+  per kind, alongside the DB breakdown and a **drift** figure (DB billed − S3 measured for
   originals+versions). This is the **only** way to see thumbnail bytes (untracked) and doubles as a
   per-user reconcile cross-check. On-demand and **Redis-cached** (listing cost scales with object
   count); it cannot split live vs trash (both share the prefix) — the DB counter covers that.
