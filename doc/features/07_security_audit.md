@@ -252,6 +252,12 @@ by that owner for that very picture (`locate_bytes`, `find_granted_originals`), 
 did. Announced pictures failing the same check are dropped. The owner's token is carried along re-shares,
 so chains keep working; revocation closes them.
 
+### 2.12 — [FIXED] A share password protects every route into the share
+
+Subscribe, Save a copy and the federated `public_share_claim` take the unlock JWT (`unlock_token`) and go
+through the same gate as viewing (`convertible_share`). Contributions send it as their bearer, so uploading
+to a protected share works.
+
 ---
 
 ## 3. Suggested priority

@@ -151,7 +151,8 @@ All on the **owner's** backend, under `/api/public/*` (no user JWT):
   branching `presign_picture_variant` already implements, with the ownership check swapped for the
   coverage check.
 
-Authorization = the token (+ optional password JWT + optional `expires_at`), re-validated per request.
+Authorization = the token (+ optional password JWT + optional `expires_at`), re-validated per request —
+contribution (§7) and convert (§8) included.
 
 ---
 

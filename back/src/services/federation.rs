@@ -4,6 +4,7 @@ use crate::domain::share::ShareStatus;
 use crate::domain::tag::TagPath;
 use crate::domain::tag_metadata::SharedTagMeta;
 use crate::domain::routine::UnannounceInput;
+use crate::infra::crypto::JwtService;
 use crate::infra::redis::Cache;
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::keys;
@@ -464,29 +465,27 @@ pub async fn receive_picture_edit_request(
 }
 
 /// Owner-side handler for a visitor's public-share Subscribe (feature 27 §8/§11). Validates the token
-/// is `active` + `allow_originals`, mints a derived `OutgoingShare` (owner → visitor) in
+/// is `active` + `allow_originals` (+ unlocked, when it has a password), mints a derived `OutgoingShare` (owner → visitor) in
 /// `pending_first_announcement`, stamps its `derived_from_public_share_id`, and wakes the owner's
 /// pipeline (which announces coverage). Returns the derived share's metadata (incl. its id, so the
 /// visitor can create the matching `IncomingShare`). Used by both the cross-instance federation
 /// handler and the same-backend short-circuit in `services::shares::public::subscribe`.
-#[tracing::instrument(skip(cache, db, pipeline_waker, settings), fields(requester = %requester_username))]
+#[allow(clippy::too_many_arguments)]
+#[tracing::instrument(skip(cache, db, pipeline_waker, jwt, settings, unlock_token), fields(requester = %requester_username))]
 pub async fn receive_public_claim(
     cache: &dyn Cache,
     db: &PgPool,
     pipeline_waker: &RoutineHandle<Uuid>,
+    jwt: &JwtService,
     settings: &Settings,
     token: &str,
+    unlock_token: Option<&str>,
     requester_username: &str,
     requester_instance: &str,
 ) -> Result<crate::clients::federation::models::PublicShareClaimResponse, AppError> {
-    use crate::repository::public_share::PublicShareRepository;
-
-    let now = chrono::Utc::now().naive_utc();
-    let share = PublicShareRepository::find_by_token(db, token)
-        .await?
-        .filter(|s| s.is_accessible(now) && s.allow_originals)
-        // A 404 hides an unknown token from a revoked/view-only one (no oracle).
-        .ok_or(AppError::NotFound)?;
+    let share =
+        crate::services::shares::public::convertible_share(db, jwt, settings, token, unlock_token)
+            .await?;
 
     // Loop guard: a user cannot subscribe to their own album. A cross-instance visitor has no row on
     // this (owner) backend, so resolve the *federated* identity — never a bare username lookup, which

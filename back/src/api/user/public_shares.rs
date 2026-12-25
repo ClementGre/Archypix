@@ -217,6 +217,9 @@ pub struct SaveCopyBody {
     pub owner_username: String,
     pub owner_instance: String,
     pub token: String,
+    /// The JWT from the owner backend's `unlock`, for a password-protected share.
+    #[serde(default)]
+    pub unlock_token: Option<String>,
     pub picture_id: Uuid,
 }
 
@@ -230,6 +233,7 @@ pub async fn save_copy(
         &state.db,
         state.cache.as_ref(),
         state.storage.as_ref(),
+        &state.jwt,
         &state.settings,
         &state.federation,
         &state.routines.pipeline,
@@ -237,6 +241,7 @@ pub async fn save_copy(
         &body.owner_username,
         &body.owner_instance,
         &body.token,
+        body.unlock_token.as_deref(),
         body.picture_id,
     )
     .await?;
@@ -248,6 +253,9 @@ pub struct SubscribeBody {
     pub owner_username: String,
     pub owner_instance: String,
     pub token: String,
+    /// The JWT from the owner backend's `unlock`, for a password-protected share.
+    #[serde(default)]
+    pub unlock_token: Option<String>,
 }
 
 #[tracing::instrument(skip(auth, state, body), fields(user = %auth.claims.sub, user_id = %auth.claims.uid.unwrap_or_default()))]
@@ -260,6 +268,7 @@ pub async fn subscribe(
         &state.db,
         state.cache.as_ref(),
         &state.federation,
+        &state.jwt,
         &state.settings,
         &state.routines.pipeline,
         auth.user_id()?,
@@ -267,6 +276,7 @@ pub async fn subscribe(
         &body.owner_username,
         &body.owner_instance,
         &body.token,
+        body.unlock_token.as_deref(),
     )
     .await?;
     Ok(Json(serde_json::json!({

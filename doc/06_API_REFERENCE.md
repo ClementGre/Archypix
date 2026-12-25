@@ -258,7 +258,8 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   `cover_remote_picture_id`, `cover_focus`, feature 34 §10.1) so the landing page shows a name instead of a slug —
   a purely local read, `null` when the owner set none.
 - `POST /api/public/shares/{token}/unlock` `{ password }` → `{ token }` — a short-lived `PublicShare` JWT
-  presented as `Authorization: Bearer` on subsequent calls (password-gated shares only).
+  presented as `Authorization: Bearer` on every other call below, uploads included (`401` without it;
+  password-gated shares only). Convert (§6.9b) takes it as `unlock_token`.
 - `GET /api/public/shares/{token}/pictures?page=&page_size=&thumbnail=` → the standard picture-list page
   with presigned thumbnails. A **view-only** share omits `captured_at`. `sensitive` is derived from
   the **owner's** tags (feature 38 §7.1).
@@ -2080,12 +2081,14 @@ under the album tag. Response `{ trashed: number }`.
 
 #### `POST /api/authenticated/shares/public/save-copy` (Convert)
 
-Body `{ owner_username, owner_instance, token, picture_id }`. Feature-11 copy of a covered picture into the
+Body `{ owner_username, owner_instance, token, unlock_token?, picture_id }`. `unlock_token` is the JWT from the
+owner backend's `unlock`, required for a password-gated share (`403` when missing, expired or for another
+share). Feature-11 copy of a covered picture into the
 caller's library (**same-backend now**; cross-instance ⇒ `403`, subscribe instead). Response `{ id }`.
 
 #### `POST /api/authenticated/shares/public/subscribe` (Convert)
 
-Body `{ owner_username, owner_instance, token }`. Mints a derived `OutgoingShare` on the owner backend
+Body `{ owner_username, owner_instance, token, unlock_token? }` (`unlock_token` as for `save-copy`). Mints a derived `OutgoingShare` on the owner backend
 (recipient-initiated `shares/public/claim`, or a same-backend short-circuit) and creates the caller's
 active `IncomingShare`. Response `{ outgoing_share_id, name, tag_path, allow_share_back }`.
 
@@ -3117,6 +3120,9 @@ were replaced by one authenticated `POST /api/federation/message`. The body is
 `FederationResponse` (`{ "type": "ack" | "share_announce" | "pictures_announce" | "public_share_claim" | "picture_edit" | "pictures_ml_analyses" , ... }`).
 `type` ∈ `share_announce`, `share_accept`, `share_reject`, `share_revoke`, `public_share_claim`,
 `pictures_announce`, `pictures_unannounce`, `picture_edit_request`, `pictures_ml_analyses`.
+
+**`public_share_claim`** `{ token, unlock_token?, requester_username, requester_instance }`: the owner
+answers `403` for a password-gated share unless `unlock_token` is its own unlock JWT for that share.
 
 **`pictures_ml_analyses` (feature 40 §14, v1).** Sent by a recipient's backend to the **origin
 owner's** backend. Authorised per item by the picture token (as `presign`), not by the peer, so a

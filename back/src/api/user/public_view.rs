@@ -212,17 +212,22 @@ pub struct UploadSlot {
     pub rejected: bool,
 }
 
-#[tracing::instrument(skip(state, body))]
+#[tracing::instrument(skip(state, headers, body))]
 pub async fn uploads(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ClientIp(client_ip): ClientIp,
     Path(token): Path<String>,
     Json(body): Json<UploadsBody>,
 ) -> Result<Json<Vec<UploadSlot>>, AppError> {
-    // No password JWT is required to contribute — `allow_upload` is the gate (a drop box need not be
-    // readable). Resolve without the bearer.
-    let share =
-        public::resolve_access(&state.db, &state.jwt, &state.settings, &token, None).await?;
+    let share = public::resolve_access(
+        &state.db,
+        &state.jwt,
+        &state.settings,
+        &token,
+        optional_bearer(&headers).as_deref(),
+    )
+    .await?;
     let outcomes = public::public_upload_batch(
         &state.db,
         state.cache.as_ref(),
@@ -264,14 +269,21 @@ pub struct CompleteBody {
     pub meta: UploadMetadata,
 }
 
-#[tracing::instrument(skip(state, body))]
+#[tracing::instrument(skip(state, headers, body))]
 pub async fn complete_upload(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((token, picture_id)): Path<(String, Uuid)>,
     Json(body): Json<CompleteBody>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let share =
-        public::resolve_access(&state.db, &state.jwt, &state.settings, &token, None).await?;
+    let share = public::resolve_access(
+        &state.db,
+        &state.jwt,
+        &state.settings,
+        &token,
+        optional_bearer(&headers).as_deref(),
+    )
+    .await?;
     let picture = public::public_complete_upload(
         &state.db,
         state.cache.as_ref(),

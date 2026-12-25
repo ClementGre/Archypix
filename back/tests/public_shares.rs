@@ -16,8 +16,12 @@ use archypix_back::services::shares::public::{self, PublicShareInput};
 use archypix_back::state::AppState;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use serde_json::json;
 use sqlx::PgPool;
 use std::sync::Arc;
+use tower::ServiceExt;
 use uuid::Uuid;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -50,6 +54,24 @@ async fn create(
     public::create_public_share(&state.db, &state.settings, owner, input)
         .await
         .unwrap()
+}
+
+async fn post_json(
+    app: &axum::Router,
+    uri: &str,
+    bearer: Option<&str>,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let mut req = Request::post(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .extension(common::local_peer());
+    if let Some(b) = bearer {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {b}"));
+    }
+    let resp = app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
 // ── View ────────────────────────────────────────────────────────────────────────
@@ -394,6 +416,7 @@ async fn subscribe_same_backend_mints_derived_share(db: PgPool) {
         &db,
         state.cache.as_ref(),
         &state.federation,
+        &state.jwt,
         &s,
         &state.routines.pipeline,
         visitor,
@@ -401,6 +424,7 @@ async fn subscribe_same_backend_mints_derived_share(db: PgPool) {
         "alice",
         "test.com",
         &share.token,
+        None,
     )
     .await
     .unwrap();
@@ -441,6 +465,7 @@ async fn revoke_cascade_revokes_derived_shares(db: PgPool) {
         &db,
         state.cache.as_ref(),
         &state.federation,
+        &state.jwt,
         &s,
         &state.routines.pipeline,
         visitor,
@@ -448,6 +473,7 @@ async fn revoke_cascade_revokes_derived_shares(db: PgPool) {
         "alice",
         "test.com",
         &share.token,
+        None,
     )
     .await
     .unwrap();
@@ -495,8 +521,10 @@ async fn claim_from_remote_visitor_mints_derived_share(db: PgPool) {
         state.cache.as_ref(),
         &db,
         &state.routines.pipeline,
+        &state.jwt,
         &s,
         &share.token,
+        None,
         "carol",
         "remote.com",
     )
@@ -525,8 +553,10 @@ async fn claim_by_owner_is_rejected(db: PgPool) {
         state.cache.as_ref(),
         &db,
         &state.routines.pipeline,
+        &state.jwt,
         &s,
         &share.token,
+        None,
         "alice",
         &s.get(keys::GLOBAL_DOMAIN),
     )
@@ -548,6 +578,7 @@ async fn save_copy_from_own_share_is_rejected(db: PgPool) {
         &db,
         state.cache.as_ref(),
         state.storage.as_ref(),
+        &state.jwt,
         &s,
         &state.federation,
         &state.routines.pipeline,
@@ -555,9 +586,113 @@ async fn save_copy_from_own_share_is_rejected(db: PgPool) {
         "alice",
         &s.get(keys::GLOBAL_DOMAIN),
         &share.token,
+        None,
         pic,
     )
     .await
     .expect_err("saving a copy from your own album must be rejected");
     assert!(matches!(err, AppError::BadRequest(_)));
+}
+
+/// A password-protected share asks for the unlock token on every route in: contribution, Save a copy,
+/// Subscribe and a peer's claim.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_protected_share_needs_its_unlock_token_everywhere(db: PgPool) {
+    let s = settings();
+    let state = common::test_app_state(db.clone(), &s);
+    let owner = common::seed_user(&db, "alice", "pw").await;
+    let visitor = common::seed_user(&db, "bob", "pw").await;
+    let pic = common::seed_picture_with_tag(&db, owner, "Photos").await;
+    let protected = |name| PublicShareInput {
+        password: Some("s3cret".to_string()),
+        allow_upload: true,
+        ..input("Photos", name)
+    };
+    let share = create(&state, owner, protected("Locked")).await;
+    let other = create(&state, owner, protected("Other")).await;
+    let unlock = async |token: &str| {
+        public::unlock(&db, &state.jwt, &s, token, "s3cret").await.unwrap()
+    };
+    let (ours, others) = (unlock(&share.token).await, unlock(&other.token).await);
+
+    let app = archypix_back::api::routes(s.clone()).with_state(state.clone());
+    let post = async |uri: &str, bearer: Option<&str>, body: serde_json::Value| {
+        post_json(&app, uri, bearer, body).await.0
+    };
+    let session = common::federation::user_jwt(&s, "bob", visitor);
+    let peer = common::federation::federation_jwt(&s, "remote.com");
+    let uploads = format!("/api/public/shares/{}/uploads", share.token);
+    let convert = |unlock: Option<&str>| {
+        json!({ "owner_username": "alice", "owner_instance": s.get(keys::GLOBAL_DOMAIN),
+                "token": share.token, "unlock_token": unlock, "picture_id": pic })
+    };
+    let claim = |unlock: Option<&str>| {
+        let mut body = json!({ "msg_version": 1, "type": "public_share_claim", "token": share.token,
+                "requester_username": "carol", "requester_instance": "remote.com" });
+        if let Some(u) = unlock {
+            body["unlock_token"] = json!(u);
+        }
+        body
+    };
+    let files = json!({ "files": [{ "filename": "a.jpg" }] });
+    const SAVE_COPY: &str = "/api/authenticated/shares/public/save-copy";
+    const SUBSCRIBE: &str = "/api/authenticated/shares/public/subscribe";
+    const MESSAGE: &str = "/api/federation/message";
+
+    for unlock in [None, Some(others.as_str()), Some("garbage")] {
+        assert_eq!(post(&uploads, unlock, files.clone()).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(SAVE_COPY, Some(&session), convert(unlock)).await, StatusCode::FORBIDDEN);
+        assert_eq!(post(SUBSCRIBE, Some(&session), convert(unlock)).await, StatusCode::FORBIDDEN);
+        assert_eq!(post(MESSAGE, Some(&peer), claim(unlock)).await, StatusCode::FORBIDDEN);
+    }
+    let derived = OutgoingShareRepository::find_derived_by_public_share(&db, share.id).await.unwrap();
+    assert!(derived.is_empty());
+
+    assert_eq!(post(&uploads, Some(&ours), files).await, StatusCode::OK);
+    assert_eq!(post(SAVE_COPY, Some(&session), convert(Some(&ours))).await, StatusCode::OK);
+    assert_eq!(post(SUBSCRIBE, Some(&session), convert(Some(&ours))).await, StatusCode::OK);
+    assert_eq!(post(MESSAGE, Some(&peer), claim(Some(&ours))).await, StatusCode::OK);
+}
+
+/// `complete` takes the unlock token too, so a contribution to a protected share can finish.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_contribution_to_a_protected_share_completes(db: PgPool) {
+    let s = settings();
+    let state = common::test_app_state(db.clone(), &s);
+    let owner = common::seed_user(&db, "alice", "pw").await;
+    let share = create(
+        &state,
+        owner,
+        PublicShareInput {
+            password: Some("s3cret".to_string()),
+            allow_upload: true,
+            ..input("Photos", "Locked")
+        },
+    )
+    .await;
+    let unlock = public::unlock(&db, &state.jwt, &s, &share.token, "s3cret").await.unwrap();
+    let app = archypix_back::api::routes(s.clone()).with_state(state.clone());
+    let post = async |path: &str, bearer: Option<&str>, body: serde_json::Value| {
+        let uri = format!("/api/public/shares/{}/uploads{path}", share.token);
+        post_json(&app, &uri, bearer, body).await
+    };
+    let (status, slots) =
+        post("", Some(&unlock), json!({ "files": [{ "filename": "a.jpg" }] })).await;
+    assert_eq!(status, StatusCode::OK, "{slots}");
+    let id: Uuid = slots[0]["picture_id"].as_str().unwrap().parse().unwrap();
+    state
+        .storage
+        .put_object(
+            &s.get(keys::S3_BUCKET_STAGING),
+            &format!("staging/{owner}/{id}"),
+            b"bytes".to_vec(),
+            Some("image/jpeg"),
+        )
+        .await
+        .unwrap();
+    let body = json!({ "contributor_name": "Dan", "mime_type": "image/jpeg" });
+    let path = format!("/{id}/complete");
+    assert_eq!(post(&path, None, body.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let (status, done) = post(&path, Some(&unlock), body).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
 }

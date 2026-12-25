@@ -184,8 +184,10 @@ pub async fn message(
                 state.cache.as_ref(),
                 &state.db,
                 &state.routines.pipeline,
+                &state.jwt,
                 &state.settings,
                 &p.token,
+                p.unlock_token.as_deref(),
                 &p.requester_username,
                 &p.requester_instance,
             )

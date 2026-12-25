@@ -173,6 +173,25 @@ pub async fn resolve_access(
     Ok(share)
 }
 
+/// The share a logged-in visitor converts (Subscribe, Save a copy): same gate as [`resolve_access`],
+/// plus `allow_originals` (`404` otherwise).
+pub(crate) async fn convertible_share(
+    db: &PgPool,
+    jwt: &JwtService,
+    settings: &Settings,
+    token: &str,
+    unlock_token: Option<&str>,
+) -> Result<PublicShare, AppError> {
+    let share = resolve_access(db, jwt, settings, token, unlock_token)
+        .await
+        // `401` would tell the visitor's client that its own session expired.
+        .map_err(|e| match e {
+            AppError::Unauthorized(msg) => AppError::Forbidden(msg),
+            e => e,
+        })?;
+    Some(share).filter(|s| s.allow_originals).ok_or(AppError::NotFound)
+}
+
 /// Verify the password and mint a short-lived unlock JWT (`TokenType::PublicShare`, `sub = share.id`).
 #[tracing::instrument(skip(db, jwt, settings, password))]
 pub async fn unlock(
@@ -518,11 +537,12 @@ pub async fn public_complete_upload(
 /// only for now: the owner's picture must be a local row so the byte copy + provenance resolve.
 /// Cross-instance save-a-copy is a follow-up (§10, the deepest escalation) — Subscribe instead.
 #[allow(clippy::too_many_arguments)]
-#[tracing::instrument(skip(db, cache, storage, settings, federation, waker), fields(visitor_id = %visitor_id))]
+#[tracing::instrument(skip(db, cache, storage, jwt, settings, federation, waker, unlock_token), fields(visitor_id = %visitor_id))]
 pub async fn public_save_copy(
     db: &PgPool,
     cache: &dyn Cache,
     storage: &dyn Storage,
+    jwt: &JwtService,
     settings: &Settings,
     federation: &FederationClient,
     waker: &RoutineHandle<Uuid>,
@@ -530,6 +550,7 @@ pub async fn public_save_copy(
     owner_username: &str,
     owner_instance: &str,
     token: &str,
+    unlock_token: Option<&str>,
     picture_id: Uuid,
 ) -> Result<crate::domain::picture::Picture, AppError> {
     if find_local_user_id(cache, db, settings, owner_username, owner_instance)
@@ -541,10 +562,7 @@ pub async fn public_save_copy(
                 .to_string(),
         ));
     }
-    let share = PublicShareRepository::find_by_token(db, token)
-        .await?
-        .filter(|s| s.is_accessible(Utc::now().naive_utc()) && s.allow_originals)
-        .ok_or(AppError::NotFound)?;
+    let share = convertible_share(db, jwt, settings, token, unlock_token).await?;
     // You already own this album — no point copying your own pictures back into your library.
     if visitor_id == share.owner_id {
         return Err(AppError::BadRequest(
@@ -578,11 +596,12 @@ pub async fn public_save_copy(
 /// (same-backend short-circuit or the `shares/public/claim` federation verb) and create the visitor's
 /// active `IncomingShare`. The owner's pipeline announces coverage from there.
 #[allow(clippy::too_many_arguments)]
-#[tracing::instrument(skip(db, cache, federation, settings, pipeline_waker), fields(visitor_id = %visitor_id))]
+#[tracing::instrument(skip(db, cache, federation, jwt, settings, pipeline_waker, unlock_token), fields(visitor_id = %visitor_id))]
 pub async fn public_subscribe(
     db: &PgPool,
     cache: &dyn Cache,
     federation: &FederationClient,
+    jwt: &JwtService,
     settings: &Settings,
     pipeline_waker: &RoutineHandle<Uuid>,
     visitor_id: Uuid,
@@ -590,6 +609,7 @@ pub async fn public_subscribe(
     owner_username: &str,
     owner_instance: &str,
     token: &str,
+    unlock_token: Option<&str>,
 ) -> Result<PublicShareClaimResponse, AppError> {
     let global = settings.get(keys::GLOBAL_DOMAIN);
     let meta = if find_local_user_id(cache, db, settings, owner_username, owner_instance)
@@ -600,8 +620,10 @@ pub async fn public_subscribe(
             cache,
             db,
             pipeline_waker,
+            jwt,
             settings,
             token,
+            unlock_token,
             visitor_username,
             &global,
         )
@@ -614,6 +636,7 @@ pub async fn public_subscribe(
                 owner_instance,
                 crate::clients::federation::models::PublicShareClaimRequest {
                     token: token.to_string(),
+                    unlock_token: unlock_token.map(str::to_string),
                     requester_username: visitor_username.to_string(),
                     requester_instance: global.clone(),
                 },

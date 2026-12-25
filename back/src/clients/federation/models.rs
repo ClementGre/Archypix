@@ -240,6 +240,9 @@ pub struct PictureEditResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PublicShareClaimRequest {
     pub token: String,
+    /// The owner's unlock JWT, for a password-protected share; the owner refuses the claim without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_token: Option<String>,
     pub requester_username: String,
     pub requester_instance: String,
 }
