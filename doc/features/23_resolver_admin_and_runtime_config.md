@@ -59,7 +59,7 @@ config on its own `/admin`.
 |------------------------|------------------------------|--------------|----------------------------------------------------------|----------------------------------------------------------------|
 | `Resolver` (push)      | shared `RESOLVER_JWT_SECRET` | resolver     | `iss=back_domain`                                        | backend→resolver: self-register, mapping update, **heartbeat** |
 | `ResolverDelegation`   | backend `JWT_SECRET`         | that backend | `is_admin=true`, `iss=aud=back_domain`, `sub="resolver"` | **all** resolver→backend calls (provisioning, admin, config)   |
-| `ResolverAdminSession` | resolver admin secret        | resolver     | operator session                                         | the dashboard frontend → resolver native endpoints             |
+| `ResolverAdminSession` | resolver start-up key        | resolver     | operator session                                         | the dashboard frontend → resolver native endpoints             |
 
 The old symmetric "resolver signs, backend verifies with the shared secret" path is **removed**. The
 shared secret now flows in one direction only (row 1).

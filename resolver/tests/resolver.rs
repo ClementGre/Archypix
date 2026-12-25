@@ -460,7 +460,7 @@ async fn operator_seed_and_login(db: PgPool) {
     // Idempotent: a second seed is a no-op.
     operator::ensure_seeded(&db, &c).await.unwrap();
 
-    let jwt = JwtService::new(&c.get(sk::RESOLVER_JWT_SECRET), &c.get(sk::GLOBAL_DOMAIN));
+    let jwt = JwtService::new("operator-key", &c.get(sk::GLOBAL_DOMAIN));
     let gd = c.get(sk::GLOBAL_DOMAIN);
 
     // Wrong token → Unauthorized.
@@ -548,6 +548,44 @@ async fn backend_client_reports_unreachable(db: PgPool) {
         client.get_json("silent.example.com", "/x").await,
         Err(AppError::ServiceUnavailable(_))
     ));
+}
+
+// ── Operator session signing key (§3.1) ─────────────────────────────────────────
+
+/// Every backend holds the shared secret: it signs pushes, never an operator session.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_shared_secret_does_not_open_the_dashboard(db: PgPool) {
+    use archypix_resolver::state::{AppState, RoutineRegistry};
+    let c = cfg(&[("RESOLVER_ADMIN_TOKEN", "s3cret-operator-token")]);
+    operator::ensure_seeded(&db, &c).await.unwrap();
+    let gd = c.get(sk::GLOBAL_DOMAIN);
+    let shared = JwtService::new(&c.get(sk::RESOLVER_JWT_SECRET), &gd);
+    let state = AppState::new(db, c, RoutineRegistry::default());
+    let app = archypix_resolver::api::routes(tower_http::cors::CorsLayer::new()).with_state(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/archypix-resolver/api", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let http = reqwest::Client::new();
+    let get = async |path: &str, token: &str| {
+        http.get(format!("{base}{path}")).bearer_auth(token).send().await.unwrap().status()
+    };
+    let signed = |kind| shared.issue("operator", None, &gd, kind, true, &gd, 300).unwrap();
+    let forged = signed(TokenType::ResolverAdminSession);
+    assert_eq!(get("/resolver-admin/backends", &forged).await, 401);
+    assert_eq!(get("/backends", &signed(TokenType::Resolver)).await, 200);
+
+    let session: serde_json::Value = http
+        .post(format!("{base}/resolver-admin/login"))
+        .json(&serde_json::json!({ "token": "s3cret-operator-token" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = session["session_token"].as_str().unwrap();
+    assert_eq!(get("/resolver-admin/backends", token).await, 200);
+    assert_eq!(get("/backends", token).await, 401);
 }
 
 // ── Registration limit (feature 43 §4.5) ─────────────────────────────────────────

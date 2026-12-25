@@ -6,12 +6,9 @@ use archypix_common::error::AppError;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
-/// Guard for the backend's `/api/resolver/*` provisioning endpoints.
-///
-/// Feature 23 §3.3 makes the backend-signed **`ResolverDelegation`** token the canonical credential
-/// (the resolver replays the token this backend handed it via the heartbeat). The legacy
-/// shared-secret **`Resolver`** push token is still accepted as a fallback so a resolver that hasn't
-/// yet received a delegation token (first boot, pre-heartbeat) keeps working.
+/// Guard for the backend's `/api/resolver/*` provisioning endpoints: the backend-signed
+/// `ResolverDelegation` token the resolver got from the last heartbeat (feature 23 §3.3). The shared
+/// resolver secret is not accepted: every other backend of the fleet holds it.
 #[derive(Clone, Debug)]
 pub struct AuthResolver {
     pub claims: JwtClaims,
@@ -32,19 +29,10 @@ impl FromRequestParts<AppState> for AuthResolver {
 
         let token = bearer_token(&parts.headers)?;
 
-        // Preferred: a backend-signed delegation token (verified with this backend's own JWT_SECRET).
-        if let Ok(claims) = state
+        let claims = state
             .jwt
-            .decode(&token, &state.settings.get(keys::BACK_DOMAIN))
-        {
-            if claims.token_type == TokenType::ResolverDelegation {
-                return Ok(AuthResolver { claims });
-            }
-        }
-
-        // Fallback: legacy shared-secret `Resolver` push token.
-        let claims = state.resolver.verify_token(&token)?;
-        if claims.token_type != TokenType::Resolver {
+            .decode(&token, &state.settings.get(keys::BACK_DOMAIN))?;
+        if claims.token_type != TokenType::ResolverDelegation {
             return Err(AppError::Unauthorized(
                 "Invalid token type for resolver access".to_string(),
             ));

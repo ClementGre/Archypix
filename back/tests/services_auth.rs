@@ -341,3 +341,34 @@ async fn admin_password_reset_revokes_sessions(db: PgPool) {
     assert!(auth::refresh(&db, &jwt, &settings, &session.refresh_token).await.is_err());
     auth::login(&db, &cache, &jwt, &settings, IP, "alice", "reset-by-admin").await.expect("new password");
 }
+
+/// The provisioning routes take this backend's own delegation token; the secret it shares with the
+/// resolver is also held by every other backend of the fleet.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn provisioning_refuses_the_shared_resolver_secret(db: PgPool) {
+    use archypix_back::domain::auth::TokenType;
+    use tower::ServiceExt;
+    let shared = "a_shared_resolver_secret_long_enough_for_hs256";
+    let settings = archypix_back::infra::settings::test_settings_with(&[
+        ("USE_RESOLVER", "true"),
+        ("RESOLVER_JWT_SECRET", shared),
+    ]);
+    common::seed_user(&db, "alice", "pw").await;
+    let state = common::test_app_state(db, &settings);
+    let delegation = state.resolver.mint_delegation_token().unwrap();
+    let app = archypix_back::api::routes(settings.clone()).with_state(state);
+    let get = async |token: String| {
+        let req = axum::http::Request::get("/api/resolver/users/alice")
+            .header("Authorization", format!("Bearer {token}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap().status().as_u16()
+    };
+    let aud = settings.get(keys::BACK_DOMAIN);
+    let other = JwtService::new(shared, "other-backend.test");
+    for kind in [TokenType::Resolver, TokenType::ResolverDelegation] {
+        let token = other.issue("x", None, "test.com", kind, true, &aud, 300).unwrap();
+        assert_eq!(get(token).await, 401);
+    }
+    assert_eq!(get(delegation).await, 200);
+}

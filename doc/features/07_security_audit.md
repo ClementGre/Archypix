@@ -277,6 +277,12 @@ cross-instance copy.
   relay what the named domain answered.
 - A presigned URL handed to a worker is checked first; the worker resolves the name again itself.
 
+### 2.14 — [FIXED] The shared resolver secret only signs pushes
+
+Every backend of a fleet holds `RESOLVER_JWT_SECRET`. Operator sessions are now signed with a key the
+resolver draws at start-up (`AppState::operator_jwt`), and a backend's `/api/resolver/*` routes accept its
+own delegation token only.
+
 ---
 
 ## 3. Suggested priority

@@ -46,7 +46,7 @@ pub async fn login(
     Json(p): Json<LoginRequest>,
 ) -> Result<Json<SessionResponse>, AppError> {
     Ok(session_json(
-        operator::login(&state.db, &state.jwt, &state.global_domain(), &p.token).await?,
+        operator::login(&state.db, &state.operator_jwt, &state.global_domain(), &p.token).await?,
     ))
 }
 
@@ -57,7 +57,7 @@ pub async fn refresh(
     Ok(session_json(
         operator::refresh(
             &state.db,
-            &state.jwt,
+            &state.operator_jwt,
             &state.global_domain(),
             &p.refresh_token,
         )

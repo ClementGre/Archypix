@@ -1,4 +1,4 @@
-use crate::domain::auth::{JwtClaims, TokenType};
+use crate::domain::auth::TokenType;
 use crate::infra::crypto::JwtService;
 use crate::infra::settings::keys;
 use archypix_common::error::AppError;
@@ -15,7 +15,7 @@ use tracing::{debug, info, warn};
 pub struct ResolverClient {
     http: HttpClient,
     settings: Arc<Settings>,
-    /// Signs/verifies the shared-secret `Resolver` **push** tokens (self-register, update, heartbeat).
+    /// Signs the shared-secret `Resolver` **push** tokens (self-register, update, heartbeat).
     jwt: JwtService,
     /// The backend's own token authority (signed with `JWT_SECRET`) — mints the `ResolverDelegation`
     /// token the resolver replays back at this backend (feature 23 §3.2).
@@ -35,13 +35,6 @@ impl ResolverClient {
             jwt,
             back_jwt,
         }
-    }
-
-    /// Verify an inbound resolver push JWT (shared-secret `Resolver` token).
-    pub fn verify_token(&self, token: &str) -> Result<JwtClaims, AppError> {
-        self.jwt
-            .decode_any_issuer(token, &self.settings.get(keys::BACK_DOMAIN))
-            .map_err(Into::into)
     }
 
     /// Mint a fresh backend-signed `ResolverDelegation` token (feature 23 §3.2): `is_admin`,

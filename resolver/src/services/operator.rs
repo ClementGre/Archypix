@@ -39,7 +39,7 @@ fn is_argon_hash(s: &str) -> bool {
     s.starts_with("$argon2")
 }
 
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     let b: [u8; 32] = rand::random();
     hex::encode(b)
 }

@@ -77,9 +77,11 @@ via `config.get(setting_keys::X)`. **Core** fields (env-only): DB connection, `G
 - **`Resolver` push token** (shared `RESOLVER_JWT_SECRET`, verified by `AuthPush`) — backend→resolver
   pushes only (self-register / update / heartbeat).
 - **`ResolverDelegation`** (backend-signed, delivered by the heartbeat) — the resolver **replays** it
-  on every call to that backend (`BackendClient`); the resolver never mints a token a backend trusts. A
+  on every call to that backend (`BackendClient`), the only credential `/api/resolver/*` takes there; the resolver never mints a token a backend trusts. A
   backend with no live token (never/stale heartbeat) is **unreachable** → `503`.
-- **`ResolverAdminSession`** (resolver-signed, verified by `AuthAdmin`) — the operator dashboard. The
+- **`ResolverAdminSession`** (signed with a key the resolver draws at start-up and shares with
+  nobody, verified by `AuthAdmin`) — the operator dashboard. A restart ends the 15-minute sessions; the
+  dashboard refreshes. The
   operator token (`RESOLVER_ADMIN_TOKEN`, argon2-hashed in `resolver_admin`, generated + printed once if
   unset) exchanges for a short session JWT + a 1-month **auto-rotating** refresh token.
 

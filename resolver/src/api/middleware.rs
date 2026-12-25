@@ -2,10 +2,10 @@
 //!
 //! - [`AuthPush`] — a backend→resolver **push** token (shared-secret `Resolver`), for self-register /
 //!   mapping-update / heartbeat.
-//! - [`AuthAdmin`] — an operator `ResolverAdminSession` token, for the fleet dashboard endpoints.
+//! - [`AuthAdmin`] — an operator `ResolverAdminSession` token (key held by the resolver alone), for the fleet dashboard endpoints.
 
 use crate::state::AppState;
-use archypix_common::auth::{JwtClaims, TokenType};
+use archypix_common::auth::{JwtClaims, JwtService, TokenType};
 use archypix_common::error::AppError;
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
@@ -23,10 +23,14 @@ pub fn bearer_token(parts: &Parts) -> Result<&str, AppError> {
         })
 }
 
-fn decode(state: &AppState, token: &str, expected: TokenType) -> Result<JwtClaims, AppError> {
-    let claims = state
-        .jwt
-        .decode_any_issuer(token, &state.global_domain())
+fn decode(
+    jwt: &JwtService,
+    parts: &Parts,
+    state: &AppState,
+    expected: TokenType,
+) -> Result<JwtClaims, AppError> {
+    let claims = jwt
+        .decode_any_issuer(bearer_token(parts)?, &state.global_domain())
         .map_err(|e| AppError::Unauthorized(e.to_string()))?;
     if claims.token_type != expected {
         return Err(AppError::Unauthorized("Invalid token type".to_string()));
@@ -43,8 +47,7 @@ impl FromRequestParts<AppState> for AuthPush {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = bearer_token(parts)?;
-        Ok(AuthPush(decode(state, token, TokenType::Resolver)?))
+        decode(&state.push_jwt, parts, state, TokenType::Resolver).map(AuthPush)
     }
 }
 
@@ -57,11 +60,6 @@ impl FromRequestParts<AppState> for AuthAdmin {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = bearer_token(parts)?;
-        Ok(AuthAdmin(decode(
-            state,
-            token,
-            TokenType::ResolverAdminSession,
-        )?))
+        decode(&state.operator_jwt, parts, state, TokenType::ResolverAdminSession).map(AuthAdmin)
     }
 }
