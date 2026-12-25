@@ -1,7 +1,9 @@
-use archypix_resolver::config::setting_keys as sk;
+use archypix_resolver::config::{Config, setting_keys as sk};
+use archypix_resolver::services::operator;
 use archypix_resolver::state::AppState;
-use archypix_resolver::{api, config, routine, services};
+use archypix_resolver::{api, config, routine};
 use axum::http::HeaderValue;
+use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
@@ -17,22 +19,42 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = config::load_env_only()?;
+    match std::env::args().nth(1).as_deref() {
+        None => serve(config).await,
+        Some("reset-operator-token") => reset_operator_token(config).await,
+        Some(other) => anyhow::bail!("unknown command {other:?} (expected reset-operator-token, or none)"),
+    }
+}
+
+async fn connect(config: &Config) -> anyhow::Result<PgPool> {
+    let db = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&config::database_url(config))
+        .await?;
+    info!("Connected to database");
+    sqlx::migrate!("./migrations").run(&db).await?;
+    Ok(db)
+}
+
+/// For an operator who lost the token (feature 43 §3.3).
+async fn reset_operator_token(config: Config) -> anyhow::Result<()> {
+    let db = connect(&config).await?;
+    let token = operator::rotate(&db, &config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    operator::print_token(&token);
+    Ok(())
+}
+
+async fn serve(config: Config) -> anyhow::Result<()> {
     info!("Starting Archypix Resolver");
     info!("Listen address: {}", config.get(sk::LISTEN_ADDR));
     info!("Global domain:  {}", config.get(sk::GLOBAL_DOMAIN));
     info!("Trusted proxies: {:?}", config.get(sk::TRUSTED_PROXIES));
     info!("Database:       {}", config::database_url_masked(&config));
 
-    let db = PgPoolOptions::new()
-        .max_connections(10)
-        .connect(&config::database_url(&config))
-        .await?;
-    info!("Connected to database");
-    sqlx::migrate!("./migrations").run(&db).await?;
+    let db = connect(&config).await?;
     config::reload_from_db(&config, &db).await?;
 
-    // Seed / verify the operator dashboard credential (feature 23 §5.1).
-    services::operator::ensure_seeded(&db, &config).await?;
+    operator::ensure_seeded(&db, &config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
 
     // ── Routines (feature 23 §8.3) — spawn first so their status/trigger handles feed the registry ──
     use archypix_common::routine::{RoutineStatus, spawn_with_status};

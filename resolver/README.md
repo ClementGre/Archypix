@@ -31,7 +31,8 @@ domain stays free. Only `/health` also answers at the root.
 - **Registration** follows the fleet's mode (open, invite, admin invite) and places each user by strategy: least users, pictures or storage,
   round-robin, or a fixed backend.
 - **Fleet dashboard**, in the web app at `/admin/resolver`: backend health, users, invites, settings and routines, across all backends. It is opened
-  with the operator token (`RESOLVER_ADMIN_TOKEN`).
+  with the operator token: `RESOLVER_ADMIN_TOKEN`, or the one printed in the logs at the first start. If it is lost, run
+  `archypix-resolver reset-operator-token` in the container for a new one.
 
 ## Tech stack
 

@@ -716,3 +716,70 @@ async fn wrong_operator_tokens_are_limited_per_client_ip(db: PgPool) {
     assert_eq!(login(a, "s3cret-operator-token").await, 429);
     assert_eq!(login(b, "s3cret-operator-token").await, 200);
 }
+
+/// Without `RESOLVER_ADMIN_TOKEN` a restart keeps the credential and the sessions; with it, only a
+/// different token replaces them.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_operator_token_survives_restarts(db: PgPool) {
+    let start = async |env: &[(&str, &str)]| {
+        operator::ensure_seeded(&db, &cfg(env)).await.unwrap();
+        let cred = archypix_resolver::repository::get_admin(&db).await.unwrap().unwrap();
+        (cred.token_hash, cred.refresh_token_hash.is_some())
+    };
+    let gd = cfg(&[]).get(sk::GLOBAL_DOMAIN);
+    let jwt = JwtService::new("operator-key", &gd);
+    let sign_in = async || {
+        operator::mint_session(&db, &jwt, &gd).await.unwrap();
+    };
+
+    let (generated, _) = start(&[]).await;
+    sign_in().await;
+    assert_eq!(start(&[]).await, (generated.clone(), true));
+
+    let env = [("RESOLVER_ADMIN_TOKEN", "s3cret-operator-token")];
+    let (from_env, signed_in) = start(&env).await;
+    assert!(from_env != generated && !signed_in);
+    sign_in().await;
+    assert_eq!(start(&env).await, (from_env.clone(), true));
+    let as_hash = [("RESOLVER_ADMIN_TOKEN", from_env.as_str())];
+    assert_eq!(start(&as_hash).await, (from_env.clone(), true));
+    assert_eq!(start(&[]).await, (from_env, true), "removing the variable keeps the token");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_operator_token_is_rotated_from_the_dashboard(db: PgPool) {
+    use archypix_resolver::state::{AppState, RoutineRegistry};
+    use serde_json::{Value, json};
+    let post = async |base: &str, path: &str, bearer: &str, body: Value| {
+        let url = format!("{base}/resolver-admin/{path}");
+        let sent = reqwest::Client::new().post(url).bearer_auth(bearer).json(&body).send().await;
+        let res = sent.unwrap();
+        (res.status().as_u16(), res.json::<Value>().await.unwrap_or_default())
+    };
+    let c = cfg(&[]);
+    let first = operator::rotate(&db, &c).await.unwrap();
+    let base = serve(AppState::new(db.clone(), c, RoutineRegistry::default())).await;
+    const ROTATE: &str = "operator-token/rotate";
+
+    let (_, session) = post(&base, "login", "", json!({ "token": first })).await;
+    assert_eq!(post(&base, ROTATE, "forged", json!({})).await.0, 401);
+    let bearer = session["session_token"].as_str().unwrap();
+    let (status, rotated) = post(&base, ROTATE, bearer, json!({})).await;
+    assert_eq!(status, 200);
+    let token = rotated["token"].as_str().unwrap();
+    assert_eq!(post(&base, "login", "", json!({ "token": first })).await.0, 401);
+    let refresh = |s: &Value| json!({ "refresh_token": s["refresh_token"] });
+    assert_eq!(post(&base, "refresh", "", refresh(&session)).await.0, 401);
+    assert_eq!(post(&base, "refresh", "", refresh(&rotated)).await.0, 200);
+    assert_eq!(post(&base, "login", "", json!({ "token": token })).await.0, 200);
+
+    // Set by the environment: refused, nothing changes.
+    let env = cfg(&[("RESOLVER_ADMIN_TOKEN", "s3cret-operator-token")]);
+    operator::ensure_seeded(&db, &env).await.unwrap();
+    let base = serve(AppState::new(db, env, RoutineRegistry::default())).await;
+    let login = json!({ "token": "s3cret-operator-token" });
+    let (_, session) = post(&base, "login", "", login.clone()).await;
+    let bearer = session["session_token"].as_str().unwrap();
+    assert_eq!(post(&base, ROTATE, bearer, json!({})).await.0, 409);
+    assert_eq!(post(&base, "login", "", login).await.0, 200);
+}

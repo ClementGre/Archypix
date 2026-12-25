@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-**Rate limits and client IP (§4) built**; operator token (§3) not started; first setup (§5) approved, not built. Three gaps found while writing the v1.0 self-hosting docs (website repo,
+**Operator token (§3), rate limits and client IP (§4) built**; first setup (§5) approved, not built. Three gaps found while writing the v1.0 self-hosting docs (website repo,
 `content/docs/self-hosting/`). Each was checked in the code (§1).
 
 ## 1. Problems (verified)
@@ -345,9 +345,9 @@ A fresh install has no users when the migration runs, so it gets the closed defa
 
 ## 8. Work-breakdown
 
-1. [ ] `ensure_seeded` per §3.1 (verify instead of comparing salted hashes; clear refresh on replace).
-2. [ ] Rotate endpoint + dashboard action (§3.2). The dashboard action is built.
-3. [ ] `archypix-resolver reset-operator-token` (§3.3); fix the setting's help text.
+1. [x] `ensure_seeded` per §3.1 (verify instead of comparing salted hashes; clear refresh on replace).
+2. [x] Rotate endpoint + dashboard action (§3.2).
+3. [x] `archypix-resolver reset-operator-token` (§3.3); fix the setting's help text.
 4. [x] `common`: `client_ip` + `ip_bucket` + `TRUSTED_PROXIES` parsing, unit-tested (§4.2–4.3).
 5. [x] Backend `ClientIp` extractor; switch the per-IP limiters to it (§4.4).
 6. [x] Login failures-only, two buckets, `Cache` read primitive, `RATE_LIMIT_LOGIN_USER_MAX` (§4.5);

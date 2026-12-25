@@ -391,10 +391,12 @@ pub async fn get_admin(db: &PgPool) -> Result<Option<AdminCred>, AppError> {
         .await?)
 }
 
+/// Also ends the refresh token of the credential it replaces.
 pub async fn upsert_admin_token(db: &PgPool, token_hash: &str) -> Result<(), AppError> {
     sqlx::query!(
         "INSERT INTO resolver_admin (id, token_hash, rotated_at) VALUES (1, $1, now())
-         ON CONFLICT (id) DO UPDATE SET token_hash = $1, rotated_at = now()",
+         ON CONFLICT (id) DO UPDATE
+         SET token_hash = $1, rotated_at = now(), refresh_token_hash = NULL, refresh_expires_at = NULL",
         token_hash,
     )
         .execute(db)

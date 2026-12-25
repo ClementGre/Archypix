@@ -69,7 +69,7 @@ pub mod setting_keys {
     pub const TRUSTED_PROXIES: SettingKey<Vec<String>> = SettingKey::new("trusted_proxies");
     /// Shared secret authenticating backend→resolver pushes; also signs operator session tokens.
     pub const RESOLVER_JWT_SECRET: SettingKey<String> = SettingKey::new("resolver_jwt_secret");
-    /// Operator dashboard token (plaintext or argon2 hash). Unset ⇒ generated + printed once at boot.
+    /// Operator dashboard token (plaintext or argon2 hash). Unset ⇒ generated and printed at the first start.
     pub const RESOLVER_ADMIN_TOKEN: SettingKey<Option<String>> =
         SettingKey::new("resolver_admin_token");
     pub const CACHE_TTL_SECS: SettingKey<u64> = SettingKey::new("cache_ttl_secs");
@@ -112,7 +112,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(PUBLIC_URL, group::IDENTITY).core().nullable().doc("Externally-reachable base URL of this resolver including the /archypix-resolver prefix — what the frontend and browsers use for registration and the fleet dashboard. Defaults to {scheme}://{GLOBAL_DOMAIN}/archypix-resolver; override when the resolver is served on a different host/path than the identity domain.", "https://example.com/archypix-resolver"),
         SettingSpec::new(TRUSTED_PROXIES, group::IDENTITY).core().default("").restart_required().doc(TRUSTED_PROXIES_DOC, "172.30.0.10"),
         SettingSpec::new(RESOLVER_JWT_SECRET, group::AUTH).secret().doc("Shared HS256 secret authenticating backend→resolver PUSHES (self-register / mapping update / heartbeat) and signing operator dashboard sessions. Every registered backend must set this same value as its RESOLVER_JWT_SECRET.", ""),
-        SettingSpec::new(RESOLVER_ADMIN_TOKEN, group::AUTH).secret().nullable().doc("Operator token for the fleet dashboard (plaintext or an argon2 hash). If unset, one is generated and printed to the console ONCE at first startup. Stored hashed; rotatable from the dashboard unless env-set.", ""),
+        SettingSpec::new(RESOLVER_ADMIN_TOKEN, group::AUTH).secret().nullable().doc("Operator token for the fleet dashboard (plaintext or an argon2 hash). If unset, one is generated and printed to the console ONCE, at the first start. Stored hashed; when set here, it replaces the stored one at start-up and cannot be rotated from the dashboard.", ""),
         SettingSpec::new(CACHE_TTL_SECS, group::CACHE).core().default("3600").doc("username→backend cache TTL (seconds).", "3600"),
         SettingSpec::new(CACHE_MAX_CAPACITY, group::CACHE).core().default("100000").doc("username→backend cache capacity.", "100000"),
         SettingSpec::new(CORS_ORIGINS, group::SERVER).default("").doc("Allowed CORS origins ('*' = any, dev only). Hot-swapped.", "https://app.example.com"),

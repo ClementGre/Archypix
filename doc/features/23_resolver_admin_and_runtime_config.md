@@ -166,8 +166,8 @@ resolver **only by proxy/fan-out** (§5.3–5.4), never stored on the resolver.
 
 - A single **operator token** (root-password style). Env `RESOLVER_ADMIN_TOKEN` sets it; it may be a
   bcrypt/argon2 **hash** or a **plaintext** value (a startup warning is logged for plaintext). If unset,
-  the resolver **generates** one at startup and prints it **once** to the console. The token is stored
-  **hashed** (argon2) in the resolver DB; it is rotatable from the dashboard — unless env-set, in which
+  the resolver **generates** one at its first start and prints it **once** to the console. The token is stored
+  **hashed** (argon2) in the resolver DB and survives restarts (feature 43 §3); it is rotatable from the dashboard — unless env-set, in which
   case the env-lock rule (§4.2) disables rotation.
 - Login: the operator presents the token → the resolver issues a short-lived `ResolverAdminSession` JWT
   (signed with the resolver admin secret) the frontend uses as bearer. **No user accounts, no

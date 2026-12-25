@@ -75,6 +75,25 @@ pub async fn refresh(
     ))
 }
 
+#[derive(Serialize)]
+pub struct RotatedToken {
+    pub token: String,
+    /// Replaces the caller's session, whose refresh token went with the old operator token.
+    #[serde(flatten)]
+    pub session: SessionResponse,
+}
+
+pub async fn rotate_token(
+    _a: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<RotatedToken>, AppError> {
+    let token = operator::rotate(&state.db, &state.config).await?;
+    let session =
+        operator::mint_session(&state.db, &state.operator_jwt, &state.global_domain()).await?;
+    let Json(session) = session_json(session);
+    Ok(Json(RotatedToken { token, session }))
+}
+
 // ── Aggregate monitoring ─────────────────────────────────────────────────────────
 
 #[derive(Serialize)]

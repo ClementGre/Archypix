@@ -71,6 +71,7 @@ fn admin_routes() -> Router<AppState> {
     Router::new()
         .route("/login", post(admin::login))
         .route("/refresh", post(admin::refresh))
+        .route("/operator-token/rotate", post(admin::rotate_token))
         .route("/overview", get(admin::overview))
         .route("/backends", get(admin::backends))
         .route("/next-backend", get(admin::next_backend))
