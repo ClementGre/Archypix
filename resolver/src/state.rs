@@ -58,7 +58,7 @@ impl AppState {
             ))
             .max_capacity(config.get(sk::CACHE_MAX_CAPACITY))
             .build();
-        let backends = BackendClient::new(db.clone(), reqwest::Client::new());
+        let backends = BackendClient::new(db.clone());
         Self {
             db,
             cache,

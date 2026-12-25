@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invites SET uses = uses - 1 WHERE code = $1 AND uses > 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e21e949c2378006ee01982614efd7b7621ce1e1a933102265e25774231682baf"
+}

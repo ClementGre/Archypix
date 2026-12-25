@@ -447,6 +447,14 @@ pub async fn redeem_invite(db: &PgPool, code: &str) -> Result<Option<Invite>, Ap
     Ok(row.map(Into::into))
 }
 
+/// Give back the use of a signup that made no account.
+pub async fn return_invite(db: &PgPool, code: &str) -> Result<(), AppError> {
+    sqlx::query!("UPDATE invites SET uses = uses - 1 WHERE code = $1 AND uses > 0", code)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 pub async fn list_invites_by(db: &PgPool, created_by: &str) -> Result<Vec<Invite>, AppError> {
     let rows = sqlx::query_as!(
         InviteRow,

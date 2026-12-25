@@ -104,10 +104,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         routine::MappingReconcile {
             db: db.clone(),
             config: config.clone(),
-            backends: archypix_resolver::clients::BackendClient::new(
-                db.clone(),
-                reqwest::Client::new(),
-            ),
+            backends: archypix_resolver::clients::BackendClient::new(db.clone()),
         },
         RoutineStatus::default(),
         shutdown_rx.clone(),

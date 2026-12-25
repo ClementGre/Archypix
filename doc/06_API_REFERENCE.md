@@ -175,7 +175,7 @@ both (`RATE_LIMIT_REGISTER_*`, `429` past the window).
 **Registration mode (feature 23 §6).** The current `registration_mode` runtime setting (default `admin_invite`) gates signup: `open` (no invite), `invite` / `admin_invite`
 (a valid `invite_code` is required — `400` otherwise). Standalone backends enforce this here; behind a resolver the resolver enforces it and this
 route
-is not the one the frontend hits. A redeemed invite's minter becomes the new user's `invited_by` (the invitation graph, §6 `/me/invitations`).
+is not the one the frontend hits. A signup that fails leaves the invite unused. A redeemed invite's minter becomes the new user's `invited_by` (the invitation graph, §6 `/me/invitations`).
 
 **Starter pack (feature 41 §2).** Every account creation (this route, the resolver-forwarded one, admin creation) seeds the pieces of the
 `starter_pack` runtime setting, as `POST /me/starter` would; a seeding failure is logged and never fails the registration.

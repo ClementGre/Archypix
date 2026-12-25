@@ -136,7 +136,7 @@ async fn a_changed_address_waits_for_a_new_delegation_token(db: PgPool) {
 
     let domain = "b1.example.com";
     let config = cfg(&[]);
-    let backends = archypix_resolver::clients::BackendClient::new(db.clone(), reqwest::Client::new());
+    let backends = archypix_resolver::clients::BackendClient::new(db.clone());
     let register = async |https: bool, url: &str| {
         repository::upsert_backend(&db, domain, https, url, None).await.unwrap()
     };
@@ -162,7 +162,7 @@ async fn a_changed_address_waits_for_a_new_delegation_token(db: PgPool) {
     ));
     assert!(matches!(
         backends.register_user(domain, &serde_json::json!({})).await,
-        Err(AppError::ServiceUnavailable(_))
+        archypix_resolver::clients::backend::Signup::Refused(AppError::ServiceUnavailable(_))
     ));
     assert!(selection::pick_backend(&db, &config, None).await.is_err());
     assert!(seen.lock().unwrap().is_empty());
@@ -385,16 +385,21 @@ async fn selection_static_uses_configured_backend(db: PgPool) {
 
 // ── Registration modes + invite atomicity (§6) ─────────────────────────────────────
 
+async fn authorize(
+    db: &PgPool,
+    c: &config::Config,
+    code: Option<&str>,
+) -> Result<Option<archypix_common::registration::Invite>, AppError> {
+    let invite = registration::check(db, c, code).await?;
+    registration::redeem(db, c, invite.as_ref()).await
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn registration_open_ignores_absent_and_invalid_code(db: PgPool) {
     let c = cfg(&[]);
-    let auth = registration::authorize(&db, &c, None).await.unwrap();
-    assert!(auth.invite.is_none());
+    assert!(authorize(&db, &c, None).await.unwrap().is_none());
     // Unknown code in Open mode is ignored (not an error).
-    let auth = registration::authorize(&db, &c, Some("nope"))
-        .await
-        .unwrap();
-    assert!(auth.invite.is_none());
+    assert!(authorize(&db, &c, Some("nope")).await.unwrap().is_none());
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -402,12 +407,12 @@ async fn registration_invite_mode_requires_valid_code(db: PgPool) {
     let c = cfg(&[("REGISTRATION_MODE", "invite")]);
     // No code → rejected.
     assert!(matches!(
-        registration::authorize(&db, &c, None).await,
+        authorize(&db, &c, None).await,
         Err(AppError::BadRequest(_))
     ));
     // Unknown code → rejected.
     assert!(matches!(
-        registration::authorize(&db, &c, Some("ghost")).await,
+        authorize(&db, &c, Some("ghost")).await,
         Err(AppError::BadRequest(_))
     ));
 
@@ -422,11 +427,9 @@ async fn registration_invite_mode_requires_valid_code(db: PgPool) {
     )
         .await
         .unwrap();
-    let auth = registration::authorize(&db, &c, Some("good"))
-        .await
-        .unwrap();
-    assert_eq!(auth.invited_by().as_deref(), Some("alice"));
-    assert_eq!(auth.instance_pin(), Some("pinned.example.com"));
+    let invite = authorize(&db, &c, Some("good")).await.unwrap().unwrap();
+    assert_eq!(invite.created_by, "alice");
+    assert_eq!(invite.instance_pin.as_deref(), Some("pinned.example.com"));
     // Use count incremented.
     assert_eq!(
         repository::get_invite(&db, "good")
@@ -445,10 +448,10 @@ async fn registration_invite_max_uses_is_atomic(db: PgPool) {
         .await
         .unwrap();
     // First redemption succeeds.
-    assert!(registration::authorize(&db, &c, Some("one")).await.is_ok());
+    assert!(authorize(&db, &c, Some("one")).await.is_ok());
     // Second exceeds max_uses → rejected.
     assert!(matches!(
-        registration::authorize(&db, &c, Some("one")).await,
+        authorize(&db, &c, Some("one")).await,
         Err(AppError::BadRequest(_))
     ));
 }
@@ -467,7 +470,7 @@ async fn registration_invite_expiry_rejected(db: PgPool) {
         .await
         .unwrap();
     assert!(matches!(
-        registration::authorize(&db, &c, Some("old")).await,
+        authorize(&db, &c, Some("old")).await,
         Err(AppError::BadRequest(_))
     ));
 }
@@ -590,7 +593,7 @@ async fn settings_env_locks_and_db_override_wins_when_unlocked(_db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn backend_client_reports_unreachable(db: PgPool) {
-    let client = archypix_resolver::clients::BackendClient::new(db.clone(), reqwest::Client::new());
+    let client = archypix_resolver::clients::BackendClient::new(db.clone());
 
     // Unknown backend → NotFound.
     assert!(matches!(
@@ -902,14 +905,17 @@ async fn a_backend_reaches_the_names_and_invites_of_its_own_users(db: PgPool) {
     assert_eq!(b2.send("GET", "/backends/invites?created_by=operator", none).await, 403);
 }
 
-/// The name is taken before the account is created, and given back when that fails.
+/// The name and the invite are taken before the account is created, and given back when the backend
+/// refuses it. Without a clear answer they stay: the account may exist.
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn a_signup_reserves_its_username(db: PgPool) {
+async fn a_signup_reserves_its_username_and_invite(db: PgPool) {
+    use archypix_resolver::state::{AppState, RoutineRegistry};
     use axum::{Json, Router, http::StatusCode, routing::post};
     let backend = Router::new().route(
         "/api/resolver/users",
         post(async |Json(user): Json<serde_json::Value>| match user["email"].as_str() {
             Some("bad") => StatusCode::BAD_REQUEST,
+            Some("lost") => StatusCode::BAD_GATEWAY,
             _ => {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 StatusCode::OK
@@ -924,20 +930,65 @@ async fn a_signup_reserves_its_username(db: PgPool) {
     repository::record_heartbeat(&db, "b1.example.com", "t", expires, 0, 0, 0, true, "1")
         .await
         .unwrap();
-    let base = fleet(&db).await;
-    let signup = async |email: &str| {
+    let config = cfg(&[("REGISTRATION_MODE", "invite"), ("RATE_LIMIT_REGISTER_MAX", "100")]);
+    let base = serve(AppState::new(db.clone(), config, RoutineRegistry::default())).await;
+    for code in ["one", "two"] {
+        repository::create_invite(&db, code, Some(1), None, "bob", None).await.unwrap();
+    }
+    let signup = async |name: &str, email: &str, code: &str| {
         let body = serde_json::json!({
-            "username": "alice", "display_name": "Alice", "email": email, "password": "secret123",
+            "username": name, "display_name": "New", "email": email, "password": "secret123",
+            "invite_code": code,
         });
         let url = format!("{base}/public/register");
         reqwest::Client::new().post(url).json(&body).send().await.unwrap().status().as_u16()
     };
+    let uses = async |code: &str| {
+        repository::get_invite(&db, code).await.unwrap().unwrap().uses
+    };
+    let has = async |name: &str| repository::username_exists(&db, name).await.unwrap();
 
-    assert_eq!(signup("bad").await, 400);
-    assert!(!repository::username_exists(&db, "alice").await.unwrap());
-    let (a, b) = tokio::join!(signup("a@test.com"), signup("b@test.com"));
+    assert_eq!(signup("alice", "bad", "one").await, 400);
+    assert!(!has("alice").await);
+    assert_eq!(uses("one").await, 0);
+
+    // Of two signups for one name, one goes through; the other leaves its invite unused.
+    let (a, b) = tokio::join!(signup("alice", "a@test.com", "one"), signup("alice", "b@test.com", "two"));
     assert_eq!([a.min(b), a.max(b)], [200, 400]);
     assert!(repository::is_mapped_to(&db, "alice", "b1.example.com").await.unwrap());
+    assert_eq!(uses("one").await + uses("two").await, 1);
+
+    // Of two signups on one invite, one goes through; the other frees its name.
+    let left = if uses("one").await == 0 { "one" } else { "two" };
+    let (a, b) = tokio::join!(signup("carol", "c@test.com", left), signup("dave", "d@test.com", left));
+    assert_eq!([a.min(b), a.max(b)], [200, 400]);
+    assert!(has("carol").await != has("dave").await);
+
+    repository::create_invite(&db, "three", Some(1), None, "bob", None).await.unwrap();
+    assert_eq!(signup("erin", "lost", "three").await, 502);
+    assert!(has("erin").await);
+    assert_eq!(uses("three").await, 1);
+}
+
+/// A backend that accepts the connection and says nothing is given up on.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_silent_backend_is_given_up_on(db: PgPool) {
+    use archypix_resolver::clients::{BackendClient, backend::Signup};
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    repository::upsert_backend(&db, "b1.example.com", false, &url, None).await.unwrap();
+    let expires = Utc::now() + Duration::minutes(5);
+    repository::record_heartbeat(&db, "b1.example.com", "t", expires, 0, 0, 0, true, "1")
+        .await
+        .unwrap();
+    let client = BackendClient::with_timeout(db.clone(), std::time::Duration::from_millis(200));
+    let listed = client.get_json("b1.example.com", "/x").await;
+    assert!(matches!(listed, Err(AppError::ServiceUnavailable(_))), "got {listed:?}");
+    let signup = client.register_user("b1.example.com", &serde_json::json!({})).await;
+    assert!(matches!(signup, Signup::Unknown(_)));
+    drop(silent);
+    let signup = client.register_user("b1.example.com", &serde_json::json!({})).await;
+    assert!(matches!(signup, Signup::Refused(_)));
 }
 
 /// A fleet that has users keeps the open registration it relied on, unless the environment decides.

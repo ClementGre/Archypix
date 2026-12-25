@@ -3,16 +3,18 @@
 //! (replaying its delegation token), and records the `username → back_domain` mapping.
 
 use crate::config::setting_keys as sk;
-use crate::repository;
+use crate::clients::backend::Signup;
+use crate::repository::{self, Backend};
 use crate::services::{registration, selection};
 use crate::state::AppState;
 use archypix_common::client_ip::{ClientIp, ip_bucket};
 use archypix_common::error::AppError;
+use archypix_common::registration::Invite;
 use axum::Json;
 use axum::extract::{Path, State};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use tracing::debug;
+use tracing::{debug, warn};
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterRequest {
@@ -57,35 +59,63 @@ pub async fn register(
         return Err(taken(&payload.username));
     }
 
-    // Mode + invite gate (atomic redemption). Yields an instance_pin + invited_by, if any.
-    let authorized =
-        registration::authorize(&state.db, &state.config, payload.invite_code.as_deref()).await?;
-
+    let invite =
+        registration::check(&state.db, &state.config, payload.invite_code.as_deref()).await?;
     // Placement: honour the pin per pin_importance; capacity/reachability are hard gates.
-    let backend =
-        selection::pick_backend(&state.db, &state.config, authorized.instance_pin()).await?;
+    let pin = invite.as_ref().and_then(|i| i.instance_pin.as_deref());
+    let backend = selection::pick_backend(&state.db, &state.config, pin).await?;
 
-    // Provision on the chosen backend (delegation replay). The backend accepts every forwarded signup.
+    // A task of its own: it settles the name and the invite even when the client leaves.
+    tokio::spawn(sign_up(state, backend, payload, invite))
+        .await
+        .map_err(|e| AppError::InternalServerError(e.to_string()))?
+}
+
+/// Reserve the name, use the invite, then create the account; what was taken is given back if it is refused.
+async fn sign_up(
+    state: AppState,
+    backend: Backend,
+    payload: RegisterRequest,
+    invite: Option<Invite>,
+) -> Result<Json<RegisterResponse>, AppError> {
+    let (name, back_domain) = (&payload.username, &backend.back_domain);
+    if !repository::claim_username(&state.db, name, back_domain).await? {
+        return Err(taken(name));
+    }
+    let invite = match registration::redeem(&state.db, &state.config, invite.as_ref()).await {
+        Ok(invite) => invite,
+        Err(e) => {
+            repository::release_username(&state.db, name, back_domain).await?;
+            return Err(e);
+        }
+    };
     let body = serde_json::json!({
-        "username": payload.username,
+        "username": name,
         "display_name": payload.display_name,
         "email": payload.email,
         "password": payload.password,
-        "invited_by": authorized.invited_by(),
+        "invited_by": invite.as_ref().map(|i| &i.created_by),
     });
-    // Reserved first: of two signups for one name, on any backends, one goes through.
-    if !repository::claim_username(&state.db, &payload.username, &backend.back_domain).await? {
-        return Err(taken(&payload.username));
-    }
-    if let Err(e) = state.backends.register_user(&backend.back_domain, &body).await {
-        repository::release_username(&state.db, &payload.username, &backend.back_domain).await?;
-        return Err(e);
+    match state.backends.register_user(back_domain, &body).await {
+        Signup::Created => {}
+        Signup::Refused(e) => {
+            repository::release_username(&state.db, name, back_domain).await?;
+            if let Some(invite) = invite {
+                repository::return_invite(&state.db, &invite.code).await?;
+            }
+            return Err(e);
+        }
+        Signup::Unknown(e) => {
+            warn!(user = %name, %back_domain, error = %e,
+                "signup without an answer: the name stays reserved until the mapping reconcile");
+            return Err(e);
+        }
     }
 
-    debug!(user = %payload.username, back_domain = %backend.back_domain, "registered");
+    debug!(user = %name, %back_domain, "registered");
     Ok(Json(RegisterResponse {
-        username: payload.username,
         backend_url: backend.public_url(),
+        username: payload.username,
         message: "User registered successfully".to_string(),
     }))
 }

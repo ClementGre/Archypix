@@ -28,7 +28,9 @@ the apex domain. Handler paths are unchanged inside the mount.
   `/archypix-resolver/` to the backend and resolve without a resolver.
 - **Registration routing** — `POST /api/public/register`: enforces the registration mode + invite,
   picks a backend by the configured **selection strategy** (honouring an invite's `instance_pin`),
-  forwards the signup to that backend (replaying its delegation token), records the mapping.
+  reserves the name, uses the invite, then forwards the signup to that backend (replaying its delegation
+  token). A backend that refuses it, or cannot be reached, gets both given back. When it gives no clear
+  answer (timeout, `5xx`), both stay taken, since the account may exist: `MappingReconcile` settles the name.
 - **Backend self-registration + heartbeat** — backends `POST /api/backends` at startup and
   `POST /api/backends/heartbeat` periodically (delivering a fresh delegation token + fleet metrics).
 - **Fleet admin dashboard** — native aggregate/self-monitoring endpoints, resolver-own runtime config,
@@ -88,7 +90,7 @@ must have 24 characters and not be an example value (`common::secrets`). **Runti
 - **`ResolverDelegation`** (backend-signed, delivered by the heartbeat) — the resolver **replays** it
   on every call to that backend (`BackendClient`), the only credential `/api/resolver/*` takes there; the resolver never mints a token a backend trusts. A
   backend with no live token (never/stale heartbeat, or a registration that changed its address since) is
-  **unreachable** → `503`.
+  **unreachable** → `503`. A call is given up after 30 s, 5 s to connect.
 - **`ResolverAdminSession`** (signed with a key the resolver draws at start-up and shares with
   nobody, verified by `AuthAdmin`) — the operator dashboard. A restart ends the 15-minute sessions; the
   dashboard refreshes. The
