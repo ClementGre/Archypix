@@ -5,6 +5,7 @@
 //! `and`/`or`/`not` nodes, spatial predicates, and typed field-condition leaves over the
 //! [`PipelineInput`] picture projection. See `doc/features/13_better_rules.md`.
 
+use crate::domain::grouping::people::validate_min_face_size;
 use crate::domain::pipeline::PipelineInput;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::Value;
@@ -366,14 +367,19 @@ pub enum Predicate {
         picture_id: uuid::Uuid,
         min: f32,
     },
-    /// A member of the people model (feature 40 §11).
-    Person(uuid::Uuid),
+    /// A member of the people model (feature 40 §11), on a face of at least `min_face_size`
+    /// unless the user placed them (feature 44 §3).
+    Person {
+        id: uuid::Uuid,
+        min_face_size: Option<f64>,
+    },
     /// How many members are among `ids` / in `category` (all when neither), in `[min, max]`.
     PeopleCount {
         ids: Vec<uuid::Uuid>,
         category: Option<String>,
         min: Option<i64>,
         max: Option<i64>,
+        min_face_size: Option<f64>,
     },
 }
 
@@ -403,7 +409,7 @@ impl Predicate {
         match self {
             Predicate::And(c) | Predicate::Or(c) => c.iter().for_each(|p| p.person_ids(out)),
             Predicate::Not(c) => c.person_ids(out),
-            Predicate::Person(id) => out.push(*id),
+            Predicate::Person { id, .. } => out.push(*id),
             Predicate::PeopleCount { ids, .. } => out.extend(ids),
             _ => {}
         }
@@ -414,7 +420,7 @@ impl Predicate {
         match self {
             Predicate::And(c) | Predicate::Or(c) => c.iter().any(Predicate::reads_people),
             Predicate::Not(c) => c.reads_people(),
-            Predicate::Person(_) | Predicate::PeopleCount { .. } => true,
+            Predicate::Person { .. } | Predicate::PeopleCount { .. } => true,
             Predicate::Field { field, .. } => {
                 matches!(field, Field::FaceCount | Field::UnknownFaceCount)
             }
@@ -474,22 +480,26 @@ impl Predicate {
                 input.similarities.get(picture_id).is_some_and(|s| s >= min)
             }
             // Outside the people scope or without the model: missing, never matches.
-            Predicate::Person(id) => input
-                .people
-                .as_ref()
-                .is_some_and(|p| p.persons.iter().any(|(q, _)| *q == p.resolve(*id))),
+            Predicate::Person { id, min_face_size } => input.people.as_ref().is_some_and(|p| {
+                let id = p.resolve(*id);
+                p.persons
+                    .iter()
+                    .any(|q| q.id == id && q.counts(*min_face_size))
+            }),
             Predicate::PeopleCount {
                 ids,
                 category,
                 min,
                 max,
+                min_face_size,
             } => input.people.as_ref().is_some_and(|p| {
                 let ids: Vec<uuid::Uuid> = ids.iter().map(|i| p.resolve(*i)).collect();
                 let n = p
                     .persons
                     .iter()
-                    .filter(|(id, _)| ids.is_empty() || ids.contains(id))
-                    .filter(|(_, c)| category.is_none() || c == category)
+                    .filter(|q| ids.is_empty() || ids.contains(&q.id))
+                    .filter(|q| category.is_none() || q.category == *category)
+                    .filter(|q| q.counts(*min_face_size))
                     .count() as i64;
                 min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
             }),
@@ -551,8 +561,11 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Predicate, Stri
         return parse_similar_to(v, &child_path(path, "similar_to"));
     }
     if let Some(v) = obj.get("person") {
-        reject_extra_keys(obj, &["person"], path)?;
-        return uuid_value(v, &child_path(path, "person")).map(Predicate::Person);
+        reject_extra_keys(obj, &["person", "min_face_size"], path)?;
+        return Ok(Predicate::Person {
+            id: uuid_value(v, &child_path(path, "person"))?,
+            min_face_size: parse_min_face_size(obj, path)?,
+        });
     }
     if let Some(v) = obj.get("people_count") {
         reject_extra_keys(obj, &["people_count"], path)?;
@@ -574,13 +587,29 @@ fn uuid_value(v: &Value, path: &str) -> Result<uuid::Uuid, String> {
         .ok_or_else(|| format!("{}: expected a person id", at(path)))
 }
 
-/// `{"people_count": {"ids"?: [...], "category"?: "Family", "min"?: n, "max"?: n}}` — `ids` and
-/// `category` are exclusive; at least one bound.
+fn parse_min_face_size(
+    obj: &serde_json::Map<String, Value>,
+    path: &str,
+) -> Result<Option<f64>, String> {
+    obj.get("min_face_size")
+        .map(|v| {
+            validate_min_face_size(num_value(v, "min_face_size", path)?)
+                .map_err(|e| format!("{}: {e}", at(path)))
+        })
+        .transpose()
+}
+
+/// `{"people_count": {"ids"?: [...], "category"?: "Family", "min"?: n, "max"?: n,
+/// "min_face_size"?: 0.07}}` — `ids` and `category` are exclusive; at least one bound.
 fn parse_people_count(value: &Value, path: &str) -> Result<Predicate, String> {
     let obj = value
         .as_object()
         .ok_or_else(|| format!("{}: expected an object", at(path)))?;
-    reject_extra_keys(obj, &["ids", "category", "min", "max"], path)?;
+    reject_extra_keys(
+        obj,
+        &["ids", "category", "min", "max", "min_face_size"],
+        path,
+    )?;
     let ids = match obj.get("ids") {
         None => Vec::new(),
         Some(Value::Array(a)) => a
@@ -620,6 +649,7 @@ fn parse_people_count(value: &Value, path: &str) -> Result<Predicate, String> {
         category,
         min,
         max,
+        min_face_size: parse_min_face_size(obj, path)?,
     })
 }
 
@@ -1569,13 +1599,23 @@ mod tests {
 
     #[test]
     fn people_leaves_read_the_solution() {
-        use crate::domain::pipeline::PeopleFacts;
-        let (alice, bob) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        use crate::domain::pipeline::{PeopleFacts, PersonFact};
+        use std::collections::HashMap;
+        let [alice, bob, merged] = std::array::from_fn(|_| uuid::Uuid::new_v4());
         for bad in [
             json!({"person": "nope"}),
             json!({"people_count": {"min": -1}}),
             json!({"people_count": {}}),
             json!({"people_count": {"ids": [alice], "category": "Family", "min": 1}}),
+            json!({"person": alice, "min_face_size": 0}),
+            json!({"person": alice, "min_face_size": -0.1}),
+            json!({"person": alice, "min_face_size": 1.5}),
+            json!({"person": alice, "min_face_size": "0.1"}),
+            json!({"person": alice, "min_face_size": null}),
+            json!({"people_count": {"min": 1, "min_face_size": 0}}),
+            json!({"people_count": {"min": 1}, "min_face_size": 0.1}),
+            json!({"people_count": {"min_face_size": 0.1}}),
+            json!({"field": "face_count", "min": 1, "min_face_size": 0.1}),
         ] {
             assert!(Predicate::parse(&bad).is_err(), "{bad}");
         }
@@ -1583,8 +1623,19 @@ mod tests {
             people: Some(PeopleFacts {
                 faces: Some(3),
                 unknown_faces: Some(1),
-                persons: vec![(alice, Some("Family".into())), (bob, None)],
-                aliases: Default::default(),
+                persons: vec![
+                    PersonFact {
+                        id: alice,
+                        category: Some("Family".into()),
+                        size: Some(0.12),
+                    },
+                    PersonFact {
+                        id: bob,
+                        category: None,
+                        size: None,
+                    },
+                ],
+                aliases: HashMap::from([(merged, alice)]),
             }),
             ..blank_input()
         };
@@ -1600,6 +1651,23 @@ mod tests {
         assert!(!yes(
             json!({"people_count": {"ids": [bob.to_string()], "min": 2}})
         ));
+        let person = |id: uuid::Uuid, min: f64| json!({"person": id, "min_face_size": min});
+        for id in [alice, merged] {
+            assert!(yes(person(id, 0.12)), "exactly the minimum");
+            assert!(!yes(person(id, 0.13)));
+            assert!(yes(json!({"not": person(id, 0.13)})));
+        }
+        assert!(yes(person(bob, 1.0)), "placed by the user");
+        let count = |min: f64| json!({"people_count": {"min": 2, "min_face_size": min}});
+        assert!(yes(count(0.07)) && !yes(count(0.25)));
+        assert!(!yes(json!({
+            "people_count": {"category": "Family", "min": 1, "min_face_size": 0.25}
+        })));
+        let mut ids = Vec::new();
+        Predicate::parse(&json!({"not": person(alice, 0.2)}))
+            .unwrap()
+            .person_ids(&mut ids);
+        assert_eq!(ids, [alice]);
         assert!(yes(json!({"field": "face_count", "eq": 3})));
         assert!(yes(json!({"field": "unknown_face_count", "min": 1})));
         let missing =

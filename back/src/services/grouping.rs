@@ -17,7 +17,7 @@ use crate::domain::grouping::{
     Decisions, GroupNode, GroupingConfig, GroupingKind, GroupingModel, Groups, Member, ModelGroup,
     differs, dot,
 };
-use crate::domain::pipeline::PeopleFacts;
+use crate::domain::pipeline::{PeopleFacts, PersonFact};
 use crate::domain::tag::TagPath;
 use crate::domain::tag_metadata::TagMetadata;
 use crate::domain::tagging::{ServiceConfig, ServiceType, TaggingService, gate_decision};
@@ -122,6 +122,20 @@ pub struct Solution {
     pub faces: Option<FaceSolution>,
 }
 
+impl Solution {
+    /// The solution as if faces smaller than `min` were not on the picture, except those the user
+    /// placed someone on (feature 44 §3).
+    pub fn without_small_faces(&self, min: f64) -> Self {
+        let mut out = self.clone();
+        if let Some(fs) = &mut out.faces {
+            out.members
+                .retain(|m| fs.tested_size(m).is_none_or(|s| s >= min));
+            fs.faces.retain(|f| f.by_user || f.size >= min);
+        }
+        out
+    }
+}
+
 impl LoadedModel {
     pub fn groups(&self) -> &Groups {
         &self.groups
@@ -178,7 +192,7 @@ impl LoadedModel {
     /// eligible free face (§9.2).
     pub fn unmatched_due(&self, s: &Solution, analysed: bool) -> bool {
         match &self.kind {
-            KindModel::People(_) => s.faces.as_ref().is_some_and(|f| f.free_eligible > 0),
+            KindModel::People(_) => s.faces.as_ref().is_some_and(|f| f.free_eligible() > 0),
             KindModel::Timeline(_) => true,
             KindModel::Concepts(_) => analysed,
         }
@@ -208,8 +222,8 @@ impl LoadedModel {
     /// The people rule leaves' view of a solution (§11).
     pub fn facts(&self, s: &Solution) -> PeopleFacts {
         PeopleFacts {
-            faces: s.faces.as_ref().map(|f| f.eligible as i64),
-            unknown_faces: s.faces.as_ref().map(|f| f.pool.len() as i64),
+            faces: s.faces.as_ref().map(|f| f.eligible() as i64),
+            unknown_faces: s.faces.as_ref().map(|f| f.pool().count() as i64),
             aliases: self.people().map(|p| p.aliases.clone()).unwrap_or_default(),
             persons: s
                 .members
@@ -219,7 +233,11 @@ impl LoadedModel {
                         .groups
                         .get(m.group_id)
                         .and_then(|n| self.groups.category(n));
-                    (m.group_id, cat.map(str::to_string))
+                    PersonFact {
+                        id: m.group_id,
+                        category: cat.map(str::to_string),
+                        size: s.faces.as_ref().and_then(|f| f.tested_size(m)),
+                    }
                 })
                 .collect(),
         }
@@ -488,6 +506,9 @@ pub async fn validate_tree(
     }
     cfg.primary = Some(primary);
     if primary {
+        if cfg.min_face_size.is_some() {
+            return bad("min_face_size is not available on the main view".into());
+        }
         cfg = cfg.without_filters();
     }
     if model.kind == GroupingKind::People && primary && service_id.is_none() {
@@ -766,11 +787,15 @@ impl<'a> BatchModels<'a> {
         }
         let analysed = self.embeddings.contains_key(&picture_id);
         let solution = self.solve(model, picture_id, manual);
+        let solution = match cfg.min_face_size {
+            Some(min) => &solution.without_small_faces(min),
+            None => solution,
+        };
         if let Some(range) = cfg.faces_per_picture {
             if !solution
                 .faces
                 .as_ref()
-                .is_some_and(|f| range.contains(f.eligible))
+                .is_some_and(|f| range.contains(f.eligible()))
             {
                 return Vec::new();
             }
@@ -860,5 +885,63 @@ impl<'a> BatchModels<'a> {
     /// Per model, the pictures whose cache disagreed with this batch's solution (the handshake).
     pub fn into_wakes(self) -> HashMap<Uuid, Vec<Uuid>> {
         self.wake
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::grouping::How;
+    use crate::domain::grouping::people::SolvedFace;
+
+    fn face(size: f64, by_user: bool, free: bool) -> SolvedFace {
+        SolvedFace {
+            id: Uuid::new_v4(),
+            size,
+            by_user,
+            free,
+            held: false,
+        }
+    }
+
+    fn on(face: Option<&SolvedFace>, how: How) -> Member {
+        let mut m = Member::new(Uuid::new_v4(), how, None);
+        m.face_id = face.map(|f| f.id);
+        m
+    }
+
+    #[test]
+    fn small_faces_go_unless_the_user_placed_someone_on_them() {
+        let faces = [
+            face(0.25, false, false),
+            face(0.12, false, false),
+            face(0.12, true, false),
+            face(0.12, true, false),
+            face(0.12, false, true),
+            face(0.3, false, true),
+        ];
+        let members = vec![
+            on(Some(&faces[0]), How::Auto),
+            on(Some(&faces[1]), How::Auto),
+            on(Some(&faces[2]), How::Pin),
+            on(Some(&faces[3]), How::Manual),
+            on(None, How::Manual),
+            on(None, How::Pin),
+        ];
+        let solution = Solution {
+            members: members.clone(),
+            faces: Some(FaceSolution {
+                members: vec![],
+                faces: faces.to_vec(),
+            }),
+        };
+        let kept = solution.without_small_faces(0.25);
+        let mut want = members;
+        want.remove(1);
+        assert_eq!(kept.members, want);
+        let fs = kept.faces.unwrap();
+        assert_eq!((fs.eligible(), fs.free_eligible()), (4, 1));
+        assert_eq!(fs.pool().collect::<Vec<_>>(), [faces[5].id]);
+        assert_eq!(solution.without_small_faces(0.1), solution);
     }
 }

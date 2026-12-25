@@ -248,6 +248,23 @@ pub struct Face {
     pub hint: Option<HintWho>,
 }
 
+impl Face {
+    /// √(w · h): the share of the picture the face takes, as a length (feature 44 §2).
+    pub fn size(&self) -> f64 {
+        let [_, _, w, h] = self.bbox.map(f64::from);
+        (w * h).max(0.0).sqrt()
+    }
+}
+
+/// A minimum face size as configs and rules take it; absent means any size (feature 44 §2.1).
+pub fn validate_min_face_size(min: f64) -> Result<f64, String> {
+    if min > 0.0 && min <= 1.0 {
+        Ok(min)
+    } else {
+        Err("min_face_size must be above 0 and at most 1".into())
+    }
+}
+
 /// Who an origin owner placed on a face (§14): untrusted, soft evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -299,16 +316,52 @@ pub enum Pin {
     Hold,
 }
 
-/// A picture's people: members plus the face counts the rules and the `unmatched` bucket read.
+/// An eligible, unflagged face once the picture is solved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SolvedFace {
+    pub id: Uuid,
+    pub size: f64,
+    /// Pinned to a person, or taken by a manual one.
+    pub by_user: bool,
+    /// Nobody is placed on it.
+    pub free: bool,
+    pub held: bool,
+}
+
+/// A picture's people: members plus the faces the rules and the `unmatched` bucket count.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FaceSolution {
     pub members: Vec<Member>,
+    pub faces: Vec<SolvedFace>,
+}
+
+impl FaceSolution {
     /// Eligible, unflagged faces (`face_count`).
-    pub eligible: usize,
+    pub fn eligible(&self) -> usize {
+        self.faces.len()
+    }
+
     /// Eligible faces nobody is placed on (held ones included): the `unmatched` condition.
-    pub free_eligible: usize,
-    /// Eligible, free, unheld faces nobody is placed on (`unknown_face_count`, discovery).
-    pub pool: Vec<Uuid>,
+    pub fn free_eligible(&self) -> usize {
+        self.faces.iter().filter(|f| f.free).count()
+    }
+
+    /// Eligible, free, unheld faces (`unknown_face_count`, discovery).
+    pub fn pool(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.faces
+            .iter()
+            .filter(|f| f.free && !f.held)
+            .map(|f| f.id)
+    }
+
+    /// The size a minimum tests `m` against; `None` when the user placed it: it always counts
+    /// (feature 44 §3).
+    pub fn tested_size(&self, m: &Member) -> Option<f64> {
+        (m.how == How::Auto)
+            .then(|| self.faces.iter().find(|f| Some(f.id) == m.face_id))
+            .flatten()
+            .map(|f| f.size)
+    }
 }
 
 /// The people model ready to solve: prototypes per live person, pins and flags.
@@ -394,10 +447,7 @@ impl PeopleModel {
             .iter()
             .filter(|f| !self.flags.contains(&f.id))
             .collect();
-        let mut out = FaceSolution {
-            eligible: faces.iter().filter(|f| f.eligible).count(),
-            ..Default::default()
-        };
+        let mut out = FaceSolution::default();
         let mut taken: HashSet<Uuid> = HashSet::new();
         let mut placed: HashSet<Uuid> = HashSet::new();
         let mut held: HashSet<Uuid> = HashSet::new();
@@ -552,6 +602,8 @@ impl PeopleModel {
             }
         }
 
+        let by_user = taken.clone();
+
         // 3. Automatic people on the remaining free, eligible, unheld faces.
         let rest: Vec<&Face> = free(&taken)
             .into_iter()
@@ -599,16 +651,17 @@ impl PeopleModel {
             ));
         }
 
-        // 4. The pool.
-        for f in faces
+        out.faces = faces
             .iter()
-            .filter(|f| f.eligible && !taken.contains(&f.id))
-        {
-            out.free_eligible += 1;
-            if !held.contains(&f.id) {
-                out.pool.push(f.id);
-            }
-        }
+            .filter(|f| f.eligible)
+            .map(|f| SolvedFace {
+                id: f.id,
+                size: f.size(),
+                by_user: by_user.contains(&f.id),
+                free: !taken.contains(&f.id),
+                held: held.contains(&f.id),
+            })
+            .collect();
         out
     }
 }
@@ -974,7 +1027,7 @@ mod tests {
             w.m.solve(&[f1.clone(), f2.clone()], &Decisions::default(), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Auto, Some(f1.id))]);
         assert_eq!(
-            (s.eligible, s.free_eligible, s.pool.clone()),
+            (s.eligible(), s.free_eligible(), s.pool().collect()),
             (2, 1, vec![f2.id])
         );
         assert!(s.members[0].anchored, "far above SIM_AUTO");
@@ -1099,9 +1152,10 @@ mod tests {
         assert_eq!(placed(&s), [(w.bob, How::Auto, Some(f1.id))], "reassign");
         w.m.pins.insert(f1.id, Pin::Hold);
         let s = w.m.solve(&[f1.clone()], &d, &[]);
-        assert!(s.members.is_empty() && s.pool.is_empty());
+        assert!(s.members.is_empty() && s.pool().next().is_none());
         assert_eq!(
-            s.free_eligible, 1,
+            s.free_eligible(),
+            1,
             "a held face still makes the picture unmatched"
         );
     }
@@ -1129,7 +1183,7 @@ mod tests {
         m.flags.insert(f1.id);
         let s = m.solve(&[f1.clone()], &asserted(&[w.alice]), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Manual, None)], "F3");
-        assert_eq!((s.eligible, s.free_eligible), (0, 0));
+        assert_eq!((s.eligible(), s.free_eligible()), (0, 0));
 
         // A drawn face places its person on no face and leaves the detected ones free.
         let mut d = asserted(&[w.bob]);
@@ -1138,7 +1192,7 @@ mod tests {
         let bob: Vec<_> = s.members.iter().filter(|m| m.group_id == w.bob).collect();
         assert_eq!(bob.len(), 1);
         assert_eq!((bob[0].how, bob[0].face_id, bob[0].anchored), (How::Pin, None, false));
-        assert_eq!(s.eligible, 1, "a drawn face counts no face");
+        assert_eq!(s.eligible(), 1, "a drawn face counts no face");
     }
 
     /// A known asserted person takes the plausible face whose automatic pick is weakest (P5).
@@ -1176,9 +1230,48 @@ mod tests {
         let mut f1 = face(v(0, 0.1));
         f1.eligible = false;
         let s = w.m.solve(&[f1.clone()], &Decisions::default(), &[]);
-        assert!(s.members.is_empty() && s.pool.is_empty() && s.eligible == 0);
+        assert!(s.members.is_empty() && s.faces.is_empty());
         let s = w.m.solve(&[f1.clone()], &asserted(&[w.alice]), &[]);
         assert_eq!(placed(&s), [(w.alice, How::Manual, Some(f1.id))]);
+    }
+
+    #[test]
+    fn face_size_is_the_same_in_every_orientation() {
+        let mut f = face(v(0, 0.0));
+        assert!((f.size() - 0.2).abs() < 1e-6);
+        let [x, y, w, h] = [0.1f32, 0.3, 0.25, 0.0625];
+        for bbox in [[x, y, w, h], [1.0 - x - w, y, w, h], [y, x, h, w], [1.0 - y - h, x, h, w]] {
+            f.bbox = bbox;
+            assert_eq!(f.size(), 0.125);
+        }
+    }
+
+    #[test]
+    fn only_automatic_members_have_a_tested_size() {
+        let w = world();
+        let (f1, f2) = (face(v(0, 0.1)), face(v(2, 0.1)));
+        let mut m = w.m.clone();
+        m.pins.insert(f1.id, Pin::Person(w.alice));
+        let s = m.solve(&[f1.clone(), f2.clone()], &Decisions::default(), &[]);
+        let tested = |s: &FaceSolution, p: Uuid| {
+            s.tested_size(s.members.iter().find(|m| m.group_id == p).unwrap())
+        };
+        assert_eq!(tested(&s, w.alice), None, "pinned");
+        assert_eq!(tested(&s, w.bob), Some(f2.size()), "automatic");
+        assert_eq!(s.faces.iter().map(|f| f.by_user).collect::<Vec<_>>(), [true, false]);
+        let s = w.m.solve(&[f1, f2], &asserted(&[w.alice]), &[]);
+        assert_eq!(tested(&s, w.alice), None, "manual");
+        assert_eq!(s.faces.iter().map(|f| f.by_user).collect::<Vec<_>>(), [true, false]);
+    }
+
+    #[test]
+    fn a_minimum_face_size_is_a_share_of_the_picture() {
+        for ok in [0.01, 0.07, 1.0] {
+            assert_eq!(validate_min_face_size(ok), Ok(ok));
+        }
+        for bad in [0.0, -0.1, 1.01, f64::NAN, f64::INFINITY] {
+            assert!(validate_min_face_size(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

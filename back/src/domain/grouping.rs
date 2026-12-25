@@ -584,6 +584,9 @@ pub struct GroupingConfig {
     pub by_category: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces_per_picture: Option<FaceRange>,
+    /// People views: smaller faces are ignored unless the user placed someone on them (feature 44).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_face_size: Option<f64>,
     /// Timeline: nesting levels above the group, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layout: Vec<LayoutLevel>,
@@ -608,6 +611,9 @@ impl GroupingConfig {
                 return Err("faces_per_picture: min must be ≤ max".into());
             }
         }
+        self.min_face_size
+            .map(people::validate_min_face_size)
+            .transpose()?;
         self.select.categories = self
             .select
             .categories
@@ -645,6 +651,9 @@ impl GroupingConfig {
         if self.faces_per_picture.is_some() {
             out.push("faces_per_picture");
         }
+        if self.min_face_size.is_some() {
+            out.push("min_face_size");
+        }
         if !self.select.categories.is_empty() {
             out.push("select.categories");
         }
@@ -681,6 +690,7 @@ impl GroupingConfig {
                 ..Select::default()
             },
             faces_per_picture: None,
+            min_face_size: None,
             ..self
         }
     }
@@ -1200,6 +1210,15 @@ mod tests {
             max: Some(1),
         });
         assert!(c.validate().is_err());
+        for (size, ok) in [(0.07, true), (1.0, true), (0.0, false), (1.2, false)] {
+            let mut c = cfg("People");
+            c.min_face_size = Some(size);
+            assert_eq!(c.validate().is_ok(), ok, "{size}");
+        }
+        let mut c = cfg("People");
+        c.min_face_size = Some(0.07);
+        assert!(c.people_options().contains(&"min_face_size"));
+        assert_eq!(serde_json::to_value(&c).unwrap()["min_face_size"], 0.07);
         let bad = serde_json::json!({"model_id": Uuid::nil(), "root": "P", "nope": true});
         assert!(serde_json::from_value::<GroupingConfig>(bad).is_err());
     }

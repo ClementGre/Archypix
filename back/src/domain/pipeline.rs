@@ -57,6 +57,22 @@ pub struct PipelineInput {
     pub place: Option<crate::domain::geo::Place>,
 }
 
+/// A member of the people model on a picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonFact {
+    pub id: Uuid,
+    pub category: Option<String>,
+    /// Size of the face; `None` when the user placed them: they always count (feature 44 §3).
+    pub size: Option<f64>,
+}
+
+impl PersonFact {
+    /// Whether a leaf with this `min_face_size` counts them.
+    pub fn counts(&self, min: Option<f64>) -> bool {
+        min.is_none_or(|min| self.size.is_none_or(|s| s >= min))
+    }
+}
+
 /// What the people rule leaves read of a picture (feature 40 §11).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PeopleFacts {
@@ -64,8 +80,7 @@ pub struct PeopleFacts {
     pub faces: Option<i64>,
     /// Pool faces (eligible, nobody placed).
     pub unknown_faces: Option<i64>,
-    /// Members: person id and category.
-    pub persons: Vec<(Uuid, Option<String>)>,
+    pub persons: Vec<PersonFact>,
     /// Merged-away person ids → the live person (rules may name either).
     pub aliases: HashMap<Uuid, Uuid>,
 }

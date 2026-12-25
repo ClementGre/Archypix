@@ -1400,6 +1400,230 @@ async fn view_trees_filter_faces_and_categories(db: PgPool) {
     );
 }
 
+/// Give a face a square box of `size` (feature 44 §2).
+async fn resize(db: &PgPool, face: Uuid, size: f32) {
+    sqlx::query("UPDATE ml_faces SET bbox = $2 WHERE id = $1")
+        .bind(face)
+        .bind(vec![0.1, 0.1, size, size])
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// The picture's tags under `root`, after two runs that agree.
+async fn stable_tags(db: &PgPool, k: &People, picture: Uuid, root: &str) -> Vec<String> {
+    settle(db, k).await;
+    let first = rows(db, picture).await;
+    PipelineRepository::invalidate(db, &[picture])
+        .await
+        .unwrap();
+    settle(db, k).await;
+    assert_eq!(rows(db, picture).await, first, "no flapping");
+    first
+        .into_iter()
+        .filter(|(t, source)| t.starts_with(root) && source == "grouping")
+        .map(|(t, _)| t)
+        .collect()
+}
+
+/// `min_face_size` is an option of people views only, kept as the client wrote it (feature 44 §4).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn min_face_size_belongs_to_people_views(db: PgPool) {
+    let user = common::seed_user_bare(&db).await;
+    let model = board::people_model(&db, user).await.unwrap().id;
+    let min = json!({"min_face_size": 0.07});
+    let refused = |e: Result<Uuid, AppError>, why: &str| match e {
+        Err(AppError::BadRequest(m)) => assert!(m.contains(why), "{m}"),
+        other => panic!("expected a 400, got {other:?}"),
+    };
+    let main = "not available on the main view";
+    refused(tree(&db, user, model, "People", min.clone()).await, main);
+    tree(&db, user, model, "People", json!({})).await.unwrap();
+    let view = tree(&db, user, model, "Big", min.clone()).await.unwrap();
+    for bad in [0.0, 1.5] {
+        let extra = json!({"min_face_size": bad});
+        refused(tree(&db, user, model, "Bad", extra).await, "min_face_size");
+    }
+
+    let services = TaggingServiceRepository::list_by_owner(&db, user)
+        .await
+        .unwrap();
+    let stored = services.iter().find(|s| s.id == view).unwrap();
+    assert_eq!(stored.config["min_face_size"], 0.07);
+    let primary = services.iter().find(|s| s.id != view).unwrap();
+    assert!(primary.config.get("min_face_size").is_none());
+
+    // The view turned primary must drop the option in the same save.
+    TaggingServiceRepository::delete(&db, user, primary.id)
+        .await
+        .unwrap();
+    let mut cfg = stored.grouping_config().unwrap();
+    cfg.primary = Some(true);
+    refused(
+        grouping::validate_tree(&db, user, Some(view), cfg.clone())
+            .await
+            .map(|_| view),
+        main,
+    );
+    cfg.min_face_size = None;
+    grouping::validate_tree(&db, user, Some(view), cfg)
+        .await
+        .unwrap();
+
+    let (concepts, _) = common::seed_concepts_tree(&db, user, "Kinds", &["Screenshot"], None).await;
+    refused(
+        tree(&db, user, concepts, "Kinds2", min.clone()).await,
+        "people tree option",
+    );
+    let trips = board::NewModel {
+        kind: GroupingKind::Timeline,
+        name: "Trips".into(),
+        requires: vec![],
+        excludes: vec![],
+        settings: None,
+    };
+    let trips = board::create_model(&db, user, trips).await.unwrap().id;
+    refused(
+        tree(&db, user, trips, "Trips", min).await,
+        "people tree option",
+    );
+}
+
+/// A view's minimum hides small automatic people, never one the user placed; the primary and the
+/// solver do not see it (feature 44 §3, §4).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_view_ignores_small_faces_unless_the_user_placed_them(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    person(&db, &k, "Alice", Some(ALICE)).await;
+    let bob = person(&db, &k, "Bob", Some(BOB)).await;
+    let big = tree(
+        &db,
+        k.user,
+        k.model,
+        "Big",
+        json!({"min_face_size": 0.25, "unmatched": "Nobody"}),
+    )
+    .await
+    .unwrap();
+    tree(
+        &db,
+        k.user,
+        k.model,
+        "Alone",
+        json!({"min_face_size": 0.25, "faces_per_picture": {"min": 1, "max": 1}}),
+    )
+    .await
+    .unwrap();
+    let couple = [near(ALICE, STRONG, 100), near(BOB, STRONG, 101)];
+    let (p, f) = pic(&db, &k, "a", &couple).await;
+    resize(&db, f[0], 0.25).await;
+    resize(&db, f[1], 0.125).await;
+    let (tiny, f) = pic(&db, &k, "b", &[near(90, 1.0, 102)]).await;
+    resize(&db, f[0], 0.125).await;
+    let (stranger, f) = pic(&db, &k, "c", &[near(BOB, STRONG, 103), near(91, 1.0, 104)]).await;
+    resize(&db, f[0], 0.125).await;
+    resize(&db, f[1], 0.5).await;
+
+    assert_eq!(
+        stable_tags(&db, &k, p, "People").await,
+        ["People.Alice", "People.Bob"]
+    );
+    assert_eq!(stable_tags(&db, &k, p, "Big").await, ["Big.Alice"]);
+    assert_eq!(stable_tags(&db, &k, p, "Alone").await, ["Alone.Alice"]);
+    assert_eq!(
+        stable_tags(&db, &k, tiny, "People").await,
+        ["People.Unknown"]
+    );
+    assert!(stable_tags(&db, &k, tiny, "Big").await.is_empty());
+    assert_eq!(stable_tags(&db, &k, stranger, "Big").await, ["Big.Nobody"]);
+
+    manual(&db, k.user, p, "People.Bob").await;
+    assert_eq!(
+        stable_tags(&db, &k, p, "Big").await,
+        ["Big.Alice", "Big.Bob"]
+    );
+    assert!(
+        stable_tags(&db, &k, p, "Alone").await.is_empty(),
+        "two people count"
+    );
+    remove(&db, k.user, p, "People.Bob").await;
+    assert_eq!(stable_tags(&db, &k, p, "Big").await, ["Big.Alice"]);
+    assert_eq!(rejected(&db, k.model, p).await, [bob]);
+
+    // Changing the minimum re-tags, and leaves the solution alone.
+    let derived = || async {
+        let mut all: Vec<_> = GroupingRepository::derived(&db, k.model, None)
+            .await
+            .unwrap()
+            .into_iter()
+            .flat_map(|(p, m)| {
+                m.into_iter()
+                    .map(move |m| (p, m.group_id, m.how, m.face_id))
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let before = derived().await;
+    let service = TaggingServiceRepository::get_by_owner_and_id(&db, k.user, big)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut cfg = service.config.clone();
+    cfg["min_face_size"] = json!(0.12);
+    let cfg = ServiceConfig::parse(ServiceType::Grouping, &cfg).unwrap();
+    TaggingServiceRepository::set_config(&db, k.user, big, ServiceType::Grouping, &cfg.to_value())
+        .await
+        .unwrap();
+    TaggingServiceRepository::touch_invalidated(&db, big)
+        .await
+        .unwrap();
+    common::run_pipeline(&db, k.user).await;
+    assert!(
+        rows(&db, stranger)
+            .await
+            .contains(&r("Big.Bob", "grouping"))
+    );
+    assert_eq!(derived().await, before);
+}
+
+/// The people leaves take their own minimum, whatever the views use (feature 44 §5).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn rules_ignore_small_faces_unless_the_user_placed_them(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    person(&db, &k, "Alice", Some(ALICE)).await;
+    let bob = person(&db, &k, "Bob", Some(BOB)).await;
+    let rule = |predicate: Value, tag: &str| json!({"predicate": predicate, "assign_tag": tag});
+    let raw = json!({"rules": [
+        rule(json!({"person": bob}), "R.Bob"),
+        rule(json!({"person": bob, "min_face_size": 0.25}), "R.BigBob"),
+        rule(json!({"not": {"person": bob, "min_face_size": 0.25}}), "R.NoBigBob"),
+        rule(json!({"people_count": {"min": 2, "min_face_size": 0.25}}), "R.TwoBig"),
+    ]});
+    let cfg = ServiceConfig::parse(ServiceType::Rule, &raw).unwrap();
+    TaggingServiceRepository::create(
+        &db,
+        k.user,
+        ServiceType::Rule,
+        &NewService::default(),
+        &cfg.to_value(),
+    )
+    .await
+    .unwrap();
+    let couple = [near(ALICE, STRONG, 100), near(BOB, STRONG, 101)];
+    let (p, f) = pic(&db, &k, "a", &couple).await;
+    resize(&db, f[0], 0.25).await;
+    resize(&db, f[1], 0.125).await;
+    let ruled = || async {
+        settle(&db, &k).await;
+        let all = rows(&db, p).await.into_iter().map(|(t, _)| t);
+        all.filter(|t| t.starts_with("R.")).collect::<Vec<_>>()
+    };
+    assert_eq!(ruled().await, ["R.Bob", "R.NoBigBob"]);
+    edit(&db, &k, p, f[1], Some(PersonChoice::Id(bob))).await;
+    assert_eq!(ruled().await, ["R.BigBob", "R.Bob", "R.TwoBig"]);
+}
+
 /// `GET /grouping-models/{id}/pictures` `state=face_unknown` and `state=pool`.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn face_unknown_and_pool_listings(db: PgPool) {
