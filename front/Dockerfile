@@ -6,7 +6,7 @@ WORKDIR /app
 
 # Copy package.json and pnpm-lock.yaml and install dependencies
 COPY ./front/package.json ./front/pnpm-lock.yaml ./
-RUN npm install -g pnpm && pnpm install
+RUN npm install -g pnpm && pnpm install --frozen-lockfile
 
 # Copy the rest of the application source code
 COPY ./front .
