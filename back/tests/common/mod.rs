@@ -419,8 +419,11 @@ impl Api {
 
     /// The whole router on `settings`, sending `token` as the bearer.
     pub fn with(db: &PgPool, settings: &Arc<Settings>, token: String) -> Self {
-        let app = archypix_back::api::routes(settings.clone())
-            .with_state(test_app_state(db.clone(), settings));
+        Self::on(test_app_state(db.clone(), settings), token)
+    }
+
+    pub fn on(state: AppState, token: String) -> Self {
+        let app = archypix_back::api::routes(state.settings.clone()).with_state(state);
         Self { app, token }
     }
 
@@ -473,16 +476,14 @@ pub async fn seed_user(db: &PgPool, username: &str, password: &str) -> Uuid {
     } else {
         password.to_string()
     };
-    archypix_back::services::users::create_user(
-        db,
+    let new = archypix_back::services::users::NewUser {
         username,
-        &format!("{username}@test.com"),
-        username,
-        &password,
-        false,
-        None,
-        None,
-    )
+        email: &format!("{username}@test.com"),
+        display_name: username,
+        password: &password,
+        ..Default::default()
+    };
+    archypix_back::services::users::create_user(db, new)
     .await
     .unwrap()
     .id

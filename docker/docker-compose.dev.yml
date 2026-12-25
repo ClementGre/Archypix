@@ -112,6 +112,7 @@ services:
       RUST_LOG: info,archypix_resolver=trace
       USE_HTTPS: "false"
       RESOLVER_ADMIN_TOKEN: dev-only-resolver-operator-token
+      REGISTRATION_MODE: open
       TRUSTED_PROXIES: 172.30.0.10
     volumes: *workspace-volumes
     extra_hosts: *backend-extra-hosts

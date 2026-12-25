@@ -3,13 +3,14 @@ use crate::infra::ratelimit;
 use crate::infra::settings::keys;
 use crate::repository::invite::InviteRepository;
 use crate::repository::user::UserRepository;
-use crate::services;
+use crate::services::{self, users::NewUser};
 use crate::state::AppState;
 use archypix_common::client_ip::{ClientIp, ip_bucket};
 use archypix_common::error::AppError;
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
@@ -48,16 +49,7 @@ pub async fn register(
             "Registration is handled by the resolver".to_string(),
         ));
     }
-    // Throttle account-creation spam per client IP (07_security_audit.md §2.2).
-    ratelimit::check_categorized(
-        state.cache.as_ref(),
-        ratelimit::category::REGISTER,
-        &format!("register:{}", ip_bucket(client_ip)),
-        state.settings.get(keys::RATE_LIMIT_REGISTER_MAX),
-        state.settings.get(keys::RATE_LIMIT_REGISTER_WINDOW_SECS),
-        state.settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
-    )
-    .await?;
+    limit_registrations(&state, client_ip).await?;
 
     // Registration mode + invite gate (feature 23 §6). Standalone-only path; the resolver enforces
     // this in resolver deployments.
@@ -65,13 +57,15 @@ pub async fn register(
 
     let user = services::users::create_user(
         &state.db,
-        &payload.username,
-        &payload.email,
-        &payload.display_name,
-        &payload.password,
-        false,
-        Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
-        invited_by.as_deref(),
+        NewUser {
+            username: &payload.username,
+            email: &payload.email,
+            display_name: &payload.display_name,
+            password: &payload.password,
+            invited_by: invited_by.as_deref(),
+            quota_bytes: Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
+            ..Default::default()
+        },
     )
     .await?;
     services::starter::seed_new_user(&state, user.id).await;
@@ -80,6 +74,57 @@ pub async fn register(
         username: user.username,
         email: user.email,
         display_name: user.display_name,
+    }))
+}
+
+/// Throttle account-creation spam per client IP (07_security_audit.md §2.2).
+async fn limit_registrations(state: &AppState, client_ip: IpAddr) -> Result<(), AppError> {
+    ratelimit::check_categorized(
+        state.cache.as_ref(),
+        ratelimit::category::REGISTER,
+        &format!("register:{}", ip_bucket(client_ip)),
+        state.settings.get(keys::RATE_LIMIT_REGISTER_MAX),
+        state.settings.get(keys::RATE_LIMIT_REGISTER_WINDOW_SECS),
+        state.settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct SetupRequest {
+    pub token: String,
+    pub username: String,
+    pub email: String,
+    pub display_name: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetupResponse {
+    pub username: String,
+    pub global_domain: String,
+}
+
+/// `POST /api/public/setup`: the setup link creates this server's administrator (feature 43 §5.2).
+#[tracing::instrument(skip(state, payload), fields(user = %payload.username))]
+pub async fn setup(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    Json(payload): Json<SetupRequest>,
+) -> Result<Json<SetupResponse>, AppError> {
+    limit_registrations(&state, client_ip).await?;
+    let new = NewUser {
+        username: &payload.username,
+        email: &payload.email,
+        display_name: &payload.display_name,
+        password: &payload.password,
+        quota_bytes: Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
+        ..Default::default()
+    };
+    let user = services::setup::claim(&state, &payload.token, new).await?;
+    Ok(Json(SetupResponse {
+        username: user.username,
+        global_domain: state.settings.get(keys::GLOBAL_DOMAIN),
     }))
 }
 

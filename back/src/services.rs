@@ -9,6 +9,7 @@ pub mod jobs;
 pub mod ml;
 pub mod pictures;
 pub mod selection;
+pub mod setup;
 pub mod shares;
 pub mod starter;
 pub mod storage;

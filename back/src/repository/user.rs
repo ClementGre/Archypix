@@ -53,6 +53,28 @@ impl UserRepository {
         .map_err(map_sqlx_error)
     }
 
+    pub async fn any<'e, E>(ex: E) -> Result<bool, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "any!""#)
+            .fetch_one(ex)
+            .await
+            .map_err(map_sqlx_error)
+    }
+
+    /// Hold back every other account creation until the transaction ends.
+    pub async fn lock_table<'e, E>(ex: E) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+            .execute(ex)
+            .await
+            .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     #[tracing::instrument(skip(ex))]
     pub async fn create<'e, E>(
         ex: E,

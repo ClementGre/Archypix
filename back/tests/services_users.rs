@@ -7,62 +7,35 @@ use sqlx::PgPool;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+fn new_user<'a>(
+    username: &'a str,
+    email: &'a str,
+    display_name: &'a str,
+    password: &'a str,
+) -> users::NewUser<'a> {
+    users::NewUser { username, email, display_name, password, ..Default::default() }
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn create_user_rejects_uppercase_username(db: PgPool) {
-    let result = users::create_user(
-        &db,
-        "Alice",
-        "alice@test.com",
-        "Alice",
-        "password",
-        false,
-        None,
-        None,
-    )
+    let result = users::create_user(&db, new_user("Alice", "alice@test.com", "Alice", "password"))
     .await;
     assert!(matches!(result, Err(AppError::BadRequest(_))));
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn create_user_rejects_empty_password(db: PgPool) {
-    let result = users::create_user(
-        &db,
-        "alice",
-        "alice@test.com",
-        "Alice",
-        "",
-        false,
-        None,
-        None,
-    )
+    let result = users::create_user(&db, new_user("alice", "alice@test.com", "Alice", ""))
         .await;
     assert!(matches!(result, Err(AppError::BadRequest(_))));
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn create_user_fails_on_duplicate_username(db: PgPool) {
-    users::create_user(
-        &db,
-        "alice",
-        "alice@test.com",
-        "Alice",
-        "password1",
-        false,
-        None,
-        None,
-    )
+    users::create_user(&db, new_user("alice", "alice@test.com", "Alice", "password1"))
     .await
     .unwrap();
-    let result = users::create_user(
-        &db,
-        "alice",
-        "alice2@test.com",
-        "Alice2",
-        "password2",
-        false,
-        None,
-        None,
-    )
+    let result = users::create_user(&db, new_user("alice", "alice2@test.com", "Alice2", "password2"))
     .await;
     assert!(
         matches!(result, Err(AppError::Conflict(_))),

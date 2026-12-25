@@ -1,4 +1,5 @@
 use crate::domain::user::User;
+use crate::domain::validation;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::{self, keys};
@@ -58,44 +59,62 @@ pub async fn find_local_user_id(
     Ok(found.map(|u| u.id))
 }
 
-/// Create a user. `initial_quota_bytes` seeds the storage quota (feature 22 §2.8) — the
-/// resolver-supplied value or from settings; `None`/`Some(0)` leaves the
-/// quota `NULL` (unlimited).
-#[tracing::instrument(skip(db, password))]
-pub async fn create_user(
-    db: &PgPool,
-    username: &str,
-    email: &str,
-    display_name: &str,
-    password: &str,
-    is_admin: bool,
-    initial_quota_bytes: Option<i64>,
-    invited_by: Option<&str>,
-) -> Result<User, AppError> {
-    if username.trim().is_empty()
-        || !username
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-    {
-        return Err(AppError::BadRequest(
-            "Username must be non-empty and match [a-z0-9_]".to_string(),
-        ));
+/// An account to create.
+#[derive(Clone, Copy, Default)]
+pub struct NewUser<'a> {
+    pub username: &'a str,
+    pub email: &'a str,
+    pub display_name: &'a str,
+    pub password: &'a str,
+    pub is_admin: bool,
+    /// Storage quota (feature 22 §2.8); `None`/`Some(0)`: unlimited.
+    pub quota_bytes: Option<i64>,
+    pub invited_by: Option<&'a str>,
+    /// Refuse with [`gone`] when this backend already has a user (feature 43 §5.2).
+    pub first_user_only: bool,
+}
+
+impl NewUser<'_> {
+    pub fn validate(&self) -> Result<(), AppError> {
+        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+        if self.username.is_empty() || !self.username.chars().all(allowed) {
+            return Err(AppError::BadRequest(
+                "Username must be non-empty and match [a-z0-9_]".to_string(),
+            ));
+        }
+        validation::validate_email(self.email).map_err(AppError::BadRequest)?;
+        validation::validate_password(self.password).map_err(AppError::BadRequest)
     }
-    crate::domain::validation::validate_email(email).map_err(AppError::BadRequest)?;
-    let password_hash = policy_hash(password).await?;
+}
+
+/// The answer to a setup link that no longer works.
+pub fn gone() -> AppError {
+    AppError::Custom(410, serde_json::json!({ "error": "This setup link no longer works" }))
+}
+
+#[tracing::instrument(skip_all, fields(username = %new.username, is_admin = new.is_admin))]
+pub async fn create_user(db: &PgPool, new: NewUser<'_>) -> Result<User, AppError> {
+    new.validate()?;
+    let password_hash = policy_hash(new.password).await?;
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    if new.first_user_only {
+        UserRepository::lock_table(&mut *tx).await?;
+        if UserRepository::any(&mut *tx).await? {
+            return Err(gone());
+        }
+    }
     let user = UserRepository::create(
         &mut *tx,
-        username,
-        email,
-        display_name,
-        is_admin,
-        invited_by,
+        new.username,
+        new.email,
+        new.display_name,
+        new.is_admin,
+        new.invited_by,
     )
     .await?;
     CredentialRepository::upsert_password(&mut *tx, user.id, &password_hash).await?;
-    if let Some(quota) = initial_quota_bytes.filter(|q| *q > 0) {
+    if let Some(quota) = new.quota_bytes.filter(|q| *q > 0) {
         UserStorageRepository::set_quota(&mut *tx, user.id, Some(quota)).await?;
     }
     tx.commit().await.map_err(map_sqlx_error)?;
@@ -105,7 +124,7 @@ pub async fn create_user(
 
 /// Check `password` against the password policy and hash it.
 pub(crate) async fn policy_hash(password: &str) -> Result<String, AppError> {
-    crate::domain::validation::validate_password(password).map_err(AppError::BadRequest)?;
+    validation::validate_password(password).map_err(AppError::BadRequest)?;
     archypix_common::password::hash(password).await
 }
 

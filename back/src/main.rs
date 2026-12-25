@@ -21,8 +21,10 @@ use archypix_back::routines::tag_rename::TagRenameRoutine;
 use archypix_back::routines::unannounce::UnannounceRoutine;
 use archypix_back::infra::s3::Storage;
 use archypix_back::infra::settings::keys;
+use archypix_back::services;
 use archypix_back::state::RoutineEntry;
 use archypix_back::state::{AppState, RoutineRegistry, Routines};
+use archypix_common::registration::RegistrationMode;
 use archypix_common::routine::RoutineStatus;
 use archypix_common::settings::Settings;
 use axum::extract::Request;
@@ -70,7 +72,11 @@ async fn main() -> anyhow::Result<()> {
     archypix_back::services::ml::geo::configure(settings.get(keys::ML_MODELS_DIR).into());
     let db = infra::db::connect(&settings).await?;
     infra::db::run_migrations(&db).await?;
+    settings::drop_shadowed_registration_mode(&settings, &db).await?;
     settings::reload_from_db(&settings, &db).await?;
+    if !settings.get(keys::USE_RESOLVER) && settings.get(keys::REGISTRATION_MODE) == RegistrationMode::Open {
+        tracing::warn!("Registration is open to anyone (registration_mode = open).");
+    }
 
     if settings.get(keys::CORS_ORIGINS).iter().any(|o| o == "*") {
         tracing::warn!(
@@ -154,6 +160,11 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&settings.get(keys::LISTEN_ADDR)).await?;
     info!("Listening on {}", settings.get(keys::LISTEN_ADDR));
+
+    // Not through `tracing`: logs may be exported.
+    if let Some(token) = services::setup::draw(&state).await? {
+        println!("{}", services::setup::message(&settings, &token));
+    }
 
     use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
     const REQUEST_ID: http::HeaderName = http::HeaderName::from_static("x-request-id");

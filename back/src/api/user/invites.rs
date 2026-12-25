@@ -168,15 +168,18 @@ pub struct InvitePreview {
 pub struct RegistrationInfo {
     /// The effective registration mode enforced where signups land (`open`/`invite`/`admin_invite`).
     pub mode: RegistrationMode,
+    /// The server has no account yet: its logs hold the link that creates one (feature 43 §5).
+    pub setup_pending: bool,
 }
 
 /// `GET /api/public/registration-info` — lets the register/profile UIs adapt (invite required? tracking
 /// invites?) without admin auth. Standalone-only; in resolver mode the resolver serves this path.
 #[tracing::instrument(skip(state))]
-pub async fn registration_info(State(state): State<AppState>) -> Json<RegistrationInfo> {
-    Json(RegistrationInfo {
+pub async fn registration_info(State(state): State<AppState>) -> Result<Json<RegistrationInfo>, AppError> {
+    Ok(Json(RegistrationInfo {
         mode: current_mode(&state),
-    })
+        setup_pending: crate::services::setup::is_pending(&state).await?,
+    }))
 }
 
 /// `GET /api/public/invites/{code}` — unauthenticated preview so the register page can show

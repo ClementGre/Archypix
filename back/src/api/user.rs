@@ -28,6 +28,7 @@ pub fn auth_routes() -> Router<AppState> {
 pub fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/register", post(users::register))
+        .route("/setup", post(users::setup))
         .route("/users/{username}", get(users::get_public))
         .route("/invites/{code}", get(invites::preview_invite))
         .route("/registration-info", get(invites::registration_info))

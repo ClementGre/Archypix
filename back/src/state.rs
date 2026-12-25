@@ -10,6 +10,7 @@ use crate::infra::s3::Storage;
 use crate::infra::settings::keys;
 use crate::routines::models::ModelRoutines;
 use crate::services::ml::text::TextEncoder;
+use crate::services::setup::PendingSetup;
 use archypix_common::routine::{RoutineStatus, TriggerAny};
 use archypix_common::client_ip::TrustedProxies;
 use archypix_common::settings::Settings;
@@ -87,6 +88,8 @@ pub struct AppState {
     pub text: Arc<TextEncoder>,
     /// Demo mode only (feature 42): the seed's live status, read by `/archypix-resolver/info`.
     pub demo: Option<crate::services::demo::DemoHandle>,
+    /// The first-setup token, while one is pending (feature 43 §5).
+    pub setup: Arc<PendingSetup>,
 }
 
 impl AppState {
@@ -117,6 +120,7 @@ impl AppState {
             routine_registry,
             text,
             demo: None,
+            setup: Default::default(),
         }
     }
 }

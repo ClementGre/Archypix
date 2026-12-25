@@ -111,7 +111,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(USE_HTTPS, group::IDENTITY).core().default("true").doc("Serve the public api_url (advertised by /archypix-resolver/info) over HTTPS. Set false in local/Docker (HTTP) environments.", "true"),
         SettingSpec::new(PUBLIC_URL, group::IDENTITY).core().nullable().doc("Externally-reachable base URL of this resolver including the /archypix-resolver prefix — what the frontend and browsers use for registration and the fleet dashboard. Defaults to {scheme}://{GLOBAL_DOMAIN}/archypix-resolver; override when the resolver is served on a different host/path than the identity domain.", "https://example.com/archypix-resolver"),
         SettingSpec::new(TRUSTED_PROXIES, group::IDENTITY).core().default("").restart_required().doc(TRUSTED_PROXIES_DOC, "172.30.0.10"),
-        SettingSpec::new(RESOLVER_JWT_SECRET, group::AUTH).secret().doc("Shared HS256 secret authenticating backend→resolver PUSHES (self-register / mapping update / heartbeat) and signing operator dashboard sessions. Every registered backend must set this same value as its RESOLVER_JWT_SECRET.", ""),
+        SettingSpec::new(RESOLVER_JWT_SECRET, group::AUTH).secret().doc("Shared HS256 secret authenticating backend→resolver PUSHES (self-register / mapping update / heartbeat). Every registered backend must set this same value as its RESOLVER_JWT_SECRET.", ""),
         SettingSpec::new(RESOLVER_ADMIN_TOKEN, group::AUTH).secret().nullable().doc("Operator token for the fleet dashboard (plaintext or an argon2 hash). If unset, one is generated and printed to the console ONCE, at the first start. Stored hashed; when set here, it replaces the stored one at start-up and cannot be rotated from the dashboard.", ""),
         SettingSpec::new(CACHE_TTL_SECS, group::CACHE).core().default("3600").doc("username→backend cache TTL (seconds).", "3600"),
         SettingSpec::new(CACHE_MAX_CAPACITY, group::CACHE).core().default("100000").doc("username→backend cache capacity.", "100000"),
@@ -119,7 +119,7 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(SELECTION_STRATEGY, group::PLACEMENT).default("least_users").doc("How a new user is placed across backends (metric strategies read heartbeat metrics).", "least_users"),
         SettingSpec::new(STATIC_BACKEND, group::PLACEMENT).nullable().doc("The pinned back_domain used by the 'static' strategy.", "backend1.example.com"),
         SettingSpec::new(PIN_IMPORTANCE, group::PLACEMENT).default("0").doc("Weight of an invite's instance_pin (metric-units delta; round-robin/static: ≥1 follows the pin).", "100"),
-        SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open").doc("Who may register across the fleet: open (anyone; a single tracking referral link per user), invite (any user mints invitations), admin_invite (only operators/admins mint).", "open"),
+        SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("admin_invite").doc("Who may register across the fleet: open (anyone; a single tracking referral link per user), invite (any user mints invitations), admin_invite (only operators/admins mint).", "open"),
         SettingSpec::new(RATE_LIMIT_LOGIN_MAX, group::RATE_LIMITS).default("10").doc("Max wrong operator tokens per client IP per window, before logins from it are refused.", "10"),
         SettingSpec::new(RATE_LIMIT_LOGIN_WINDOW_SECS, group::RATE_LIMITS).default("300").doc("Operator login rate-limit window (seconds).", "300"),
         SettingSpec::new(RATE_LIMIT_REGISTER_MAX, group::RATE_LIMITS).default("5").doc("Max registrations per client IP per window.", "5"),
@@ -200,6 +200,15 @@ fn validate(s: &Settings) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// At start-up, drop the registration-mode override the environment shadows: it must not come back the day
+/// the variable goes (feature 43 §5.8).
+pub async fn drop_shadowed_registration_mode(s: &Settings, db: &sqlx::PgPool) -> anyhow::Result<()> {
+    if s.is_locked(setting_keys::REGISTRATION_MODE) {
+        crate::repository::delete_setting(db, setting_keys::REGISTRATION_MODE.as_str()).await?;
+    }
+    Ok(())
+}
+
 pub async fn reload_from_db(settings: &Settings, db: &sqlx::PgPool) -> anyhow::Result<()> {
     let overrides = crate::repository::load_settings_overrides(db).await?;
     settings.reload(&overrides)?;
@@ -216,6 +225,7 @@ pub fn test_settings_with(overrides: &[(&str, &str)]) -> Config {
             "RESOLVER_JWT_SECRET",
             "test_resolver_secret_must_be_long_enough_for_hs256",
         ),
+        ("REGISTRATION_MODE", "open"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))

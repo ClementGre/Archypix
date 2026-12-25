@@ -37,9 +37,20 @@ pub mod group {
     pub const DEMO: &str = "Demo";
 }
 
+/// When the setup link is offered (feature 43 §5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, strum::VariantNames, strum::EnumString)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum AdminSetup {
+    Auto,
+    Force,
+    Off,
+}
+archypix_common::wire_enum!(AdminSetup);
+
 /// Typed field handles. The `name` is the snapshot key; the env var is its UPPER_SNAKE.
 pub mod keys {
-    use super::RegistrationMode;
+    use super::{AdminSetup, RegistrationMode};
     use archypix_common::settings::SettingKey;
 
     // ── Server ──
@@ -66,6 +77,8 @@ pub mod keys {
     pub const GLOBAL_DOMAIN: SettingKey<String> = SettingKey::new("global_domain");
     pub const USE_RESOLVER: SettingKey<bool> = SettingKey::new("use_resolver");
     pub const TRUSTED_PROXIES: SettingKey<Vec<String>> = SettingKey::new("trusted_proxies");
+
+    pub const FRONT_URL: SettingKey<Option<String>> = SettingKey::new("front_url");
 
     // ── Resolver ──
     pub const RESOLVER_INTERNAL_URL: SettingKey<String> = SettingKey::new("resolver_internal_url");
@@ -226,6 +239,7 @@ pub mod keys {
     // ── Demo (feature 42) ──
     pub const DEMO_FIXTURE_DIR: SettingKey<Option<String>> = SettingKey::new("demo_fixture_dir");
     pub const DEMO_NAMING_TIMEOUT_SECS: SettingKey<u64> = SettingKey::new("demo_naming_timeout_secs");
+    pub const ADMIN_SETUP: SettingKey<AdminSetup> = SettingKey::new("admin_setup");
     pub const REGISTRATION_MODE: SettingKey<RegistrationMode> =
         SettingKey::new("registration_mode");
 }
@@ -263,6 +277,8 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Shared identity domain — the part after ':' in @user:global_domain. All backends sharing a user namespace must agree. May differ from BACK_DOMAIN (forward /archypix-resolver/ on it to this backend via a reverse proxy).", "example.com"),
         SettingSpec::new(USE_RESOLVER, group::IDENTITY).core().restart_required()
             .doc("Whether multiple backends share GLOBAL_DOMAIN behind a resolver. false = standalone (serves its own /archypix-resolver/resolve + enforces registration locally); true = a resolver owns resolution and routes lookups + new-user registration across the pool.", "true"),
+        SettingSpec::new(FRONT_URL, group::IDENTITY).core().nullable()
+            .doc("Address of the web app, path prefix included, for the setup link printed at the first start. Unset: the first CORS_ORIGINS entry that is not '*'.", "https://photos.example.com"),
         SettingSpec::new(TRUSTED_PROXIES, group::IDENTITY).core().default("").restart_required()
             .doc(archypix_common::client_ip::TRUSTED_PROXIES_DOC, "172.30.0.10"),
 
@@ -435,7 +451,9 @@ pub fn registry() -> Vec<SettingSpec> {
             .doc("Default probability of a learned concept probe.", "0.5"),
 
         // ── Registration ──
-        SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("open")
+        SettingSpec::new(ADMIN_SETUP, group::REGISTRATION).core().default("auto")
+            .doc("The setup link printed at start-up, which creates an administrator (feature 43 §5): auto (while this backend has no user), force (always, to recover from a lost administrator), off.", "auto"),
+        SettingSpec::new(REGISTRATION_MODE, group::REGISTRATION).default("admin_invite")
             .doc("Who may register — **standalone mode only** (behind a resolver the resolver's own registration_mode is authoritative): open (anyone), invite (any user mints invites), admin_invite (only admins mint).", "open"),
         SettingSpec::new(STARTER_PACK, group::REGISTRATION).default("years,timeline,people,kinds,videos,portraits,library")
             .doc("Starter pieces seeded into a new account (feature 41 §2): years, timeline, people, kinds, videos, portraits, library. Empty seeds nothing.", "years,library"),
@@ -479,6 +497,13 @@ pub fn content_buckets(s: &Settings) -> [String; 5] {
 /// Demo mode (feature 42): a fixture folder is configured.
 pub fn demo_mode(s: &Settings) -> bool {
     s.get(keys::DEMO_FIXTURE_DIR).is_some_and(|d| !d.trim().is_empty())
+}
+
+/// Where the setup page is, when known: `FRONT_URL`, else the first explicit CORS origin.
+pub fn front_url(s: &Settings) -> Option<String> {
+    let origin = || s.get(keys::CORS_ORIGINS).into_iter().find(|o| o != "*");
+    let url = s.get(keys::FRONT_URL).or_else(origin)?;
+    Some(url.trim_end_matches('/').to_string())
 }
 
 pub fn public_base_url(s: &Settings) -> String {
@@ -561,6 +586,15 @@ pub fn load_env_only() -> anyhow::Result<Arc<Settings>> {
     let settings = Settings::load(&registry(), &HashMap::new())?;
     validate(&settings)?;
     Ok(Arc::new(settings))
+}
+
+/// At start-up, drop the registration-mode override the environment shadows: it must not come back the day
+/// the variable goes (feature 43 §5.8).
+pub async fn drop_shadowed_registration_mode(settings: &Settings, db: &sqlx::PgPool) -> anyhow::Result<()> {
+    if settings.is_locked(keys::REGISTRATION_MODE) {
+        AppSettingsRepository::delete(db, keys::REGISTRATION_MODE.as_str()).await?;
+    }
+    Ok(())
 }
 
 /// Merge in the DB runtime overrides and publish (after the DB is connected).
@@ -727,6 +761,7 @@ pub fn test_settings_with(overrides: &[(&str, &str)]) -> Arc<Settings> {
         ("S3_ENDPOINT", "http://localhost:9000"),
         ("S3_ACCESS_KEY", "minioadmin"),
         ("S3_SECRET_KEY", "minioadmin"),
+        ("REGISTRATION_MODE", "open"),
         ("PIPELINE_DEBOUNCE_MS", "0"),
         ("TASK_QUEUE_CONCURRENCY", "1"),
     ]

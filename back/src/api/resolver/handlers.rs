@@ -2,7 +2,7 @@ use crate::api::middleware::auth_resolver::AuthResolver;
 use crate::api::resolver::models::{CreateUserRequest, UserResponse};
 use crate::infra::settings::keys;
 use crate::repository::user::UserRepository;
-use crate::services;
+use crate::services::{self, users::NewUser};
 use crate::state::AppState;
 use archypix_common::error::AppError;
 use axum::extract::{Path, State};
@@ -28,13 +28,15 @@ pub async fn create_user(
 ) -> Result<Json<UserResponse>, AppError> {
     let user = services::users::create_user(
         &state.db,
-        &payload.username,
-        &payload.email,
-        &payload.display_name,
-        &payload.password,
-        false,
-        Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
-        payload.invited_by.as_deref(),
+        NewUser {
+            username: &payload.username,
+            email: &payload.email,
+            display_name: &payload.display_name,
+            password: &payload.password,
+            invited_by: payload.invited_by.as_deref(),
+            quota_bytes: Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
+            ..Default::default()
+        },
     )
     .await?;
     services::starter::seed_new_user(&state, user.id).await;

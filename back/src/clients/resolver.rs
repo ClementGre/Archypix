@@ -201,17 +201,20 @@ impl ResolverClient {
     /// Reserve `username` for this backend; `Conflict` when another one has it.
     /// No-op when `use_resolver=false`.
     #[tracing::instrument(skip(self), fields(otel.kind = "client", username = %username, back_domain = %self.settings.get(keys::BACK_DOMAIN)))]
-    pub async fn update_mapping(&self, username: &str) -> Result<(), AppError> {
+    pub async fn reserve_username(&self, username: &str) -> Result<(), AppError> {
         if !self.settings.get(keys::USE_RESOLVER) {
             return Ok(());
         }
-        debug!("resolver: update_mapping");
+        debug!("resolver: reserve_username");
 
         let request = self.push(Method::POST, "/api/update")?.json(&UpdateMappingRequest {
             username: username.to_string(),
             back_domain: self.settings.get(keys::BACK_DOMAIN).clone(),
         });
-        send(request, "update_mapping").await?;
+        send(request, "reserve_username").await.map_err(|e| match e {
+            AppError::Conflict(_) => AppError::Conflict(format!("Username '{username}' is already taken")),
+            e => e,
+        })?;
         Ok(())
     }
 }

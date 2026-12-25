@@ -19,6 +19,7 @@ use crate::services::grouping::board::{self, GroupEdit};
 use crate::services::grouping::faces::{self, FaceEdit, PersonChoice};
 use crate::services::pictures::UploadMetadata;
 use crate::services::shares::public::PublicShareInput;
+use crate::services::users::NewUser;
 use crate::services::{self, starter, user_settings};
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -205,7 +206,14 @@ async fn seed_steps(
     for (role, u) in &m.users {
         let password = u.password.clone().unwrap_or_else(|| Uuid::new_v4().simple().to_string());
         let email = format!("{}@{}", u.username, state.settings.get(keys::GLOBAL_DOMAIN));
-        let user = services::users::create_user(&state.db, &u.username, &email, &u.display_name, &password, false, None, None)
+        let new = NewUser {
+            username: &u.username,
+            email: &email,
+            display_name: &u.display_name,
+            password: &password,
+            ..Default::default()
+        };
+        let user = services::users::create_user(&state.db, new)
             .await
             .map_err(keep(&all))?;
         all.push(user.id);

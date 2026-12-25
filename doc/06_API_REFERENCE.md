@@ -172,7 +172,7 @@ Passwords
 must be at least 8 characters and the email must be syntactically valid (`400` otherwise). Rate-limited per client IP on
 both (`RATE_LIMIT_REGISTER_*`, `429` past the window).
 
-**Registration mode (feature 23 §6).** The current `registration_mode` runtime setting gates signup: `open` (no invite), `invite` / `admin_invite`
+**Registration mode (feature 23 §6).** The current `registration_mode` runtime setting (default `admin_invite`) gates signup: `open` (no invite), `invite` / `admin_invite`
 (a valid `invite_code` is required — `400` otherwise). Standalone backends enforce this here; behind a resolver the resolver enforces it and this
 route
 is not the one the frontend hits. A redeemed invite's minter becomes the new user's `invited_by` (the invitation graph, §6 `/me/invitations`).
@@ -207,6 +207,21 @@ is not the one the frontend hits. A redeemed invite's minter becomes the new use
 
 ---
 
+### `POST /api/public/setup`
+
+Create this backend's first administrator with the one-time token of the setup link it printed in its logs (feature 43 §5). Served by the backend
+itself, behind a resolver too, where the username is reserved at the resolver first. The registration mode does not apply. Counts in the registration
+rate limit.
+
+**Auth:** None (the token)
+
+**Request:** `{ token, username, email, display_name, password }` (strings) · **Response `200`:** `{ username: string, global_domain: string }`
+
+**Errors:** `403` wrong token; `410` no link is pending, or this backend already has a user; `400` invalid field; `409` username or email taken; `429`.
+After any error but `410` the link still works.
+
+---
+
 ### `GET /api/public/users/{username}`
 
 Get a user's public profile.
@@ -233,7 +248,8 @@ invites?)
 without admin auth. A standalone backend reports its own `registration_mode`; behind a resolver the resolver serves this path with the resolver's
 mode.
 
-**Auth:** None · **Response `200`:** `{ mode: "open" | "invite" | "admin_invite" }`
+**Auth:** None · **Response `200`:** `{ mode: "open" | "invite" | "admin_invite", setup_pending: boolean }`. `setup_pending` (absent from a resolver's
+answer): the server has no account yet, its logs hold the link that creates one.
 
 ### `GET /api/public/invites/{code}`
 

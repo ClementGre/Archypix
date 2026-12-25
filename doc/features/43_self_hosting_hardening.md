@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-**Operator token (§3), rate limits and client IP (§4) built**; first setup (§5) approved, not built. Three gaps found while writing the v1.0 self-hosting docs (website repo,
+**Built.** Three gaps found while writing the v1.0 self-hosting docs (website repo,
 `content/docs/self-hosting/`). Each was checked in the code (§1).
 
 ## 1. Problems (verified)
@@ -171,7 +171,7 @@ keys on it.
 
 ## 5. First setup: one-time link, closed registration
 
-Status: **approved, not built**. Goal: `docker compose up`, open the link shown in the logs, choose a username and
+Status: **built**. Goal: `docker compose up`, open the link shown in the logs, choose a username and
 password, done. No command to run, and nobody can get there first.
 
 ### 5.1 Principle
@@ -353,12 +353,12 @@ A fresh install has no users when the migration runs, so it gets the closed defa
 6. [x] Login failures-only, two buckets, `Cache` read primitive, `RATE_LIMIT_LOGIN_USER_MAX` (§4.5);
    drop the demo's `RATE_LIMIT_LOGIN_MAX` override.
 7. [x] Resolver: `ConnectInfo`, in-memory limiter, register limit + settings (§4.5).
-8. [ ] Backend, link: `ADMIN_SETUP`, `FRONT_URL` (and in the compose files), token in `AppState`, printed
+8. [x] Backend, link: `ADMIN_SETUP`, `FRONT_URL` (and in the compose files), token in `AppState`, printed
    only with no user or under `force` (§5.1, 5.4, 5.6, 5.7).
-9. [ ] Backend, claim: `POST /api/public/setup`, `first_user_only` in `create_user` with the table lock,
+9. [x] Backend, claim: `POST /api/public/setup`, `first_user_only` in `create_user` with the table lock,
    `setup_pending` (§5.2).
-10. [ ] Backend + resolver: username reservation (§5.5).
-11. [ ] Backend + resolver: `admin_invite` by default, the two migrations, the boot log; set `open`
+10. [x] Backend + resolver: username reservation (§5.5).
+11. [x] Backend + resolver: `admin_invite` by default, the two migrations, the boot log; set `open`
     explicitly in test settings and the dev compose (§5.8).
 12. [x] Frontend, setup: `AccountFields` shared with the register page, `/setup`, the hint on login and
     register (§5.3).

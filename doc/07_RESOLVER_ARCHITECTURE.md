@@ -62,7 +62,7 @@ via `config.get(setting_keys::X)`. **Core** fields (env-only): DB connection, `G
 `X-Forwarded-For` gives the client address, feature 43 §4; an unparsable entry refuses start-up). `RESOLVER_JWT_SECRET` and a plaintext `RESOLVER_ADMIN_TOKEN`
 must have 24 characters and not be an example value (`common::secrets`). **Runtime**
 (DB-editable from the dashboard, hot): `CORS_ORIGINS`, `SELECTION_STRATEGY`, `STATIC_BACKEND`,
-`PIN_IMPORTANCE`, `REGISTRATION_MODE`, `RATE_LIMIT_{REGISTER,LOGIN}_MAX` / `_WINDOW_SECS`, `DELEGATION_STALE_SECS`, `STALE_PRUNE_INTERVAL_SECS`,
+`PIN_IMPORTANCE`, `REGISTRATION_MODE` (default `admin_invite`, feature 43 §5.8), `RATE_LIMIT_{REGISTER,LOGIN}_MAX` / `_WINDOW_SECS`, `DELEGATION_STALE_SECS`, `STALE_PRUNE_INTERVAL_SECS`,
 `INVITE_CLEANUP_INTERVAL_SECS`. Overrides live in `resolver_settings`; `PATCH` rebuilds the snapshot.
 
 ## D) Database schema (SQLx migrations, `resolver/migrations/`)

@@ -55,12 +55,6 @@ impl RegistrationMode {
     }
 }
 
-impl Default for RegistrationMode {
-    fn default() -> Self {
-        RegistrationMode::Open
-    }
-}
-
 /// Number of base36 characters in a generated invite code — short enough to type/read (`abc-def-ghi`).
 pub const INVITE_CODE_LEN: usize = 9;
 

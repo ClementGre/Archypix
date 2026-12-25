@@ -9,7 +9,7 @@ use crate::infra::settings::keys;
 use crate::repository::admin::AdminRepository;
 use crate::repository::share::{IncomingShareRepository, OutgoingShareRepository};
 use crate::repository::user::UserRepository;
-use crate::services;
+use crate::services::{self, users::NewUser};
 use crate::state::AppState;
 use archypix_common::error::AppError;
 use axum::extract::{Path, Query, State};
@@ -40,13 +40,15 @@ pub async fn create_user(
 ) -> Result<Json<AdminUserResponse>, AppError> {
     let user = services::users::create_user(
         &state.db,
-        &payload.username,
-        &payload.email,
-        &payload.display_name,
-        &payload.password,
-        payload.is_admin.unwrap_or(false),
-        Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
-        None,
+        NewUser {
+            username: &payload.username,
+            email: &payload.email,
+            display_name: &payload.display_name,
+            password: &payload.password,
+            is_admin: payload.is_admin.unwrap_or(false),
+            quota_bytes: Some(state.settings.get(keys::DEFAULT_STORAGE_QUOTA_BYTES)),
+            ..Default::default()
+        },
     )
     .await?;
     services::starter::seed_new_user(&state, user.id).await;

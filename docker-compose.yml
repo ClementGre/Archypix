@@ -117,6 +117,8 @@ services:
       BACK_DOMAIN: ${BACK_DOMAIN}
       GLOBAL_DOMAIN: ${GLOBAL_DOMAIN}
       CORS_ORIGINS: ${CORS_ORIGINS}
+      # The web app's address, for the setup link printed at the first start.
+      FRONT_URL: https://${FRONT_DOMAIN}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       FEDERATION_ALLOWED_PRIVATE_NETWORKS: ${FEDERATION_ALLOWED_PRIVATE_NETWORKS:-}
       USE_RESOLVER: "false"

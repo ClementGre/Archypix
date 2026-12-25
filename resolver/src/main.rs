@@ -1,3 +1,4 @@
+use archypix_common::registration::RegistrationMode;
 use archypix_resolver::config::{Config, setting_keys as sk};
 use archypix_resolver::services::operator;
 use archypix_resolver::state::AppState;
@@ -52,7 +53,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     info!("Database:       {}", config::database_url_masked(&config));
 
     let db = connect(&config).await?;
+    config::drop_shadowed_registration_mode(&config, &db).await?;
     config::reload_from_db(&config, &db).await?;
+    if config.get(sk::REGISTRATION_MODE) == RegistrationMode::Open {
+        tracing::warn!("Registration is open to anyone (registration_mode = open).");
+    }
 
     operator::ensure_seeded(&db, &config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
 

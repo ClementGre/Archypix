@@ -231,14 +231,14 @@ docker compose up -d
 Set `TAG` in `.env` to a release (e.g. `0.3.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
 bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
 
-**First administrator.** Register your account in the web app, then promote it (use your `DB_USER` if you changed it):
+**First administrator.** While it has no account, the backend prints a setup link in its logs at each start. Open it to create your administrator:
 
 ```bash
-docker compose exec postgres psql -U archypix -d archypix \
-  -c "UPDATE users SET is_admin = true WHERE username = 'your-username';"
+docker compose logs backend
 ```
 
-Log in again to reach the admin dashboard. Registration is **open** by default: switch it to invite-only there if your instance is public.
+Registration is then **closed**: invite people from the admin dashboard, or open registration there. If you lose your administrator, set
+`ADMIN_SETUP: force` on the `backend` service and restart it for a new link, then remove the variable.
 
 **Image recognition.** The worker (on first start) and the backend (on first use) download their models from Hugging Face into the `ml_models`
 volume, about 1.8 GB in total. To run without it, set `ML_ENABLED: "false"` on the `worker` service and turn `ml_enabled` off in the admin

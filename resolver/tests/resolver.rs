@@ -387,7 +387,7 @@ async fn selection_static_uses_configured_backend(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn registration_open_ignores_absent_and_invalid_code(db: PgPool) {
-    let c = cfg(&[]); // registration_mode defaults to open
+    let c = cfg(&[]);
     let auth = registration::authorize(&db, &c, None).await.unwrap();
     assert!(auth.invite.is_none());
     // Unknown code in Open mode is ignored (not an error).
@@ -553,9 +553,9 @@ async fn operator_seed_and_login(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn settings_env_locks_and_db_override_wins_when_unlocked(_db: PgPool) {
     // Unset → default.
-    let base = cfg(&[]);
+    let base = cfg(&[("REGISTRATION_MODE", "")]);
     assert_eq!(base.get(sk::PIN_IMPORTANCE), 0);
-    assert_eq!(base.get(sk::REGISTRATION_MODE), RegistrationMode::Open);
+    assert_eq!(base.get(sk::REGISTRATION_MODE), RegistrationMode::AdminInvite);
 
     // Env-set → locked. A PATCH (validate_override) is rejected before it can reach the DB.
     let locked = cfg(&[("SELECTION_STRATEGY", "least_pictures")]);
@@ -938,4 +938,28 @@ async fn a_signup_reserves_its_username(db: PgPool) {
     let (a, b) = tokio::join!(signup("a@test.com"), signup("b@test.com"));
     assert_eq!([a.min(b), a.max(b)], [200, 400]);
     assert!(repository::is_mapped_to(&db, "alice", "b1.example.com").await.unwrap());
+}
+
+/// A fleet that has users keeps the open registration it relied on, unless the environment decides.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_existing_fleet_keeps_its_registration_mode(db: PgPool) {
+    let c = cfg(&[("REGISTRATION_MODE", "")]);
+    let migrate = async || {
+        sqlx::raw_sql(include_str!("../migrations/0004_registration_default.up.sql"))
+            .execute(&db)
+            .await
+            .unwrap();
+        config::reload_from_db(&c, &db).await.unwrap();
+        c.get(sk::REGISTRATION_MODE)
+    };
+    assert_eq!(migrate().await, RegistrationMode::AdminInvite);
+    repository::upsert_backend(&db, "b1.example.com", false, "http://b1", None).await.unwrap();
+    assert!(repository::claim_username(&db, "alice", "b1.example.com").await.unwrap());
+    assert_eq!(migrate().await, RegistrationMode::Open);
+
+    config::drop_shadowed_registration_mode(&c, &db).await.unwrap();
+    assert_eq!(repository::load_settings_overrides(&db).await.unwrap().len(), 1);
+    let env = cfg(&[("REGISTRATION_MODE", "invite")]);
+    config::drop_shadowed_registration_mode(&env, &db).await.unwrap();
+    assert!(repository::load_settings_overrides(&db).await.unwrap().is_empty());
 }
