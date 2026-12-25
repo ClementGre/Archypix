@@ -18,7 +18,7 @@ backend.rs           — BackendClient (one per backend): two separate HTTP clie
                        per-instance JWT token cache (refreshed 30 s before expiry);
                        claim_next_job / complete_job / fail_job /
                        download_presigned (streaming) / upload_presigned
-peer.rs              — the guarded read of a URL another instance named, and the claim's `peer_read`
+peer.rs              — the guarded read of a URL another instance named
 tool.rs              — command() / run(): the child processes that open untrusted media
 
 jobs.rs              — run_job_loop(): shared semaphore → poll → spawn; dispatch(); `Ml` (loaded engines +

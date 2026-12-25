@@ -4,10 +4,9 @@
 
 use crate::error::{Result, WorkerError};
 use archypix_common::net_guard::AddressGuard;
-use archypix_common::transfer::ClaimJobResponse;
+use archypix_common::transfer::PeerRead;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Client, Url, redirect};
-use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -15,27 +14,11 @@ const MAX_REDIRECTS: usize = 3;
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Present on a claim whose `presigned_read` comes from another instance.
-#[derive(Debug, Clone, Deserialize)]
-pub struct PeerRead {
-    /// The backend's `FEDERATION_ALLOWED_PRIVATE_NETWORKS`.
-    pub allowed_networks: Vec<String>,
-    pub https_only: bool,
-}
-
-#[derive(Deserialize)]
-pub struct Claim {
-    #[serde(flatten)]
-    pub job: ClaimJobResponse,
-    /// Absent: the file is in the backend's own storage, wherever that is.
-    #[serde(default)]
-    pub peer_read: Option<PeerRead>,
-}
-
 /// The file a job reads.
 #[derive(Debug)]
 pub struct ReadUrl {
     pub url: String,
+    /// `None`: the file is in the backend's own storage, wherever that is.
     pub peer: Option<PeerRead>,
 }
 
@@ -138,6 +121,7 @@ impl Resolve for Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use archypix_common::transfer::ClaimJobResponse;
     use axum::extract::RawQuery;
     use axum::response::Redirect;
     use axum::routing::get as route;
@@ -246,18 +230,18 @@ mod tests {
             },
             "presigned_read": "https://a.test/x", "presigned_writes": {}, "claim_token": id,
         });
-        let own: Claim = serde_json::from_value(claim.clone()).unwrap();
+        let own: ClaimJobResponse = serde_json::from_value(claim.clone()).unwrap();
         assert!(own.peer_read.is_none());
-        assert_eq!(own.job.presigned_read.as_deref(), Some("https://a.test/x"));
+        assert_eq!(own.presigned_read.as_deref(), Some("https://a.test/x"));
 
         claim["peer_read"] =
             serde_json::json!({"allowed_networks": ["10.0.0.0/8"], "https_only": true});
-        let peers: Claim = serde_json::from_slice(claim.to_string().as_bytes()).unwrap();
+        let peers: ClaimJobResponse = serde_json::from_slice(claim.to_string().as_bytes()).unwrap();
         let rules = peers.peer_read.unwrap();
         assert_eq!((rules.allowed_networks.len(), rules.https_only), (1, true));
 
         // Rules that cannot be read fail the claim: never a fallback to the unguarded client.
         claim["peer_read"] = serde_json::json!({});
-        assert!(serde_json::from_value::<Claim>(claim).is_err());
+        assert!(serde_json::from_value::<ClaimJobResponse>(claim).is_err());
     }
 }

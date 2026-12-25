@@ -6,9 +6,9 @@ use crate::backend::BackendClient;
 use crate::config::Config;
 use crate::error::WorkerError;
 use crate::observability;
-use crate::peer::{Claim, ReadUrl};
+use crate::peer::ReadUrl;
 use archypix_common::job::{JobConfig, JobType};
-use archypix_common::transfer::{JobOutcome, JobProduct, PictureWork};
+use archypix_common::transfer::{ClaimJobResponse, JobOutcome, JobProduct, PictureWork};
 use archypix_ml::Engines;
 use opentelemetry::trace::TraceContextExt;
 use std::sync::{Arc, OnceLock};
@@ -105,9 +105,9 @@ pub async fn run_job_loop(
                 drop((permit, ml_slot));
                 sleep(Duration::from_millis(config.poll_interval_ms)).await;
             }
-            Ok(Some(claim)) => {
-                let job_id = claim.job.job_id;
-                let job_type = claim.job.job_type.clone();
+            Ok(Some(job)) => {
+                let job_id = job.job_id;
+                let job_type = job.job_type.clone();
                 let client_clone = client.clone();
                 let ml = ml.clone();
                 // Only an ML job keeps the ML slot; any other releases it now.
@@ -115,7 +115,7 @@ pub async fn run_job_loop(
 
                 tokio::spawn(async move {
                     info!(job_id = %job_id, %job_type, "starting job");
-                    dispatch(client_clone.as_ref(), claim, &ml).await;
+                    dispatch(client_clone.as_ref(), job, &ml).await;
                     drop((permit, ml_slot));
                 });
                 // No sleep — immediately compete for the next slot so burst workloads
@@ -134,14 +134,13 @@ pub async fn run_job_loop(
 ///
 /// Errors are reported to the backend via `fail_job` before returning.
 /// The function itself is infallible — callers never need to check its result.
-async fn dispatch(client: &BackendClient, claim: Claim, ml: &Ml) {
-    let Claim { job, peer_read } = claim;
+async fn dispatch(client: &BackendClient, job: ClaimJobResponse, ml: &Ml) {
     let job_id = job.job_id;
     let job_type = job.job_type.clone();
     let claim_token = job.claim_token;
     let read = job.presigned_read.map(|url| ReadUrl {
         url,
-        peer: peer_read,
+        peer: job.peer_read,
     });
     let presigned_writes = job.presigned_writes;
     let mime_type = job.mime_type;

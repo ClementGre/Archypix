@@ -2,9 +2,11 @@ use crate::auth::generate_token;
 use crate::config::{BackendConfig, Config};
 use crate::error::{Result, WorkerError};
 use crate::observability;
-use crate::peer::{self, Claim, ReadUrl};
+use crate::peer::{self, ReadUrl};
 use archypix_common::job::JobType;
-use archypix_common::transfer::{ClaimQuery, JobOutcome, JobProduct, JobResponse};
+use archypix_common::transfer::{
+    ClaimJobResponse, ClaimQuery, JobOutcome, JobProduct, JobResponse,
+};
 use futures_util::StreamExt;
 use reqwest::Client;
 use std::sync::{Arc, Mutex};
@@ -92,7 +94,7 @@ impl BackendClient {
     }
 
     /// Attempt to claim the next pending job of `types`. Returns `None` if no job is available.
-    pub async fn claim_next_job(&self, types: &[JobType]) -> Result<Option<Claim>> {
+    pub async fn claim_next_job(&self, types: &[JobType]) -> Result<Option<ClaimJobResponse>> {
         let token = self.get_or_refresh_token()?;
         let url = format!(
             "{}/api/worker/jobs/next",
@@ -119,10 +121,9 @@ impl BackendClient {
         if body.as_ref() == b"null" || body.is_empty() {
             return Ok(None);
         }
-        let claim = serde_json::from_slice::<Claim>(&body)?;
-        let job = &claim.job;
+        let job = serde_json::from_slice::<ClaimJobResponse>(&body)?;
         debug!(job_id = %job.job_id, job_type = %job.job_type, backend = %self.back_domain, "claimed job");
-        Ok(Some(claim))
+        Ok(Some(job))
     }
 
     /// Report a job's terminal response — the only way a claimed job ends (04 §"Job response").
