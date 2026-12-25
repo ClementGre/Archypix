@@ -2,13 +2,10 @@ import axios from 'axios'
 import {apiClient} from './client'
 import {getResolverInfo, resolveConnection} from './resolve'
 import {GLOBAL_DOMAIN} from '@/lib/constants'
+import type {AccountForm} from '@/lib/schemas'
 import {type AuthUser, useAuthStore} from '@/stores/auth'
 
-export interface RegisterPayload {
-    username: string
-    email: string
-    display_name: string
-    password: string
+export interface RegisterPayload extends AccountForm {
     /** Invite code from a `/register?invite=…` link (required in invite modes, optional pinning in open). */
     invite_code?: string
 }
@@ -60,6 +57,15 @@ export async function logout(): Promise<void> {
 export async function register(payload: RegisterPayload, domain: string = GLOBAL_DOMAIN): Promise<void> {
     const {api_url} = await getResolverInfo(domain)
     await axios.post(`${api_url}/api/public/register`, payload)
+}
+
+/** Create a new server's administrator with its setup token (feature 43 §5.2); `server` is the backend itself. */
+export async function setupServer(
+    server: string,
+    body: AccountForm & { token: string },
+): Promise<{ username: string; global_domain: string }> {
+    const {data} = await axios.post(`${server}/api/public/setup`, body)
+    return data
 }
 
 /** Change the password: every session ends, this one continues on the returned token pair. */

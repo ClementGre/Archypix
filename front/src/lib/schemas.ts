@@ -34,13 +34,15 @@ export const loginFormSchema = z.object({
 })
 export type LoginForm = z.infer<typeof loginFormSchema>
 
-export const registerFormSchema = z.object({
+export const accountFormSchema = z.object({
     username: usernameSchema,
-    instance: domainSchema,
     display_name: z.string().min(1, 'Display name is required'),
     email: z.email('Enter a valid email address'),
     password: passwordSchema,
 })
+export type AccountForm = z.infer<typeof accountFormSchema>
+
+export const registerFormSchema = accountFormSchema.extend({instance: domainSchema})
 export type RegisterForm = z.infer<typeof registerFormSchema>
 
 export const changePasswordFormSchema = z.object({

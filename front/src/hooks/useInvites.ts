@@ -3,12 +3,14 @@ import {getInvitations, getRegistrationInfo, listInvites, mintInvite, revokeInvi
 import {queryKeys} from '@/lib/constants'
 import {useAuthStore} from '@/stores/auth'
 
-/** Effective registration mode where this user's signups land (their instance / the resolver). */
-export function useRegistrationInfo() {
-    const instance = useAuthStore((s) => s.instance)
+/** Effective registration mode where signups land: on `domain`, else on this user's instance (or its resolver). */
+export function useRegistrationInfo(domain?: string) {
+    const own = useAuthStore((s) => s.instance)
+    const instance = domain ?? own
     return useQuery({
         queryKey: ['registration-info', instance],
         queryFn: () => getRegistrationInfo(instance ?? undefined),
+        retry: false,
         staleTime: 5 * 60_000,
     })
 }

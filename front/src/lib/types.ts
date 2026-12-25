@@ -1414,6 +1414,8 @@ export type RegistrationMode = 'open' | 'invite' | 'admin_invite'
 
 export interface RegistrationInfo {
     mode: RegistrationMode
+    /** A standalone server without any account, waiting for its setup link (feature 43 §5). */
+    setup_pending?: boolean
 }
 
 export interface Invite {

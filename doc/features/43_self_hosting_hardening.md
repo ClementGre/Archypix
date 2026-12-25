@@ -359,7 +359,7 @@ A fresh install has no users when the migration runs, so it gets the closed defa
 10. [ ] Backend + resolver: username reservation (§5.5).
 11. [ ] Backend + resolver: `admin_invite` by default, the two migrations, the boot log; set `open`
     explicitly in test settings and the dev compose (§5.8).
-12. [ ] Frontend, setup: `AccountFields` shared with the register page, `/setup`, the hint on login and
+12. [x] Frontend, setup: `AccountFields` shared with the register page, `/setup`, the hint on login and
     register (§5.3).
 13. [ ] Frontend, notice: *Registration is open to anyone* in the admin settings and the fleet dashboard
     (§5.8).

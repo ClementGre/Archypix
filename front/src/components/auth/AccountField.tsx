@@ -4,16 +4,17 @@ import type {UseFormRegisterReturn} from 'react-hook-form'
 import {Label} from '@/components/ui/label'
 import {GLOBAL_DOMAIN, NOT_A_LOGIN} from '@/lib/constants'
 
-/** The `@username:instance` field of login and registration; the instance is edited on click, unless
+/** The `@username:instance` field of login, registration and setup; the instance is edited on click, unless
  *  the username field already holds a full handle. */
-export function AccountField({username, instance, instanceValue, isHandle = false, error}: {
+export function AccountField({username, instance, isHandle = false, error}: {
     username: UseFormRegisterReturn
-    instance: UseFormRegisterReturn
-    instanceValue: string
+    /** Absent: the instance is fixed, only the name is asked. */
+    instance?: { field: UseFormRegisterReturn; value: string }
     isHandle?: boolean
     error?: string
 }) {
     const [editing, setEditing] = useState(false)
+    const shown = isHandle ? undefined : instance
     const typing = {autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false}
 
     return (
@@ -30,17 +31,17 @@ export function AccountField({username, instance, instanceValue, isHandle = fals
                     {...typing}
                     {...username}
                 />
-                {!isHandle && <span className="select-none text-muted-foreground">:</span>}
-                {isHandle ? null : editing ? (
+                {shown && <span className="select-none text-muted-foreground">:</span>}
+                {!shown ? null : editing ? (
                     <input
                         aria-label="Instance"
                         autoFocus
                         className="w-44 bg-transparent text-right text-muted-foreground outline-none"
                         {...NOT_A_LOGIN}
                         {...typing}
-                        {...instance}
+                        {...shown.field}
                         onBlur={(e) => {
-                            void instance.onBlur(e)
+                            void shown.field.onBlur(e)
                             setEditing(false)
                         }}
                     />
@@ -51,7 +52,7 @@ export function AccountField({username, instance, instanceValue, isHandle = fals
                         className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
                         title="Change instance"
                     >
-                        {instanceValue || GLOBAL_DOMAIN}
+                        {shown.value || GLOBAL_DOMAIN}
                         <Pencil className="h-3 w-3"/>
                     </button>
                 )}

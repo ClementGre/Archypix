@@ -87,7 +87,7 @@ apiClient.interceptors.response.use(
 
 const DEMO_READ_ONLY = 'This demo is read-only'
 
-function isDemoReadOnly(error: unknown): boolean {
+export function isDemoReadOnly(error: unknown): boolean {
     return axios.isAxiosError(error) && error.response?.status === 403
         && (error.response.data as { error?: string } | undefined)?.error === 'demo_read_only'
 }

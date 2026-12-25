@@ -7,6 +7,7 @@ import {ProtectedRoute} from '@/components/layout/ProtectedRoute'
 import {AppShell} from '@/components/layout/AppShell'
 import LoginPage from '@/pages/LoginPage'
 import RegisterPage from '@/pages/RegisterPage'
+import SetupPage from '@/pages/SetupPage'
 import GalleryPage from '@/pages/GalleryPage'
 import TagsPage from '@/pages/TagsPage'
 import TaggingPage from '@/pages/TaggingPage'
@@ -42,6 +43,8 @@ export default function App() {
                     <Routes>
                     <Route path="/login" element={<LoginPage/>}/>
                     <Route path="/register" element={<RegisterPage/>}/>
+                        {/* First administrator (feature 43 §5): the token in the fragment is the authorisation. */}
+                        <Route path="/setup" element={<SetupPage/>}/>
                         {/* Fleet dashboard — resolver operator auth, independent of user login. */}
                         <Route path="/admin/resolver" element={<ResolverAdminPage/>}/>
                         {/* Public share (feature 27) — token-gated, no login required. */}

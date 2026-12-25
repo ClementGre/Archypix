@@ -10,11 +10,13 @@ import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
 import {AccountField} from '@/components/auth/AccountField'
+import {SetupPendingNotice} from '@/components/auth/SetupPendingNotice'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
 import {Logo} from '@/components/common/Logo'
 import {MenuLinksFooter} from '@/components/common/MenuLinks'
 import {getFormInstance, GLOBAL_DOMAIN, originFor, setFormInstance} from '@/lib/constants'
 import {useInstanceInfo} from '@/hooks/useInstanceInfo'
+import {useRegistrationInfo} from '@/hooks/useInvites'
 import {useDebouncedValue} from '@/hooks/useDebouncedValue'
 import {useReturnTo} from '@/hooks/useReturnTo'
 import {type LoginForm, loginFormSchema, splitHandle} from '@/lib/schemas'
@@ -48,6 +50,7 @@ export default function LoginPage() {
     // A demo instance prefills its account (feature 42 §8.3); the visitor still clicks Sign in.
     const settledInstance = useDebouncedValue(domain || GLOBAL_DOMAIN, 400)
     const demo = useInstanceInfo(originFor(settledInstance)).data?.demo
+    const setupPending = useRegistrationInfo(settledInstance).data?.setup_pending
     useEffect(() => {
         if (!demo || getValues('username') || getValues('password')) return
         setValue('username', demo.username)
@@ -75,12 +78,12 @@ export default function LoginPage() {
                     </CardTitle>
                     <CardDescription className={"flex justify-center"}>Sign in to your photo library.</CardDescription>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                    {setupPending && <SetupPendingNotice/>}
                     <form onSubmit={handleSubmit(signIn)} className="space-y-4" noValidate>
                         <AccountField
                             username={register('username')}
-                            instance={register('instance')}
-                            instanceValue={instance}
+                            instance={{field: register('instance'), value: instance}}
                             isHandle={username.includes(':')}
                             error={errors.username?.message ?? errors.instance?.message}
                         />
@@ -99,7 +102,7 @@ export default function LoginPage() {
                         </Button>
                     </form>
 
-                    <p className="mt-4 text-center text-sm text-muted-foreground">
+                    <p className="text-center text-sm text-muted-foreground">
                         No account?{' '}
                         <Link to="/register" state={state} className="text-primary hover:underline">
                             Create one

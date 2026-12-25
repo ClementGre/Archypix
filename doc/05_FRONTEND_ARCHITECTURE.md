@@ -74,6 +74,8 @@ There is **no `VITE_API_BASE_URL`**. Flow:
    `{api_url}/api/public/register` — served by a standalone backend directly and by a resolver under its
    `/archypix-resolver` prefix, so the frontend never has to know the topology. `domain` defaults to the
    global domain but the register page lets the user target a custom instance (same handle control as login).
+   Registration and first setup (`setupServer`, posted to the backend the setup link names) share `auth/AccountFields`. While
+   `registration-info` says `setup_pending`, login and register show `SetupPendingNotice` in place of the invite messages.
 
 **Path prefix (feature 41 §5.1):** `lib/constants.ts` → `APP_BASE` = `new URL('.', document.baseURI)` (the container rewrites
 `<base href>` from `APP_BASE_PATH`; `import.meta.env.BASE_URL` is `./` in the relative build) and `ROUTER_BASENAME` for `BrowserRouter`.
@@ -121,6 +123,7 @@ The **register page** keeps the account/instance editor (and the health warning)
 |--------------------------------------|---------------------|----------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `/login`                             | `LoginPage`         | public               | resolver login + instance switcher                                                                                                                        |
 | `/register`                          | `RegisterPage`      | public               | instance switcher (stays editable when registration is closed) + live health/CORS ping, then auto-logs in                                                 |
+| `/setup`                             | `SetupPage`         | public               | creates a new server's administrator (feature 43 §5): reads `server` and `token` from the fragment and drops them from the address bar, else asks for the link; then logs in |
 | `/`                                  | `GalleryPage`       | required             | the main three-pane workspace; `?received=<key>` opens the upload dialog with the files a Web Share Target parked (feature 41 §5.4)                                                                                                                        |
 | `/tags`                              | `TagsPage`          | required             | placeholder (tag tree lives in the gallery panel)                                                                                                         |
 | `/tagging`                           | `TaggingPage`       | required             | tagging-services editor                                                                                                                                   |

@@ -9,15 +9,18 @@ import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
-import {AccountField} from '@/components/auth/AccountField'
+import {AccountFields} from '@/components/auth/AccountFields'
+import {SetupPendingNotice} from '@/components/auth/SetupPendingNotice'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
+import {Notice} from '@/components/common/Notice'
+import {useRegistrationInfo} from '@/hooks/useInvites'
 import {useReturnTo} from '@/hooks/useReturnTo'
-import {cn} from '@/lib/utils'
-import {getFormInstance, GLOBAL_DOMAIN, NOT_A_LOGIN, setFormInstance} from '@/lib/constants'
+import {getFormInstance, GLOBAL_DOMAIN, setFormInstance} from '@/lib/constants'
 import {type RegisterForm, registerFormSchema} from '@/lib/schemas'
 import {login, register as registerUser} from '@/api/auth'
-import {getRegistrationInfo, previewInvite} from '@/api/invites'
+import {previewInvite} from '@/api/invites'
 import {apiErrorMessage} from '@/api/client'
+import type {InvitePreview} from '@/lib/types'
 
 /** Accept a pasted invite link or a grouped code (`ABC-DEF-GHI`) → the bare lowercase code. */
 function normalizeInviteInput(s: string): string {
@@ -56,16 +59,13 @@ export default function RegisterPage() {
     })
 
     // The instance's registration mode — to hide the form when it's invite-only and no valid invite.
-    const {data: regInfo} = useQuery({
-        queryKey: ['registration-info', instance],
-        queryFn: () => getRegistrationInfo(instance),
-        retry: false,
-    })
+    const {data: regInfo} = useRegistrationInfo(instance)
 
     // Invite-only and no valid invite ⇒ the form can't succeed, so show a message instead.
     const inviteRequired = regInfo ? regInfo.mode !== 'open' : false
     const hasValidInvite = !!inviteCode && invite?.valid !== false
-    const blocked = inviteRequired && !hasValidInvite
+    const setupPending = !!regInfo?.setup_pending
+    const blocked = setupPending || (inviteRequired && !hasValidInvite)
 
     // Persist the chosen instance so login and register stay in sync.
     useEffect(() => setFormInstance(instance), [instance])
@@ -92,95 +92,27 @@ export default function RegisterPage() {
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                    {/* Invite context: blocked instances get an explanatory message; otherwise a banner. */}
-                    {blocked ? (
-                        inviteCode ? (
-                            // The link exists but isn't usable here (expired / used up / a tracking referral
-                            // in an invite-only instance) → it's simply invalid.
-                            <div
-                                className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-                                <Ticket className="mt-0.5 h-4 w-4 shrink-0"/>
-                                <span>This invite link is invalid or has expired. Ask whoever invited you for a fresh one, or switch to another instance.</span>
-                            </div>
-                        ) : (
-                            <div
-                                className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-700 dark:text-amber-500">
-                                <Ticket className="mt-0.5 h-4 w-4 shrink-0"/>
-                                <span>Registration on <span className="font-medium">{instance || GLOBAL_DOMAIN}</span> is invite-only. You need an invitation link, or switch to another instance.</span>
-                            </div>
-                        )
-                    ) : (
-                        inviteCode && (
-                            <div className={cn(
-                                'flex items-start gap-2 rounded-md border px-3 py-2 text-sm',
-                                invite?.valid === false
-                                    ? 'border-destructive/40 bg-destructive/10 text-destructive'
-                                    : 'border-primary/30 bg-primary/10',
-                            )}>
-                                <Ticket className="mt-0.5 h-4 w-4 shrink-0"/>
-                                {invite?.valid === false ? (
-                                    <span>This invite link is invalid or has expired, but registration is open so you can still create an account.</span>
-                                ) : invite?.invited_by ? (
-                                    <span>
-                                        <span className="font-medium">@{invite.invited_by}</span> invited you to join Archypix on{' '}
-                                        <span className="font-medium">{instance || GLOBAL_DOMAIN}</span>. Create an account to get started.
-                                    </span>
-                                ) : (
-                                    <span>You've been invited to join Archypix on <span
-                                        className="font-medium">{instance || GLOBAL_DOMAIN}</span>.</span>
-                                )}
-                            </div>
-                        )
+                    {setupPending ? <SetupPendingNotice/> : (
+                        <InviteNotice code={inviteCode} invite={invite} blocked={blocked} instance={instance || GLOBAL_DOMAIN}/>
                     )}
 
                     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-                        {/* The username comes right before the password: managers save the pair. */}
-                        {!blocked && (
-                            <>
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="display_name">Display name</Label>
-                                    <Input id="display_name" autoComplete="name" placeholder="Jane Doe" {...register('display_name')} />
-                                    {errors.display_name && <p className="text-xs text-destructive">{errors.display_name.message}</p>}
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="email">Email</Label>
-                                    {/* Else a manager may save the email as the username. */}
-                                    <Input id="email" type="email" {...NOT_A_LOGIN} autoComplete="email" placeholder="jane@example.com"
-                                           {...register('email')} />
-                                    {errors.email && <p className="text-xs text-destructive">{errors.email.message}</p>}
-                                </div>
-                            </>
-                        )}
-
-                        {/* Shown even when registration is closed, so that the instance can be switched. */}
-                        <AccountField
-                            username={register('username')}
-                            instance={register('instance')}
-                            instanceValue={instance}
-                            error={errors.username?.message ?? errors.instance?.message}
-                        />
-
-                        <InstanceHealthWarning instance={instance}/>
+                        {/* The username stays when registration is closed, so that the instance can be switched. */}
+                        <AccountFields register={register} errors={errors} usernameOnly={blocked}
+                                       instance={{field: register('instance'), value: instance}}>
+                            <InstanceHealthWarning instance={instance}/>
+                        </AccountFields>
 
                         {!blocked && (
-                            <>
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="password">Password</Label>
-                                    <Input id="password" type="password" autoComplete="new-password" {...register('password')} />
-                                    {errors.password && <p className="text-xs text-destructive">{errors.password.message}</p>}
-                                </div>
-
-                                <Button type="submit" className="w-full" disabled={isSubmitting}>
-                                    {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
-                                    Create account
-                                </Button>
-                            </>
+                            <Button type="submit" className="w-full" disabled={isSubmitting}>
+                                {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
+                                Create account
+                            </Button>
                         )}
                     </form>
 
                     {/* Blocked: let the user paste an invite link or type the code (ABC-DEF-GHI). */}
-                    {blocked && (
+                    {blocked && !setupPending && (
                         <div className="space-y-2">
                             <Label htmlFor="invite-code">Have an invite?</Label>
                             <div className="flex gap-2">
@@ -222,5 +154,40 @@ export default function RegisterPage() {
                 </CardContent>
             </Card>
         </div>
+    )
+}
+
+/** Why registration is closed here, or who invited the visitor. */
+function InviteNotice({code, invite, blocked, instance}: {
+    code?: string
+    invite?: InvitePreview
+    blocked: boolean
+    instance: string
+}) {
+    const here = <span className="font-medium">{instance}</span>
+    if (blocked && !code) {
+        return (
+            <Notice tone="warning" icon={Ticket}>
+                Registration on {here} is invite-only. You need an invitation link, or switch to another instance.
+            </Notice>
+        )
+    }
+    if (!code) return null
+    if (invite?.valid === false) {
+        return (
+            <Notice tone="error" icon={Ticket}>
+                This invite link is invalid or has expired
+                {blocked
+                    ? '. Ask whoever invited you for a fresh one, or switch to another instance.'
+                    : ', but registration is open so you can still create an account.'}
+            </Notice>
+        )
+    }
+    return (
+        <Notice tone="info" icon={Ticket}>
+            {invite?.invited_by
+                ? <><span className="font-medium">@{invite.invited_by}</span> invited you to join Archypix on {here}. Create an account to get started.</>
+                : <>You've been invited to join Archypix on {here}.</>}
+        </Notice>
     )
 }
