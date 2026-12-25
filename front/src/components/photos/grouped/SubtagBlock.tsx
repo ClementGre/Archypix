@@ -94,7 +94,7 @@ export function SubtagBlock({
                     aria-expanded={false}
                     title="Expand here"
                     className={cn('relative flex w-full min-w-0 flex-col text-left',
-                        round ? 'items-center' : 'p-2 hover:bg-black/40')}
+                        round ? 'items-center max-md:min-h-11' : 'p-2 hover:bg-black/40')}
                 >
                     <span className={cn('flex w-full min-w-0 items-center gap-1 text-xs font-medium',
                         round ? 'justify-center' : 'text-white')}>
@@ -129,7 +129,7 @@ export function OpenTagButton({onOpen, name}: { onOpen: () => void; name: string
                         onOpen()
                     }}
                     aria-label={`Open ${name}`}
-                    className="flex shrink-0 items-center justify-center rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="flex shrink-0 items-center justify-center rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-full max-md:w-11"
                 >
                     <ArrowUpRight className="h-3.5 w-3.5"/>
                 </button>

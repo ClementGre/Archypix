@@ -755,7 +755,8 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   `overflow-hidden`, which would make it the scrollport of its own sticky headers; it rounds the header's top corners instead. Block headers are
   tinted with the tag's own colour over an opaque base, so the tint says which tag the rows below belong to. Below `md` the document scrolls under
   the sticky `TopBar`, so the grid content offsets every pin by `--sticky-base` (the bar's `--spacing-topbar`) and is `isolate`d, keeping the
-  headers' z-indexes beneath the bar.
+  headers' z-indexes beneath the bar. There the headers do not stack: they are all 44 px tall and pin at the same place, a deeper one *over* its
+  ancestors, so only the innermost shows; it names the tags around it (`Trail`).
 - **Gutter:** `--spacing-grid` / `--spacing-grid-gap` (`index.css`) are the grid's side padding and tile gap in every photo grid (gallery, model
   members, public album): 12 px / 6 px, and 2 px / 2 px below `md`. There an expanded card adds no inset: it bleeds over the gutter and its side
   borders *are* the gutter, so pictures keep the same width at any depth and the edge line takes the innermost open tag's colour. The selection
