@@ -19,12 +19,15 @@ interface Persisted {
 
 export type PeopleSort = 'count' | 'name' | 'created'
 
+// The device, not the window: a narrow desktop window keeps the desktop default.
+const IS_PHONE = Math.min(window.screen.width, window.screen.height) < 768
+
 const DEFAULTS: Persisted = {
   leftSidebarOpen: true,
   rightSidebarOpen: true,
   leftSidebarWidth: 256,
   rightSidebarWidth: 288,
-  rowHeight: 200,
+  rowHeight: IS_PHONE ? 120 : 200,
   tagProvenance: false,
   peopleSort: 'count',
 }
@@ -76,7 +79,8 @@ function save(state: Persisted) {
         rightSidebarOpen: state.rightSidebarOpen,
         leftSidebarWidth: state.leftSidebarWidth,
         rightSidebarWidth: state.rightSidebarWidth,
-        rowHeight: state.rowHeight,
+        // Left out until chosen, so that any other saved preference does not freeze the default.
+        rowHeight: state.rowHeight === DEFAULTS.rowHeight ? undefined : state.rowHeight,
         tagProvenance: state.tagProvenance,
         peopleSort: state.peopleSort,
       }),

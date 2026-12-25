@@ -847,7 +847,7 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
 - **Thumbnails & adaptive sizing:** list items carry a presigned thumbnail URL (no per-card round-trip). The requested variant is **sized to how the
   picture is displayed** via `variantForSize(cssPx)` (`lib/utils.ts` — maps a **logical** display height to the worker's variant heights small=150 /
   medium=500 / large=1000, with thresholds `≤80 → small`, `≤350 → medium`, else `large`; **no `devicePixelRatio` multiplier** — slight upscaling on
-  hi-DPI is an accepted trade-off for lighter payloads). The **grid** picks from the zoom (`rowHeight`, so the minimum zoom yields `small`) and
+  hi-DPI is an accepted trade-off for lighter payloads). The **grid** picks from the zoom (`rowHeight`, 200 px by default and 120 px on phones, stored only once changed, so the minimum zoom yields `small`) and
   threads
   it into `usePictures`/`useHierarchyBrowse` (variant is in the query key, so crossing a threshold refetches; `placeholderData: keepPreviousData`
   keeps
