@@ -93,13 +93,13 @@ must have 24 characters and not be an example value (`common::secrets`). **Runti
   **unreachable** → `503`. A call is given up after 30 s, 5 s to connect.
 - **`ResolverAdminSession`** (signed with a key the resolver draws at start-up and shares with
   nobody, verified by `AuthAdmin`) — the operator dashboard. A restart ends the 15-minute sessions; the
-  dashboard refreshes. The
+  dashboard refreshes. The key also depends on the stored credential, so replacing it ends the sessions. The
   operator token (argon2-hashed in `resolver_admin`) exchanges for a short session JWT + a 1-month
   **auto-rotating** refresh token.
 - **Operator token lifecycle** (feature 43 §3): `RESOLVER_ADMIN_TOKEN` wins when set; otherwise one is
   generated and printed at the first start, then kept. It is replaced from the dashboard, or with
   `archypix-resolver reset-operator-token` when lost; both refuse while the variable is set. Replacing it
-  ends the refresh token.
+  ends the refresh token, and from the dashboard asks for the current token.
 
 ## F) Selection strategies (feature 23 §7)
 
@@ -129,7 +129,7 @@ Every route below is served under the **`/archypix-resolver/`** mount prefix (fe
 | `POST /api/backends/heartbeat`                              | `AuthPush`                | Store delegation token + metrics, mark reachable.                                         |
 | `POST\|GET /api/backends/invites`, `DELETE …/{code}`        | `AuthPush`                | Backend-driven invite CRUD (user mints on their backend, pushed up; `created_by` filter). |
 | `POST /api/resolver-admin/login` \| `/refresh`              | operator token \| refresh | → session + rotating refresh. `429` after too many wrong tokens from one client IP.       |
-| `POST /api/resolver-admin/operator-token/rotate`             | `AuthAdmin`               | → `{ token }` (shown once) + a new session; `409` when `RESOLVER_ADMIN_TOKEN` is set.     |
+| `POST /api/resolver-admin/operator-token/rotate`             | `AuthAdmin`               | `{ current_token }` → `{ token }` (shown once) + a new session; `403` wrong token, `409` when `RESOLVER_ADMIN_TOKEN` is set. |
 | `GET /api/resolver-admin/overview` \| `/backends`           | `AuthAdmin`               | Fleet Σ + per-backend state rows.                                                         |
 | `GET /api/resolver-admin/next-backend`                      | `AuthAdmin`               | Dry-run placement: `{ back_domain }` where the next signup lands (null if none eligible). |
 | `GET\|PATCH /api/resolver-admin/settings`, `DELETE …/{key}` | `AuthAdmin`               | Resolver's own runtime config.                                                            |

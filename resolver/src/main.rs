@@ -40,7 +40,7 @@ async fn connect(config: &Config) -> anyhow::Result<PgPool> {
 /// For an operator who lost the token (feature 43 §3.3).
 async fn reset_operator_token(config: Config) -> anyhow::Result<()> {
     let db = connect(&config).await?;
-    let token = operator::rotate(&db, &config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let token = operator::reset(&db, &config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
     operator::print_token(&token);
     Ok(())
 }

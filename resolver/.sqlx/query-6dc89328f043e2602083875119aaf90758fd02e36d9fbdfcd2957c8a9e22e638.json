@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE resolver_admin\n         SET token_hash = $2, rotated_at = now(), refresh_token_hash = NULL, refresh_expires_at = NULL\n         WHERE id = 1 AND token_hash = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6dc89328f043e2602083875119aaf90758fd02e36d9fbdfcd2957c8a9e22e638"
+}

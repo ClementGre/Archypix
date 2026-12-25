@@ -15,7 +15,7 @@ use sqlx::PgPool;
 const SESSION_TTL_SECS: i64 = 900;
 const REFRESH_TTL_DAYS: i64 = 30;
 
-pub(crate) fn random_token() -> String {
+fn random_token() -> String {
     let b: [u8; 32] = rand::random();
     hex::encode(b)
 }
@@ -33,7 +33,7 @@ pub async fn ensure_seeded(db: &PgPool, config: &Config) -> Result<(), AppError>
             return Ok(());
         }
         None => {
-            print_token(&replace(db).await?);
+            print_token(&replace(db, None).await?.0);
             return Ok(());
         }
         Some(hash) if password::is_hash(&hash) => {
@@ -54,21 +54,46 @@ pub async fn ensure_seeded(db: &PgPool, config: &Config) -> Result<(), AppError>
     repository::upsert_admin_token(db, &hash).await
 }
 
-/// Generate a new operator token, replacing the current one and its refresh token.
-async fn replace(db: &PgPool) -> Result<String, AppError> {
+/// Generate a new operator token in place of the one stored as `current`, whatever it is if `None`. Its
+/// sessions and refresh token end with it.
+async fn replace(db: &PgPool, current: Option<&str>) -> Result<(String, String), AppError> {
     let token = random_token();
-    repository::upsert_admin_token(db, &password::hash(&token).await?).await?;
-    Ok(token)
+    let hash = password::hash(&token).await?;
+    match current {
+        None => repository::upsert_admin_token(db, &hash).await?,
+        Some(current) if repository::replace_admin_token(db, current, &hash).await? => {}
+        Some(_) => return Err(replaced()),
+    }
+    Ok((token, hash))
 }
 
-/// [`replace`], unless `RESOLVER_ADMIN_TOKEN` would put its own back at the next start.
-pub async fn rotate(db: &PgPool, config: &Config) -> Result<String, AppError> {
-    if config.get(sk::RESOLVER_ADMIN_TOKEN).is_some() {
-        return Err(AppError::Conflict(
-            "The operator token is set by RESOLVER_ADMIN_TOKEN: change it there and restart".to_string(),
-        ));
+/// `RESOLVER_ADMIN_TOKEN` would put its own back at the next start.
+fn check_not_from_env(config: &Config) -> Result<(), AppError> {
+    if config.get(sk::RESOLVER_ADMIN_TOKEN).is_none() {
+        return Ok(());
     }
-    replace(db).await
+    Err(AppError::Conflict(
+        "The operator token is set by RESOLVER_ADMIN_TOKEN: change it there and restart".to_string(),
+    ))
+}
+
+/// For an operator with access to the server (feature 43 §3.3).
+pub async fn reset(db: &PgPool, config: &Config) -> Result<String, AppError> {
+    check_not_from_env(config)?;
+    Ok(replace(db, None).await?.0)
+}
+
+/// Replace the operator token for someone who knows it, and open a session under the new one.
+pub async fn rotate(
+    db: &PgPool,
+    config: &Config,
+    sessions: &SessionKeys,
+    current_token: &str,
+) -> Result<(String, Session), AppError> {
+    check_not_from_env(config)?;
+    let current = verify(db, current_token).await?;
+    let (token, hash) = replace(db, Some(&current)).await?;
+    Ok((token, open_session(db, sessions, &hash).await?))
 }
 
 /// Not through `tracing`: logs may be shipped elsewhere.
@@ -82,68 +107,95 @@ pub struct Session {
     pub expires_in_secs: i64,
 }
 
-/// Verify the operator token and mint a session + refresh token.
-pub async fn login(
-    db: &PgPool,
-    jwt: &JwtService,
-    global_domain: &str,
-    token: &str,
-) -> Result<Session, AppError> {
-    let cred = repository::get_admin(db)
+/// Signs the operator's sessions with a key drawn at start-up and the stored credential: replacing the
+/// credential, even from another process, ends them all.
+#[derive(Clone)]
+pub struct SessionKeys {
+    secret: [u8; 32],
+    global_domain: String,
+}
+
+impl SessionKeys {
+    pub fn new(global_domain: String) -> Self {
+        Self { secret: rand::random(), global_domain }
+    }
+
+    fn of(&self, token_hash: &str) -> JwtService {
+        let key = Sha256::new().chain_update(self.secret).chain_update(token_hash).finalize();
+        JwtService::new(&hex::encode(key), &self.global_domain)
+    }
+
+    /// The key of the sessions that the current credential opened.
+    pub async fn current(&self, db: &PgPool) -> Result<JwtService, AppError> {
+        Ok(self.of(&credential(db).await?.token_hash))
+    }
+}
+
+fn replaced() -> AppError {
+    AppError::Unauthorized("The operator token was replaced meanwhile".to_string())
+}
+
+async fn credential(db: &PgPool) -> Result<repository::AdminCred, AppError> {
+    repository::get_admin(db)
         .await?
-        .ok_or_else(|| AppError::Unauthorized("Operator credential not initialised".to_string()))?;
-    if !password::verify(token, Some(&cred.token_hash)).await? {
+        .ok_or_else(|| AppError::Unauthorized("Operator credential not initialised".to_string()))
+}
+
+/// Check the operator token; returns the stored hash it matched.
+async fn verify(db: &PgPool, token: &str) -> Result<String, AppError> {
+    let hash = credential(db).await?.token_hash;
+    if !password::verify(token, Some(&hash)).await? {
         return Err(AppError::Unauthorized("Invalid operator token".to_string()));
     }
-    mint_session(db, jwt, global_domain).await
+    Ok(hash)
+}
+
+/// Verify the operator token and mint a session + refresh token.
+pub async fn login(db: &PgPool, sessions: &SessionKeys, token: &str) -> Result<Session, AppError> {
+    let hash = verify(db, token).await?;
+    open_session(db, sessions, &hash).await
 }
 
 /// Verify + rotate a refresh token, minting a fresh session + refresh token.
 pub async fn refresh(
     db: &PgPool,
-    jwt: &JwtService,
-    global_domain: &str,
+    sessions: &SessionKeys,
     refresh_token: &str,
 ) -> Result<Session, AppError> {
-    let cred = repository::get_admin(db)
-        .await?
-        .ok_or_else(|| AppError::Unauthorized("Operator credential not initialised".to_string()))?;
-    let ok = cred
-        .refresh_token_hash
-        .as_deref()
-        .map(|h| h == sha256_hex(refresh_token))
-        .unwrap_or(false)
-        && cred
-            .refresh_expires_at
-            .map(|e| e > Utc::now())
-            .unwrap_or(false);
-    if !ok {
+    let cred = credential(db).await?;
+    let known = cred.refresh_token_hash.is_some_and(|h| h == sha256_hex(refresh_token));
+    if !known || cred.refresh_expires_at.is_none_or(|e| e <= Utc::now()) {
         return Err(AppError::Unauthorized(
             "Invalid or expired refresh token".to_string(),
         ));
     }
-    mint_session(db, jwt, global_domain).await
+    open_session(db, sessions, &cred.token_hash).await
 }
 
-pub async fn mint_session(
+/// A session of the credential stored as `token_hash`, refused if it was replaced meanwhile.
+async fn open_session(
     db: &PgPool,
-    jwt: &JwtService,
-    global_domain: &str,
+    sessions: &SessionKeys,
+    token_hash: &str,
 ) -> Result<Session, AppError> {
-    let session_token = jwt
+    let domain = &sessions.global_domain;
+    let session_token = sessions
+        .of(token_hash)
         .issue(
             "operator",
             None,
-            global_domain,
+            domain,
             TokenType::ResolverAdminSession,
             true,
-            global_domain,
+            domain,
             SESSION_TTL_SECS,
         )
         .map_err(|e| AppError::InternalServerError(e.to_string()))?;
     let refresh_token = random_token();
     let expires_at = Utc::now() + Duration::days(REFRESH_TTL_DAYS);
-    repository::set_admin_refresh(db, &sha256_hex(&refresh_token), expires_at).await?;
+    if !repository::set_admin_refresh(db, token_hash, &sha256_hex(&refresh_token), expires_at).await? {
+        return Err(replaced());
+    }
     Ok(Session {
         session_token,
         refresh_token,

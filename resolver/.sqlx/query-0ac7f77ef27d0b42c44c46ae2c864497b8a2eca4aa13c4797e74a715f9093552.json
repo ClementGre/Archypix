@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE resolver_admin SET refresh_token_hash = $2, refresh_expires_at = $3\n         WHERE id = 1 AND token_hash = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0ac7f77ef27d0b42c44c46ae2c864497b8a2eca4aa13c4797e74a715f9093552"
+}

@@ -3,7 +3,7 @@
 use crate::clients::BackendClient;
 use crate::config::{Config, setting_keys as sk};
 use crate::ratelimit::RateLimiter;
-use crate::services::operator;
+use crate::services::operator::SessionKeys;
 use archypix_common::auth::JwtService;
 use archypix_common::client_ip::TrustedProxies;
 use archypix_common::routine::{RoutineStatus, TriggerAny};
@@ -36,9 +36,9 @@ pub struct AppState {
     pub config: Config,
     /// Verifies backend **push** tokens, signed with the shared `resolver_jwt_secret`.
     pub push_jwt: JwtService,
-    /// Signs and verifies operator sessions, with a key drawn at start-up that no backend holds. A
-    /// restart ends the 15-minute sessions; the refresh token (in the DB) opens a new one.
-    pub operator_jwt: JwtService,
+    /// Signs and verifies operator sessions; no backend holds the key. A restart ends the 15-minute
+    /// sessions; the refresh token (in the DB) opens a new one.
+    pub operator_sessions: SessionKeys,
     /// Outbound client that replays each backend's stored delegation token (feature 23 §3.2, §5.3).
     pub backends: BackendClient,
     /// Spawned routines with live status + manual-trigger handles (feature 24 Routines tab).
@@ -51,7 +51,7 @@ impl AppState {
     pub fn new(db: PgPool, config: Config, routine_registry: RoutineRegistry) -> Self {
         let domain = config.get(sk::GLOBAL_DOMAIN);
         let push_jwt = JwtService::new(&config.get(sk::RESOLVER_JWT_SECRET), &domain);
-        let operator_jwt = JwtService::new(&operator::random_token(), &domain);
+        let operator_sessions = SessionKeys::new(domain);
         let cache = Cache::builder()
             .time_to_live(std::time::Duration::from_secs(
                 config.get(sk::CACHE_TTL_SECS),
@@ -64,7 +64,7 @@ impl AppState {
             cache,
             config,
             push_jwt,
-            operator_jwt,
+            operator_sessions,
             backends,
             routine_registry,
             rate_limiter: RateLimiter::default(),

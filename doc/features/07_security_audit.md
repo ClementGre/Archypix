@@ -323,6 +323,17 @@ signup reserves its username before the account is created (doc/07 §E, §H).
 An announcement on its way when a share is revoked or rejected no longer changes the share's status or
 its tokens, and a token opens a picture only while its share has not ended (`features/02` §4).
 
+### 2.22 — [FIXED] A failed signup uses neither its name nor its invite
+
+The invite is used in the transaction that creates the account, or given back when the backend refuses it;
+each use still makes one account at most. A reserved name is freed only when the backend made no account.
+
+### 2.23 — [FIXED] Fleet administration
+
+Replacing the operator token asks for the current one and ends every session and refresh token opened with
+it. A backend that joins a fleet gets no new accounts until the operator says so. The dashboard's invites
+belong to no user, and the resolver gives up on a silent backend.
+
 ---
 
 ## 3. Suggested priority

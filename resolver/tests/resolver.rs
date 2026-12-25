@@ -521,32 +521,33 @@ async fn operator_seed_and_login(db: PgPool) {
     // Idempotent: a second seed is a no-op.
     operator::ensure_seeded(&db, &c).await.unwrap();
 
-    let jwt = JwtService::new("operator-key", &c.get(sk::GLOBAL_DOMAIN));
     let gd = c.get(sk::GLOBAL_DOMAIN);
+    let keys = operator::SessionKeys::new(gd.clone());
 
     // Wrong token → Unauthorized.
     assert!(matches!(
-        operator::login(&db, &jwt, &gd, "wrong").await,
+        operator::login(&db, &keys, "wrong").await,
         Err(AppError::Unauthorized(_))
     ));
 
     // Correct token → a ResolverAdminSession JWT + a working refresh token.
-    let session = operator::login(&db, &jwt, &gd, "s3cret-operator-token")
+    let session = operator::login(&db, &keys, "s3cret-operator-token")
         .await
         .unwrap();
-    let claims = jwt.decode_any_issuer(&session.session_token, &gd).unwrap();
+    let current = keys.current(&db).await.unwrap();
+    let claims = current.decode_any_issuer(&session.session_token, &gd).unwrap();
     assert_eq!(claims.token_type, TokenType::ResolverAdminSession);
     assert!(claims.is_admin);
 
     // Refresh rotates: the old refresh token no longer works after a new one is issued.
-    let refreshed = operator::refresh(&db, &jwt, &gd, &session.refresh_token)
+    let refreshed = operator::refresh(&db, &keys, &session.refresh_token)
         .await
         .unwrap();
-    let _ = operator::refresh(&db, &jwt, &gd, &refreshed.refresh_token)
+    let _ = operator::refresh(&db, &keys, &refreshed.refresh_token)
         .await
         .unwrap();
     assert!(matches!(
-        operator::refresh(&db, &jwt, &gd, &session.refresh_token).await,
+        operator::refresh(&db, &keys, &session.refresh_token).await,
         Err(AppError::Unauthorized(_))
     ));
 }
@@ -729,26 +730,25 @@ async fn the_operator_token_survives_restarts(db: PgPool) {
         let cred = archypix_resolver::repository::get_admin(&db).await.unwrap().unwrap();
         (cred.token_hash, cred.refresh_token_hash.is_some())
     };
-    let gd = cfg(&[]).get(sk::GLOBAL_DOMAIN);
-    let jwt = JwtService::new("operator-key", &gd);
-    let sign_in = async || {
-        operator::mint_session(&db, &jwt, &gd).await.unwrap();
+    let sign_in = async |hash: &str| {
+        assert!(repository::set_admin_refresh(&db, hash, "refresh", Utc::now()).await.unwrap());
     };
 
     let (generated, _) = start(&[]).await;
-    sign_in().await;
+    sign_in(&generated).await;
     assert_eq!(start(&[]).await, (generated.clone(), true));
 
     let env = [("RESOLVER_ADMIN_TOKEN", "s3cret-operator-token")];
     let (from_env, signed_in) = start(&env).await;
     assert!(from_env != generated && !signed_in);
-    sign_in().await;
+    sign_in(&from_env).await;
     assert_eq!(start(&env).await, (from_env.clone(), true));
     let as_hash = [("RESOLVER_ADMIN_TOKEN", from_env.as_str())];
     assert_eq!(start(&as_hash).await, (from_env.clone(), true));
     assert_eq!(start(&[]).await, (from_env, true), "removing the variable keeps the token");
 }
 
+/// The current token is asked for, and nothing opened with it outlives it.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn the_operator_token_is_rotated_from_the_dashboard(db: PgPool) {
     use archypix_resolver::state::{AppState, RoutineRegistry};
@@ -759,22 +759,42 @@ async fn the_operator_token_is_rotated_from_the_dashboard(db: PgPool) {
         let res = sent.unwrap();
         (res.status().as_u16(), res.json::<Value>().await.unwrap_or_default())
     };
-    let c = cfg(&[]);
-    let first = operator::rotate(&db, &c).await.unwrap();
-    let base = serve(AppState::new(db.clone(), c, RoutineRegistry::default())).await;
+    let opens = async |base: &str, session: &Value| {
+        let url = format!("{base}/resolver-admin/backends");
+        let bearer = session["session_token"].as_str().unwrap();
+        let sent = reqwest::Client::new().get(url).bearer_auth(bearer).send().await;
+        sent.unwrap().status().as_u16()
+    };
+    let refresh = |s: &Value| json!({ "refresh_token": s["refresh_token"] });
+    let c = cfg(&[("RATE_LIMIT_LOGIN_MAX", "3")]);
+    let first = operator::reset(&db, &c).await.unwrap();
+    let base = serve(AppState::new(db.clone(), c.clone(), RoutineRegistry::default())).await;
     const ROTATE: &str = "operator-token/rotate";
 
     let (_, session) = post(&base, "login", "", json!({ "token": first })).await;
-    assert_eq!(post(&base, ROTATE, "forged", json!({})).await.0, 401);
     let bearer = session["session_token"].as_str().unwrap();
-    let (status, rotated) = post(&base, ROTATE, bearer, json!({})).await;
+    assert_eq!(post(&base, ROTATE, "forged", json!({ "current_token": first })).await.0, 401);
+    assert_eq!(post(&base, ROTATE, bearer, json!({})).await.0, 422);
+    assert_eq!(post(&base, ROTATE, bearer, json!({ "current_token": "wrong" })).await.0, 403);
+    assert_eq!(opens(&base, &session).await, 200);
+    let (status, rotated) = post(&base, ROTATE, bearer, json!({ "current_token": first })).await;
     assert_eq!(status, 200);
-    let token = rotated["token"].as_str().unwrap();
+    assert_eq!(opens(&base, &session).await, 401);
+    assert_eq!(opens(&base, &rotated).await, 200);
     assert_eq!(post(&base, "login", "", json!({ "token": first })).await.0, 401);
-    let refresh = |s: &Value| json!({ "refresh_token": s["refresh_token"] });
     assert_eq!(post(&base, "refresh", "", refresh(&session)).await.0, 401);
-    assert_eq!(post(&base, "refresh", "", refresh(&rotated)).await.0, 200);
-    assert_eq!(post(&base, "login", "", json!({ "token": token })).await.0, 200);
+    let (status, refreshed) = post(&base, "refresh", "", refresh(&rotated)).await;
+    assert_eq!(status, 200);
+
+    // Reset from the command line, in another process.
+    let token = operator::reset(&db, &c).await.unwrap();
+    assert_eq!(opens(&base, &refreshed).await, 401);
+    assert_eq!(post(&base, "refresh", "", refresh(&refreshed)).await.0, 401);
+    // Wrong tokens count together, sent to log in or to rotate.
+    let (_, session) = post(&base, "login", "", json!({ "token": token })).await;
+    let bearer = session["session_token"].as_str().unwrap();
+    assert_eq!(post(&base, ROTATE, bearer, json!({ "current_token": "wrong" })).await.0, 403);
+    assert_eq!(post(&base, ROTATE, bearer, json!({ "current_token": token })).await.0, 429);
 
     // Set by the environment: refused, nothing changes.
     let env = cfg(&[("RESOLVER_ADMIN_TOKEN", "s3cret-operator-token")]);
@@ -783,8 +803,29 @@ async fn the_operator_token_is_rotated_from_the_dashboard(db: PgPool) {
     let login = json!({ "token": "s3cret-operator-token" });
     let (_, session) = post(&base, "login", "", login.clone()).await;
     let bearer = session["session_token"].as_str().unwrap();
-    assert_eq!(post(&base, ROTATE, bearer, json!({})).await.0, 409);
+    let current = json!({ "current_token": "s3cret-operator-token" });
+    assert_eq!(post(&base, ROTATE, bearer, current).await.0, 409);
     assert_eq!(post(&base, "login", "", login).await.0, 200);
+}
+
+/// A login that checked the old token before a rotation, and ends after it, opens nothing.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_login_in_flight_does_not_outlive_a_rotation(db: PgPool) {
+    let c = cfg(&[]);
+    let keys = operator::SessionKeys::new(c.get(sk::GLOBAL_DOMAIN));
+    let first = operator::reset(&db, &c).await.unwrap();
+    let old = repository::get_admin(&db).await.unwrap().unwrap().token_hash;
+    let (_, session) = operator::rotate(&db, &c, &keys, &first).await.unwrap();
+    assert!(!repository::set_admin_refresh(&db, &old, "late", Utc::now()).await.unwrap());
+    assert!(!repository::replace_admin_token(&db, &old, "late").await.unwrap());
+    assert!(operator::refresh(&db, &keys, &session.refresh_token).await.is_ok());
+    // Many at once with one token: one rotation wins.
+    let token = operator::reset(&db, &c).await.unwrap();
+    let (a, b) = tokio::join!(
+        operator::rotate(&db, &c, &keys, &token),
+        operator::rotate(&db, &c, &keys, &token),
+    );
+    assert_eq!(a.is_ok() as u8 + b.is_ok() as u8, 1);
 }
 
 // ── Per-backend key and ownership (feature 23 §3.1) ───────────────────────────────

@@ -109,6 +109,7 @@ impl FromRequestParts<AppState> for AuthAdmin {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        decode(&state.operator_jwt, parts, state, TokenType::ResolverAdminSession).map(AuthAdmin)
+        let sessions = state.operator_sessions.current(&state.db).await?;
+        decode(&sessions, parts, state, TokenType::ResolverAdminSession).map(AuthAdmin)
     }
 }

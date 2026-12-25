@@ -16,6 +16,7 @@ use chrono::{Duration, Utc};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::net::IpAddr;
 
 // ── Operator auth ────────────────────────────────────────────────────────────────
 
@@ -42,22 +43,25 @@ fn session_json(s: operator::Session) -> Json<SessionResponse> {
     })
 }
 
+/// Run a check of the operator token, under the limit on wrong ones per client.
+async fn guess<T>(
+    state: &AppState,
+    client_ip: IpAddr,
+    check: impl Future<Output = Result<T, AppError>>,
+) -> Result<T, AppError> {
+    let bucket = format!("login:{}", ip_bucket(client_ip));
+    let max = state.config.get(sk::RATE_LIMIT_LOGIN_MAX);
+    let window = state.config.get(sk::RATE_LIMIT_LOGIN_WINDOW_SECS);
+    state.rate_limiter.guess(&bucket, max, window, check).await
+}
+
 pub async fn login(
     State(state): State<AppState>,
     ClientIp(client_ip): ClientIp,
     Json(p): Json<LoginRequest>,
 ) -> Result<Json<SessionResponse>, AppError> {
-    let domain = state.global_domain();
-    let session = state
-        .rate_limiter
-        .guess(
-            &format!("login:{}", ip_bucket(client_ip)),
-            state.config.get(sk::RATE_LIMIT_LOGIN_MAX),
-            state.config.get(sk::RATE_LIMIT_LOGIN_WINDOW_SECS),
-            operator::login(&state.db, &state.operator_jwt, &domain, &p.token),
-        )
-        .await?;
-    Ok(session_json(session))
+    let login = operator::login(&state.db, &state.operator_sessions, &p.token);
+    Ok(session_json(guess(&state, client_ip, login).await?))
 }
 
 pub async fn refresh(
@@ -65,14 +69,13 @@ pub async fn refresh(
     Json(p): Json<RefreshRequest>,
 ) -> Result<Json<SessionResponse>, AppError> {
     Ok(session_json(
-        operator::refresh(
-            &state.db,
-            &state.operator_jwt,
-            &state.global_domain(),
-            &p.refresh_token,
-        )
-            .await?,
+        operator::refresh(&state.db, &state.operator_sessions, &p.refresh_token).await?,
     ))
+}
+
+#[derive(Deserialize)]
+pub struct RotateRequest {
+    pub current_token: String,
 }
 
 #[derive(Serialize)]
@@ -83,13 +86,19 @@ pub struct RotatedToken {
     pub session: SessionResponse,
 }
 
+/// A session alone does not suffice. `403` for a wrong token: a `401` would have the dashboard refresh its session.
 pub async fn rotate_token(
     _a: AuthAdmin,
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    Json(p): Json<RotateRequest>,
 ) -> Result<Json<RotatedToken>, AppError> {
-    let token = operator::rotate(&state.db, &state.config).await?;
-    let session =
-        operator::mint_session(&state.db, &state.operator_jwt, &state.global_domain()).await?;
+    let rotate =
+        operator::rotate(&state.db, &state.config, &state.operator_sessions, &p.current_token);
+    let (token, session) = guess(&state, client_ip, rotate).await.map_err(|e| match e {
+        AppError::Unauthorized(reason) => AppError::Forbidden(reason),
+        e => e,
+    })?;
     let Json(session) = session_json(session);
     Ok(Json(RotatedToken { token, session }))
 }

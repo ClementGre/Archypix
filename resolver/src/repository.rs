@@ -514,17 +514,39 @@ pub async fn upsert_admin_token(db: &PgPool, token_hash: &str) -> Result<(), App
     Ok(())
 }
 
+/// [`upsert_admin_token`], if the stored one is still `current`.
+pub async fn replace_admin_token(
+    db: &PgPool,
+    current: &str,
+    token_hash: &str,
+) -> Result<bool, AppError> {
+    let res = sqlx::query!(
+        "UPDATE resolver_admin
+         SET token_hash = $2, rotated_at = now(), refresh_token_hash = NULL, refresh_expires_at = NULL
+         WHERE id = 1 AND token_hash = $1",
+        current,
+        token_hash,
+    )
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// `false`, writing nothing, when the credential stored as `token_hash` was replaced.
 pub async fn set_admin_refresh(
     db: &PgPool,
+    token_hash: &str,
     refresh_token_hash: &str,
     refresh_expires_at: DateTime<Utc>,
-) -> Result<(), AppError> {
-    sqlx::query!(
-        "UPDATE resolver_admin SET refresh_token_hash = $1, refresh_expires_at = $2 WHERE id = 1",
+) -> Result<bool, AppError> {
+    let res = sqlx::query!(
+        "UPDATE resolver_admin SET refresh_token_hash = $2, refresh_expires_at = $3
+         WHERE id = 1 AND token_hash = $1",
+        token_hash,
         refresh_token_hash,
         refresh_expires_at,
     )
         .execute(db)
         .await?;
-    Ok(())
+    Ok(res.rows_affected() > 0)
 }

@@ -90,8 +90,11 @@ dashboard sessions end at their 15-minute session expiry.
 
 ### 3.2 Rotation from the dashboard
 
-`POST /api/resolver-admin/operator-token/rotate` (`AuthAdmin`) → `{ token }`, shown once by the
-dashboard. `409` when `RESOLVER_ADMIN_TOKEN` is set (the env would override it at the next start).
+`POST /api/resolver-admin/operator-token/rotate` (`AuthAdmin`) `{ current_token }` → `{ token }`, shown
+once by the dashboard. `403` when the current token is wrong, counted with the failed logins; `409` when
+`RESOLVER_ADMIN_TOKEN` is set (the env would override it at the next start). Sessions are signed with a key
+that depends on the stored credential, and a refresh token is stored only for the credential it was asked
+with: a rotation or a reset ends all of them, those being opened included.
 The response also carries a fresh session, so the operator stays logged in. A small *Rotate operator
 token* action on `/admin/resolver`, with the new token in a copy-once dialog.
 
@@ -377,6 +380,6 @@ A fresh install has no users when the migration runs, so it gets the closed defa
       `RESOLVER_ADMIN_TOKEN` lifecycle.
     - `reverse-proxy.md`: set `TRUSTED_PROXIES` to the proxy's address/network; the proxy must set
       `X-Forwarded-For`.
-    - `multi-backend.md`: getting the operator token (first-start log), rotating, reset subcommand;
+    - `multi-backend.md`: opening a backend that joined a fleet to registrations; getting the operator token (first-start log), rotating, reset subcommand;
       one admin via any backend's setup link, others via the resolver dashboard's Users tab.
     - `operations.md`: locked-out administrator (`ADMIN_SETUP=force`); lost operator token recovery.
