@@ -2,11 +2,24 @@ use crate::domain::job::FullExif;
 use crate::domain::picture::{ExifSyncStatus, Picture};
 use archypix_common::error::{AppError, map_sqlx_error};
 use chrono::NaiveDateTime;
-use sqlx::{Executor, Postgres};
+use sqlx::{Executor, PgPool, Postgres};
 use uuid::Uuid;
 use super::*;
 
 impl PictureRepository {
+    /// `(owner, picture)` of up to `limit` pictures whose files are kept here.
+    pub async fn some_owned(db: &PgPool, limit: i64) -> Result<Vec<(Uuid, Uuid)>, AppError> {
+        let rows = sqlx::query!(
+            "SELECT local_user_id, id FROM pictures
+             WHERE remote_picture_id IS NULL AND deleted_at IS NULL AND file_size > 0 LIMIT $1",
+            limit,
+        )
+        .fetch_all(db)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(|r| (r.local_user_id, r.id)).collect())
+    }
+
     /// Capture time and GPS position per picture.
     #[tracing::instrument(skip(ex, ids), fields(pictures = ids.len()))]
     pub async fn captures<'e, E>(

@@ -19,6 +19,7 @@ use crate::repository::share_announcement::ShareAnnouncementRepository;
 use crate::repository::user::UserRepository;
 use crate::services::users::find_local_user_id;
 use archypix_common::error::AppError;
+use crate::services::pictures::PictureVariant;
 use archypix_common::settings::Settings;
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
@@ -113,33 +114,19 @@ impl PurgeSweepRoutine {
         }
 
         // ── S3 cleanup (best-effort: a missing object is not an error) ──
-        let key = s3::picture_key(user_id, picture_id);
-        for bucket in [
-            &self.settings.get(keys::S3_BUCKET_PICTURES),
-            &self.settings.get(keys::S3_BUCKET_SMALL),
-            &self.settings.get(keys::S3_BUCKET_MEDIUM),
-            &self.settings.get(keys::S3_BUCKET_LARGE),
-        ] {
-            if let Err(e) = self.storage.delete_object(bucket, &key).await {
-                warn!(picture_id = %picture_id, bucket, error = ?e, "purge: failed to delete S3 object");
-            }
-        }
-        for v in &versions {
-            let vkey = s3::version_key(user_id, picture_id, v.id);
-            if let Err(e) = self
-                .storage
-                .delete_object(&self.settings.get(keys::S3_BUCKET_VERSIONS), &vkey)
-                .await
-            {
-                warn!(picture_id = %picture_id, version = %v.id, error = ?e, "purge: failed to delete version object");
+        let files = PictureVariant::ALL.map(|v| v.locate(&self.settings, user_id, picture_id));
+        let versions = versions.iter().map(|v| s3::version(&self.settings, user_id, picture_id, v.id));
+        for at in files.into_iter().chain(versions) {
+            if let Err(e) = self.storage.delete_object(&at.bucket, &at.key).await {
+                warn!(picture_id = %picture_id, object = ?at, error = ?e, "purge: failed to delete S3 object");
             }
         }
 
         // Invalidate any cached presigned URLs (now pointing at deleted objects).
-        for variant in ["original", "small", "medium", "large"] {
+        for variant in PictureVariant::ALL {
             let _ = self
                 .cache
-                .del(RedisKey::PictureUrl(picture_id, variant))
+                .del(RedisKey::PictureUrl(picture_id, variant.as_str()))
                 .await;
         }
         Ok(())

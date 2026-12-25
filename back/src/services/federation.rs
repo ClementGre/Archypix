@@ -6,7 +6,7 @@ use crate::domain::tag_metadata::SharedTagMeta;
 use crate::domain::routine::UnannounceInput;
 use crate::infra::crypto::JwtService;
 use crate::infra::redis::Cache;
-use crate::infra::s3::{self, Storage};
+use crate::infra::s3::Storage;
 use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
 use crate::repository::share::{IncomingShareRepository, OutgoingShareRepository};
@@ -589,8 +589,8 @@ pub async fn presign_by_picture_tokens(
             return Err(AppError::NotFound);
         }
         let variant: PictureVariant = item.variant.as_deref().unwrap_or("original").parse()?;
-        let key = s3::picture_key(picture.local_user_id, picture.id);
-        let url = storage.presign_get(&variant.bucket(settings), &key).await?;
+        let at = variant.locate(settings, picture.local_user_id, picture.id);
+        let url = storage.presign_get(&at.bucket, &at.key).await?;
         let expires_at = chrono::Utc::now().timestamp() + ttl;
         results.push((item.picture_token, url, expires_at));
     }

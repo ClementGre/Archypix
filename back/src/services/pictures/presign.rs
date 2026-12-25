@@ -3,7 +3,7 @@ use super::*;
 use crate::clients::federation::{FederationClient, RemotePresign};
 use crate::domain::picture::Picture;
 use crate::infra::redis::{Cache, RedisKey};
-use crate::infra::s3::{self, Storage};
+use crate::infra::s3::Storage;
 use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
 use crate::repository::share_announcement::ShareAnnouncementRepository;
@@ -65,8 +65,9 @@ pub async fn presign_variant_for_picture(
 
     // The remote expiry (if any) bounds the cache lifetime (§10).
     let (url, remote_expires_at) = match locate_bytes(db, cache, settings, pic).await? {
-        PictureBytes::Local(key) => {
-            (storage.presign_get(&variant.bucket(settings), &key).await?, None)
+        PictureBytes::Local(owner_id, id) => {
+            let at = variant.locate(settings, owner_id, id);
+            (storage.presign_get(&at.bucket, &at.key).await?, None)
         }
         PictureBytes::Remote(token) => {
             let remote = presign_at_owner(federation, pic, token, variant).await?;
@@ -107,10 +108,10 @@ pub async fn presign_for_worker(
         return Ok(None);
     }
     Ok(Some(match locate_bytes(db, cache, settings, pic).await? {
-        PictureBytes::Local(key) => WorkerRead {
-            url: storage.presign_get_worker(&variant.bucket(settings), &key).await?,
-            peer: None,
-        },
+        PictureBytes::Local(owner_id, id) => {
+            let at = variant.locate(settings, owner_id, id);
+            WorkerRead { url: storage.presign_get_worker(&at.bucket, &at.key).await?, peer: None }
+        }
         PictureBytes::Remote(token) => {
             let remote = presign_at_owner(federation, pic, token, variant).await?;
             federation.outbound().check(&remote.url).await?;
@@ -157,8 +158,8 @@ async fn presign_at_owner(
 
 /// Where a picture's bytes are read from.
 pub(super) enum PictureBytes {
-    /// This backend's storage, under this key in any variant bucket.
-    Local(String),
+    /// This backend's storage, as this picture of this user.
+    Local(Uuid, Uuid),
     /// The owner's backend, which presigns against this token.
     Remote(Uuid),
 }
@@ -172,7 +173,7 @@ pub(super) async fn locate_bytes(
     pic: &Picture,
 ) -> Result<PictureBytes, AppError> {
     if pic.is_owned() {
-        return Ok(PictureBytes::Local(s3::picture_key(pic.local_user_id, pic.id)));
+        return Ok(PictureBytes::Local(pic.local_user_id, pic.id));
     }
     let no_grant =
         || AppError::Unauthorized(format!("No active presign token for picture {}", pic.id));
@@ -192,7 +193,7 @@ pub(super) async fn locate_bytes(
                 .await?
                 .remove(&pic.id)
                 .ok_or_else(no_grant)?;
-        return Ok(PictureBytes::Local(s3::picture_key(owner_id, original_id)));
+        return Ok(PictureBytes::Local(owner_id, original_id));
     }
     TagRepository::find_active_picture_token(db, pic.id)
         .await?

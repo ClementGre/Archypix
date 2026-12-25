@@ -128,6 +128,8 @@ impl Cache for InMemoryCache {
 #[derive(Default)]
 pub struct MockStorage {
     objects: Mutex<HashMap<String, Vec<u8>>>,
+    /// Listing fails, as on a storage that cannot be reached.
+    pub down: std::sync::atomic::AtomicBool,
 }
 
 impl MockStorage {
@@ -149,6 +151,9 @@ impl MockStorage {
             .unwrap()
             .get(&Self::obj_key(bucket, key))
             .cloned()
+    }
+    pub fn at(&self, at: &archypix_back::infra::s3::Location) -> Option<Vec<u8>> {
+        self.get(&at.bucket, &at.key)
     }
 }
 
@@ -248,6 +253,9 @@ impl Storage for MockStorage {
         bucket: &str,
         prefix: &str,
     ) -> Result<archypix_back::infra::s3::PrefixUsage, AppError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::InternalServerError("unreachable".to_string()));
+        }
         let full = format!("{bucket}/{prefix}");
         let store = self.objects.lock().unwrap();
         let mut usage = archypix_back::infra::s3::PrefixUsage::default();
@@ -463,6 +471,46 @@ impl Api {
             .await
             .unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+}
+
+/// A WebDAV client of one hierarchy named `Photos`.
+pub struct Mount {
+    pub app: axum::Router,
+    auth: String,
+}
+
+impl Mount {
+    /// Mount `hierarchy` as alice, with its current token.
+    pub async fn open(state: &AppState, user: Uuid, hierarchy: Uuid) -> Self {
+        use base64::Engine as _;
+        let info =
+            archypix_back::services::hierarchy::get_webdav_info(&state.db, &state.settings, user, hierarchy)
+                .await
+                .unwrap();
+        let credentials = format!("alice:{}", info.token);
+        let auth = base64::engine::general_purpose::STANDARD.encode(credentials);
+        Self {
+            app: archypix_back::api::routes(state.settings.clone()).with_state(state.clone()),
+            auth: format!("Basic {auth}"),
+        }
+    }
+
+    pub async fn send(&self, method: &str, path: &str, body: Vec<u8>) -> axum::response::Response {
+        use tower::ServiceExt;
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(format!("/webdav/photos/{path}"))
+            .header("Authorization", &self.auth)
+            .header("Depth", "0")
+            .header("Destination", format!("/webdav/photos/{}", path.trim_end_matches(".tmp")))
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        self.app.clone().oneshot(req).await.unwrap()
+    }
+
+    pub async fn status(&self, method: &str, path: &str, body: &[u8]) -> u16 {
+        self.send(method, path, body.to_vec()).await.status().as_u16()
     }
 }
 

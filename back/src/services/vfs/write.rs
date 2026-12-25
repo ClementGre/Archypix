@@ -1,8 +1,7 @@
 
 use crate::domain::hierarchy::TagOp;
 use crate::domain::tag::TagPath;
-use crate::infra::s3;
-use crate::infra::settings::keys;
+use crate::infra::s3::{self, Kind};
 use crate::repository::picture::PictureRepository;
 use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::user_settings::UserSettingsRepository;
@@ -140,12 +139,11 @@ impl<'a> Vfs<'a> {
                 )
                 .await?;
 
-                let key = s3::picture_key(pic.local_user_id, pic.id);
+                let dst = s3::picture(&self.state.settings, Kind::Original, pic.local_user_id, pic.id);
                 file.source
                     .copy_to(
                         self.state,
-                        &self.state.settings.get(keys::S3_BUCKET_PICTURES),
-                        &key,
+                        &dst,
                         content_type,
                     )
                     .await?;
@@ -247,12 +245,11 @@ impl<'a> Vfs<'a> {
         let new_id = Uuid::new_v4();
         tracing::Span::current().record("picture_id", tracing::field::display(new_id));
         trace!("vfs put: ingest new picture");
-        let key = s3::picture_key(self.user_id, new_id);
+        let dst = s3::picture(&self.state.settings, Kind::Original, self.user_id, new_id);
         file.source
             .copy_to(
                 self.state,
-                &self.state.settings.get(keys::S3_BUCKET_PICTURES),
-                &key,
+                &dst,
                 content_type,
             )
             .await?;

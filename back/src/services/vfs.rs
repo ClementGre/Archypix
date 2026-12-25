@@ -9,8 +9,7 @@ use crate::domain::hierarchy::{NamingStrategy, TagOp, TagOpKind, TrashedDuplicat
 use crate::domain::tag_metadata::{
     TagMetadataPatch, validate_display_name, validate_webdav_dir_name,
 };
-use crate::infra::s3::StoredObject;
-use crate::infra::settings::keys;
+use crate::infra::s3::{self, Location, StoredObject};
 use crate::services::hierarchy::{MirrorBase, ResolvedDir};
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -81,32 +80,24 @@ struct NewFile<'p> {
 }
 
 impl ByteSource<'_> {
-    /// Move the bytes into their final `dst_bucket/dst_key`: upload the temp file, or a server-side
+    /// Move the bytes to `dst`: upload the temp file, or a server-side
     /// S3 copy from the staging bucket (no re-stream — the hash is already known).
     async fn copy_to(
         &self,
         state: &AppState,
-        dst_bucket: &str,
-        dst_key: &str,
+        dst: &Location,
         content_type: Option<&str>,
     ) -> Result<(), AppError> {
         match self {
             ByteSource::LocalTemp(path) => {
                 state
                     .storage
-                    .put_object_file(dst_bucket, dst_key, path, content_type)
+                    .put_object_file(&dst.bucket, &dst.key, path, content_type)
                     .await
             }
             ByteSource::Staging { key } => {
-                state
-                    .storage
-                    .copy_object(
-                        &state.settings.get(keys::S3_BUCKET_STAGING),
-                        key,
-                        dst_bucket,
-                        dst_key,
-                    )
-                    .await
+                let src = s3::staging(&state.settings, key.clone());
+                state.storage.copy_object(&src.bucket, &src.key, &dst.bucket, &dst.key).await
             }
         }
     }

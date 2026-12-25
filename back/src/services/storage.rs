@@ -5,13 +5,49 @@
 //! Enforcement math on any byte-adding write is `committed + reserved + incoming ≤ quota`.
 
 use crate::infra::redis::{Cache, RedisKey, storage_reservation_prefix};
+use crate::infra::s3::{Kind, Storage, picture};
 use crate::infra::settings::keys;
+use crate::repository::picture::PictureRepository;
 use crate::repository::user_storage::{UserStorage, UserStorageRepository};
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
 use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
+
+/// Refuse to run on settings that name other buckets, or another layout (`S3_BUCKET` or separate buckets),
+/// than those holding this server's pictures: none of a few of them is found there. A storage that does not
+/// answer proves nothing.
+pub async fn check_layout(
+    db: &PgPool,
+    storage: &dyn Storage,
+    settings: &Settings,
+) -> Result<(), AppError> {
+    let mut missing = None;
+    for (user_id, picture_id) in PictureRepository::some_owned(db, 20).await? {
+        let at = picture(settings, Kind::Original, user_id, picture_id);
+        match storage.prefix_usage(&at.bucket, &at.key).await {
+            Ok(found) if found.object_count > 0 => return Ok(()),
+            Ok(_) => missing = Some(at),
+            Err(e) => {
+                tracing::warn!(bucket = at.bucket, error = %e, "could not check where the pictures are");
+                return Ok(());
+            }
+        }
+    }
+    let Some(at) = missing else { return Ok(()) };
+    let reason = format!(
+        "the pictures of this server are not in its storage (tried {}/{} among others). Were S3_BUCKET or \
+         the S3_BUCKET_* settings changed? Put back what they were: a server that already has pictures \
+         keeps the buckets it started with. If the files are really gone, set S3_ALLOW_MISSING_PICTURES=true",
+        at.bucket, at.key
+    );
+    if settings.get(keys::S3_ALLOW_MISSING_PICTURES) {
+        tracing::warn!("{reason} (it is)");
+        return Ok(());
+    }
+    Err(AppError::InternalServerError(reason))
+}
 
 /// TTL of the cached `committed` mirror. Self-heals a mirror left stale by a background purge; write
 /// points invalidate it explicitly, and the reconcile routine refreshes it daily.

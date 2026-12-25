@@ -326,10 +326,8 @@ async fn upload(
     let mime = archypix_common::mime::infer_mime_from_filename(name);
     let (picture_id, _) =
         services::pictures::begin_upload(&state.db, state.cache.as_ref(), state.storage.as_ref(), &state.settings, user_id, name, size).await?;
-    state
-        .storage
-        .put_object_file(&state.settings.get(keys::S3_BUCKET_STAGING), &s3::staging_key(user_id, picture_id), &path, mime.as_deref())
-        .await?;
+    let staged = s3::upload(&state.settings, user_id, picture_id);
+    state.storage.put_object_file(&staged.bucket, &staged.key, &path, mime.as_deref()).await?;
     let meta = UploadMetadata {
         mime_type: mime,
         file_size: Some(size),

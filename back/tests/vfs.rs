@@ -7,7 +7,7 @@
 mod common;
 
 use archypix_back::domain::user_settings::{UserSettingsPatch, VersioningMode};
-use archypix_back::infra::s3;
+use archypix_back::infra::s3::{self, Kind};
 use archypix_back::infra::settings::keys;
 use archypix_back::repository::picture::PictureRepository;
 use archypix_back::repository::picture_version::PictureVersionRepository;
@@ -19,7 +19,7 @@ use archypix_back::services::hierarchy;
 use archypix_back::services::vfs::{ReadTarget, Vfs};
 use archypix_back::state::AppState;
 use archypix_common::error::AppError;
-use common::MockStorage;
+use common::{MockStorage, Mount};
 use sqlx::PgPool;
 use std::io::Write;
 use std::sync::Arc;
@@ -65,11 +65,12 @@ async fn seed_full_picture(
     TagRepository::batch_assign(&state.db, user, &[id], &[tag.to_string()])
         .await
         .unwrap();
+    let at = s3::picture(&state.settings, Kind::Original, user, id);
     state
         .storage
         .put_object(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, id),
+            &at.bucket,
+            &at.key,
             bytes.to_vec(),
             Some(mime),
         )
@@ -269,10 +270,7 @@ async fn put_new_picture_ingests_and_tags(db: PgPool) {
     );
     // Bytes streamed to the pictures bucket.
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, pic.id)
-        ),
+        storage.at(&s3::picture(&state.settings, Kind::Original, user, pic.id)),
         Some(b"brandnewbytes".to_vec())
     );
 }
@@ -351,10 +349,7 @@ async fn put_overwrite_replaces_bytes_no_version_when_none(db: PgPool) {
 
     // Bytes replaced in place; hash updated inline; no version snapshot under `none`.
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, pic)
-        ),
+        storage.at(&s3::picture(&state.settings, Kind::Original, user, pic)),
         Some(b"v2-newer-bytes".to_vec())
     );
     let row = PictureRepository::find_by_id(&state.db, pic)
@@ -417,19 +412,13 @@ async fn put_overwrite_snapshots_version_full_versioning(db: PgPool) {
     );
     let v = &versions[0];
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_VERSIONS),
-            &s3::version_key(user, pic, v.id)
-        ),
+        storage.at(&s3::version(&state.settings, user, pic, v.id)),
         Some(b"original-v1".to_vec()),
         "the version holds the pristine pre-overwrite bytes"
     );
     // Live picture now has the new bytes.
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, pic)
-        ),
+        storage.at(&s3::picture(&state.settings, Kind::Original, user, pic)),
         Some(b"overwrite-v2".to_vec())
     );
 }
@@ -477,10 +466,7 @@ async fn put_overwrite_identical_hash_is_noop(db: PgPool) {
     );
     // Bytes untouched in place.
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, pic)
-        ),
+        storage.at(&s3::picture(&state.settings, Kind::Original, user, pic)),
         Some(b"identical-bytes".to_vec())
     );
 }
@@ -1729,10 +1715,7 @@ async fn macos_safe_save_resolves_to_a_single_versioned_overwrite(db: PgPool) {
 
     // The original picture now holds the edited bytes, versioned; no new tag, no new picture.
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, pic)
-        ),
+        storage.at(&s3::picture(&state.settings, Kind::Original, user, pic)),
         Some(b"edited-bytes".to_vec())
     );
     let row = PictureRepository::find_by_id(&state.db, pic)
@@ -1835,10 +1818,7 @@ async fn staged_bytes_without_a_terminal_move_never_touch_the_original(db: PgPoo
 
     // Original untouched: same bytes, same hash, no version, still one picture.
     assert_eq!(
-        storage.get(
-            &state.settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user, pic)
-        ),
+        storage.at(&s3::picture(&state.settings, Kind::Original, user, pic)),
         Some(b"orig".to_vec())
     );
     let row = PictureRepository::find_by_id(&state.db, pic)
@@ -2650,44 +2630,6 @@ async fn bytes_of(body: axum::body::Body) -> Vec<u8> {
 
 // ── Over HTTP: credentials, sidecars and scratch files ─────────────────────────
 
-struct Mount {
-    app: axum::Router,
-    auth: String,
-}
-
-impl Mount {
-    /// Mount `hierarchy` as alice, with its current token.
-    async fn open(state: &AppState, user: Uuid, hierarchy: Uuid) -> Self {
-        use base64::Engine as _;
-        let info = hierarchy::get_webdav_info(&state.db, &state.settings, user, hierarchy)
-            .await
-            .unwrap();
-        let credentials = format!("alice:{}", info.token);
-        let auth = base64::engine::general_purpose::STANDARD.encode(credentials);
-        Self {
-            app: archypix_back::api::routes(state.settings.clone()).with_state(state.clone()),
-            auth: format!("Basic {auth}"),
-        }
-    }
-
-    async fn send(&self, method: &str, path: &str, body: Vec<u8>) -> axum::response::Response {
-        use tower::ServiceExt;
-        let req = axum::http::Request::builder()
-            .method(method)
-            .uri(format!("/webdav/photos/{path}"))
-            .header("Authorization", &self.auth)
-            .header("Depth", "0")
-            .header("Destination", format!("/webdav/photos/{}", path.trim_end_matches(".tmp")))
-            .body(axum::body::Body::from(body))
-            .unwrap();
-        self.app.clone().oneshot(req).await.unwrap()
-    }
-
-    async fn status(&self, method: &str, path: &str, body: &[u8]) -> u16 {
-        self.send(method, path, body.to_vec()).await.status().as_u16()
-    }
-}
-
 /// Every change to a mount's access holds for the very next request.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn a_revoked_mount_is_refused_at_once(db: PgPool) {
@@ -2760,9 +2702,8 @@ async fn scratch_files_are_held_to_the_quota(db: PgPool) {
     assert_eq!(staged(), 1);
     // The save completes: the staged bytes do not count twice.
     assert_eq!(mount.status("MOVE", "Photos/a.jpg.tmp", b"").await, 204);
-    let key = archypix_back::infra::s3::picture_key(user, photo);
-    let bucket = state.settings.get(keys::S3_BUCKET_PICTURES);
-    assert_eq!(storage.get(&bucket, &key).unwrap(), b"ABCDEFGHIJ");
+    let at = s3::picture(&state.settings, Kind::Original, user, photo);
+    assert_eq!(storage.at(&at).unwrap(), b"ABCDEFGHIJ");
     assert_eq!(staged(), 0);
     // The space is free again.
     assert_eq!(mount.status("PUT", "Photos/b.jpg.tmp", b"0123").await, 201);

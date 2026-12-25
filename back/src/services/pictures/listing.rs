@@ -5,7 +5,7 @@ use crate::domain::hierarchy::TagPredicate;
 use crate::domain::picture::Picture;
 use crate::domain::tag::TagPath;
 use crate::infra::redis::{Cache, RedisKey};
-use crate::infra::s3::{self, Storage};
+use crate::infra::s3::Storage;
 use crate::infra::settings::keys;
 use crate::repository::ml::MlRepository;
 use crate::repository::picture::{
@@ -363,8 +363,8 @@ async fn presign_for_picture_list(
 
     // Step 3: presign owned pictures locally
     for pic in owned_misses {
-        let key = s3::picture_key(pic.local_user_id, pic.id);
-        let url = storage.presign_get(&variant.bucket(settings), &key).await?;
+        let at = variant.locate(settings, pic.local_user_id, pic.id);
+        let url = storage.presign_get(&at.bucket, &at.key).await?;
         if ttl > 0 {
             let _ = cache
                 .set_str_ex(RedisKey::PictureUrl(pic.id, variant.as_str()), &url, ttl)
@@ -378,8 +378,8 @@ async fn presign_for_picture_list(
     let granted =
         ShareAnnouncementRepository::find_granted_originals(db, &same_backend_misses).await?;
     for (picture_id, (owner_id, original_id)) in granted {
-        let key = s3::picture_key(owner_id, original_id);
-        let url = storage.presign_get(&variant.bucket(settings), &key).await?;
+        let at = variant.locate(settings, owner_id, original_id);
+        let url = storage.presign_get(&at.bucket, &at.key).await?;
         if ttl > 0 {
             let _ = cache
                 .set_str_ex(RedisKey::PictureUrl(picture_id, variant.as_str()), &url, ttl)

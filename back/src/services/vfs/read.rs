@@ -1,6 +1,4 @@
 
-use crate::infra::s3;
-use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
 use crate::services::hierarchy::{self, ResolvedDir};
 use crate::services::pictures::{self, PictureVariant};
@@ -175,11 +173,11 @@ impl<'a> Vfs<'a> {
             Ok(ReadTarget::Redirect(url))
         } else {
             trace!("vfs read: proxy bytes from S3");
-            let key = s3::picture_key(pic.local_user_id, pic.id);
+            let at = PictureVariant::Original.locate(&self.state.settings, pic.local_user_id, pic.id);
             let object = self
                 .state
                 .storage
-                .get_object(&self.state.settings.get(keys::S3_BUCKET_PICTURES), &key)
+                .get_object(&at.bucket, &at.key)
                 .await?;
             Ok(ReadTarget::Object {
                 object,

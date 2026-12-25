@@ -2,7 +2,7 @@ use crate::clients::federation::FederationClient;
 use crate::domain::picture::Picture;
 use crate::infra::redis::Cache;
 use archypix_common::routine::RoutineHandle;
-use crate::infra::s3::{self, Storage};
+use crate::infra::s3::{self, Kind, Storage};
 use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
 use super::presign::{PictureBytes, locate_bytes};
@@ -125,14 +125,14 @@ async fn copy_source_into_library(
     }
 
     let new_id = Uuid::new_v4();
-    let new_key = s3::picture_key(user_id, new_id);
+    let dst = s3::picture(settings, Kind::Original, user_id, new_id);
     let mut file_size = source.file_size;
 
     // ── Copy the bytes into the destination's pictures object ─────────────────
     match locate_bytes(db, cache, settings, source).await? {
-        PictureBytes::Local(key) => {
-            let bucket = settings.get(keys::S3_BUCKET_PICTURES);
-            storage.copy_object(&bucket, &key, &bucket, &new_key).await?;
+        PictureBytes::Local(owner_id, id) => {
+            let src = s3::picture(settings, Kind::Original, owner_id, id);
+            storage.copy_object(&src.bucket, &src.key, &dst.bucket, &dst.key).await?;
         }
         PictureBytes::Remote(token) => {
             // Cross-instance: the owner must be reachable. Presign the original via the picture's
@@ -155,8 +155,8 @@ async fn copy_source_into_library(
                 .await?;
             storage
                 .put_object_file(
-                    &settings.get(keys::S3_BUCKET_PICTURES),
-                    &new_key,
+                    &dst.bucket,
+                    &dst.key,
                     file.path(),
                     source.mime_type.as_deref(),
                 )

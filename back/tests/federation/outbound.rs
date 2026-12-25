@@ -1,6 +1,7 @@
 //! Requests this backend makes to a URL or domain a peer named (07_security_audit.md §2.13). The
 //! client's own rules are unit-tested in `clients::outbound`; here, the paths that must use it.
 
+use archypix_back::infra::s3::{self, Kind};
 use crate::common::federation::{seed_backend_url, user_jwt};
 use crate::common::{self, InMemoryCache, MockStorage};
 use crate::{body_json, post_no_auth};
@@ -117,8 +118,8 @@ async fn copy_from(
     .await
     .unwrap();
     let stored = copy.map(|(id, size)| {
-        let key = archypix_back::infra::s3::picture_key(bob, id);
-        (storage.get(&settings.get(keys::S3_BUCKET_PICTURES), &key).unwrap(), size)
+        let at = s3::picture(&settings, Kind::Original, bob, id);
+        (storage.at(&at).unwrap(), size)
     });
     (status, stored)
 }

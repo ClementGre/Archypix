@@ -5,6 +5,7 @@
 
 mod common;
 
+use archypix_back::infra::s3::{self, Kind};
 use archypix_back::infra::redis::Cache;
 use archypix_back::routines::RoutineHandle;
 use archypix_back::routines::pipeline;
@@ -418,10 +419,11 @@ async fn copy_creates_distinct_owned_identity_with_provenance_root(db: PgPool) {
     // The source is cross-instance here (owner @other.com), so make_federation can't fetch — instead
     // copy an *owned* picture to exercise the same-backend byte path deterministically.
     let owned_source = seed_owned(&db, user, "hashOwned", None).await;
+    let at = s3::picture(&cfg, Kind::Original, user, owned_source);
     storage
         .put_object(
-            &cfg.get(archypix_back::infra::settings::keys::S3_BUCKET_PICTURES),
-            &archypix_back::infra::s3::picture_key(user, owned_source),
+            &at.bucket,
+            &at.key,
             b"original-bytes".to_vec(),
             Some("image/jpeg"),
         )
@@ -464,10 +466,7 @@ async fn copy_creates_distinct_owned_identity_with_provenance_root(db: PgPool) {
     // Bytes were copied to the caller's new key.
     assert!(
         storage
-            .get(
-                &cfg.get(archypix_back::infra::settings::keys::S3_BUCKET_PICTURES),
-                &archypix_back::infra::s3::picture_key(user, copy.id)
-            )
+            .at(&s3::picture(&cfg, Kind::Original, user, copy.id))
             .is_some(),
         "the copy's bytes must exist under the caller's key"
     );
@@ -518,10 +517,11 @@ async fn copy_carries_source_creator(db: PgPool) {
         let storage = storage.clone();
         let cfg = &cfg;
         async move {
+            let at = s3::picture(cfg, Kind::Original, user, id);
             storage
                 .put_object(
-                    &cfg.get(archypix_back::infra::settings::keys::S3_BUCKET_PICTURES),
-                    &archypix_back::infra::s3::picture_key(user, id),
+                    &at.bucket,
+                    &at.key,
                     b"bytes".to_vec(),
                     Some("image/jpeg"),
                 )

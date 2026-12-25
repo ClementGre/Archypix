@@ -5,6 +5,7 @@ use crate::api::admin::models::{
 };
 use crate::api::middleware::auth_admin::AuthAdmin;
 use crate::infra::redis::{cache_get_json, cache_set_json_ex, RedisKey};
+use crate::infra::s3::{self, Kind};
 use crate::infra::settings::keys;
 use crate::repository::admin::AdminRepository;
 use crate::repository::share::{IncomingShareRepository, OutgoingShareRepository};
@@ -117,7 +118,7 @@ pub async fn update_user(
 const STORAGE_AUDIT_TTL: u64 = 300;
 
 /// `GET /api/admin/users/{id}/storage-audit` — the S3 truth check (feature 22 §8.3). Walks the
-/// `{user_id}/` prefix in each bucket and returns measured `(object_count, bytes)` per bucket
+/// user's objects of each kind and returns measured `(object_count, bytes)` per kind
 /// alongside the DB breakdown and a drift figure. Redis-cached (listing cost scales with objects).
 #[tracing::instrument(skip(_auth, state), fields(user = %_auth.claims.sub, target_user_id = %user_id))]
 pub async fn storage_audit(
@@ -132,21 +133,18 @@ pub async fn storage_audit(
         return Ok(Json(cached));
     }
 
-    let prefix = format!("{user_id}/");
-    let staging_prefix = crate::infra::s3::staging_prefix(user_id);
-    let cfg = &state.settings;
-    let measure = |bucket: &str, pfx: String| {
+    let measure = |at: s3::Location| {
         let storage = state.storage.clone();
-        let bucket = bucket.to_string();
-        async move { storage.prefix_usage(&bucket, &pfx).await }
+        async move { storage.prefix_usage(&at.bucket, &at.key).await }
     };
+    let owned = |kind: Kind| measure(kind.of_user(&state.settings, user_id));
 
-    let pictures = measure(&cfg.get(keys::S3_BUCKET_PICTURES), prefix.clone()).await?;
-    let versions = measure(&cfg.get(keys::S3_BUCKET_VERSIONS), prefix.clone()).await?;
-    let small = measure(&cfg.get(keys::S3_BUCKET_SMALL), prefix.clone()).await?;
-    let medium = measure(&cfg.get(keys::S3_BUCKET_MEDIUM), prefix.clone()).await?;
-    let large = measure(&cfg.get(keys::S3_BUCKET_LARGE), prefix.clone()).await?;
-    let staging = measure(&cfg.get(keys::S3_BUCKET_STAGING), staging_prefix).await?;
+    let pictures = owned(Kind::Original).await?;
+    let versions = owned(Kind::Version).await?;
+    let small = owned(Kind::Small).await?;
+    let medium = owned(Kind::Medium).await?;
+    let large = owned(Kind::Large).await?;
+    let staging = measure(s3::uploads_of_user(&state.settings, user_id)).await?;
 
     let breakdown =
         crate::repository::user_storage::UserStorageRepository::get(&state.db, user_id).await?;

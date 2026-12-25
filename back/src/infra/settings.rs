@@ -10,7 +10,7 @@ use crate::repository::app_settings::AppSettingsRepository;
 use archypix_common::client_ip::TrustedProxies;
 use archypix_common::registration::RegistrationMode;
 use archypix_common::secrets::check_secret;
-use archypix_common::settings::{SettingSpec, Settings};
+use archypix_common::settings::{SettingSpec, Settings, Source};
 use archypix_ml::thresholds as th;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -157,6 +157,8 @@ pub mod keys {
     pub const S3_ACCESS_KEY: SettingKey<String> = SettingKey::new("s3_access_key");
     pub const S3_SECRET_KEY: SettingKey<String> = SettingKey::new("s3_secret_key");
     pub const S3_REGION: SettingKey<String> = SettingKey::new("s3_region");
+    pub const S3_BUCKET: SettingKey<Option<String>> = SettingKey::new("s3_bucket");
+    pub const S3_ALLOW_MISSING_PICTURES: SettingKey<bool> = SettingKey::new("s3_allow_missing_pictures");
     pub const S3_BUCKET_STAGING: SettingKey<String> = SettingKey::new("s3_bucket_staging");
     pub const S3_BUCKET_PICTURES: SettingKey<String> = SettingKey::new("s3_bucket_pictures");
     pub const S3_BUCKET_VERSIONS: SettingKey<String> = SettingKey::new("s3_bucket_versions");
@@ -377,8 +379,10 @@ pub fn registry() -> Vec<SettingSpec> {
         SettingSpec::new(S3_ACCESS_KEY, group::S3).secret().doc("S3 access key.", ""),
         SettingSpec::new(S3_SECRET_KEY, group::S3).secret().doc("S3 secret key.", ""),
         SettingSpec::new(S3_REGION, group::S3).core().default("us-east-1").doc("S3 region.", "us-east-1"),
-        SettingSpec::new(S3_BUCKET_STAGING, group::S3).core().default("archypix-staging").doc("Temporary-upload bucket — a 1-day auto-expiration rule is applied at startup. All six buckets must be distinct: pictures and the three thumbnail sizes all use the key `{user}/{picture}`.", "archypix-staging"),
-        SettingSpec::new(S3_BUCKET_PICTURES, group::S3).core().default("archypix-pictures").doc("Current-picture bucket.", "archypix-pictures"),
+        SettingSpec::new(S3_BUCKET, group::S3).core().nullable().doc("One bucket for pictures, versions and thumbnails, each under its own key prefix. Unset, each has its bucket (S3_BUCKET_PICTURES…). Choose before the first upload: a server whose pictures are elsewhere does not start.", "archypix"),
+        SettingSpec::new(S3_ALLOW_MISSING_PICTURES, group::S3).core().default("false").doc("Start although none of the pictures looked for is in the storage, for a database restored without its files.", "false"),
+        SettingSpec::new(S3_BUCKET_STAGING, group::S3).core().default("archypix-staging").doc("Temporary-upload bucket — a 1-day auto-expiration rule is applied at startup, so nothing else may use it.", "archypix-staging"),
+        SettingSpec::new(S3_BUCKET_PICTURES, group::S3).core().default("archypix-pictures").doc("Current-picture bucket. This one and the four below are for servers without S3_BUCKET, and must all be distinct.", "archypix-pictures"),
         SettingSpec::new(S3_BUCKET_VERSIONS, group::S3).core().default("archypix-versions").doc("Version-snapshot bucket.", "archypix-versions"),
         SettingSpec::new(S3_BUCKET_SMALL, group::S3).core().default("archypix-small").doc("Small-thumbnail bucket.", "archypix-small"),
         SettingSpec::new(S3_BUCKET_MEDIUM, group::S3).core().default("archypix-medium").doc("Medium-thumbnail bucket.", "archypix-medium"),
@@ -482,18 +486,6 @@ pub fn federation_scheme(s: &Settings) -> &'static str {
         "http"
     }
 }
-/// Every bucket but staging; their keys all start with `{user_id}/`.
-pub fn content_buckets(s: &Settings) -> [String; 5] {
-    use keys::*;
-    [
-        s.get(S3_BUCKET_PICTURES),
-        s.get(S3_BUCKET_VERSIONS),
-        s.get(S3_BUCKET_SMALL),
-        s.get(S3_BUCKET_MEDIUM),
-        s.get(S3_BUCKET_LARGE),
-    ]
-}
-
 /// Demo mode (feature 42): a fixture folder is configured.
 pub fn demo_mode(s: &Settings) -> bool {
     s.get(keys::DEMO_FIXTURE_DIR).is_some_and(|d| !d.trim().is_empty())
@@ -696,19 +688,34 @@ pub fn publish_ml_thresholds(s: &Settings) {
 /// Cross-field invariants not expressible per-field.
 fn validate(s: &Settings) -> anyhow::Result<()> {
     use keys::*;
-    // Pictures and thumbnails share their keys: a shared bucket overwrites originals.
-    let buckets = [
-        S3_BUCKET_STAGING,
+    let own_buckets = [
         S3_BUCKET_PICTURES,
         S3_BUCKET_VERSIONS,
         S3_BUCKET_SMALL,
         S3_BUCKET_MEDIUM,
         S3_BUCKET_LARGE,
     ];
+    let mut buckets = vec![S3_BUCKET_STAGING];
+    if let Some(bucket) = s.get(S3_BUCKET) {
+        if bucket == s.get(S3_BUCKET_STAGING) {
+            anyhow::bail!("S3_BUCKET and S3_BUCKET_STAGING both name {bucket:?}: what is in staging expires.");
+        }
+        if let Some(own) = own_buckets.iter().find(|b| s.snapshot().source(**b) != Source::Default) {
+            anyhow::bail!(
+                "S3_BUCKET and {} are both set. Keep S3_BUCKET on a new server, and the separate \
+                 buckets on one that has pictures in them.",
+                own.env_name()
+            );
+        }
+    } else {
+        // Pictures and thumbnails share their keys: a shared bucket overwrites originals.
+        buckets.extend(own_buckets);
+    }
     for (i, a) in buckets.iter().enumerate() {
         if let Some(b) = buckets[i + 1..].iter().find(|b| s.get(**b) == s.get(*a)) {
             anyhow::bail!(
-                "{} and {} both name the bucket {:?}: the six S3 buckets must be distinct.",
+                "{} and {} both name the bucket {:?}: they must be distinct (or set S3_BUCKET alone, on \
+                 a new server).",
                 a.env_name(),
                 b.env_name(),
                 s.get(*a)
@@ -790,6 +797,13 @@ mod tests {
         assert!(err.contains("S3_BUCKET_PICTURES and S3_BUCKET_LARGE"), "{err}");
         let staging = test_settings_with(&[("S3_BUCKET_STAGING", "archypix-versions")]);
         assert!(validate(&staging).is_err());
+
+        let single = |more: &[(&str, &str)]| {
+            validate(&test_settings_with(&[&[("S3_BUCKET", "photos")], more].concat()))
+        };
+        assert!(single(&[]).is_ok());
+        assert!(single(&[("S3_BUCKET_STAGING", "photos")]).is_err());
+        assert!(single(&[("S3_BUCKET_SMALL", "thumbs")]).is_err());
     }
 
     #[test]

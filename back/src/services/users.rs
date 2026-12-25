@@ -2,7 +2,7 @@ use crate::domain::user::User;
 use crate::domain::validation;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
-use crate::infra::settings::{self, keys};
+use crate::infra::settings::keys;
 use crate::repository::auth::{CredentialRepository, RefreshTokenRepository};
 use crate::repository::invite::InviteRepository;
 use crate::repository::picture::PictureRepository;
@@ -205,10 +205,9 @@ pub async fn delete_user(
     // `find_local_user_id` caches the name → id mapping.
     let _ = cache.del(RedisKey::UserByUsername(&user.username)).await;
     // Bytes last: a failed transaction keeps the user whole; leftovers only cost storage.
-    let prefix = format!("{user_id}/");
-    let staging = (settings.get(keys::S3_BUCKET_STAGING), s3::staging_prefix(user_id));
-    for (bucket, prefix) in settings::content_buckets(settings).map(|b| (b, prefix.clone())).into_iter().chain([staging]) {
-        if let Err(e) = storage.delete_prefix(&bucket, &prefix).await {
+    let owned = s3::Kind::ALL.map(|kind| kind.of_user(settings, user_id));
+    for s3::Location { bucket, key } in owned.into_iter().chain([s3::uploads_of_user(settings, user_id)]) {
+        if let Err(e) = storage.delete_prefix(&bucket, &key).await {
             tracing::warn!(%user_id, bucket, error = ?e, "delete_user: S3 cleanup failed");
         }
     }

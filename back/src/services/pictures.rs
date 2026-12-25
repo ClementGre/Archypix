@@ -1,6 +1,6 @@
 use crate::domain::picture::{Picture, PictureVersion};
 use crate::domain::tag::TagPath;
-use crate::infra::settings::keys;
+use crate::infra::s3::{self, Kind, Location};
 use crate::repository::picture::{
     PictureSortField, PresenceFilter,
     SortOrder, TrashFilter,
@@ -23,13 +23,16 @@ pub enum PictureVariant {
 }
 
 impl PictureVariant {
-    pub fn bucket(&self, settings: &Settings) -> String {
-        match self {
-            PictureVariant::Original => settings.get(keys::S3_BUCKET_PICTURES),
-            PictureVariant::Small => settings.get(keys::S3_BUCKET_SMALL),
-            PictureVariant::Medium => settings.get(keys::S3_BUCKET_MEDIUM),
-            PictureVariant::Large => settings.get(keys::S3_BUCKET_LARGE),
-        }
+    pub const ALL: [Self; 4] = [Self::Original, Self::Small, Self::Medium, Self::Large];
+
+    pub fn locate(&self, settings: &Settings, user_id: Uuid, picture_id: Uuid) -> Location {
+        let kind = match self {
+            PictureVariant::Original => Kind::Original,
+            PictureVariant::Small => Kind::Small,
+            PictureVariant::Medium => Kind::Medium,
+            PictureVariant::Large => Kind::Large,
+        };
+        s3::picture(settings, kind, user_id, picture_id)
     }
 
     pub fn as_str(&self) -> &'static str {

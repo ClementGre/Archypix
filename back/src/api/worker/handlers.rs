@@ -6,8 +6,7 @@ use crate::domain::job::{ExifEdit, JobConfig, JobStatus, JobType, MlAnalyzeConfi
 use crate::domain::picture::{ExifSyncStatus, Picture};
 use crate::domain::user_settings::VersioningMode;
 use crate::infra::observability;
-use crate::infra::s3;
-use crate::infra::settings::keys;
+use crate::infra::s3::{self, Kind};
 use crate::repository::job::JobRepository;
 use crate::repository::picture::PictureRepository;
 use crate::repository::picture_version::PictureVersionRepository;
@@ -86,10 +85,11 @@ pub async fn claim_next_job(
         })));
     }
 
-    let original_key = s3::picture_key(picture.local_user_id, picture_id);
+    let at = |kind| s3::picture(&state.settings, kind, picture.local_user_id, picture_id);
+    let original = at(Kind::Original);
     let presigned_read = state
         .storage
-        .presign_get_worker(&state.settings.get(keys::S3_BUCKET_PICTURES), &original_key)
+        .presign_get_worker(&original.bucket, &original.key)
         .await?;
     // Late-binding EXIF target (feature 31 §3.3): the worker writes the picture's state as of the
     // claim, and the persisted config tells `complete_job` which state the file was brought to.
@@ -121,14 +121,11 @@ pub async fn claim_next_job(
         if snapshot_version {
             let version_id = Uuid::new_v4();
             // S3 copy first (outside DB tx) — safe because no DB record exists yet.
+            let version =
+                s3::version(&state.settings, picture.local_user_id, picture_id, version_id);
             state
                 .storage
-                .copy_object(
-                    &state.settings.get(keys::S3_BUCKET_PICTURES),
-                    &original_key,
-                    &state.settings.get(keys::S3_BUCKET_VERSIONS),
-                    &s3::version_key(picture.local_user_id, picture_id, version_id),
-                )
+                .copy_object(&original.bucket, &original.key, &version.bucket, &version.key)
                 .await?;
             // DB: insert version record in a transaction so version_number is
             // computed and stored atomically.
@@ -150,44 +147,26 @@ pub async fn claim_next_job(
         }
     }
 
-    let thumb_key = s3::picture_key(picture.local_user_id, picture_id);
+    let write = async |kind| {
+        let at = at(kind);
+        state.storage.presign_put_worker(&at.bucket, &at.key).await
+    };
     let presigned_writes = match &config {
         // No write URLs is what makes the worker skip the thumbnails (feature 36 §5).
         JobConfig::GenThumbnail(cfg) if cfg.metadata_only => PresignedWrites::default(),
         JobConfig::GenThumbnail(_) => PresignedWrites::thumbnails(
-            state
-                .storage
-                .presign_put_worker(&state.settings.get(keys::S3_BUCKET_SMALL), &thumb_key)
-                .await?,
-            state
-                .storage
-                .presign_put_worker(&state.settings.get(keys::S3_BUCKET_MEDIUM), &thumb_key)
-                .await?,
-            state
-                .storage
-                .presign_put_worker(&state.settings.get(keys::S3_BUCKET_LARGE), &thumb_key)
-                .await?,
+            write(Kind::Small).await?,
+            write(Kind::Medium).await?,
+            write(Kind::Large).await?,
         ),
         JobConfig::EditPicture(edit_cfg) => {
-            let output = state
-                .storage
-                .presign_put_worker(&state.settings.get(keys::S3_BUCKET_PICTURES), &original_key)
-                .await?;
+            let output = write(Kind::Original).await?;
             if edit_cfg.visual.is_some() {
                 PresignedWrites::edit_with_visual(
                     output,
-                    state
-                        .storage
-                        .presign_put_worker(&state.settings.get(keys::S3_BUCKET_SMALL), &thumb_key)
-                        .await?,
-                    state
-                        .storage
-                        .presign_put_worker(&state.settings.get(keys::S3_BUCKET_MEDIUM), &thumb_key)
-                        .await?,
-                    state
-                        .storage
-                        .presign_put_worker(&state.settings.get(keys::S3_BUCKET_LARGE), &thumb_key)
-                        .await?,
+                    write(Kind::Small).await?,
+                    write(Kind::Medium).await?,
+                    write(Kind::Large).await?,
                 )
             } else {
                 PresignedWrites::exif_only(output)

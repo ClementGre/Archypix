@@ -82,21 +82,81 @@ pub trait Storage: Send + Sync {
     async fn delete_prefix(&self, bucket: &str, prefix: &str) -> Result<(), AppError>;
 }
 
-pub fn picture_key(user_id: Uuid, picture_id: Uuid) -> String {
-    format!("{}/{}", user_id, picture_id)
+/// An object, or all those under a prefix.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Location {
+    pub bucket: String,
+    pub key: String,
 }
 
-/// A user's keys in the staging bucket all start with this.
-pub fn staging_prefix(user_id: Uuid) -> String {
-    format!("staging/{user_id}/")
+/// What is kept outside staging.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Original,
+    Version,
+    Small,
+    Medium,
+    Large,
 }
 
-pub fn staging_key(user_id: Uuid, picture_id: Uuid) -> String {
-    format!("{}{picture_id}", staging_prefix(user_id))
+impl Kind {
+    pub const ALL: [Kind; 5] =
+        [Kind::Original, Kind::Version, Kind::Small, Kind::Medium, Kind::Large];
+
+    /// `S3_BUCKET` holds every kind, each under its own prefix; without it, each has its bucket.
+    fn locate(self, settings: &Settings, key: String) -> Location {
+        let (own_bucket, prefix) = match self {
+            Kind::Original => (keys::S3_BUCKET_PICTURES, "originals"),
+            Kind::Version => (keys::S3_BUCKET_VERSIONS, "versions"),
+            Kind::Small => (keys::S3_BUCKET_SMALL, "small"),
+            Kind::Medium => (keys::S3_BUCKET_MEDIUM, "medium"),
+            Kind::Large => (keys::S3_BUCKET_LARGE, "large"),
+        };
+        match settings.get(keys::S3_BUCKET) {
+            Some(bucket) => Location { bucket, key: format!("{prefix}/{key}") },
+            None => Location { bucket: settings.get(own_bucket), key },
+        }
+    }
+
+    /// Everything of this kind that a user owns.
+    pub fn of_user(self, settings: &Settings, user_id: Uuid) -> Location {
+        self.locate(settings, format!("{user_id}/"))
+    }
 }
 
-pub fn version_key(user_id: Uuid, picture_id: Uuid, version_id: Uuid) -> String {
-    format!("{}/{}/{}", user_id, picture_id, version_id)
+/// A picture's file (`Kind::Original`) or one of its thumbnails.
+pub fn picture(settings: &Settings, kind: Kind, user_id: Uuid, picture_id: Uuid) -> Location {
+    kind.locate(settings, format!("{user_id}/{picture_id}"))
+}
+
+pub fn version(settings: &Settings, user_id: Uuid, picture_id: Uuid, version_id: Uuid) -> Location {
+    Kind::Version.locate(settings, format!("{user_id}/{picture_id}/{version_id}"))
+}
+
+/// `key` in the staging bucket, whose objects expire.
+pub fn staging(settings: &Settings, key: String) -> Location {
+    Location { bucket: settings.get(keys::S3_BUCKET_STAGING), key }
+}
+
+/// A user's uploads in progress.
+pub fn uploads_of_user(settings: &Settings, user_id: Uuid) -> Location {
+    staging(settings, format!("staging/{user_id}/"))
+}
+
+pub fn upload(settings: &Settings, user_id: Uuid, picture_id: Uuid) -> Location {
+    staging(settings, format!("staging/{user_id}/{picture_id}"))
+}
+
+/// Every bucket in use, staging first.
+fn buckets(settings: &Settings) -> Vec<String> {
+    let mut buckets = vec![settings.get(keys::S3_BUCKET_STAGING)];
+    for kind in Kind::ALL {
+        let bucket = kind.locate(settings, String::new()).bucket;
+        if !buckets.contains(&bucket) {
+            buckets.push(bucket);
+        }
+    }
+    buckets
 }
 
 /// Thin wrapper around the S3 client that adds presigned URL helpers.
@@ -470,17 +530,7 @@ pub async fn connect(settings: &Arc<Settings>) -> anyhow::Result<StorageClient> 
         })?;
     info!("Connected to MinIO/S3");
 
-    use keys;
-    let bucket_names = [
-        settings.get(keys::S3_BUCKET_STAGING),
-        settings.get(keys::S3_BUCKET_PICTURES),
-        settings.get(keys::S3_BUCKET_VERSIONS),
-        settings.get(keys::S3_BUCKET_SMALL),
-        settings.get(keys::S3_BUCKET_MEDIUM),
-        settings.get(keys::S3_BUCKET_LARGE),
-    ];
-    let buckets: Vec<&str> = bucket_names.iter().map(String::as_str).collect();
-    ensure_buckets(&client, &buckets).await?;
+    ensure_buckets(&client, &buckets(settings)).await?;
     if let Err(e) = ensure_staging_lifecycle(&client, &settings.get(keys::S3_BUCKET_STAGING)).await
     {
         warn!("{}", e);
@@ -588,8 +638,8 @@ async fn ensure_staging_lifecycle(client: &Client, bucket: &str) -> anyhow::Resu
     Ok(())
 }
 
-async fn ensure_buckets(client: &Client, buckets: &[&str]) -> anyhow::Result<()> {
-    for &bucket in buckets {
+async fn ensure_buckets(client: &Client, buckets: &[String]) -> anyhow::Result<()> {
+    for bucket in buckets {
         match client.create_bucket().bucket(bucket).send().await {
             Ok(_) => info!("Created S3 bucket: {}", bucket),
             Err(e) => {
@@ -614,6 +664,39 @@ async fn ensure_buckets(client: &Client, buckets: &[&str]) -> anyhow::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infra::settings::test_settings_with;
+
+    /// No object of one kind can take the place of another's, and none lands in staging.
+    #[test]
+    fn each_kind_has_its_own_place() {
+        let (user, pic) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let places = |env: &[(&str, &str)]| {
+            let s = test_settings_with(env);
+            let kinds = [Kind::Original, Kind::Small, Kind::Medium, Kind::Large];
+            let mut all = kinds.map(|k| picture(&s, k, user, pic)).to_vec();
+            all.extend([version(&s, user, pic, Uuid::from_u128(3)), upload(&s, user, pic)]);
+            (all, buckets(&s))
+        };
+        let own = |kind: &str| Location {
+            bucket: format!("archypix-{kind}"),
+            key: format!("{user}/{pic}"),
+        };
+        let (separate, buckets) = places(&[]);
+        assert_eq!(separate[..4], [own("pictures"), own("small"), own("medium"), own("large")]);
+        assert_eq!(buckets.len(), 6);
+
+        let (single, buckets) = places(&[("S3_BUCKET", "photos")]);
+        assert_eq!(buckets, ["archypix-staging", "photos"]);
+        assert_eq!(single[0].key, format!("originals/{user}/{pic}"));
+        assert!(single[..5].iter().all(|l| l.bucket == "photos"));
+        assert_eq!(single[5].bucket, "archypix-staging");
+        for (i, a) in single.iter().enumerate() {
+            assert!(!single[i + 1..].contains(a), "{a:?}");
+        }
+        let s = test_settings_with(&[("S3_BUCKET", "photos")]);
+        let owned = Kind::ALL.map(|k| k.of_user(&s, user).key);
+        assert!(single[..5].iter().all(|l| owned.iter().any(|p| l.key.starts_with(p))));
+    }
 
     #[tokio::test]
     async fn a_known_size_is_part_of_the_signature() {

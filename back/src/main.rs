@@ -87,6 +87,9 @@ async fn main() -> anyhow::Result<()> {
 
     let redis = infra::redis::connect(&settings).await?;
     let storage: Arc<dyn infra::s3::Storage> = Arc::new(infra::s3::connect(&settings).await?);
+    if !infra::settings::demo_mode(&settings) {
+        archypix_back::services::storage::check_layout(&db, storage.as_ref(), &settings).await?;
+    }
     let http = HttpClient::new();
     let jwt = JwtService::new(
         &settings.get(keys::JWT_SECRET),

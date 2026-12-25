@@ -1,8 +1,7 @@
 use crate::domain::picture::Picture;
 use crate::infra::redis::Cache;
 use archypix_common::routine::RoutineHandle;
-use crate::infra::s3::{self, Storage};
-use crate::infra::settings::keys;
+use crate::infra::s3::{self, Kind, Storage};
 use crate::repository::dedup::DedupRepository;
 use crate::repository::picture::PictureRepository;
 use crate::repository::picture_version::PictureVersionRepository;
@@ -43,14 +42,9 @@ pub async fn snapshot_version_on_overwrite(
     }
 
     let version_id = Uuid::new_v4();
-    storage
-        .copy_object(
-            &settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(picture.local_user_id, picture.id),
-            &settings.get(keys::S3_BUCKET_VERSIONS),
-            &s3::version_key(picture.local_user_id, picture.id, version_id),
-        )
-        .await?;
+    let file = s3::picture(settings, Kind::Original, picture.local_user_id, picture.id);
+    let version = s3::version(settings, picture.local_user_id, picture.id, version_id);
+    storage.copy_object(&file.bucket, &file.key, &version.bucket, &version.key).await?;
 
     let mut tx = db
         .begin()

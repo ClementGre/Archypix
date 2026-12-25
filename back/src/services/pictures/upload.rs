@@ -2,7 +2,7 @@ use crate::domain::picture::{Picture, UploadSession};
 use crate::domain::tag::TagPath;
 use crate::infra::redis::{Cache, RedisKey, cache_get_json, cache_set_json_ex};
 use archypix_common::routine::RoutineHandle;
-use crate::infra::s3::{self, Storage};
+use crate::infra::s3::{self, Kind, Storage};
 use crate::infra::settings::keys;
 use crate::repository::picture::PictureRepository;
 use crate::repository::tag::TagRepository;
@@ -187,10 +187,10 @@ pub async fn begin_upload(
     }
 
     let picture_id = Uuid::new_v4();
-    let s3_key_staging = s3::staging_key(user_id, picture_id);
+    let staged = s3::upload(settings, user_id, picture_id);
 
     let presigned_url = storage
-        .presign_put(&settings.get(keys::S3_BUCKET_STAGING), &s3_key_staging, Some(size))
+        .presign_put(&staged.bucket, &staged.key, Some(size))
         .await?;
 
     // Reserve the declared bytes for the presign→complete window (auto-releases on TTL).
@@ -206,7 +206,7 @@ pub async fn begin_upload(
     let session = UploadSession {
         user_id,
         picture_id,
-        s3_key_staging,
+        s3_key_staging: staged.key,
         filename: filename.to_string(),
         declared_size: size,
     };
@@ -262,8 +262,8 @@ pub async fn complete_upload(
 
     // The stored object's size is the authoritative one. Checked while still in staging, so a refused
     // file never reaches the pictures bucket. This upload's reservation must not count against it.
-    let staging = settings.get(keys::S3_BUCKET_STAGING);
-    let file_size = storage.object_size(&staging, &session.s3_key_staging).await?;
+    let staged = s3::staging(settings, session.s3_key_staging);
+    let file_size = storage.object_size(&staged.bucket, &staged.key).await?;
     crate::services::storage::release(cache, user_id, picture_id).await;
     let refused = if file_size > session.declared_size {
         Some("the uploaded file is larger than announced")
@@ -273,20 +273,14 @@ pub async fn complete_upload(
         None
     };
     if let Some(reason) = refused {
-        let _ = storage.delete_object(&staging, &session.s3_key_staging).await;
+        let _ = storage.delete_object(&staged.bucket, &staged.key).await;
         return Err(AppError::PayloadTooLarge(reason.to_string()));
     }
 
     // Copy staging → pictures, then delete staging (S3 ops can't be in a DB tx).
-    storage
-        .copy_object(
-            &staging,
-            &session.s3_key_staging,
-            &settings.get(keys::S3_BUCKET_PICTURES),
-            &s3::picture_key(user_id, picture_id),
-        )
-        .await?;
-    storage.delete_object(&staging, &session.s3_key_staging).await?;
+    let dst = s3::picture(settings, Kind::Original, user_id, picture_id);
+    storage.copy_object(&staged.bucket, &staged.key, &dst.bucket, &dst.key).await?;
+    storage.delete_object(&staged.bucket, &staged.key).await?;
 
     // Single DB transaction: create picture row, thumbnail job.
     let mut tx = db

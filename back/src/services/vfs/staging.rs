@@ -1,6 +1,6 @@
 
 use crate::infra::redis::{RedisKey, cache_get_json, cache_set_json_ex};
-use crate::infra::settings::keys;
+use crate::infra::s3;
 use crate::services::storage;
 use archypix_common::error::AppError;
 use chrono::Utc;
@@ -102,12 +102,15 @@ impl<'a> Vfs<'a> {
             ));
         }
         let staging_id = Uuid::new_v4();
-        let staging_key = format!("webdav/{}/{staging_id}", self.hierarchy_id);
+        let staged = s3::staging(
+            &self.state.settings,
+            format!("webdav/{}/{staging_id}", self.hierarchy_id),
+        );
         self.state
             .storage
             .put_object_file(
-                &self.state.settings.get(keys::S3_BUCKET_STAGING),
-                &staging_key,
+                &staged.bucket,
+                &staged.key,
                 temp_path,
                 content_type,
             )
@@ -123,7 +126,7 @@ impl<'a> Vfs<'a> {
                 mtime: Utc::now().timestamp(),
                 hash: Some(hash.to_string()),
                 content_type: content_type.map(|s| s.to_string()),
-                staging_key: Some(staging_key),
+                staging_key: Some(staged.key),
                 picture_ref: None,
             },
         ) {
@@ -143,8 +146,8 @@ impl<'a> Vfs<'a> {
         let Some(key) = &file.staging_key else {
             return;
         };
-        let bucket = self.state.settings.get(keys::S3_BUCKET_STAGING);
-        let _ = self.state.storage.delete_object(&bucket, key).await;
+        let staged = s3::staging(&self.state.settings, key.clone());
+        let _ = self.state.storage.delete_object(&staged.bucket, &staged.key).await;
         if let Some(id) = staging_id(key) {
             storage::release(self.state.cache.as_ref(), self.user_id, id).await;
         }
@@ -197,18 +200,19 @@ impl<'a> Vfs<'a> {
         let Some(key) = f.staging_key else {
             return Ok(None);
         };
+        let staged = s3::staging(&self.state.settings, key);
         if self.use_redirect {
             let url = self
                 .state
                 .storage
-                .presign_get(&self.state.settings.get(keys::S3_BUCKET_STAGING), &key)
+                .presign_get(&staged.bucket, &staged.key)
                 .await?;
             Ok(Some(ReadTarget::Redirect(url)))
         } else {
             let object = self
                 .state
                 .storage
-                .get_object(&self.state.settings.get(keys::S3_BUCKET_STAGING), &key)
+                .get_object(&staged.bucket, &staged.key)
                 .await?;
             Ok(Some(ReadTarget::Object {
                 object,
