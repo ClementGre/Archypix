@@ -1,4 +1,5 @@
 import {Skeleton} from '@/components/ui/skeleton'
+import {OpenRegistrationNotice} from '@/components/admin/OpenRegistrationNotice'
 import {SettingsPanel} from '@/components/admin/SettingsPanel'
 import {useAdminSettings, useAdminSettingMutations} from '@/hooks/useAdmin'
 
@@ -17,6 +18,7 @@ export function SettingsTab() {
                 Operational settings for this instance. Fields set by an environment variable are locked and
                 shown read-only; changes take effect live unless marked restart-required.
             </p>
+            <OpenRegistrationNotice fields={data}/>
             <SettingsPanel
                 fields={data}
                 onPatch={(key, value) => patch.mutateAsync({key, value}).then(() => undefined)}

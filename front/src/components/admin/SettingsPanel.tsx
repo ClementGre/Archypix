@@ -8,6 +8,7 @@ import {Switch} from '@/components/ui/switch'
 import {Badge} from '@/components/ui/badge'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {FieldInfoPopover} from '@/components/admin/FieldInfoPopover'
+import {settingRowId} from '@/components/admin/settingRow'
 import {cn} from '@/lib/utils'
 import {apiErrorMessage} from '@/api/client'
 import type {FieldMeta} from '@/lib/types'
@@ -164,7 +165,7 @@ function FieldRow({field, onPatch, onReset}: {
     }
 
     return (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-2 last:border-0">
+        <div id={settingRowId(field.key)} className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-2 last:border-0">
             <div className="flex min-w-0 items-center gap-1.5">
                 <span className="font-mono text-sm">{field.key}</span>
                 <Provenance source={field.source}/>

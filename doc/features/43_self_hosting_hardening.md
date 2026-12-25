@@ -362,7 +362,7 @@ A fresh install has no users when the migration runs, so it gets the closed defa
     explicitly in test settings and the dev compose (§5.8).
 12. [x] Frontend, setup: `AccountFields` shared with the register page, `/setup`, the hint on login and
     register (§5.3).
-13. [ ] Frontend, notice: *Registration is open to anyone* in the admin settings and the fleet dashboard
+13. [x] Frontend, notice: *Registration is open to anyone* in the admin settings and the fleet dashboard
     (§5.8).
 
 ## 9. Documentation updates

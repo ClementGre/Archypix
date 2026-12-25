@@ -12,7 +12,8 @@ import {ResolverConfigMatrixTab} from '@/components/resolver/ResolverConfigMatri
 import {ResolverSettingsTab} from '@/components/resolver/ResolverSettingsTab'
 import {ResolverRoutinesTab} from '@/components/resolver/ResolverRoutinesTab'
 import {ResolverInvitesTab} from '@/components/resolver/ResolverInvitesTab'
-import {useResolverSession} from '@/hooks/useResolverAdmin'
+import {OpenRegistrationNotice} from '@/components/admin/OpenRegistrationNotice'
+import {useResolverSession, useResolverSettings} from '@/hooks/useResolverAdmin'
 import {useResolverAuthStore} from '@/stores/resolverAuth'
 import {useAuthStore} from '@/stores/auth'
 import {refresh as refreshSession} from '@/api/resolverAdmin'
@@ -39,6 +40,11 @@ function useSessionKeepAlive() {
     }, [expiresAt, refreshToken])
 }
 
+/** The resolver decides who registers across the fleet, so this shows on every tab. */
+function FleetRegistrationNotice({onShow}: { onShow: () => void }) {
+    return <OpenRegistrationNotice fields={useResolverSettings().data} onShow={onShow}/>
+}
+
 export default function ResolverAdminPage() {
     const session = useResolverSession()
     useSessionKeepAlive()
@@ -48,6 +54,7 @@ export default function ResolverAdminPage() {
     const user = useAuthStore((s) => s.user)
     const instance = useAuthStore((s) => s.instance)
     const resolverUrl = useResolverAuthStore((s) => s.resolverUrl)
+    const [tab, setTab] = useState('backends')
     const [autoRefresh, setAutoRefresh] = useState(true)
 
     // Show the connected resolver's host (feature 25 lets an operator target any resolver).
@@ -100,7 +107,9 @@ export default function ResolverAdminPage() {
                     </Button>
                 </div>
 
-                <Tabs defaultValue="backends">
+                <FleetRegistrationNotice onShow={() => setTab('settings')}/>
+
+                <Tabs value={tab} onValueChange={setTab}>
                     <TabsList className={TAB_LIST}>
                         <TabsTrigger value="backends">Backends</TabsTrigger>
                         <TabsTrigger value="users">Users</TabsTrigger>
