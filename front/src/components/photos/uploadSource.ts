@@ -4,7 +4,8 @@ import {invalidatePictures, invalidatePicturesAndTags, invalidateStorageDebounce
 
 /** A presign slot, normalised across the authenticated and public upload backends. */
 export interface UploadSlotResult {
-    picture_id: string
+    /** `null` for a public duplicate. */
+    picture_id: string | null
     presigned_url: string | null
     /** The file already exists on the target library — no upload needed. */
     duplicate: boolean
@@ -15,7 +16,7 @@ export interface UploadSlotResult {
 export interface UploadBeginFile {
     filename: string
     file_hash?: string
-    size?: number
+    size: number
 }
 
 export interface UploadCtx {
@@ -60,6 +61,8 @@ export interface UploadSource {
     showImportSummary: boolean
     /** Per-row message for a dedup hit. */
     dedupMessage: string
+    /** Per-row message when the target library is out of storage. */
+    quotaMessage: string
 }
 
 /** The authenticated library upload — the dialog's original behaviour. */
@@ -87,4 +90,5 @@ export const AUTH_UPLOAD_SOURCE: UploadSource = {
     showStoragePreflight: true,
     showImportSummary: true,
     dedupMessage: 'Already in your library',
+    quotaMessage: 'Not enough storage space: this would exceed your quota.',
 }

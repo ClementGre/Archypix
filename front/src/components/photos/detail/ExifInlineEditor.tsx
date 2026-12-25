@@ -34,7 +34,7 @@ const SYNC_BADGE: Record<ExifSyncStatus, string> = {
     pending_job_creation: 'pending',
     extracting: 'reading metadata',
     extract_failed: 'metadata unread',
-    unsupported_mime: 'n/a',
+    unsupported_mime: 'library only',
     unsupported_file: 'unreadable',
     write_failed: 'write error',
 }
@@ -384,6 +384,8 @@ export function ExifInlineEditor({
                 <div className="flex items-center justify-end gap-1 flex-wrap">
                     <Badge
                         variant="outline"
+                        title={owned && !isDirty && picture.exif_sync_status === 'unsupported_mime'
+                            ? 'This file format cannot hold these values: they are kept in your library only.' : undefined}
                         className={cn(
                             'h-5 px-1.5 text-[10px]',
                             isDirty

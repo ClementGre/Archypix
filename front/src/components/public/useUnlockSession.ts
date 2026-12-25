@@ -1,5 +1,5 @@
 import {useCallback, useMemo, useRef, useState} from 'react'
-import axios from 'axios'
+import {errorStatus} from '@/api/client'
 import {listPublicPictures, unlockPublicShare} from '@/api/publicShares'
 
 /** The visitor closed the password prompt. */
@@ -24,14 +24,12 @@ function openPrompt(): Prompt {
     return prompt
 }
 
-const statusOf = (e: unknown) => (axios.isAxiosError(e) ? e.response?.status : undefined)
-
 /** Convert goes through the visitor's own backend, whose `401`/`403` can have other causes, so the
  *  owner's backend settles whether the unlock is at fault. */
 async function isLocked(e: unknown, backendUrl: string, token: string, sessionJwt: string | null): Promise<boolean> {
-    if (![401, 403].includes(statusOf(e) ?? 0)) return false
+    if (![401, 403].includes(errorStatus(e) ?? 0)) return false
     return listPublicPictures(backendUrl, token, {page: 1, page_size: 1, sessionJwt})
-        .then(() => false, (probe) => statusOf(probe) === 401)
+        .then(() => false, (probe) => errorStatus(probe) === 401)
 }
 
 /** The unlock JWT of a password-gated share (feature 27 §6): short-lived, renewed in place. */

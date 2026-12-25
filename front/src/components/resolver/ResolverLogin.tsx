@@ -8,7 +8,7 @@ import {Button} from '@/components/ui/button'
 import {InstanceHealthWarning} from '@/components/common/InstanceHealthWarning'
 import {login} from '@/api/resolverAdmin'
 import {getResolverInfo} from '@/api/resolve'
-import {apiErrorMessage} from '@/api/client'
+import {apiErrorMessage, errorStatus} from '@/api/client'
 import {useResolverAuthStore} from '@/stores/resolverAuth'
 import {useAuthStore} from '@/stores/auth'
 import {GLOBAL_DOMAIN} from '@/lib/constants'
@@ -44,7 +44,9 @@ export function ResolverLogin() {
             setSession(await login(token.trim()))
             toast.success('Signed in to the fleet dashboard')
         } catch (e) {
-            toast.error('Login failed', {description: apiErrorMessage(e)})
+            toast.error('Login failed', {
+                description: errorStatus(e) === 429 ? 'Too many wrong tokens. Try again in a few minutes.' : apiErrorMessage(e),
+            })
         } finally {
             setBusy(false)
         }

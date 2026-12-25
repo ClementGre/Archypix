@@ -64,9 +64,9 @@ export interface PublicPictureDetail {
 }
 
 export interface PublicUploadSlot {
-    picture_id: string
+    picture_id: string | null
     presigned_url: string | null
-    /** A dedup hit — the bytes already exist in the owner's library; not stored. */
+    /** A dedup hit: the owner already has these bytes; not stored, both others are `null`. */
     rejected: boolean
 }
 
@@ -210,7 +210,7 @@ export async function publicAggregate(
 export interface PublicUploadFile {
     filename: string
     file_hash?: string | null
-    size?: number | null
+    size: number
 }
 
 export async function publicUploadBatch(

@@ -41,6 +41,7 @@ export function usePublicUploadSource(): UploadSource {
             showStoragePreflight: false,
             showImportSummary: false,
             dedupMessage: 'The owner already has this picture',
+            quotaMessage: 'The owner has no storage space left for this file.',
         }),
         [backendUrl, token, withSession],
     )

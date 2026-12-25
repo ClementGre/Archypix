@@ -1,6 +1,6 @@
 import {type FormEvent, useState} from 'react'
 import {Loader2} from 'lucide-react'
-import {apiErrorMessage} from '@/api/client'
+import {apiErrorMessage, errorStatus} from '@/api/client'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {NOT_A_LOGIN} from '@/lib/constants'
@@ -18,7 +18,9 @@ export function UnlockForm({onUnlock}: { onUnlock: (password: string) => Promise
         try {
             await onUnlock(password)
         } catch (err) {
-            setError(apiErrorMessage(err, 'Incorrect password'))
+            setError(errorStatus(err) === 429
+                ? 'Too many wrong passwords. Try again in a few minutes.'
+                : apiErrorMessage(err, 'Incorrect password'))
         } finally {
             setBusy(false)
         }

@@ -11,6 +11,7 @@ const WINDOW_MINUTES = 60
 
 const CATEGORY_LABELS: Record<string, string> = {
     login: 'Login',
+    public_unlock: 'Share passwords',
     register: 'Registration',
     public_upload: 'Public upload',
     federation: 'Federation',

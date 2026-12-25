@@ -3,6 +3,7 @@ import {CalendarClock, Link2} from 'lucide-react'
 import {toast} from 'sonner'
 import {apiErrorMessage} from '@/api/client'
 import {NOT_A_LOGIN} from '@/lib/constants'
+import {passwordSchema} from '@/lib/schemas'
 import {copyText, TagPath} from '@/lib/utils'
 import {usePublicShareMutations, usePublicShareUrl} from '@/hooks/usePublicShares'
 import type {PublicShareBody, PublicShareSummary} from '@/api/publicShares'
@@ -91,6 +92,9 @@ export function PublicShareDialog({
     }
 
     const pending = editing ? update.isPending : create.isPending
+
+    // Blank means no password.
+    const passwordError = changePassword && password ? passwordSchema.safeParse(password).error?.issues[0].message : undefined
 
     const submit = async () => {
         if (!tag || !name.trim()) {
@@ -245,7 +249,8 @@ export function PublicShareDialog({
                                         : 'No password'
                                 }
                             />
-                            {editing && changePassword && (
+                            {passwordError && <p className="text-[11px] text-destructive">{passwordError}</p>}
+                            {editing && changePassword && !password && (
                                 <p className="text-[11px] text-muted-foreground">Leave blank to remove the password.</p>
                             )}
                         </div>
@@ -266,7 +271,7 @@ export function PublicShareDialog({
                         <Button variant="ghost" onClick={() => setOpen(false)}>
                             Cancel
                         </Button>
-                        <Button onClick={submit} disabled={pending || !tag || !name.trim()}>
+                        <Button onClick={submit} disabled={pending || !tag || !name.trim() || !!passwordError}>
                             {editing ? 'Save changes' : 'Create link'}
                         </Button>
                     </div>

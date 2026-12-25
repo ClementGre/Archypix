@@ -3,7 +3,6 @@ import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
 import {useQueryClient} from '@tanstack/react-query'
 import {Link, useLocation, useNavigate} from 'react-router-dom'
-import axios from 'axios'
 import {KeyRound, Loader2} from 'lucide-react'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
@@ -18,7 +17,7 @@ import {APP_BASE, GLOBAL_DOMAIN, NOT_A_LOGIN, originFor, setFormInstance} from '
 import {type AccountForm, accountFormSchema} from '@/lib/schemas'
 import {parseSetupLink, type SetupLink} from '@/lib/setupLink'
 import {login, setupServer} from '@/api/auth'
-import {apiErrorMessage, isDemoReadOnly} from '@/api/client'
+import {apiErrorMessage, errorStatus, isDemoReadOnly} from '@/api/client'
 
 /** First setup (feature 43 §5.3): the link in the server's logs creates its administrator. */
 export default function SetupPage() {
@@ -53,7 +52,7 @@ export default function SetupPage() {
         try {
             account = await setupServer(server!, {...values, token: link!.token})
         } catch (error) {
-            const status = axios.isAxiosError(error) ? error.response?.status : undefined
+            const status = errorStatus(error)
             if (status === 410) {
                 queryClient.removeQueries({queryKey: ['registration-info']})
                 setProblem('used')

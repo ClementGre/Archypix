@@ -430,7 +430,7 @@ export function BatchExifSection({exif, total, selection, hasReceived, open, onO
                     if (r.edited) bits.push(`${r.edited} edited`)
                     if (r.suggested) bits.push(`${r.suggested} suggested to owner`)
                     if (r.local_override) bits.push(`${r.local_override} local override`)
-                    if (r.unsupported) bits.push(`${r.unsupported} unsupported`)
+                    if (r.unsupported) bits.push(`${r.unsupported} kept in the library only (the file format cannot hold metadata)`)
                     return (
                         <span>
                             <span className="font-medium tabular-nums">{r.affected}</span> affected

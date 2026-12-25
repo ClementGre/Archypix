@@ -9,7 +9,7 @@ import {Input} from '@/components/ui/input'
 import {TagPicker} from '@/components/tags/TagPicker'
 import {cn, TagPath} from '@/lib/utils'
 import {filesFromDataTransfer, isHiddenFile} from '@/lib/uploadFiles'
-import {apiErrorMessage} from '@/api/client'
+import {apiErrorMessage, errorStatus} from '@/api/client'
 import {useStorage} from '@/hooks/useSettings'
 import {AUTH_UPLOAD_SOURCE, type UploadSource} from './uploadSource'
 
@@ -29,6 +29,8 @@ interface UploadItem {
     status: UploadStatus
     progress: number
     error?: string
+    /** The file was refused: retrying it would fail again. */
+    final?: boolean
     /** Dedup hit on a trashed picture — surfaced so the user can restore them (feature 15). */
     wasDeleted?: boolean
 }
@@ -61,13 +63,12 @@ function formatBytes(bytes: number): string {
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-/** A friendly over-quota message for a 413/507 (feature 22); otherwise the server's error text. */
-function uploadErrorMessage(e: unknown): string {
-    const status = (e as { response?: { status?: number } })?.response?.status
-    if (status === 413 || status === 507) {
-        return 'Not enough storage space — this would exceed your quota.'
-    }
-    return apiErrorMessage(e)
+/** What a failed row says. A refusal of the file itself (too large, or no storage left) is `final`: no retry. */
+function uploadFailure(e: unknown, source: UploadSource): Pick<UploadItem, 'status' | 'error' | 'final'> {
+    const message = apiErrorMessage(e)
+    if (![413, 507].includes(errorStatus(e) ?? 0)) return {status: 'error', error: message}
+    const error = /quota/i.test(message) ? source.quotaMessage : message.charAt(0).toUpperCase() + message.slice(1)
+    return {status: 'error', error, final: true}
 }
 
 /**
@@ -269,26 +270,25 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
             try {
                 slot = (await source.begin([{filename: file.name, file_hash: hash, size: file.size}], ctx))[0]
             } catch (e) {
-                patchItem(key, {status: 'error', error: uploadErrorMessage(e)})
+                patchItem(key, uploadFailure(e, source))
                 return !source.stopsQueue?.(e)
             }
-            if (!slot) {
-                patchItem(key, {status: 'error', error: 'No upload slot returned'})
-                return true
-            }
-            if (slot.duplicate) {
+            if (slot?.duplicate) {
                 // Already on the target library — settled server-side; nothing to upload.
                 patchItem(key, {
                     status: 'deduplicated',
-                    pictureId: slot.picture_id,
+                    pictureId: slot.picture_id ?? '',
                     wasDeleted: slot.was_deleted,
                     progress: 100,
                 })
                 return true
             }
 
-            const pictureId = slot.picture_id
-            const presignedUrl = slot.presigned_url ?? ''
+            const {picture_id: pictureId, presigned_url: presignedUrl} = slot ?? {}
+            if (!pictureId || !presignedUrl) {
+                patchItem(key, {status: 'error', error: 'No upload slot returned'})
+                return true
+            }
             patchItem(key, {status: 'uploading', pictureId, presignedUrl, progress: 0})
             try {
                 await uploadToS3(presignedUrl, file, (pct) => patchItem(key, {progress: pct}))
@@ -308,7 +308,7 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                 }
                 return true
             } catch (e) {
-                patchItem(key, {status: 'error', error: uploadErrorMessage(e)})
+                patchItem(key, uploadFailure(e, source))
                 return !source.stopsQueue?.(e)
             }
         },
@@ -400,7 +400,7 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
     const doneCount = items.filter((i) => i.status === 'done').length
     const dedupCount = items.filter((i) => i.status === 'deduplicated').length
     const errorCount = items.filter((i) => i.status === 'error').length
-    const failedItems = items.filter((i) => i.status === 'error')
+    const retryable = items.filter((i) => i.status === 'error' && !i.final)
     // Already-existing duplicates, split into live vs trashed (the latter can be restored).
     const existingCount = items.filter((i) => i.status === 'deduplicated' && !i.wasDeleted).length
     const deletedItems = items.filter((i) => i.status === 'deduplicated' && i.wasDeleted)
@@ -492,16 +492,16 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                             <span className="tabular-nums text-xs text-muted-foreground">{overallPct.toFixed(1)}%</span>
                         </div>
                         <ProgressBar pct={overallPct}/>
-                        {phase === 'complete' && errorCount > 0 && (
+                        {phase === 'complete' && retryable.length > 0 && (
                             <div className="pt-1">
                                 <Button
                                     variant="outline"
                                     size="sm"
                                     className="h-7 gap-1.5 text-xs"
-                                    onClick={() => retryItems(failedItems)}
+                                    onClick={() => retryItems(retryable)}
                                 >
                                     <RotateCw className="h-3.5 w-3.5"/>
-                                    Retry {errorCount} failed
+                                    Retry {retryable.length} failed
                                 </Button>
                             </div>
                         )}
@@ -639,7 +639,7 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                                             <div className="min-w-0 flex-1">
                                                 <p className="truncate text-sm">{item.file.name}</p>
                                                 {item.error ? (
-                                                    <p className="truncate text-xs text-destructive">
+                                                    <p className="text-xs break-words text-destructive">
                                                         {item.error}
                                                     </p>
                                                 ) : item.status === 'deduplicated' ? (
@@ -663,7 +663,7 @@ export function UploadDialog({open, onOpenChange, initialFiles, source = AUTH_UP
                                                     </div>
                                                 )}
                                             </div>
-                                            {item.status === 'error' && (
+                                            {item.status === 'error' && !item.final && (
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"

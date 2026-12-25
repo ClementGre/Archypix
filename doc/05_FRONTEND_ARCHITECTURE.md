@@ -661,7 +661,7 @@ default / example / description, env-locked fields read-only with a badge, a pro
 "Core (env-only)" section** for non-runtime fields tagged red **core** / **secret** (secret values arrive redacted); pointed at `apiClient`,
 `resolverClient`, or the per-instance proxy), `RoutinesPanel` (live routine status + inline tuning via `SettingsPanel flat` + Trigger-now,
 polls while open), `SettingsTab`, `OpenRegistrationNotice` (*Registration is open to anyone*, with a link to the setting: above the settings of `/admin` and on every fleet tab, feature 43 §5.8), **`RateLimitsTab`** (feature 28 §9.3 "Rate limiting" tab — a recent-rejections
-bar timeline per category (`login`/`register`/`public_upload`/`federation`/`presign`) with an `attack_suspected`
+bar timeline per category (`login`/`public_unlock`/`register`/`public_upload`/`federation`/`presign`) with an `attack_suspected`
 banner from `GET /api/admin/rate-limits`, then the `RATE_LIMITS`-group frequency limits via the shared
 `SettingsPanel`; works through the fleet proxy like every other tab), `InvitesTab`, and **`InvitesManager`** (shared by `/admin` + the Settings page +
 the resolver dashboard — mint form
