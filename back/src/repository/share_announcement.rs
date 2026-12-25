@@ -52,6 +52,8 @@ impl ShareAnnouncementRepository {
     /// moment of this successful (re-)announce. The token must equal the upstream `incoming_share`
     /// tag token for received/transitive pictures. `announced_updated_at` gates metadata
     /// re-announce (§10.3): a later `pictures.updated_at` triggers another announce.
+    /// Returns `false`, writing nothing, for a share that was ended meanwhile; the lock makes a revocation
+    /// in progress wait, so that it deletes this row too.
     #[tracing::instrument(skip(ex), fields(outgoing_share_id = %outgoing_share_id, picture_id = %picture_id))]
     pub async fn insert_with_token<'e, E>(
         ex: E,
@@ -59,14 +61,16 @@ impl ShareAnnouncementRepository {
         picture_id: Uuid,
         picture_token: Uuid,
         announced_updated_at: Option<chrono::NaiveDateTime>,
-    ) -> Result<(), AppError>
+    ) -> Result<bool, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        sqlx::query!(
+        let written = sqlx::query!(
             r#"INSERT INTO share_announcements
                    (outgoing_share_id, picture_id, picture_token, announced_updated_at)
-               VALUES ($1, $2, $3, $4)
+               SELECT id, $2, $3, $4 FROM outgoing_shares
+               WHERE id = $1 AND status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)
+               FOR SHARE
                ON CONFLICT (outgoing_share_id, picture_id)
                DO UPDATE SET picture_token = EXCLUDED.picture_token,
                              announced_updated_at = EXCLUDED.announced_updated_at"#,
@@ -78,7 +82,7 @@ impl ShareAnnouncementRepository {
         .execute(ex)
         .await
         .map_err(map_sqlx_error)?;
-        Ok(())
+        Ok(written.rows_affected() > 0)
     }
 
     /// Picture ids currently covered by one share — those carrying a tag at-or-under the share's
@@ -298,8 +302,8 @@ impl ShareAnnouncementRepository {
         E: Executor<'e, Database = Postgres>,
     {
         sqlx::query_scalar!(
-            r#"SELECT sa.picture_id
-               FROM share_announcements sa
+            r#"SELECT sa.picture_id AS "picture_id!"
+               FROM share_grants sa
                JOIN pictures p ON p.id = sa.picture_id
                WHERE sa.picture_token = $1
                  AND p.remote_picture_id IS NULL
@@ -321,8 +325,8 @@ impl ShareAnnouncementRepository {
         E: Executor<'e, Database = Postgres>,
     {
         let rows = sqlx::query!(
-            r#"SELECT DISTINCT ON (sa.picture_token) sa.picture_token, sa.picture_id
-               FROM share_announcements sa
+            r#"SELECT DISTINCT ON (sa.picture_token) sa.picture_token AS "picture_token!", sa.picture_id AS "picture_id!"
+               FROM share_grants sa
                JOIN pictures p ON p.id = sa.picture_id
                WHERE sa.picture_token = ANY($1) AND p.remote_picture_id IS NULL"#,
             tokens,
@@ -349,7 +353,7 @@ impl ShareAnnouncementRepository {
     {
         sqlx::query_scalar!(
             r#"SELECT EXISTS(
-                   SELECT 1 FROM share_announcements sa
+                   SELECT 1 FROM share_grants sa
                    JOIN pictures p ON p.id = sa.picture_id
                    WHERE sa.picture_token = $1 AND p.local_user_id = $2
                      AND p.id::text = $3 AND p.remote_picture_id IS NULL
@@ -383,7 +387,7 @@ impl ShareAnnouncementRepository {
                JOIN tags t ON t.picture_id = r.id AND t.source = 'incoming_share'::tag_source
                JOIN incoming_shares ish
                  ON ish.id = t.source_id AND ish.status = 'active'::share_status
-               JOIN share_announcements sa ON sa.picture_token = t.picture_token
+               JOIN share_grants sa ON sa.picture_token = t.picture_token
                JOIN pictures o ON o.id = sa.picture_id AND o.remote_picture_id IS NULL
                JOIN users u ON u.id = o.local_user_id
                WHERE r.id = ANY($1::uuid[])

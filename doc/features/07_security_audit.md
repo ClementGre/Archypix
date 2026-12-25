@@ -318,6 +318,11 @@ A push is signed with a key of the backend's own, bound to its domain at its fir
 secret the fleet shares. Usernames and invites are changed only by the backend that has the user, and a
 signup reserves its username before the account is created (doc/07 §E, §H).
 
+### 2.21 — [FIXED] A revoked share stays revoked
+
+An announcement on its way when a share is revoked or rejected no longer changes the share's status or
+its tokens, and a token opens a picture only while its share has not ended (`features/02` §4).
+
 ---
 
 ## 3. Suggested priority

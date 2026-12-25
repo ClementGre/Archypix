@@ -143,6 +143,10 @@ machinery reconverges:
 Relayed pictures are tracked on success only: their token is the owner's, whose row is the grant.
 Same-backend delivery registers directly in the database and records on success too.
 
+A share revoked or rejected meanwhile stays so: the outcome of a delivery is recorded only on a share
+that has not ended, no row is written for one that has, and tokens are looked up through the
+`share_grants` view, which leaves the rows of ended shares out.
+
 Unannounce is symmetric: call first, delete the tracking rows on success; on failure set `Errored`
 and keep the rows for retry.
 

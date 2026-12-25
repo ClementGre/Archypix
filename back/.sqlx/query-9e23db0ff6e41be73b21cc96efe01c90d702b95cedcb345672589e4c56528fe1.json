@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_shares\n               SET status = CASE WHEN $2 THEN 'errored'::share_status ELSE status END,\n                   last_error_at = now() AT TIME ZONE 'utc',\n                   next_retry_at = $3\n               WHERE id = $1 AND status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Timestamp"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9e23db0ff6e41be73b21cc96efe01c90d702b95cedcb345672589e4c56528fe1"
+}

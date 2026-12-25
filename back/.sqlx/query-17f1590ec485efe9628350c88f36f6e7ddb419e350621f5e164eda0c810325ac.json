@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_shares\n               SET status = 'active'::share_status, last_error_at = NULL, next_retry_at = NULL\n               WHERE id = $1 AND status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "17f1590ec485efe9628350c88f36f6e7ddb419e350621f5e164eda0c810325ac"
+}

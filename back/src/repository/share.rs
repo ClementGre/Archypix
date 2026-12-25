@@ -215,6 +215,7 @@ impl OutgoingShareRepository {
         .map_err(map_sqlx_error)
     }
 
+    /// A revoked or rejected share stays ended: only another ended status is written over it.
     #[tracing::instrument(skip(ex), fields(share_id = %share_id))]
     pub async fn set_status<'e, E>(
         ex: E,
@@ -232,7 +233,9 @@ impl OutgoingShareRepository {
                                      THEN now() AT TIME ZONE 'utc'
                                      ELSE revoked_at
                                 END
-               WHERE id = $1"#,
+               WHERE id = $1
+                 AND (status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)
+                      OR $2 IN ('revoked'::share_status, 'tombstoned'::share_status))"#,
             share_id,
             status as ShareStatus,
         )
@@ -251,7 +254,7 @@ impl OutgoingShareRepository {
         sqlx::query!(
             r#"UPDATE outgoing_shares
                SET status = 'active'::share_status, last_error_at = NULL, next_retry_at = NULL
-               WHERE id = $1"#,
+               WHERE id = $1 AND status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)"#,
             share_id,
         )
         .execute(ex)
@@ -278,7 +281,7 @@ impl OutgoingShareRepository {
                SET status = CASE WHEN $2 THEN 'errored'::share_status ELSE status END,
                    last_error_at = now() AT TIME ZONE 'utc',
                    next_retry_at = $3
-               WHERE id = $1"#,
+               WHERE id = $1 AND status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)"#,
             share_id,
             demote_to_errored,
             next_retry_at,
@@ -559,7 +562,9 @@ impl IncomingShareRepository {
                                      THEN now() AT TIME ZONE 'utc'
                                      ELSE revoked_at
                                 END
-               WHERE id = $1"#,
+               WHERE id = $1
+                 AND (status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)
+                      OR $2 IN ('revoked'::share_status, 'tombstoned'::share_status))"#,
             share_id,
             status as ShareStatus,
         )

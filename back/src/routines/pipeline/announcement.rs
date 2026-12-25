@@ -267,8 +267,13 @@ async fn reconcile_share(
         let mut tx = db.begin().await.map_err(map_sqlx_error)?;
         for (pic, token, _) in &announce_tokens {
             if !tracking_map.contains_key(pic) && meta_by_id[pic].is_owned() {
-                ShareAnnouncementRepository::insert_with_token(&mut *tx, share.id, *pic, *token, None)
-                    .await?;
+                let granted = ShareAnnouncementRepository::insert_with_token(
+                    &mut *tx, share.id, *pic, *token, None,
+                )
+                .await?;
+                if !granted {
+                    return Ok(()); // the share ended since it was listed
+                }
             }
         }
         tx.commit().await.map_err(map_sqlx_error)?;

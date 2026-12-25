@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_shares\n               SET status = $2,\n                   revoked_at = CASE WHEN $2 IN ('revoked'::share_status, 'tombstoned'::share_status)\n                                          AND revoked_at IS NULL\n                                     THEN now() AT TIME ZONE 'utc'\n                                     ELSE revoked_at\n                                END\n               WHERE id = $1\n                 AND (status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)\n                      OR $2 IN ('revoked'::share_status, 'tombstoned'::share_status))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "share_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "pending_first_announcement",
+                "active",
+                "errored",
+                "revoked",
+                "tombstoned"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e4b7baec3c645f178b12622e918167d6e0c13f93a53305125da7bc4eced5656"
+}

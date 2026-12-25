@@ -33,6 +33,8 @@ struct Setup {
     carol: Uuid,
     share: Uuid,
     down: Arc<AtomicBool>,
+    /// Alice ends her share this way while the stub holds her announcement.
+    ends: Arc<Mutex<Option<ShareStatus>>>,
     taken: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -61,11 +63,17 @@ impl Setup {
         IncomingShareRepository::set_status(db, incoming.id, ShareStatus::Active).await.unwrap();
 
         let down = Arc::new(AtomicBool::new(false));
+        let ends = Arc::new(Mutex::new(None));
         let taken = Arc::new(Mutex::new(Vec::new()));
         let peer = {
             let (db, settings, cache) = (db.clone(), settings.clone(), cache.clone());
-            let (down, taken) = (down.clone(), taken.clone());
+            let (down, ends, taken) = (down.clone(), ends.clone(), taken.clone());
             move |Json(msg): Json<Value>| async move {
+                let end = ends.lock().unwrap().take();
+                if let Some(status) = end {
+                    OutgoingShareRepository::set_status(&db, share, status).await.unwrap();
+                    ShareAnnouncementRepository::delete_all_for_share(&db, share).await.unwrap();
+                }
                 if down.load(Ordering::SeqCst) {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                 }
@@ -90,7 +98,7 @@ impl Setup {
         let token = json!({ "token": "t", "expires_at": 4_000_000_000_i64 }).to_string();
         cache.set_str_ex(RedisKey::FederationToken("b.test"), &token, 3600).await.unwrap();
         let setup = Self {
-            db: db.clone(), settings, cache, alice, carol, share, down, taken,
+            db: db.clone(), settings, cache, alice, carol, share, down, ends, taken,
         };
         seed_backend_url(&setup.cache, "bob", "b.test", &url).await;
         setup
@@ -186,4 +194,62 @@ async fn an_undelivered_picture_can_leave_the_share(db: PgPool) {
     assert_eq!(s.taken.lock().unwrap()[0]["type"], "pictures_unannounce");
     assert_eq!(s.status().await, ShareStatus::Active);
     assert_eq!(common::count_received_pictures(&db, s.carol).await, 0);
+}
+
+/// A share ended while its announcement is on its way stays ended, whatever the peer answers, and its
+/// tokens open nothing.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_announcement_in_flight_does_not_revive_an_ended_share(db: PgPool) {
+    for status in [ShareStatus::Revoked, ShareStatus::Tombstoned] {
+        for (first, answered) in [(true, true), (true, false), (false, true), (false, false)] {
+            sqlx::query("TRUNCATE users CASCADE").execute(&db).await.unwrap();
+            let s = Setup::new(&db, true).await;
+            if !first {
+                common::seed_picture_with_tag(&db, s.alice, "Shared").await;
+                s.run().await;
+                assert_eq!(s.status().await, ShareStatus::Active);
+            }
+            common::seed_picture_with_tag(&db, s.alice, "Shared").await;
+            s.down.store(!answered, Ordering::SeqCst);
+            *s.ends.lock().unwrap() = Some(status.clone());
+            s.run().await;
+            assert!(s.ends.lock().unwrap().is_none(), "the announcement was sent");
+            assert_eq!(s.status().await, status);
+            assert!(s.tracking().await.is_empty());
+
+            s.down.store(false, Ordering::SeqCst);
+            let taken = s.taken.lock().unwrap().len();
+            s.run().await;
+            assert_eq!(s.taken.lock().unwrap().len(), taken, "nothing more is announced");
+        }
+    }
+}
+
+/// Should a token row outlive its share, it opens nothing.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_tokens_of_an_ended_share_open_nothing(db: PgPool) {
+    let s = Setup::new(&db, true).await;
+    let picture = common::seed_picture_with_tag(&db, s.alice, "Shared").await;
+    s.run().await;
+    let token = s.tracking().await[0].1;
+    let opens = async || {
+        let found = ShareAnnouncementRepository::find_picture_by_token(&db, token).await.unwrap();
+        let batch = ShareAnnouncementRepository::find_pictures_by_tokens(&db, &[token]).await.unwrap();
+        let named = ShareAnnouncementRepository::is_granted(&db, token, s.alice, &picture.to_string())
+            .await
+            .unwrap();
+        let received: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM pictures WHERE local_user_id = $1")
+            .bind(s.carol)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        let originals = ShareAnnouncementRepository::find_granted_originals(&db, &received);
+        [found.is_some(), !batch.is_empty(), named, !originals.await.unwrap().is_empty()]
+    };
+    assert_eq!(opens().await, [true; 4]);
+    OutgoingShareRepository::set_status(&db, s.share, ShareStatus::Revoked).await.unwrap();
+    assert_eq!(s.tracking().await.len(), 1);
+    assert_eq!(opens().await, [false; 4]);
+    OutgoingShareRepository::set_status(&db, s.share, ShareStatus::Active).await.unwrap();
+    assert_eq!(s.status().await, ShareStatus::Revoked);
 }

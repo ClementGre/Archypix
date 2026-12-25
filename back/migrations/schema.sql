@@ -654,6 +654,15 @@ CREATE TABLE public.share_announcements (
     announced_updated_at timestamp without time zone
 );
 
+CREATE VIEW public.share_grants AS
+ SELECT sa.outgoing_share_id,
+    sa.picture_id,
+    sa.picture_token,
+    sa.announced_updated_at
+   FROM (public.share_announcements sa
+     JOIN public.outgoing_shares os ON ((os.id = sa.outgoing_share_id)))
+  WHERE (os.status <> ALL (ARRAY['revoked'::public.share_status, 'tombstoned'::public.share_status]));
+
 CREATE TABLE public.tag_metadata (
     user_id uuid NOT NULL,
     tag_path public.ltree NOT NULL,

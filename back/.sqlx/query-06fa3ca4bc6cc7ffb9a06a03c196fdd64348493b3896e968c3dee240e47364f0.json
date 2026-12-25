@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO share_announcements\n                   (outgoing_share_id, picture_id, picture_token, announced_updated_at)\n               SELECT id, $2, $3, $4 FROM outgoing_shares\n               WHERE id = $1 AND status NOT IN ('revoked'::share_status, 'tombstoned'::share_status)\n               FOR SHARE\n               ON CONFLICT (outgoing_share_id, picture_id)\n               DO UPDATE SET picture_token = EXCLUDED.picture_token,\n                             announced_updated_at = EXCLUDED.announced_updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamp"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "06fa3ca4bc6cc7ffb9a06a03c196fdd64348493b3896e968c3dee240e47364f0"
+}
