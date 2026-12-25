@@ -140,7 +140,7 @@ pub async fn register(
     if used.is_none() && mode.requires_invite() {
         return Err(refused(RegistrationError::InviteExhausted)); // taken by another signup meanwhile
     }
-    let new = NewUser { invited_by: used.as_ref().map(|i| i.created_by.as_str()), ..new };
+    let new = NewUser { invited_by: used.as_ref().and_then(|i| i.created_by.as_deref()), ..new };
     let user = insert(&mut tx, new, &password_hash).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     Ok(user)

@@ -27,7 +27,7 @@ pub struct InviteResponse {
     pub max_uses: Option<i64>,
     pub uses: i64,
     pub expires_at: Option<chrono::DateTime<Utc>>,
-    pub created_by: String,
+    pub created_by: Option<String>,
 }
 
 impl From<Invite> for InviteResponse {
@@ -194,7 +194,7 @@ pub async fn preview_invite(
     Ok(Json(match invite {
         Some(i) => InvitePreview {
             valid: i.is_active(mode, Utc::now()),
-            invited_by: Some(i.created_by),
+            invited_by: i.created_by,
         },
         None => InvitePreview {
             valid: false,

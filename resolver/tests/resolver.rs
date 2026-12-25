@@ -422,13 +422,13 @@ async fn registration_invite_mode_requires_valid_code(db: PgPool) {
         "good",
         Some(3),
         None,
-        "alice",
+        Some("alice"),
         Some("pinned.example.com"),
     )
         .await
         .unwrap();
     let invite = authorize(&db, &c, Some("good")).await.unwrap().unwrap();
-    assert_eq!(invite.created_by, "alice");
+    assert_eq!(invite.created_by.as_deref(), Some("alice"));
     assert_eq!(invite.instance_pin.as_deref(), Some("pinned.example.com"));
     // Use count incremented.
     assert_eq!(
@@ -444,7 +444,7 @@ async fn registration_invite_mode_requires_valid_code(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn registration_invite_max_uses_is_atomic(db: PgPool) {
     let c = cfg(&[("REGISTRATION_MODE", "invite")]);
-    repository::create_invite(&db, "one", Some(1), None, "alice", None)
+    repository::create_invite(&db, "one", Some(1), None, Some("alice"), None)
         .await
         .unwrap();
     // First redemption succeeds.
@@ -464,7 +464,7 @@ async fn registration_invite_expiry_rejected(db: PgPool) {
         "old",
         None,
         Some(Utc::now() - Duration::seconds(1)),
-        "alice",
+        Some("alice"),
         None,
     )
         .await
@@ -477,7 +477,7 @@ async fn registration_invite_expiry_rejected(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn invite_cleanup_removes_expired_and_exhausted(db: PgPool) {
-    repository::create_invite(&db, "live", Some(5), None, "a", None)
+    repository::create_invite(&db, "live", Some(5), None, Some("a"), None)
         .await
         .unwrap();
     repository::create_invite(
@@ -485,12 +485,12 @@ async fn invite_cleanup_removes_expired_and_exhausted(db: PgPool) {
         "expired",
         None,
         Some(Utc::now() - Duration::hours(1)),
-        "a",
+        Some("a"),
         None,
     )
         .await
         .unwrap();
-    repository::create_invite(&db, "spent", Some(1), None, "a", None)
+    repository::create_invite(&db, "spent", Some(1), None, Some("a"), None)
         .await
         .unwrap();
     repository::redeem_invite(&db, "spent").await.unwrap();
@@ -900,9 +900,13 @@ async fn a_backend_reaches_the_names_and_invites_of_its_own_users(db: PgPool) {
     assert_eq!(b2.send("DELETE", &one, none.clone()).await, 403);
     assert_eq!(b1.send("DELETE", &one, none.clone()).await, 200);
 
-    // A user who is called "operator" has no hold on the dashboard's invites.
+    // One minted from the dashboard is nobody's, not even of a user called "operator".
+    repository::create_invite(&db, "fleet", Some(1), None, None, None).await.unwrap();
     assert_eq!(claim(&b2, "operator").await, 200);
-    assert_eq!(b2.send("GET", "/backends/invites?created_by=operator", none).await, 403);
+    assert_eq!(b2.send("POST", "/backends/invites", invite("operator")).await, 200);
+    let of_operator = repository::list_invites_by(&db, "operator").await.unwrap();
+    assert_eq!(of_operator.len(), 1);
+    assert_eq!(b2.send("DELETE", "/backends/invites/fleet", none).await, 403);
 }
 
 /// The name and the invite are taken before the account is created, and given back when the backend
@@ -933,7 +937,7 @@ async fn a_signup_reserves_its_username_and_invite(db: PgPool) {
     let config = cfg(&[("REGISTRATION_MODE", "invite"), ("RATE_LIMIT_REGISTER_MAX", "100")]);
     let base = serve(AppState::new(db.clone(), config, RoutineRegistry::default())).await;
     for code in ["one", "two"] {
-        repository::create_invite(&db, code, Some(1), None, "bob", None).await.unwrap();
+        repository::create_invite(&db, code, Some(1), None, Some("bob"), None).await.unwrap();
     }
     let signup = async |name: &str, email: &str, code: &str| {
         let body = serde_json::json!({
@@ -964,7 +968,7 @@ async fn a_signup_reserves_its_username_and_invite(db: PgPool) {
     assert_eq!([a.min(b), a.max(b)], [200, 400]);
     assert!(has("carol").await != has("dave").await);
 
-    repository::create_invite(&db, "three", Some(1), None, "bob", None).await.unwrap();
+    repository::create_invite(&db, "three", Some(1), None, Some("bob"), None).await.unwrap();
     assert_eq!(signup("erin", "lost", "three").await, 502);
     assert!(has("erin").await);
     assert_eq!(uses("three").await, 1);

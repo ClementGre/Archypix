@@ -364,7 +364,7 @@ struct InviteRow {
     max_uses: Option<i64>,
     uses: i64,
     expires_at: Option<DateTime<Utc>>,
-    created_by: String,
+    created_by: Option<String>,
     instance_pin: Option<String>,
 }
 
@@ -386,7 +386,7 @@ pub async fn create_invite(
     code: &str,
     max_uses: Option<i64>,
     expires_at: Option<DateTime<Utc>>,
-    created_by: &str,
+    created_by: Option<&str>,
     instance_pin: Option<&str>,
 ) -> Result<Invite, AppError> {
     let row = sqlx::query_as!(

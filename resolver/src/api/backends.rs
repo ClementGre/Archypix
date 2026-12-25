@@ -130,9 +130,7 @@ use archypix_common::registration::Invite;
 use chrono::DateTime;
 
 async fn check_invites_of(state: &AppState, auth: &AuthPush, user: &str) -> Result<(), AppError> {
-    if user != Invite::OPERATOR
-        && repository::is_mapped_to(&state.db, user, &auth.back_domain).await?
-    {
+    if repository::is_mapped_to(&state.db, user, &auth.back_domain).await? {
         return Ok(());
     }
     Err(AppError::Forbidden(format!("'{user}' is not a user of {}", auth.back_domain)))
@@ -158,7 +156,7 @@ pub async fn create_invite(
         &code,
         p.max_uses,
         p.expires_at,
-        &p.created_by,
+        Some(&p.created_by),
         p.instance_pin.as_deref(),
     )
         .await?;
@@ -185,7 +183,7 @@ pub async fn delete_invite(
     axum::extract::Path(code): axum::extract::Path<String>,
 ) -> Result<Json<Ack>, AppError> {
     if let Some(invite) = repository::get_invite(&state.db, &code).await? {
-        check_invites_of(&state, &auth, &invite.created_by).await?;
+        check_invites_of(&state, &auth, invite.created_by.as_deref().unwrap_or_default()).await?;
         repository::delete_invite(&state.db, &code).await?;
     }
     Ok(Json(Ack { ok: true }))

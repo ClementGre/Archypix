@@ -82,16 +82,13 @@ pub struct Invite {
     pub uses: i64,
     /// `None` = never expires.
     pub expires_at: Option<DateTime<Utc>>,
-    /// Username of the minter (the future `users.invited_by`).
-    pub created_by: String,
+    /// Username of the minter (the future `users.invited_by`); `None` for one minted from the fleet dashboard.
+    pub created_by: Option<String>,
     /// Resolver-only pinned backend suggestion.
     pub instance_pin: Option<String>,
 }
 
 impl Invite {
-    /// `created_by` of an invite minted from the fleet dashboard, by no user.
-    pub const OPERATOR: &str = "operator";
-
     /// A **tracking referral link** (`max_uses = None`): unlimited, valid only in `open` mode, purely
     /// for provenance. (An uncapped *invitation* is `Some(0)`.)
     pub fn is_tracking(&self) -> bool {
@@ -199,7 +196,7 @@ mod tests {
             max_uses: max,
             uses,
             expires_at: exp,
-            created_by: "alice".into(),
+            created_by: Some("alice".into()),
             instance_pin: None,
         }
     }

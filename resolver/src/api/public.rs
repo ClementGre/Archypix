@@ -94,7 +94,7 @@ async fn sign_up(
         "display_name": payload.display_name,
         "email": payload.email,
         "password": payload.password,
-        "invited_by": invite.as_ref().map(|i| &i.created_by),
+        "invited_by": invite.as_ref().and_then(|i| i.created_by.as_deref()),
     });
     match state.backends.register_user(back_domain, &body).await {
         Signup::Created => {}
@@ -151,7 +151,7 @@ pub async fn preview_invite(
     Ok(Json(match invite {
         Some(i) => InvitePreview {
             valid: i.is_active(mode, Utc::now()),
-            invited_by: Some(i.created_by),
+            invited_by: i.created_by,
         },
         None => InvitePreview {
             valid: false,

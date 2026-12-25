@@ -225,7 +225,7 @@ without checking (§2.4).
 ### 6.2 Invites
 
 Shared `common::registration::Invite` type: `code`, `max_uses` (nullable = unlimited), `uses`,
-`expires_at` (nullable), `created_by` (username), `instance_pin` (nullable — **resolver-only**, unused
+`expires_at` (nullable), `created_by` (username; null when minted on the dashboard), `instance_pin` (nullable — **resolver-only**, unused
 by standalone backends). Redemption atomically checks validity and increments `uses` at register time.
 Invite *links* are just a `code` embedded in a frontend URL; the frontend registers against the resolver
 (or the backend, standalone) carrying the code.

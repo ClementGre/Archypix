@@ -34,7 +34,7 @@ impl InviteRepository {
             max_uses: row.max_uses,
             uses: row.uses,
             expires_at: row.expires_at,
-            created_by: row.created_by,
+            created_by: Some(row.created_by),
             instance_pin: None,
         })
     }
@@ -53,7 +53,7 @@ impl InviteRepository {
                 max_uses: r.max_uses,
                 uses: r.uses,
                 expires_at: r.expires_at,
-                created_by: r.created_by,
+                created_by: Some(r.created_by),
                 instance_pin: None,
             })
             .collect())
@@ -75,7 +75,7 @@ impl InviteRepository {
                 max_uses: r.max_uses,
                 uses: r.uses,
                 expires_at: r.expires_at,
-                created_by: r.created_by,
+                created_by: Some(r.created_by),
                 instance_pin: None,
             })
             .collect())
@@ -103,7 +103,7 @@ impl InviteRepository {
             max_uses: r.max_uses,
             uses: r.uses,
             expires_at: r.expires_at,
-            created_by: r.created_by,
+            created_by: Some(r.created_by),
             instance_pin: None,
         }))
     }
@@ -132,7 +132,7 @@ impl InviteRepository {
             max_uses: r.max_uses,
             uses: r.uses,
             expires_at: r.expires_at,
-            created_by: r.created_by,
+            created_by: Some(r.created_by),
             instance_pin: None,
         }))
     }

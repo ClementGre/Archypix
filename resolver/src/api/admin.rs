@@ -237,6 +237,7 @@ pub struct InviteResponse {
     pub max_uses: Option<i64>,
     pub uses: i64,
     pub expires_at: Option<chrono::DateTime<Utc>>,
+    /// `#operator`, which no username can be, for one minted here.
     pub created_by: String,
     pub instance_pin: Option<String>,
 }
@@ -247,7 +248,7 @@ impl From<Invite> for InviteResponse {
             max_uses: i.max_uses,
             uses: i.uses,
             expires_at: i.expires_at,
-            created_by: i.created_by,
+            created_by: i.created_by.unwrap_or_else(|| "#operator".to_string()),
             instance_pin: i.instance_pin,
         }
     }
@@ -281,7 +282,7 @@ pub async fn mint_invite(
         &code,
         p.max_uses,
         expires_at,
-        Invite::OPERATOR,
+        None,
         p.instance_pin.as_deref(),
     )
         .await?;
