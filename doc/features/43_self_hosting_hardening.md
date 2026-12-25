@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-**Rate limits and client IP (§4) built**; operator token (§3) and first admin (§5) not started. Three gaps found while writing the v1.0 self-hosting docs (website repo,
+**Rate limits and client IP (§4) built**; operator token (§3) not started; first setup (§5) approved, not built. Three gaps found while writing the v1.0 self-hosting docs (website repo,
 `content/docs/self-hosting/`). Each was checked in the code (§1).
 
 ## 1. Problems (verified)
@@ -71,7 +71,7 @@ With a resolver this already works without SQL: a `ResolverDelegation` token pas
   looser per-username backstop against guessing from many addresses. Successful logins cost nothing,
   so the demo override goes away.
 - **First admin: a one-time setup link** printed by the backend, and registration closed by default
-  (§5). *Proposed, awaiting the owner's go.* It replaces the earlier `create-admin` CLI.
+  (§5). It replaces the earlier `create-admin` CLI.
 
 ## 3. Operator token (resolver)
 
@@ -170,16 +170,16 @@ keys on it.
 
 ## 5. First setup: one-time link, closed registration
 
-Status: **proposed**. Goal: `docker compose up`, open the link shown in the logs, choose a username and
+Status: **approved, not built**. Goal: `docker compose up`, open the link shown in the logs, choose a username and
 password, done. No command to run, and nobody can get there first.
 
 ### 5.1 Principle
 
-**Admin rights come from holding the token, never from being first.** At boot, when the instance has no
-admin, the backend prints:
+**Admin rights come from holding the token, never from being first.** At boot, while this
+backend has **no user at all**, it prints:
 
 ```
-This server has no administrator yet. Open this link to create one:
+This server has no account yet. Open this link to create its administrator:
 
     https://photos.example.com/setup#server=https://api.example.com&token=<43 characters>
 
@@ -192,9 +192,10 @@ It works once. Restarting the server replaces it.
   removes it from the address bar as soon as it has read it.
 - **Printed with `println!`**, once the server listens, not through `tracing`, which may be exported.
 - **No expiry.** Whoever reads the server's logs can use it until it is used, and a restart replaces it.
-- **Dead** once used, or once an admin exists by any other way.
+- **Dead** as soon as any user exists on this backend, by any route (the link itself, registration, a
+  signup forwarded by the resolver, the admin API), even if already printed. Later boots print nothing.
 
-`ADMIN_SETUP` (env-only): `auto` (default, as above), `force` (also when an admin exists, §5.6), `off`.
+`ADMIN_SETUP` (env-only): `auto` (default, as above), `force` (also when users exist, §5.6), `off`.
 
 *Why not a printed invite plus "the first account is the admin":* an invite code has 9 characters, can be
 previewed publicly, and carries no rights, so "first" would have to grant them, and any other way in
@@ -203,37 +204,43 @@ attached to the code.
 
 ### 5.2 Claiming (backend)
 
-`POST /api/public/setup` `{ token, username, password, email?, display_name?, existing? }` →
-`{ username, global_domain }`.
+`POST /api/public/setup` `{ token, username, email, display_name, password }` →
+`{ username, global_domain }`. It only creates an account; it never promotes one.
 
-1. Per-IP `register` limiter, then the token hash. Wrong → `403`; no setup pending → `410`. Nothing else
+1. Per-IP `register` limiter, then the token hash. Wrong → `403`; no token pending → `410`. Nothing else
    runs before this check: no password hashing, no lookup.
-2. Unless `force`, re-check that no admin exists.
-3. `existing: false`: `services::users::create_user(is_admin = true)` with the default quota, then the
-   starter pack, as in `register`. The registration mode does not apply.
-   `existing: true`: verify the password through `auth::login` (its guess limits apply), then set
-   `is_admin`. This is for installs that have users but no admin.
-4. Forget the token.
+2. Unless `force`: a user exists → forget the token, `410`.
+3. With a resolver, reserve the username (§5.5).
+4. Create the user with `is_admin = true` and the default quota, then the starter pack, as in `register`.
+   The registration mode does not apply.
+5. Forget the token.
 
-**Races:** the hash sits in a `tokio::sync::Mutex` held from step 1 to 4, so of two simultaneous claims
-the second gets `410`. A failure (name taken, weak password) keeps the token, so the user can retry. The
-backend is a single process; several replicas would each print their own link, still only one works in
-`auto` because of step 2.
+**The "no user" check is atomic with the creation.** Step 2 is only an early exit. `create_user` gains a
+`first_user_only` option for this call: its transaction starts with `LOCK TABLE users IN SHARE ROW EXCLUSIVE
+MODE`, re-checks that `users` is empty, then inserts. The lock waits for inserts in progress and holds back
+new ones until commit, so registration, forwarded signups and the admin API need no change: either they
+commit first and the claim gets `410`, or they follow the administrator as ordinary users. The password is
+hashed and the resolver called before the lock is taken.
 
-`GET /api/public/registration-info` gains `setup_pending: bool`. It says only that the server is not set up
+A `tokio::sync::Mutex` around the token, held through steps 1–5, keeps it single-use under `force` too. A
+failure other than `410` (name taken, weak password) keeps the token, so the person can retry.
+
+`GET /api/public/registration-info` gains `setup_pending: bool`: a token is pending and there is no user (false
+under `force`). It says only that the server is not set up
 yet, which gives nothing without the token.
 
 ### 5.3 The page (frontend)
 
-`/setup`, public. It reads `server` and `token` from the fragment, shows the server's name, and offers:
+`/setup`, public. It reads `server` and `token` from the fragment, shows the server's name, and has:
 
 - **Create the administrator:** the register page's fields, extracted into one shared `AccountFields`
   (same password-manager attributes);
-- **I already have an account here:** username and password only (`existing`);
-- **no token in the URL:** a field to paste the link or the token, and where to find it.
+- **no token in the URL:** a field to paste the link or the token, and where to find it;
+- **`410`:** *This link no longer works, this server already has an account*, with a link to the login page.
 
 Then it logs in with the returned `global_domain` and opens the gallery. The login and register pages show
-*This server is not set up yet. Open the setup link from its logs.* when `setup_pending` is true.
+*This server is not set up yet. Open the setup link from its logs.* when `setup_pending` is true. Behind a
+resolver they do not, since the resolver answers `registration-info` there.
 
 ### 5.4 The web app's address
 
@@ -256,22 +263,24 @@ link names the backend directly, so no placement strategy or registration gate i
   backend has it), so login resolves at once. If the creation then fails, `MappingReconcile` removes the
   unused mapping. If the resolver is unreachable, the claim fails and the token stays valid.
 - **Operator token:** unchanged and separate (§3). It opens the fleet dashboard; a setup link makes an
-  admin of one backend. An operator who creates admins from the dashboard's *Users* tab needs no link: it
-  dies as soon as that admin exists.
-- **Several backends:** one link and one admin each. Fleets run only from the dashboard set
-  `ADMIN_SETUP=off`.
+  admin of one backend.
+- **Several backends:** each checks its own users only. One admin on one backend is enough: another
+  backend stops offering its link when its first ordinary user arrives, and is then managed from the fleet
+  dashboard, where the operator can also make one of its users an admin. `ADMIN_SETUP=off` silences a
+  backend that stays empty.
 
 *Rejected:* one link printed by the resolver. It would have to choose a backend, wait for its heartbeat,
-relay a password, and learn whether each backend has an admin, to save the operator a few links.
+relay a password, and learn whether each backend has users, to save the operator a few links.
 
 ### 5.6 Recovery
 
-- **No admin left** (deleted or demoted): restart, a link is printed.
-- **An admin exists but cannot log in:** set `ADMIN_SETUP=force`, restart, open the link, create a new
-  admin or promote an existing account, then reset the lost password from the admin page and unset the
-  variable. While it stays `force`, each boot prints a new link and a warning.
+An install with users but no usable admin (never had one, deleted, demoted, or locked out) sets
+`ADMIN_SETUP=force`, restarts, opens the link and creates a **new** admin account under a free username.
+From the admin page that account can then reset the password of an existing one or make it an admin, and be
+deleted afterwards. Unset the variable once done: while it stays `force`, each boot prints a new link and a
+warning.
 
-Both need access to the server's environment, which already gives the database.
+This needs access to the server's environment, which already gives the database.
 
 ### 5.7 Demo
 
@@ -300,8 +309,8 @@ A fresh install has no users when the migration runs, so it gets the closed defa
 
 | Part | Size | Risk |
 |:-----|:-----|:-----|
-| Standalone, backend | ~200 lines + tests | low: one endpoint behind a 256-bit token, existing user creation |
-| Standalone, frontend | ~200 lines, one page and `AccountFields` | low |
+| Standalone, backend | ~200 lines + tests | low: one endpoint behind a 256-bit token, existing user creation plus a table lock |
+| Standalone, frontend | ~150 lines, one page and `AccountFields` | low |
 | With a resolver | ~40 lines + tests | low to medium: the name reservation is the only new cross-service step |
 | Closed by default | ~60 lines, two migrations | medium: tests and dev compose rely on `open`, they must set it |
 
@@ -325,10 +334,11 @@ A fresh install has no users when the migration runs, so it gets the closed defa
   all-trusted chain; unparsable hop; IPv4-mapped; `/64` bucketing.
 - Login: successes never throttle; failures throttle per (user, IP) without locking the same user from
   another IP; the per-user backstop trips.
-- Setup: create and promote; wrong token hashes no password; two concurrent claims give one admin; a
-  failed claim keeps the token; `410` once an admin exists another way; `force` and `off`; demo prints
-  nothing; the link for each `FRONT_URL` / `CORS_ORIGINS` case; with a resolver, a name another backend has
-  is a `409` and creates no user.
+- Setup: creates an admin; wrong token hashes no password; two concurrent claims give one admin; a claim
+  racing a registration and a resolver-forwarded signup never makes an admin after another user; a failed
+  claim keeps the token; `410` once a user exists by each route; nothing printed at the next boot; `force`
+  with existing users, single-use; `off`; demo prints nothing; the link for each `FRONT_URL` /
+  `CORS_ORIGINS` case; with a resolver, a name another backend has is a `409` and creates no user.
 - Registration default: fresh database → `admin_invite`; with users → `open`, explicit; with users and the
   variable set → the variable, and no row left.
 
@@ -342,12 +352,17 @@ A fresh install has no users when the migration runs, so it gets the closed defa
 6. [x] Login failures-only, two buckets, `Cache` read primitive, `RATE_LIMIT_LOGIN_USER_MAX` (§4.5);
    drop the demo's `RATE_LIMIT_LOGIN_MAX` override.
 7. [x] Resolver: `ConnectInfo`, in-memory limiter, register limit + settings (§4.5).
-8. [ ] Backend: setup token, printed link, `FRONT_URL`, `ADMIN_SETUP`, `POST /api/public/setup`,
-   `setup_pending` (§5.1–5.4, 5.6, 5.7).
-9. [ ] Frontend: `AccountFields`, `/setup`, the hint on login and register (§5.3).
-10. [ ] Resolver mode: name reservation (§5.5).
-11. [ ] Registration closed by default, the two migrations, the boot and dashboard notices; set `open`
+8. [ ] Backend, link: `ADMIN_SETUP`, `FRONT_URL` (and in the compose files), token in `AppState`, printed
+   only with no user or under `force` (§5.1, 5.4, 5.6, 5.7).
+9. [ ] Backend, claim: `POST /api/public/setup`, `first_user_only` in `create_user` with the table lock,
+   `setup_pending` (§5.2).
+10. [ ] Backend + resolver: username reservation (§5.5).
+11. [ ] Backend + resolver: `admin_invite` by default, the two migrations, the boot log; set `open`
     explicitly in test settings and the dev compose (§5.8).
+12. [ ] Frontend, setup: `AccountFields` shared with the register page, `/setup`, the hint on login and
+    register (§5.3).
+13. [ ] Frontend, notice: *Registration is open to anyone* in the admin settings and the fleet dashboard
+    (§5.8).
 
 ## 9. Documentation updates
 
@@ -362,5 +377,5 @@ A fresh install has no users when the migration runs, so it gets the closed defa
     - `reverse-proxy.md`: set `TRUSTED_PROXIES` to the proxy's address/network; the proxy must set
       `X-Forwarded-For`.
     - `multi-backend.md`: getting the operator token (first-start log), rotating, reset subcommand;
-      first admins via each backend's setup link or the resolver dashboard's Users tab.
+      one admin via any backend's setup link, others via the resolver dashboard's Users tab.
     - `operations.md`: locked-out administrator (`ADMIN_SETUP=force`); lost operator token recovery.
