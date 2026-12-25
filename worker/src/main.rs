@@ -5,6 +5,7 @@ mod error;
 mod imaging;
 mod jobs;
 mod observability;
+mod peer;
 mod tool;
 
 use archypix_common::job::JobType;

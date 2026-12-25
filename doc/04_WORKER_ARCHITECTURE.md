@@ -18,6 +18,7 @@ backend.rs           — BackendClient (one per backend): two separate HTTP clie
                        per-instance JWT token cache (refreshed 30 s before expiry);
                        claim_next_job / complete_job / fail_job /
                        download_presigned (streaming) / upload_presigned
+peer.rs              — the guarded read of a URL another instance named, and the claim's `peer_read`
 tool.rs              — command() / run(): the child processes that open untrusted media
 
 jobs.rs              — run_job_loop(): shared semaphore → poll → spawn; dispatch(); `Ml` (loaded engines +
@@ -94,6 +95,13 @@ Uploaded files are hostile input, and the declared MIME only picks a path. What 
   512 MiB per image spill to files in the job's temporary directory, so budget disk for `MAX_CONCURRENT_JOBS` large images.
 - **Videos:** only the `file` protocol and the demuxers behind `MIME_TYPES_VIDEO` (no playlist or
   concat script), 134 megapixels per frame.
+- **Another instance's URL:** a claim whose read URL comes from another instance (an `ml_analyze` on a
+  cross-instance picture) carries `peer_read: { allowed_networks, https_only }`, the backend's own
+  `FEDERATION_ALLOWED_PRIVATE_NETWORKS` and `FEDERATION_USE_HTTPS`, so the worker has nothing to configure and each
+  backend of a shared worker keeps its rules. The worker then only connects to public addresses and those
+  networks, checked on the resolved address and on every redirect (at most 3), within 5 minutes; a refusal is
+  permanent. Without `peer_read` the URL is the backend's own storage and may be private: that is also how the
+  worker reads the claims of a backend too old to send it.
 - **Parsers in the worker:** the HEIF box parser bounds the `meta` box (16 MiB) and the box counts; no
   `content_hash` above 512 MiB; an ML thumbnail download stops at 32 MiB.
 - **Secrets:** erased from the environment (`/proc/<pid>/environ` included) once parsed, and the

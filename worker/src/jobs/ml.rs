@@ -1,5 +1,6 @@
 use crate::backend::BackendClient;
 use crate::error::{Result, WorkerError};
+use crate::peer::ReadUrl;
 use archypix_common::job::MlAnalyzeConfig;
 use archypix_ml::{Engines, MlAnalysis, MlError};
 use std::sync::Arc;
@@ -14,14 +15,14 @@ pub async fn handle(
     client: &BackendClient,
     engines: Arc<Engines>,
     config: MlAnalyzeConfig,
-    presigned_read: Option<String>,
+    read: Option<ReadUrl>,
 ) -> Result<MlAnalysis> {
-    let url = presigned_read.ok_or_else(|| WorkerError::MissingPresignedUrl {
+    let read = read.ok_or_else(|| WorkerError::MissingPresignedUrl {
         key: "large".into(),
     })?;
     let tmp = tempfile::NamedTempFile::new()?;
     client
-        .download_presigned(&url, tmp.path(), Some(MAX_THUMBNAIL_BYTES))
+        .download_presigned(&read, tmp.path(), Some(MAX_THUMBNAIL_BYTES))
         .await?;
 
     let analysis = tokio::task::spawn_blocking(move || {

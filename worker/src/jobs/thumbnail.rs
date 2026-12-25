@@ -22,6 +22,7 @@
 use crate::backend::BackendClient;
 use crate::error::{Result, WorkerError};
 use crate::imaging::{content_hash as content_hash_mod, metadata, thumbnailer, video as video_mod};
+use crate::peer::ReadUrl;
 use archypix_common::job::GenThumbnailConfig;
 use archypix_common::mime::{supports_exif, supports_image_thumbnail, supports_video};
 use archypix_common::transfer::{ExifExtraction, PictureWork, PresignedWrites};
@@ -29,18 +30,18 @@ use tempfile::TempDir;
 use tracing::{Instrument, debug, info, warn};
 
 #[tracing::instrument(
-    skip(client, config, presigned_read, presigned_writes),
+    skip(client, config, read, presigned_writes),
     fields(picture_id = %config.picture_id),
 )]
 pub async fn handle(
     client: &BackendClient,
     config: GenThumbnailConfig,
-    presigned_read: Option<String>,
+    read: Option<ReadUrl>,
     presigned_writes: PresignedWrites,
     mime_type: Option<String>,
     work: &mut PictureWork,
 ) -> Result<()> {
-    let presigned_read = presigned_read.ok_or_else(|| WorkerError::MissingPresignedUrl {
+    let read = read.ok_or_else(|| WorkerError::MissingPresignedUrl {
         key: "original".to_string(),
     })?;
 
@@ -68,7 +69,7 @@ pub async fn handle(
 
     info!("Downloading original...");
     client
-        .download_presigned(&presigned_read, &original_path, None)
+        .download_presigned(&read, &original_path, None)
         .await?;
 
     work.file_size = std::fs::metadata(&original_path)

@@ -35,6 +35,9 @@ pub enum WorkerError {
     /// is a verdict about *these bytes* (feature 33 §4.3/§4.4).
     #[error("Format carries no writable EXIF: {0}")]
     UnsupportedMime(String),
+    /// A URL named by another instance points where the backend does not let us go.
+    #[error("Remote URL refused: {0}")]
+    Refused(String),
     /// A required presigned URL was absent from the job response.
     #[error("No presigned URL for '{key}'")]
     MissingPresignedUrl { key: String },
@@ -62,6 +65,7 @@ impl WorkerError {
             | Self::Exif(_)
             | Self::UnsupportedFormat(_)
             | Self::UnsupportedMime(_)
+            | Self::Refused(_)
             | Self::MissingPresignedUrl { .. }
             | Self::Jwt(_)
             | Self::Json(_) => false,

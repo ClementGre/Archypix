@@ -1,6 +1,7 @@
 use crate::backend::BackendClient;
 use crate::error::{Result, WorkerError};
 use crate::imaging::{content_hash as content_hash_mod, metadata, thumbnailer};
+use crate::peer::ReadUrl;
 use archypix_common::job::EditPictureConfig;
 use archypix_common::transfer::{ExifExtraction, PictureWork, PresignedWrites};
 use tempfile::TempDir;
@@ -24,18 +25,18 @@ use tracing::{debug, info, warn};
 /// 5. Compute file_size and file_hash from the (modified) file.
 /// 6. Upload the modified original to the `output` presigned URL — the last fallible step.
 #[tracing::instrument(
-    skip(client, config, presigned_read, presigned_writes, mime_type),
+    skip(client, config, read, presigned_writes, mime_type),
     fields(picture_id = %config.picture_id),
 )]
 pub async fn handle(
     client: &BackendClient,
     config: EditPictureConfig,
-    presigned_read: Option<String>,
+    read: Option<ReadUrl>,
     presigned_writes: PresignedWrites,
     mime_type: Option<String>,
     work: &mut PictureWork,
 ) -> Result<()> {
-    let presigned_read = presigned_read.ok_or_else(|| WorkerError::MissingPresignedUrl {
+    let read = read.ok_or_else(|| WorkerError::MissingPresignedUrl {
         key: "original".to_string(),
     })?;
     let output_url = presigned_writes
@@ -66,9 +67,7 @@ pub async fn handle(
     let file_path = tmp.path().join("original");
 
     info!("Downloading original");
-    client
-        .download_presigned(&presigned_read, &file_path, None)
-        .await?;
+    client.download_presigned(&read, &file_path, None).await?;
     debug!(
         size_bytes = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0),
         "Original downloaded"

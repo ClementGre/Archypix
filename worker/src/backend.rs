@@ -2,10 +2,9 @@ use crate::auth::generate_token;
 use crate::config::{BackendConfig, Config};
 use crate::error::{Result, WorkerError};
 use crate::observability;
+use crate::peer::{self, Claim, ReadUrl};
 use archypix_common::job::JobType;
-use archypix_common::transfer::{
-    ClaimJobResponse, ClaimQuery, JobOutcome, JobProduct, JobResponse,
-};
+use archypix_common::transfer::{ClaimQuery, JobOutcome, JobProduct, JobResponse};
 use futures_util::StreamExt;
 use reqwest::Client;
 use std::sync::{Arc, Mutex};
@@ -93,7 +92,7 @@ impl BackendClient {
     }
 
     /// Attempt to claim the next pending job of `types`. Returns `None` if no job is available.
-    pub async fn claim_next_job(&self, types: &[JobType]) -> Result<Option<ClaimJobResponse>> {
+    pub async fn claim_next_job(&self, types: &[JobType]) -> Result<Option<Claim>> {
         let token = self.get_or_refresh_token()?;
         let url = format!(
             "{}/api/worker/jobs/next",
@@ -120,9 +119,10 @@ impl BackendClient {
         if body.as_ref() == b"null" || body.is_empty() {
             return Ok(None);
         }
-        let job = serde_json::from_slice::<ClaimJobResponse>(&body)?;
+        let claim = serde_json::from_slice::<Claim>(&body)?;
+        let job = &claim.job;
         debug!(job_id = %job.job_id, job_type = %job.job_type, backend = %self.back_domain, "claimed job");
-        Ok(Some(job))
+        Ok(Some(claim))
     }
 
     /// Report a job's terminal response — the only way a claimed job ends (04 §"Job response").
@@ -162,16 +162,19 @@ impl BackendClient {
         Ok(())
     }
 
-    /// Download a file from a presigned URL, streaming directly to disk; past `max_bytes` it is
-    /// refused.
-    #[instrument(skip(self))]
+    /// Download the file a job reads, streaming directly to disk; past `max_bytes` it is refused.
+    /// Another instance's URL goes through the guarded client (`peer`).
+    #[instrument(skip(self, read), fields(peer = read.peer.is_some()))]
     pub async fn download_presigned(
         &self,
-        url: &str,
+        read: &ReadUrl,
         dest: &std::path::Path,
         max_bytes: Option<u64>,
     ) -> Result<()> {
-        let resp = self.presign_http.get(url).send().await?;
+        let resp = match &read.peer {
+            Some(rules) => peer::get(&read.url, rules).await?,
+            None => self.presign_http.get(&read.url).send().await?,
+        };
         if !resp.status().is_success() {
             return Err(WorkerError::BackendError {
                 status: resp.status().as_u16(),
