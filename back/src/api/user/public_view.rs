@@ -46,6 +46,7 @@ pub struct UnlockBody {
 #[tracing::instrument(skip(state, body))]
 pub async fn unlock(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Path(token): Path<String>,
     Json(body): Json<UnlockBody>,
 ) -> Result<Json<serde_json::Value>, AppError> {
@@ -53,6 +54,8 @@ pub async fn unlock(
         &state.db,
         &state.jwt,
         &state.settings,
+        state.cache.as_ref(),
+        client_ip,
         &token,
         &body.password,
     )

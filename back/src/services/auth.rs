@@ -1,15 +1,14 @@
 use crate::domain::auth::TokenType;
 use crate::domain::user::User;
-use crate::infra::crypto::{
-    JwtService, generate_refresh_token, hash_refresh_token, verify_password, verify_password_dummy,
-};
-use crate::infra::ratelimit::{self, category::LOGIN};
+use crate::infra::crypto::{JwtService, generate_refresh_token, hash_refresh_token};
+use crate::infra::ratelimit::{GuessLimit, category::LOGIN};
 use crate::infra::redis::Cache;
 use crate::infra::settings::keys;
 use crate::repository::auth::{CredentialRepository, RefreshTokenRepository};
 use crate::repository::user::UserRepository;
 use archypix_common::client_ip::ip_bucket;
 use archypix_common::error::AppError;
+use archypix_common::password;
 use archypix_common::settings::Settings;
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
@@ -32,7 +31,7 @@ pub async fn login(
     username: &str,
     password: &str,
 ) -> Result<AuthTokens, AppError> {
-    let guesses = GuessLimit::new(cache, settings, username, client_ip);
+    let guesses = login_guesses(cache, settings, username, client_ip);
     guesses.check().await?;
 
     let user = UserRepository::find_by_username(db, username).await?;
@@ -41,14 +40,8 @@ pub async fn login(
         None => None,
     };
 
-    // Always run exactly one Argon2 verification: the response time does not reveal whether the username exists.
-    let valid = match &hash {
-        Some(h) => verify_password(password, h)?,
-        None => {
-            verify_password_dummy(password);
-            false
-        }
-    };
+    // Also without a hash: the response time does not reveal whether the username exists.
+    let valid = password::verify(password, hash.as_deref()).await?;
     guesses.settle(valid).await?;
 
     match (user, valid) {
@@ -57,58 +50,25 @@ pub async fn login(
     }
 }
 
-/// Limits password guesses: failures are counted per (username, client IP) and per username, and login
-/// and password change share the counters. See doc/features/43 §4.5.
-struct GuessLimit<'a> {
+/// Login and password change share these counters: failures per (username, client IP) and per username.
+fn login_guesses<'a>(
     cache: &'a dyn Cache,
-    /// Bucket and its maximum.
-    buckets: [(String, u64); 2],
-    window_secs: u64,
-    retention_secs: u64,
-}
-
-impl<'a> GuessLimit<'a> {
-    fn new(cache: &'a dyn Cache, settings: &Settings, username: &str, client_ip: IpAddr) -> Self {
-        // Hashed: the name is unchecked input, of any length and possibly holding a separator.
-        let user = hex::encode(Sha256::digest(username));
-        let ip = ip_bucket(client_ip);
-        Self {
-            cache,
-            buckets: [
-                (format!("login:{user}:{ip}"), settings.get(keys::RATE_LIMIT_LOGIN_MAX)),
-                (format!("login:{user}"), settings.get(keys::RATE_LIMIT_LOGIN_USER_MAX)),
-            ],
-            window_secs: settings.get(keys::RATE_LIMIT_LOGIN_WINDOW_SECS),
-            retention_secs: settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
-        }
-    }
-
-    async fn check(&self) -> Result<(), AppError> {
-        for (bucket, max) in &self.buckets {
-            ratelimit::check_without_counting(
-                self.cache, LOGIN, bucket, *max, self.retention_secs,
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
-    /// Counts a failure, and refuses either outcome alike when concurrent guesses filled a bucket
-    /// meanwhile: a burst gets no more answers than `max`.
-    async fn settle(&self, valid: bool) -> Result<(), AppError> {
-        if valid {
-            return self.check().await;
-        }
-        let mut outcome = Ok(());
-        for (bucket, max) in &self.buckets {
-            let counted = ratelimit::check_categorized(
-                self.cache, LOGIN, bucket, *max, self.window_secs, self.retention_secs,
-            )
-            .await;
-            outcome = outcome.and(counted);
-        }
-        outcome
-    }
+    settings: &Settings,
+    username: &str,
+    client_ip: IpAddr,
+) -> GuessLimit<'a> {
+    // Hashed: the name is unchecked input, of any length and possibly holding a separator.
+    let user = hex::encode(Sha256::digest(username));
+    let ip = ip_bucket(client_ip);
+    GuessLimit::new(
+        cache,
+        settings,
+        LOGIN,
+        [
+            (format!("login:{user}:{ip}"), settings.get(keys::RATE_LIMIT_LOGIN_MAX)),
+            (format!("login:{user}"), settings.get(keys::RATE_LIMIT_LOGIN_USER_MAX)),
+        ],
+    )
 }
 
 /// Change the caller's password. Every refresh token is revoked (the access JWT names no session),
@@ -125,12 +85,10 @@ pub async fn change_password(
     current_password: &str,
     new_password: &str,
 ) -> Result<AuthTokens, AppError> {
-    let guesses = GuessLimit::new(cache, settings, &user.username, client_ip);
+    let guesses = login_guesses(cache, settings, &user.username, client_ip);
     guesses.check().await?;
-    let valid = match CredentialRepository::get_password_hash(db, user.id).await? {
-        Some(h) => verify_password(current_password, &h)?,
-        None => false,
-    };
+    let hash = CredentialRepository::get_password_hash(db, user.id).await?;
+    let valid = password::verify(current_password, hash.as_deref()).await?;
     guesses.settle(valid).await?;
     if !valid {
         return Err(AppError::Forbidden("Current password is incorrect".to_string()));

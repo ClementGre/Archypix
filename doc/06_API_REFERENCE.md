@@ -219,9 +219,7 @@ Get a user's public profile.
 
 ```ts
 {
-    id: string;
     username: string;
-    email: string;
     display_name: string;
 }
 ```
@@ -259,7 +257,9 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   a purely local read, `null` when the owner set none.
 - `POST /api/public/shares/{token}/unlock` `{ password }` → `{ token }` — a short-lived `PublicShare` JWT
   presented as `Authorization: Bearer` on every other call below, uploads included (`401` without it;
-  password-gated shares only). Convert (§6.9b) takes it as `unlock_token`.
+  password-gated shares only). Convert (§6.9b) takes it as `unlock_token`. `401` on a wrong password;
+  `429` once too many failed for this share from the client address (`RATE_LIMIT_UNLOCK_MAX`) or from all
+  addresses (`RATE_LIMIT_UNLOCK_SHARE_MAX`) within `RATE_LIMIT_LOGIN_WINDOW_SECS`, the right password included.
 - `GET /api/public/shares/{token}/pictures?page=&page_size=&thumbnail=` → the standard picture-list page
   with presigned thumbnails. A **view-only** share omits `captured_at`. `sensitive` is derived from
   the **owner's** tags (feature 38 §7.1).
@@ -2997,7 +2997,7 @@ Returns `FederationInstanceResponse[]`.
 ### `GET /api/admin/rate-limits`
 
 Recent rate-limit-rejection activity for the admin "Rate limiting" tab (feature 28 §9.3). Rejections
-are recorded per-minute per category in Redis (`login`, `register`, `public_upload`, `federation`,
+are recorded per-minute per category in Redis (`login`, `public_unlock`, `register`, `public_upload`, `federation`,
 `presign`), retained for `RATE_LIMIT_EVENT_RETENTION_SECS`.
 
 **Response `200`:**

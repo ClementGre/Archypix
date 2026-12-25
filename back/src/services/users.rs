@@ -1,5 +1,4 @@
 use crate::domain::user::User;
-use crate::infra::crypto::hash_password;
 use crate::infra::redis::{Cache, RedisKey};
 use crate::infra::s3::{self, Storage};
 use crate::infra::settings::{self, keys};
@@ -83,7 +82,7 @@ pub async fn create_user(
         ));
     }
     crate::domain::validation::validate_email(email).map_err(AppError::BadRequest)?;
-    let password_hash = policy_hash(password)?;
+    let password_hash = policy_hash(password).await?;
 
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let user = UserRepository::create(
@@ -105,15 +104,15 @@ pub async fn create_user(
 }
 
 /// Check `password` against the password policy and hash it.
-fn policy_hash(password: &str) -> Result<String, AppError> {
+pub(crate) async fn policy_hash(password: &str) -> Result<String, AppError> {
     crate::domain::validation::validate_password(password).map_err(AppError::BadRequest)?;
-    hash_password(password)
+    archypix_common::password::hash(password).await
 }
 
 /// Replace a user's password and revoke every refresh token they hold (all sessions end).
 #[tracing::instrument(skip(db, password))]
 pub async fn set_password(db: &PgPool, user_id: Uuid, password: &str) -> Result<(), AppError> {
-    let password_hash = policy_hash(password)?;
+    let password_hash = policy_hash(password).await?;
     let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     CredentialRepository::upsert_password(&mut *tx, user_id, &password_hash).await?;
     RefreshTokenRepository::revoke_all_for_user(&mut *tx, user_id).await?;

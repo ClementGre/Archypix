@@ -24,6 +24,8 @@ registration = ["dep:strum", "dep:rand"]
 error = ["dep:axum", "dep:thiserror", "dep:tracing", "dep:anyhow"]
 # Client address behind a reverse proxy (feature 43 §4). Consumers: back, resolver.
 client-ip = ["error", "ip-net"]
+# Argon2 hashing off the async threads. Consumers: back, resolver.
+password = ["error", "dep:argon2", "dep:tokio"]
 # Which addresses a server may contact for someone else (feature 07 §2.13). Consumer: back.
 net-guard = ["ip-net"]
 ip-net = ["dep:ipnet"]
@@ -49,6 +51,7 @@ axum = { version = "0.8.8", optional = true }
 thiserror = { version = "2", optional = true }
 rand = { version = "0.10", features = ["std"], optional = true }
 ipnet = { version = "2", optional = true }
+argon2 = { version = "0.5", optional = true }
 
 [dependencies.sqlx]
 version = "0.9"

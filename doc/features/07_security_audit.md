@@ -137,7 +137,7 @@ when the user is not found so login latency is uniform.
 **Fixed:** added a Redis fixed-window limiter (`infra::ratelimit`, `Cache::incr_ex`). Login is
 throttled per username (`RATE_LIMIT_LOGIN_*`) and registration per source IP
 (`RATE_LIMIT_REGISTER_*`), both returning `429`. Login now always runs exactly one Argon2 verify —
-a dummy one (`verify_password_dummy`) when the user is absent — closing the enumeration timing
+a dummy one when the user is absent — closing the enumeration timing
 side-channel. The limiter fails open if Redis is down. Login counts failures only, per (username, client
 IP) and per username, and per-IP limits read the client address through `TRUSTED_PROXIES` (feature 43 §4).
 
@@ -282,6 +282,16 @@ cross-instance copy.
 Every backend of a fleet holds `RESOLVER_JWT_SECRET`. Operator sessions are now signed with a key the
 resolver draws at start-up (`AppState::operator_jwt`), and a backend's `/api/resolver/*` routes accept its
 own delegation token only.
+
+### 2.15 — [FIXED] Share passwords: guess limit and policy
+
+Wrong share passwords are counted per share and client IP, and per share (feature 43 §4.5). A new or
+changed share password follows the account password policy. Argon2 runs on blocking threads, as many at
+once as there are cores (`common::password`, shared with the resolver).
+
+### 2.16 — [FIXED] The public profile holds names only
+
+`GET /api/public/users/{username}` returns `username` and `display_name`.
 
 ---
 

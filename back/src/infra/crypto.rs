@@ -1,5 +1,4 @@
 use archypix_common::error::AppError;
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
@@ -7,39 +6,6 @@ use sha2::{Digest, Sha256};
 // `crate::infra::crypto::JwtService` imports keep working. `AuthError` maps to `AppError` below so
 // call sites keep their `?`-into-`AppError` ergonomics (encode → 500, verify → 401).
 pub use archypix_common::auth::{AuthError, JwtService};
-
-pub fn hash_password(password: &str) -> Result<String, AppError> {
-    let salt = argon2::password_hash::SaltString::generate(argon2::password_hash::rand_core::OsRng);
-    Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string())
-        .map_err(|e| AppError::InternalServerError(e.to_string()))
-}
-
-pub fn verify_password(password: &str, hash: &str) -> Result<bool, AppError> {
-    let parsed =
-        PasswordHash::new(hash).map_err(|e| AppError::InternalServerError(e.to_string()))?;
-    Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok())
-}
-
-/// Perform an Argon2 verification against a fixed dummy hash and discard the result.
-///
-/// Called on the login path when the username does not exist (or has no stored credential) so the
-/// response latency matches the credential-present path — closing the user-enumeration timing
-/// side-channel. The dummy hash is computed once on first use.
-pub fn verify_password_dummy(password: &str) {
-    use std::sync::OnceLock;
-    static DUMMY_HASH: OnceLock<String> = OnceLock::new();
-    let hash = DUMMY_HASH.get_or_init(|| {
-        hash_password("archypix-dummy-password-for-timing-equalization")
-            .unwrap_or_else(|_| String::new())
-    });
-    if !hash.is_empty() {
-        let _ = verify_password(password, hash);
-    }
-}
 
 pub fn generate_refresh_token() -> String {
     let mut bytes = [0u8; 32];

@@ -162,6 +162,9 @@ pub mod keys {
     pub const RATE_LIMIT_LOGIN_MAX: SettingKey<u64> = SettingKey::new("rate_limit_login_max");
     pub const RATE_LIMIT_LOGIN_USER_MAX: SettingKey<u64> =
         SettingKey::new("rate_limit_login_user_max");
+    pub const RATE_LIMIT_UNLOCK_MAX: SettingKey<u64> = SettingKey::new("rate_limit_unlock_max");
+    pub const RATE_LIMIT_UNLOCK_SHARE_MAX: SettingKey<u64> =
+        SettingKey::new("rate_limit_unlock_share_max");
     pub const RATE_LIMIT_LOGIN_WINDOW_SECS: SettingKey<u64> =
         SettingKey::new("rate_limit_login_window_secs");
     pub const RATE_LIMIT_REGISTER_MAX: SettingKey<u64> = SettingKey::new("rate_limit_register_max");
@@ -373,7 +376,9 @@ pub fn registry() -> Vec<SettingSpec> {
         // ── Rate limits & caps ──
         SettingSpec::new(RATE_LIMIT_LOGIN_MAX, group::RATE_LIMITS).default("10").doc("Max failed logins per username and client IP per window.", "10"),
         SettingSpec::new(RATE_LIMIT_LOGIN_USER_MAX, group::RATE_LIMITS).default("100").doc("Max failed logins per username per window, from all addresses together.", "100"),
-        SettingSpec::new(RATE_LIMIT_LOGIN_WINDOW_SECS, group::RATE_LIMITS).default("300").doc("Login rate-limit window (seconds).", "300"),
+        SettingSpec::new(RATE_LIMIT_LOGIN_WINDOW_SECS, group::RATE_LIMITS).default("300").doc("Window (seconds) for the login and share-password limits.", "300"),
+        SettingSpec::new(RATE_LIMIT_UNLOCK_MAX, group::RATE_LIMITS).default("10").doc("Max wrong passwords per public share and client IP per RATE_LIMIT_LOGIN_WINDOW_SECS.", "10"),
+        SettingSpec::new(RATE_LIMIT_UNLOCK_SHARE_MAX, group::RATE_LIMITS).default("100").doc("Max wrong passwords per public share per RATE_LIMIT_LOGIN_WINDOW_SECS, from all addresses together.", "100"),
         SettingSpec::new(RATE_LIMIT_REGISTER_MAX, group::RATE_LIMITS).default("5").doc("Max registrations per client IP per window.", "5"),
         SettingSpec::new(RATE_LIMIT_REGISTER_WINDOW_SECS, group::RATE_LIMITS).default("3600").doc("Registration rate-limit window (seconds).", "3600"),
         SettingSpec::new(MAX_PENDING_OUTGOING_SHARES, group::RATE_LIMITS).default("100").doc("Max pending outgoing shares per user.", "100"),

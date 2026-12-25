@@ -6,19 +6,22 @@
 //! rather than sliding forever under sustained load. A bucket is an opaque `category:id` string.
 
 use crate::infra::redis::{Cache, RedisKey};
+use crate::infra::settings::keys;
 use archypix_common::error::AppError;
+use archypix_common::settings::Settings;
 use chrono::Utc;
 
 /// Rate-limit categories tracked for the admin observability surface (feature 28 §9.2).
 pub mod category {
     pub const LOGIN: &str = "login";
+    pub const PUBLIC_UNLOCK: &str = "public_unlock";
     pub const REGISTER: &str = "register";
     pub const PUBLIC_UPLOAD: &str = "public_upload";
     pub const FEDERATION: &str = "federation";
     pub const PRESIGN: &str = "presign";
 
     /// Every category, for the admin timeline.
-    pub const ALL: [&str; 5] = [LOGIN, REGISTER, PUBLIC_UPLOAD, FEDERATION, PRESIGN];
+    pub const ALL: [&str; 6] = [LOGIN, PUBLIC_UNLOCK, REGISTER, PUBLIC_UPLOAD, FEDERATION, PRESIGN];
 }
 
 /// Count one hit on `bucket` and refuse once it exceeds `max` within `window_secs`.
@@ -85,4 +88,57 @@ async fn record_rejection(cache: &dyn Cache, category: &str, retention_secs: u64
     let _ = cache
         .incr_ex(RedisKey::RateLimitEvent(category, minute), retention_secs)
         .await;
+}
+
+/// Limits password guesses: counts the failures alone, over `RATE_LIMIT_LOGIN_WINDOW_SECS`. See
+/// doc/features/43 §4.5.
+pub struct GuessLimit<'a> {
+    cache: &'a dyn Cache,
+    category: &'static str,
+    /// Bucket and its maximum.
+    buckets: [(String, u64); 2],
+    window_secs: u64,
+    retention_secs: u64,
+}
+
+impl<'a> GuessLimit<'a> {
+    pub fn new(
+        cache: &'a dyn Cache,
+        settings: &Settings,
+        category: &'static str,
+        buckets: [(String, u64); 2],
+    ) -> Self {
+        Self {
+            cache,
+            category,
+            buckets,
+            window_secs: settings.get(keys::RATE_LIMIT_LOGIN_WINDOW_SECS),
+            retention_secs: settings.get(keys::RATE_LIMIT_EVENT_RETENTION_SECS),
+        }
+    }
+
+    pub async fn check(&self) -> Result<(), AppError> {
+        for (bucket, max) in &self.buckets {
+            check_without_counting(self.cache, self.category, bucket, *max, self.retention_secs)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Counts a failure, and refuses either outcome alike when concurrent guesses filled a bucket
+    /// meanwhile: a burst gets no more answers than `max`.
+    pub async fn settle(&self, valid: bool) -> Result<(), AppError> {
+        if valid {
+            return self.check().await;
+        }
+        let mut outcome = Ok(());
+        for (bucket, max) in &self.buckets {
+            let counted = check_categorized(
+                self.cache, self.category, bucket, *max, self.window_secs, self.retention_secs,
+            )
+            .await;
+            outcome = outcome.and(counted);
+        }
+        outcome
+    }
 }

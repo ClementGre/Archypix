@@ -156,6 +156,7 @@ keys on it.
 |--------------------------------|----------------------------------------|--------------------------------------------------------------|
 | Login failures                 | (username, client IP)                  | `RATE_LIMIT_LOGIN_MAX` (10), `RATE_LIMIT_LOGIN_WINDOW_SECS`  |
 | Login failures, backstop       | username                               | **new** `RATE_LIMIT_LOGIN_USER_MAX` (100), same window       |
+| Share-password failures        | share + client IP; backstop: share     | `RATE_LIMIT_UNLOCK_MAX` (10), `RATE_LIMIT_UNLOCK_SHARE_MAX` (100), same window |
 | Registration (standalone back) | client IP                              | `RATE_LIMIT_REGISTER_*` (unchanged)                          |
 | Registration (resolver)        | client IP                              | **new** resolver `RATE_LIMIT_REGISTER_*` (5 / 3600 s)        |
 | Public-share upload            | share + client IP                      | `PUBLIC_UPLOAD_RATE_*` (unchanged)                           |
@@ -167,7 +168,7 @@ keys on it.
   counters are checked again after the verify, whatever its outcome: a burst gets no more answers than the
   maximum, only `429`s. The username is hashed in the bucket name. `Cache::get_count` reads what `incr_ex`
   counts. Password change
-  shares both buckets.
+  shares both buckets, and share passwords go through the same `ratelimit::GuessLimit`.
 - **Resolver limiter.** A fixed-window counter in a moka cache with per-entry TTL, in-process (the
   resolver is one process), same fail-safe semantics as `infra::ratelimit::check`. Runtime-editable
   settings, like the backend's.

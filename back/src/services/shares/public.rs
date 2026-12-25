@@ -17,8 +17,8 @@ use crate::domain::hierarchy::TagPredicate;
 use crate::domain::public_share::{PublicPermissions, PublicShare, contribution_creator};
 use crate::domain::share::ShareStatus;
 use crate::domain::tag::TagPath;
-use crate::infra::crypto::{self, JwtService};
-use crate::infra::ratelimit;
+use crate::infra::crypto::JwtService;
+use crate::infra::ratelimit::{self, GuessLimit};
 use crate::infra::redis::Cache;
 use archypix_common::routine::RoutineHandle;
 use crate::domain::routine::UnannounceInput;
@@ -37,7 +37,7 @@ use crate::services::pictures::{
 };
 use crate::services::selection::PictureSelection;
 use crate::services::shares::revoke_outgoing_share;
-use crate::services::users::find_local_user_id;
+use crate::services::users::{find_local_user_id, policy_hash};
 use archypix_common::client_ip::ip_bucket;
 use archypix_common::error::AppError;
 use archypix_common::settings::Settings;
@@ -193,11 +193,13 @@ pub(crate) async fn convertible_share(
 }
 
 /// Verify the password and mint a short-lived unlock JWT (`TokenType::PublicShare`, `sub = share.id`).
-#[tracing::instrument(skip(db, jwt, settings, password))]
+#[tracing::instrument(skip(db, jwt, settings, cache, password))]
 pub async fn unlock(
     db: &PgPool,
     jwt: &JwtService,
     settings: &Settings,
+    cache: &dyn Cache,
+    client_ip: IpAddr,
     token: &str,
     password: &str,
 ) -> Result<String, AppError> {
@@ -206,7 +208,20 @@ pub async fn unlock(
         .password_hash
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("this share is not password-protected".to_string()))?;
-    if !crypto::verify_password(password, hash)? {
+    let bucket = format!("unlock:{}", share.id);
+    let guesses = GuessLimit::new(
+        cache,
+        settings,
+        ratelimit::category::PUBLIC_UNLOCK,
+        [
+            (format!("{bucket}:{}", ip_bucket(client_ip)), settings.get(keys::RATE_LIMIT_UNLOCK_MAX)),
+            (bucket, settings.get(keys::RATE_LIMIT_UNLOCK_SHARE_MAX)),
+        ],
+    );
+    guesses.check().await?;
+    let valid = archypix_common::password::verify(password, Some(hash)).await?;
+    guesses.settle(valid).await?;
+    if !valid {
         return Err(AppError::Unauthorized("incorrect password".to_string()));
     }
     let jwt_token = jwt.issue(
@@ -701,7 +716,7 @@ pub async fn create_public_share(
     crate::domain::validation::validate_share_name(&input.name).map_err(AppError::BadRequest)?;
     crate::domain::validation::validate_share_message(input.message.as_deref())
         .map_err(AppError::BadRequest)?;
-    let password_hash = hash_optional_password(input.password.as_deref())?;
+    let password_hash = hash_optional_password(input.password.as_deref()).await?;
     // Share-back needs originals (convert ⇒ a real share); forced on when uploads are allowed (§4).
     let allow_share_back = input.allow_originals && (input.allow_share_back || input.allow_upload);
     let token = input.token.unwrap_or_else(PublicShare::generate_token);
@@ -743,7 +758,7 @@ pub async fn update_public_share(
     let password_hash = if keep_password {
         existing.password_hash.clone()
     } else {
-        hash_optional_password(input.password.as_deref())?
+        hash_optional_password(input.password.as_deref()).await?
     };
     let allow_share_back = input.allow_originals && (input.allow_share_back || input.allow_upload);
     PublicShareRepository::update(
@@ -764,9 +779,9 @@ pub async fn update_public_share(
     .ok_or(AppError::NotFound)
 }
 
-fn hash_optional_password(password: Option<&str>) -> Result<Option<String>, AppError> {
+async fn hash_optional_password(password: Option<&str>) -> Result<Option<String>, AppError> {
     match password.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(p) => Ok(Some(crypto::hash_password(p)?)),
+        Some(p) => policy_hash(p).await.map(Some),
         None => Ok(None),
     }
 }

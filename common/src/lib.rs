@@ -16,6 +16,8 @@ pub mod error;
 mod ip_net;
 #[cfg(feature = "net-guard")]
 pub mod net_guard;
+#[cfg(feature = "password")]
+pub mod password;
 #[cfg(feature = "registration")]
 pub mod registration;
 #[cfg(feature = "routine")]

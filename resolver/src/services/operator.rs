@@ -7,33 +7,13 @@ use crate::repository;
 use archypix_common::auth::JwtService;
 use archypix_common::auth::TokenType;
 use archypix_common::error::AppError;
-use argon2::Argon2;
-use argon2::password_hash::rand_core::OsRng;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use archypix_common::password;
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 const SESSION_TTL_SECS: i64 = 900;
 const REFRESH_TTL_DAYS: i64 = 30;
-
-fn argon_hash(secret: &str) -> Result<String, AppError> {
-    let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
-        .hash_password(secret.as_bytes(), &salt)
-        .map(|h| h.to_string())
-        .map_err(|e| AppError::InternalServerError(e.to_string()))
-}
-
-fn argon_verify(secret: &str, hash: &str) -> bool {
-    PasswordHash::new(hash)
-        .map(|p| {
-            Argon2::default()
-                .verify_password(secret.as_bytes(), &p)
-                .is_ok()
-        })
-        .unwrap_or(false)
-}
 
 fn is_argon_hash(s: &str) -> bool {
     s.starts_with("$argon2")
@@ -56,11 +36,11 @@ pub async fn ensure_seeded(db: &PgPool, config: &Config) -> anyhow::Result<()> {
         Some(t) if is_argon_hash(&t) => t,
         Some(t) => {
             tracing::warn!("RESOLVER_ADMIN_TOKEN is plaintext; storing an argon2 hash of it.");
-            argon_hash(&t).map_err(|e| anyhow::anyhow!(e.to_string()))?
+            password::hash(&t).await.map_err(|e| anyhow::anyhow!(e.to_string()))?
         }
         None => {
             let generated = random_token();
-            let hash = argon_hash(&generated).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let hash = password::hash(&generated).await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
             if Some(&hash) != current_hash.as_ref() {
                 tracing::warn!(
                     "No RESOLVER_ADMIN_TOKEN set — generated operator token (shown once):\n\n    {generated}\n"
@@ -92,7 +72,7 @@ pub async fn login(
     let cred = repository::get_admin(db)
         .await?
         .ok_or_else(|| AppError::Unauthorized("Operator credential not initialised".to_string()))?;
-    if !argon_verify(token, &cred.token_hash) {
+    if !password::verify(token, Some(&cred.token_hash)).await? {
         return Err(AppError::Unauthorized("Invalid operator token".to_string()));
     }
     mint_session(db, jwt, global_domain).await

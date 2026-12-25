@@ -76,6 +76,15 @@ async fn post_json(
 
 // ── View ────────────────────────────────────────────────────────────────────────
 
+async fn unlock_from(state: &AppState, ip: &str, token: &str, password: &str) -> Result<String, AppError> {
+    let ip = ip.parse().unwrap();
+    public::unlock(&state.db, &state.jwt, &state.settings, state.cache.as_ref(), ip, token, password).await
+}
+
+async fn unlock(state: &AppState, token: &str, password: &str) -> Result<String, AppError> {
+    unlock_from(state, "203.0.113.9", token, password).await
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn coverage_view_lists_only_covered_pictures(db: PgPool) {
     let s = settings();
@@ -139,7 +148,7 @@ async fn password_gate_requires_valid_unlock_jwt(db: PgPool) {
     let state = common::test_app_state(db.clone(), &s);
     let owner = common::seed_user(&db, "alice", "pw").await;
     let mut inp = input("Photos", "Locked");
-    inp.password = Some("s3cret".to_string());
+    inp.password = Some("s3cret-link".to_string());
     let share = create(&state, owner, inp).await;
 
     // No bearer → Unauthorized.
@@ -149,11 +158,11 @@ async fn password_gate_requires_valid_unlock_jwt(db: PgPool) {
     ));
     // Wrong password → Unauthorized.
     assert!(matches!(
-        public::unlock(&db, &state.jwt, &s, &share.token, "wrong").await,
+        unlock(&state, &share.token, "wrong").await,
         Err(AppError::Unauthorized(_))
     ));
     // Correct password mints a JWT that unlocks access.
-    let jwt = public::unlock(&db, &state.jwt, &s, &share.token, "s3cret")
+    let jwt = unlock(&state, &share.token, "s3cret-link")
         .await
         .unwrap();
     let claims = state.jwt.decode(&jwt, &s.get(keys::BACK_DOMAIN)).unwrap();
@@ -604,16 +613,14 @@ async fn a_protected_share_needs_its_unlock_token_everywhere(db: PgPool) {
     let visitor = common::seed_user(&db, "bob", "pw").await;
     let pic = common::seed_picture_with_tag(&db, owner, "Photos").await;
     let protected = |name| PublicShareInput {
-        password: Some("s3cret".to_string()),
+        password: Some("s3cret-link".to_string()),
         allow_upload: true,
         ..input("Photos", name)
     };
     let share = create(&state, owner, protected("Locked")).await;
     let other = create(&state, owner, protected("Other")).await;
-    let unlock = async |token: &str| {
-        public::unlock(&db, &state.jwt, &s, token, "s3cret").await.unwrap()
-    };
-    let (ours, others) = (unlock(&share.token).await, unlock(&other.token).await);
+    let ours = unlock(&state, &share.token, "s3cret-link").await.unwrap();
+    let others = unlock(&state, &other.token, "s3cret-link").await.unwrap();
 
     let app = archypix_back::api::routes(s.clone()).with_state(state.clone());
     let post = async |uri: &str, bearer: Option<&str>, body: serde_json::Value| {
@@ -664,13 +671,13 @@ async fn a_contribution_to_a_protected_share_completes(db: PgPool) {
         &state,
         owner,
         PublicShareInput {
-            password: Some("s3cret".to_string()),
+            password: Some("s3cret-link".to_string()),
             allow_upload: true,
             ..input("Photos", "Locked")
         },
     )
     .await;
-    let unlock = public::unlock(&db, &state.jwt, &s, &share.token, "s3cret").await.unwrap();
+    let unlock = unlock(&state, &share.token, "s3cret-link").await.unwrap();
     let app = archypix_back::api::routes(s.clone()).with_state(state.clone());
     let post = async |path: &str, bearer: Option<&str>, body: serde_json::Value| {
         let uri = format!("/api/public/shares/{}/uploads{path}", share.token);
@@ -695,4 +702,55 @@ async fn a_contribution_to_a_protected_share_completes(db: PgPool) {
     assert_eq!(post(&path, None, body.clone()).await.0, StatusCode::UNAUTHORIZED);
     let (status, done) = post(&path, Some(&unlock), body).await;
     assert_eq!(status, StatusCode::OK, "{done}");
+}
+
+/// Wrong share passwords are counted per share and client, and per share; right ones never are.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn wrong_share_passwords_are_limited(db: PgPool) {
+    let s = archypix_back::infra::settings::test_settings_with(&[
+        ("RATE_LIMIT_UNLOCK_MAX", "2"),
+        ("RATE_LIMIT_UNLOCK_SHARE_MAX", "3"),
+    ]);
+    let state = common::test_app_state(db.clone(), &s);
+    let owner = common::seed_user(&db, "alice", "pw").await;
+    let locked = |name| PublicShareInput {
+        password: Some("s3cret-link".to_string()),
+        ..input("Photos", name)
+    };
+    let share = create(&state, owner, locked("Locked")).await;
+    let other = create(&state, owner, locked("Other")).await;
+    let attempt = async |ip: &str, token: &str, password: &str| {
+        match unlock_from(&state, ip, token, password).await {
+            Ok(_) => 200,
+            Err(AppError::Unauthorized(_)) => 401,
+            Err(AppError::TooManyRequests(_)) => 429,
+            Err(e) => panic!("{e:?}"),
+        }
+    };
+    let (a, b, c) = ("203.0.113.1", "203.0.113.2", "203.0.113.3");
+    for _ in 0..4 {
+        assert_eq!(attempt(a, &share.token, "s3cret-link").await, 200);
+    }
+    assert_eq!(attempt(a, &share.token, "wrong").await, 401);
+    assert_eq!(attempt(a, &share.token, "wrong").await, 401);
+    assert_eq!(attempt(a, &share.token, "s3cret-link").await, 429);
+    assert_eq!(attempt(a, &other.token, "s3cret-link").await, 200);
+    assert_eq!(attempt(b, &share.token, "wrong").await, 401);
+    assert_eq!(attempt(c, &share.token, "s3cret-link").await, 429, "the share's own limit");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_share_password_follows_the_password_policy(db: PgPool) {
+    let s = settings();
+    let owner = common::seed_user(&db, "alice", "pw").await;
+    let with = |password: &str| PublicShareInput {
+        password: Some(password.to_string()),
+        ..input("Photos", "Locked")
+    };
+    assert!(matches!(
+        public::create_public_share(&db, &s, owner, with("short")).await,
+        Err(AppError::BadRequest(_))
+    ));
+    let open = public::create_public_share(&db, &s, owner, with("  ")).await.unwrap();
+    assert!(!open.requires_password(), "blank means no password");
 }
