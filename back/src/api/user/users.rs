@@ -115,18 +115,23 @@ async fn enforce_registration(
     }
 }
 
+/// What anyone may read of a user.
+#[derive(Debug, Serialize)]
+pub struct PublicUserResponse {
+    pub username: String,
+    pub display_name: String,
+}
+
 #[tracing::instrument(skip(state), fields(user = %username))]
 pub async fn get_public(
     State(state): State<AppState>,
     Path(username): Path<String>,
-) -> Result<Json<UserResponse>, AppError> {
+) -> Result<Json<PublicUserResponse>, AppError> {
     let user = UserRepository::find_by_username(&state.db, &username)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(Json(UserResponse {
-        id: user.id,
+    Ok(Json(PublicUserResponse {
         username: user.username,
-        email: user.email,
         display_name: user.display_name,
     }))
 }

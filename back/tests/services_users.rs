@@ -104,3 +104,20 @@ async fn find_local_user_id_returns_none_for_unknown_username(db: PgPool) {
         .unwrap();
     assert!(result.is_none());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_public_profile_holds_names_only(db: PgPool) {
+    use tower::ServiceExt;
+    common::seed_user(&db, "alice", "pw").await;
+    let settings = archypix_back::infra::settings::test_settings_with(&[]);
+    let state = common::test_app_state(db, &settings);
+    let req = axum::http::Request::get("/api/public/users/alice")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = archypix_back::api::routes(settings).with_state(state).oneshot(req).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 16).await.unwrap();
+    let profile: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&body).unwrap();
+    let mut fields: Vec<_> = profile.keys().map(String::as_str).collect();
+    fields.sort();
+    assert_eq!(fields, ["display_name", "username"]);
+}
