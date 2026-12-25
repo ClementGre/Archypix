@@ -31,8 +31,10 @@ domain stays free. Only `/health` also answers at the root.
 - **Registration** follows the fleet's mode (open, invite, admin invite) and places each user by strategy: least users, pictures or storage,
   round-robin, or a fixed backend.
 - **Fleet dashboard**, in the web app at `/admin/resolver`: backend health, users, invites, settings and routines, across all backends. It is opened
-  with the operator token: `RESOLVER_ADMIN_TOKEN`, or the one printed in the logs at the first start. If it is lost, run
-  `archypix-resolver reset-operator-token` in the container for a new one.
+  with the operator token: `RESOLVER_ADMIN_TOKEN`, or the one printed in the logs at the first start. It can be replaced from the dashboard; if it
+  is lost, run `archypix-resolver reset-operator-token` in the container for a new one. Both need `RESOLVER_ADMIN_TOKEN` unset.
+- **A backend that joins a fleet** gets no new accounts until *Accepting registrations* is turned on for it in the dashboard; the first one gets them at
+  once.
 
 ## Tech stack
 
@@ -47,7 +49,10 @@ cp .env.example .env
 
 `.env.example` lists the env-only variables. `DB_HOST`, `GLOBAL_DOMAIN` and `RESOLVER_JWT_SECRET` are mandatory, and `CORS_ORIGINS` must list the web
 app's origin for browsers to register or open the dashboard. Everything else (registration, placement, routine intervals, CORS) can be edited in the
-dashboard; setting its env var locks the field.
+dashboard; setting its env var locks the field. Registration is by admin invite by default. Behind a reverse proxy, set `TRUSTED_PROXIES` to its
+address, or all visitors share the same registration limit.
+
+Secrets need at least 24 characters (`openssl rand -hex 32`), or the resolver refuses to start.
 
 `RESOLVER_JWT_SECRET` must be set to the same value on every backend that registers with this resolver. It lets a backend join; each one then signs its
 requests with a key derived from its own `JWT_SECRET`, which the resolver remembers. After changing a backend's `JWT_SECRET`, use *Forget key* on the

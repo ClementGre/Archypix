@@ -34,6 +34,12 @@ A few key concepts to be aware of:
 - **`GLOBAL_DOMAIN`** is the shared identity domain that appears in user handles (`@user:example.com`). It can differ from `BACK_DOMAIN`, which is
   common when a reverse proxy forwards `/archypix-resolver/` requests from the public domain to this backend.
 - **`USE_RESOLVER`**: set to `true` when multiple backends share the same `GLOBAL_DOMAIN` via a Resolver. Set to `false` for a standalone instance.
+- **`JWT_SECRET`, `WORKER_JWT_SECRET`, `RESOLVER_JWT_SECRET`**: at least 24 characters each, or the backend refuses to start
+  (`openssl rand -hex 32`).
+- **`TRUSTED_PROXIES`**: the reverse proxies whose `X-Forwarded-For` gives the client address used by the rate limits.
+- **`FEDERATION_ALLOWED_PRIVATE_NETWORKS`**: private networks where other instances may be contacted; public addresses only by default.
+- **`ADMIN_SETUP`**: while the backend has no user, it prints a one-time link at each start that creates the administrator (`auto`). `force` prints
+  it even with users, to recover from a lost administrator; `off` never does. `FRONT_URL` is the web app the link opens.
 
 Log level:
 ```bash

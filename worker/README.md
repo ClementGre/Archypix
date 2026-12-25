@@ -14,7 +14,7 @@ claim protocol and module layout are in [doc/04_WORKER_ARCHITECTURE.md](../doc/0
 | Async runtime       | [Tokio](https://tokio.rs/)                                                                            |
 | HTTP client         | [reqwest](https://github.com/seanmonstar/reqwest)                                                     |
 | Image processing    | [magick_rust](https://github.com/nlfiedler/magick-rust) (ImageMagick bindings)                        |
-| Metadata read/write | [exiftool](https://exiftool.org/) in stay-open mode |
+| Metadata read/write | [exiftool](https://exiftool.org/) in stay-open mode                                                       |
 | Video               | `ffprobe` / `ffmpeg` binaries (metadata, frame grab)                                                  |
 | BlurHash generation | [blurhash](https://github.com/nicowillis/blurhash)                                                    |
 | File hashing        | [sha2](https://github.com/RustCrypto/hashes) (SHA-256)                                                |
@@ -85,7 +85,8 @@ Key variables:
 - **`BACK_DOMAIN`** — The backend's public domain; used as the JWT audience. Must match the backend's `BACK_DOMAIN`
   (comma-separated, same order as `BACK_URL`).
 - **`GLOBAL_DOMAIN`** — Shared identity domain; used in the JWT `instance` field. Must match the backend's `GLOBAL_DOMAIN`.
-- **`WORKER_JWT_SECRET`** — Shared HMAC secret for signing worker JWTs. Must be identical to the backend's `WORKER_JWT_SECRET`.
+- **`WORKER_JWT_SECRET`** — Shared HMAC secret for signing worker JWTs. Must be identical to the backend's `WORKER_JWT_SECRET`,
+  which needs at least 24 characters.
 - **`WORKER_ID`** — Unique name for this instance (defaults to a random short ID).
 - **`POLL_INTERVAL_MS`** — How often to poll for new jobs when idle (default: `1000`).
 - **`MAX_CONCURRENT_JOBS`** — Maximum jobs processed simultaneously (default: `6`).

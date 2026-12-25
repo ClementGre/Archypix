@@ -126,7 +126,8 @@ Federated: every instance is a peer, no central server required.
 - Any S3-compatible store, with direct browser uploads/downloads; files you already have are detected before uploading.
 - Storage quotas per user.
 - Optional versioning: keep the original of an edited picture, or also every file overwritten over WebDAV.
-- Open, invite-only or admin-invite registration.
+- Registration by administrator invitation by default; it can be opened to invitations from any user, or to everyone.
+- Limits on failed logins, registrations and public uploads.
 - Admin dashboard: users, jobs, background routines, rate limits, and most settings editable without a restart.
 - Fleet dashboard for multi-backend deployments.
 - OpenTelemetry tracing.
@@ -212,6 +213,8 @@ must run `REINDEX DATABASE <db>;` once per database (the text collation changes 
 The simplest setup, and the right starting point for almost everyone: [`docker-compose.yml`](docker-compose.yml) at the repo root bundles
 Postgres, Redis, MinIO, one backend, one worker and the frontend into a single stack. No Resolver is needed.
 
+Upgrading an existing install? Read [doc/UPGRADING.md](doc/UPGRADING.md) first.
+
 It expects an existing Traefik reverse proxy on an external `traefik` Docker network, and four DNS records pointing at your host:
 
 | Variable        | Serves                                                                                                                                                                                                  |
@@ -228,7 +231,15 @@ cp .env.example .env   # fill in domains, passwords and secrets
 docker compose up -d
 ```
 
-Set `TAG` in `.env` to a release (e.g. `0.3.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
+In `.env`, also check:
+
+- **Secrets**: generate each with `openssl rand -hex 32`. The backend refuses to start with one shorter than 24 characters.
+- **`TRUSTED_PROXIES`**: the address or network of your reverse proxy (`docker network inspect traefik`). Without it, all visitors share the
+  same limits, such as 5 registrations per hour.
+- **`FEDERATION_ALLOWED_PRIVATE_NETWORKS`**: only if another instance, or your own domain, resolves to a private address (LAN, split DNS).
+  Those are refused by default.
+
+Set `TAG` to a release (e.g. `0.3.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
 bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
 
 **First administrator.** While it has no account, the backend prints a setup link in its logs at each start. Open it to create your administrator:
@@ -257,6 +268,12 @@ Once a single backend's resources become the limit, put a Resolver in front of s
 `archypix.com` deployment and a worked example of this topology: a resolver, two backends, a shared worker and a frontend behind Traefik, with
 external Postgres/Redis/Traefik networks and per-backend MinIO buckets. Adapt its environment variables and Traefik labels to your own domains
 and secrets.
+
+- **Secrets**: `RESOLVER_JWT_SECRET` is the same on the resolver and all backends; give each backend its own `JWT_SECRET`.
+- **Administrator**: open the setup link of any one backend. Its account administers that backend only.
+- **Fleet dashboard**: `/admin/resolver` in the web app, opened with the operator token the resolver prints once, at its first start. You can
+  replace it there. If you lose it, run `docker compose exec resolver archypix-resolver reset-operator-token`.
+- **Adding a backend**: it gets no new accounts until you turn on *Accepting registrations* for it on the fleet dashboard.
 
 ## Development
 

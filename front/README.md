@@ -37,6 +37,7 @@ pnpm build       # tsc -b && vite build → dist/
 ```
 
 `dist/` is a static bundle servable from any CDN; the host must serve `index.html` for all routes (SPA fallback).
+The container also sends a Content-Security-Policy and other security headers (doc/02); on another host, set your own.
 
 ## Configuration
 
