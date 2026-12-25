@@ -126,6 +126,7 @@ What each one is, since that is not derivable from its headings. Use the grep ab
   Welcome dialog + guided tour, Advanced mode, UI terminology (`lib/terms.ts`), runtime path prefix
   (`APP_BASE_PATH` → `<base href>`), manifest + shell-only service worker, Web Share Target.
 - **43_self_hosting_hardening** — resolver operator token lifecycle (rotate, CLI reset), client IP
-  behind a proxy (`TRUSTED_PROXIES`, failures-only login buckets), `archypix-back create-admin`.
+  behind a proxy (`TRUSTED_PROXIES`, failures-only login buckets), one-time setup link for the first admin and
+  registration closed by default (§5).
 - **44_face_size_filter** — minimum face size (√ of the box's picture share, presets + manual) on people
   view trees (not the primary) and the `person` / `people_count` rule leaves; user-placed people always count.
