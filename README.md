@@ -7,7 +7,8 @@
 </p>
 
 <p align="center">
-  <strong>Federated, self-hostable photo library</strong> — tag-based organization, cross-instance sharing, and WebDAV-exposed tag hierarchies.
+  <strong>Federated, self-hostable photo library</strong> — tag-based organization that largely runs itself, cross-instance sharing, and
+  your library as WebDAV folders.
 </p>
 
 <p align="center">
@@ -34,53 +35,78 @@
 Archypix is a self-hosted, federated photo library. It gives you full ownership of your media while letting you share with users on other
 instances, without any central authority.
 
-Instead of albums, Archypix organizes everything around **tags**: hierarchical labels such as `/Photos/Travel/Alps`, assigned by hand or by
-automated rules. Your tags can be browsed in the web app, or turned into virtual folder trees ("hierarchies") that you mount with any WebDAV
-client or OS file manager — moving a file between folders re-tags the picture.
+Instead of albums, Archypix organizes everything around **tags**: hierarchical labels such as `/Photos/Travel/Alps`, assigned by hand, by
+rules you write, or by smart groups that recognize people, trips and kinds of pictures. What sets it apart:
 
-Users are identified as `@username:domain`, like an email address. Any instance can share with any other: the owner's backend is found with a
-single `/archypix-resolver/resolve` lookup on the user's domain. One domain can be served by a single backend, or by several backends behind a
-lightweight Resolver service.
+- **Everything is a tag.** People, trips, dates and shared albums all end up in the same tag tree, so they can all be browsed, filtered,
+  shared and used in rules the same way.
+- **Your tags are also folders.** Tags can be turned into virtual folder trees that you mount with any WebDAV client or OS file manager;
+  moving a file between folders re-tags the picture.
+- **Federated sharing.** Users are identified as `@username:domain`, like an email address, and any instance can share with any other. Shared
+  pictures stay on their owner's server.
+- **Private by design.** Image recognition runs on your own server, on CPU. No picture is sent to an outside service.
 
-> **Status:** under active development (pre-1.0, tagged releases `0.1.x`). The core features below work today; expect breaking changes between
-> versions. The full specification is in [doc/01_GENERAL_SPECIFICATIONS.md](doc/01_GENERAL_SPECIFICATIONS.md).
+> **Status:** Archypix is young and developed quickly. Everything listed under [Features](#features) works today, and what does not exist yet is
+> in the [Roadmap](#roadmap). Pin a tagged release, and keep your own backups of Postgres and the object store: Archypix does not make them for
+> you. The full specification is in [doc/01_GENERAL_SPECIFICATIONS.md](doc/01_GENERAL_SPECIFICATIONS.md).
 
 ## Features
 
+### Ready from the first upload
+
+- A new account comes with a starter setup: a calendar by year, trips and places, people, kinds of pictures (screenshots, documents, receipts…)
+  and a folder tree to sync. Every piece can be changed, removed or added back.
+- A welcome screen and an optional guided tour; an **Advanced mode** switch reveals the finer settings.
+- **Installable web app** (PWA) with a mobile layout and swipe navigation. On Android, photos can be sent to it from the system share sheet.
+
 ### Tags
 
-Hierarchical paths (`/Photos/Travel/Alps`), set by hand or by rules. A tag implies its parents.
+Hierarchical paths (`/Photos/Travel/Alps`), set by hand or automatically. A tag implies its parents.
 
 - Display names, colours, covers and custom ordering.
-- Renaming a tag updates every picture, share, rule and hierarchy that uses it.
-- **Sensitive** tags blur or hide their pictures until revealed.
-- Trash with configurable retention.
+- Drag pictures onto a tag to assign it.
+- Renaming a tag updates every picture, share, automation and folder tree that uses it.
+- **Sensitive** tags blur, redact or hide their pictures on screen until revealed (a curtain against prying eyes, not access control).
 
-### Automatic tagging
+### Automations
 
-A pipeline of services that re-tags only the affected pictures on every upload, edit or received share.
+Services that tag for you, re-run only on the affected pictures at every upload, edit or received share.
 
-- **Rules**: AND/OR/NOT conditions on date, GPS zone, camera, file and more.
-- **Calendar segmentation**: one date tag per picture (year, season, month…), with custom periods on top.
-- **Shared-tag mappings**: file received pictures into your own tags.
+- **Rules**: AND/OR/NOT conditions on date, map zone, country or city, camera, file, people, and what the picture shows.
+- **Calendar**: one date tag per picture (year, season, month…), with custom periods on top.
+- **Shared-album filing**: put received pictures under your own tags.
+
+### Smart groups and search
+
+Groups learned from the pictures themselves. They produce ordinary tags, and correcting a tag teaches the group.
+
+- **People**: faces are grouped into people for you to name, merge, or link to an `@user:domain`. Can be turned off per user or for the whole
+  instance.
+- **Kinds**: describe a concept in words (screenshot, receipt, mountains…) and matching pictures are tagged; it learns from your corrections.
+- **Trips and places**: trips and frequent places are detected from dates and GPS, and named with an offline gazetteer (GeoNames).
+- **Search by description** ("dog on a beach", in many languages), and *More like this* from any picture.
 
 ### Browsing and editing
 
-Built to browse, not just list files: responsive grid, lightbox, mobile layout.
-
 - **Timeline view**: any tag, grouped by date, with its subtags as expandable blocks.
-- **Filters**: pictures missing GPS or a date, pictures nearest to another in time or place.
-- **Metadata editing**, written back into the file itself (EXIF, HEIC orientation).
-- **Batch editing** of tags, metadata and trash, with a dry-run preview.
-- **Photo fix tools**: guided GPS and date fixing, with suggestions and interpolation.
-- Inline video playback.
+- **Filters and sorts**: pictures missing GPS or a date, pictures nearest to another in time or place.
+- **Metadata editing**, written back into the image file itself, including camera raw files and HEIC orientation. Edits to videos stay in Archypix.
+- **Batch editing** of tags, metadata and trash, with a preview before applying.
+- **Fix tools** for missing locations and dates, with suggestions interpolated from neighbouring pictures and an accuracy radius for approximate
+  locations.
+- Inline video and audio playback, for the formats your browser can play.
+- Trash with configurable retention.
 
-### Hierarchies and WebDAV
+Camera raw files are stored with their metadata, but have no preview yet.
+
+### Folder hierarchies and WebDAV
 
 Virtual folder trees built from your tags, mountable in any WebDAV client or file manager.
 
-- Mirror tag subtrees, add query folders, collapse or exclude branches, use drop folders as tagging inboxes.
+- Mirror a tag and its subtags, add folders filtered by tags, collapse or exclude branches, use inbox folders that tag whatever is dropped in.
 - Uploads, moves and deletes become tag changes; a safe-delete mode protects against overzealous sync clients.
+- **Phone backup** with any WebDAV sync app. The starter *Library* tree lists each picture once, so a sync never downloads duplicates.
+- Each tree has its own address and password, and can be read-only as a whole or folder by folder.
 
 ### Sharing
 
@@ -88,28 +114,29 @@ Federated: every instance is a peer, no central server required.
 
 - Share a tag with any `@user:domain`; files stay on the owner's server.
 - New pictures are sent automatically; shares can be re-shared, shared back, and revoked anytime.
-- Recipients are warned before the owner deletes a picture, and duplicates across shares show once.
-- Recipients can override metadata for themselves or, if allowed, propose fixes to the owner.
+- Recipients are warned before the owner deletes a picture and can keep their own copy; duplicates across shares show once.
+- Recipients can override metadata for themselves or, if allowed, edit it for everyone.
 - A **creator** credit, distinct from the owner, follows pictures across shares.
-- **Public links**: view-only or full-quality, with optional anonymous contributions.
+- **Public links**: view-only or full-quality, with an optional password, expiry date and anonymous contributions. Visitors with an account can
+  turn a full-quality link into a regular share.
 
 ### Storage and administration
 
-- Any S3-compatible store, with direct browser uploads/downloads and dedup at upload.
-- Per-user versioning (original or every version) and storage quotas.
+- Any S3-compatible store, with direct browser uploads/downloads; files you already have are detected before uploading.
+- Storage quotas per user.
+- Optional versioning: keep the original of an edited picture, or also every file overwritten over WebDAV.
 - Open, invite-only or admin-invite registration.
-- Admin dashboard, plus a fleet dashboard for multi-backend deployments.
+- Admin dashboard: users, jobs, background routines, rate limits, and most settings editable without a restart.
+- Fleet dashboard for multi-backend deployments.
 - OpenTelemetry tracing.
 
 ### Roadmap
 
 Not yet implemented, full detail in [doc/99_ROADMAP.md](doc/99_ROADMAP.md):
 
-- **ML workers** — style, people and location-grouping inference.
-- **Onboarding & opinionated defaults** — a fresh account organizes itself out of the box.
 - **Bulk library import** — Google Takeout and local folders.
 - **External shared-album import** — one-time import from Google Photos and iCloud shared albums.
-- **PWA & mobile** — a mobile-friendly PWA, then a native iOS background uploader.
+- **iOS background uploader** — reliable camera-roll backup on iPhone.
 - **Backup & recovery** — object replication, Postgres point-in-time recovery.
 - **Managed hosting** — a fully-managed `archypix.com` offering.
 - **Versions UI** — browsing and restoring previous versions of a picture.
@@ -163,7 +190,7 @@ Instances on different domains federate the same way backends A and B do.
 | Component                                                                 | Role                                                                                                                                                                                                |
 |---------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [**Backend**](https://github.com/ClementGre/Archypix/tree/main/back)      | Rust (Axum) server. Authoritative for its users' pictures, tags, shares and settings. Serves the REST API and WebDAV, runs the tagging pipeline and background routines, and owns the job queue. |
-| [**Worker**](https://github.com/ClementGre/Archypix/tree/main/worker)     | Stateless Rust process polling backends for jobs: thumbnails, metadata extraction, BlurHash, file hashing (images and videos), and writing metadata edits into files. Never touches the database.   |
+| [**Worker**](https://github.com/ClementGre/Archypix/tree/main/worker)     | Stateless Rust process polling backends for jobs: thumbnails, metadata extraction, BlurHash, file hashing (images and videos), image recognition, and writing metadata edits into files. Never touches the database. |
 | [**Resolver**](https://github.com/ClementGre/Archypix/tree/main/resolver) | Optional. Maps `@username:domain` to the backend that owns the user, places new registrations on a backend (least-loaded, round-robin…), and serves the fleet admin dashboard.                     |
 | [**Frontend**](https://github.com/ClementGre/Archypix/tree/main/front)    | Static React single-page app. Finds the user's backend through the resolution endpoint, then talks to it directly, so one frontend can serve users of any instance that allows it in CORS. |
 
@@ -199,11 +226,24 @@ cp .env.example .env   # fill in domains, passwords and secrets
 docker compose up -d
 ```
 
-Set `TAG` in `.env` to a release (e.g. `0.1.3`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
+Set `TAG` in `.env` to a release (e.g. `0.3.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
 bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
 
-**Using the hosted web app instead of your own:** remove the `front` service and add `https://archypix.com` to `CORS_ORIGINS`. On the login
-page at [archypix.com](https://archypix.com), click the instance next to your username and enter your `GLOBAL_DOMAIN`.
+**First administrator.** Register your account in the web app, then promote it (use your `DB_USER` if you changed it):
+
+```bash
+docker compose exec postgres psql -U archypix -d archypix \
+  -c "UPDATE users SET is_admin = true WHERE username = 'your-username';"
+```
+
+Log in again to reach the admin dashboard. Registration is **open** by default: switch it to invite-only there if your instance is public.
+
+**Image recognition.** The worker (on first start) and the backend (on first use) download their models from Hugging Face into the `ml_models`
+volume, about 1.8 GB in total. To run without it, set `ML_ENABLED: "false"` on the `worker` service and turn `ml_enabled` off in the admin
+dashboard: people and kinds are then not recognized, and search by description finds nothing.
+
+**Using the hosted web app instead of your own:** remove the `front` service and add `https://archypix.com` to `CORS_ORIGINS`. On its
+login page, click the instance next to your username and enter your `GLOBAL_DOMAIN`.
 
 See [`.env.example`](.env.example) for every variable, and [doc/02_INFRASTRUCTURE_DESIGN.md](doc/02_INFRASTRUCTURE_DESIGN.md) for what each
 component does.
@@ -226,8 +266,10 @@ and secrets.
 docker compose -f docker/docker-compose.dev.yml up --build
 ```
 
-Run the frontend with `pnpm install && pnpm dev` in [`front/`](front) (its `.env.example` targets `archypix.test`). A Nix flake provides the
-toolchain (`nix develop`).
+Run the frontend with `pnpm install && pnpm dev` in [`front/`](front) (Node 24+; its `.env.example` targets `archypix.test`). A Nix flake
+provides the Rust toolchain and native libraries (`nix develop`), but not Node.
+
+The stack also starts a read-only demo instance on `demo.archypix.test`, filled from [`demo/fixture`](demo/fixture).
 
 The [`doc/`](doc) folder holds the specification (`01`), the infrastructure (`02`) and per-component architecture docs (`03`–`07`, including the
 full API reference), the roadmap (`99`), and one design document per feature in [`doc/features/`](doc/features).
