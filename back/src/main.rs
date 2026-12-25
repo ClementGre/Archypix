@@ -115,7 +115,7 @@ async fn main() -> anyhow::Result<()> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let mut routine_joins = Vec::new();
 
-    let text = Arc::new(text_encoder(&settings));
+    let text = Arc::new(text_encoder(&settings).when_ml_enabled(settings.clone()));
     spawn_text_unloader(text.clone(), settings.clone());
 
     let (routines, routine_registry) = start_routines(

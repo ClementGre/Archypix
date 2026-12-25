@@ -1,8 +1,10 @@
 //! The backend text encoder (feature 40 §13.1): the SigLIP 2 text tower, loaded on first use and
 //! unloaded when idle, behind a prompt-embedding cache in `ml_text_embeddings`.
 
+use crate::infra::settings::keys;
 use crate::repository::ml::MlRepository;
 use archypix_common::error::AppError;
+use archypix_common::settings::Settings;
 use archypix_ml::{MODEL_SET, TextEmbedder};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -13,6 +15,7 @@ type Loader = dyn Fn() -> archypix_ml::Result<Arc<dyn TextEmbedder>> + Send + Sy
 
 pub struct TextEncoder {
     loader: Box<Loader>,
+    enabled: Box<dyn Fn() -> bool + Send + Sync>,
     loaded: Mutex<Option<(Arc<dyn TextEmbedder>, Instant)>>,
 }
 
@@ -20,8 +23,15 @@ impl TextEncoder {
     pub fn new(loader: Box<Loader>) -> Self {
         Self {
             loader,
+            enabled: Box::new(|| true),
             loaded: Mutex::new(None),
         }
+    }
+
+    /// Answer from the cache alone while `ml_enabled` is off: the model is neither downloaded nor loaded.
+    pub fn when_ml_enabled(self, settings: Arc<Settings>) -> Self {
+        let enabled = Box::new(move || settings.get(keys::ML_ENABLED));
+        Self { enabled, ..self }
     }
 
     /// Deterministic hash-derived vectors, for tests.
@@ -81,7 +91,7 @@ impl TextEncoder {
             .collect();
         missing.sort();
         missing.dedup();
-        if missing.is_empty() {
+        if missing.is_empty() || !(self.enabled)() {
             return Ok(Embedded { vectors, missing });
         }
         let this = self.clone();
@@ -120,7 +130,7 @@ impl TextEncoder {
         let embedded = self.embed_cached(db, texts).await?;
         if !embedded.missing.is_empty() {
             return Err(AppError::ServiceUnavailable(
-                "the text encoder is unavailable: prompts cannot be embedded".into(),
+                "the text encoder is unavailable or image recognition is off: prompts cannot be embedded".into(),
             ));
         }
         Ok(embedded.vectors)

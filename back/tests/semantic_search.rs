@@ -450,3 +450,20 @@ async fn text_embedding_cache_gc(db: PgPool) {
         ["concept prompt", "fresh search", "rule prompt", "touched"]
     );
 }
+
+/// With `ml_enabled` off the model is neither downloaded nor loaded: cached prompts still answer.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_text_encoder_stays_unloaded_while_ml_is_off(db: PgPool) {
+    use archypix_back::services::ml::text::TextEncoder;
+    use std::sync::Arc;
+    let prompts = ["dog".to_string(), "cat".to_string()];
+    Arc::new(TextEncoder::stub()).embed_all(&db, &prompts[..1]).await.unwrap();
+
+    let settings = archypix_back::infra::settings::test_settings_with(&[("ML_ENABLED", "false")]);
+    let loader = Box::new(|| panic!("loaded while ML is off"));
+    let off = Arc::new(TextEncoder::new(loader).when_ml_enabled(settings));
+    let found = off.embed_cached(&db, &prompts).await.unwrap();
+    assert!(found.vectors.contains_key("dog"));
+    assert_eq!(found.missing, ["cat"]);
+    assert!(off.embed_all(&db, &prompts[1..]).await.is_err());
+}

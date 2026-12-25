@@ -848,7 +848,8 @@ There is **no separate face-thumbnail system**. A group's picture is its tag's f
 `services::ml::text` (in `AppState`) holds the SigLIP 2 text tower:
 - loaded lazily on first use, and unloaded after `ml_text_idle_unload_secs` (300) without use;
 - behind `Arc<dyn TextEmbedder>`, so tests inject `archypix_ml::stub`;
-- every embedding cached in `ml_text_embeddings`.
+- every embedding cached in `ml_text_embeddings`;
+- neither downloaded nor loaded while `ml_enabled` is off: cached prompts still answer, others are `503`.
 
 ### 13.2 Search
 
