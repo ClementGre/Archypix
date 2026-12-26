@@ -175,7 +175,8 @@ both (`RATE_LIMIT_REGISTER_*`, `429` past the window).
 **Registration mode (feature 23 §6).** The current `registration_mode` runtime setting (default `admin_invite`) gates signup: `open` (no invite), `invite` / `admin_invite`
 (a valid `invite_code` is required — `400` otherwise). Standalone backends enforce this here; behind a resolver the resolver enforces it and this
 route
-is not the one the frontend hits. A signup that fails leaves the invite unused. A redeemed invite's minter becomes the new user's `invited_by` (the invitation graph, §6 `/me/invitations`).
+is not the one the frontend hits. A signup that fails leaves the invite unused; behind a
+resolver, one whose backend gives no clear answer (timeout, `5xx`) keeps it used, since the account may exist. A redeemed invite's minter becomes the new user's `invited_by` (the invitation graph, §6 `/me/invitations`).
 
 **Starter pack (feature 41 §2).** Every account creation (this route, the resolver-forwarded one, admin creation) seeds the pieces of the
 `starter_pack` runtime setting, as `POST /me/starter` would; a seeding failure is logged and never fails the registration.
@@ -210,14 +211,14 @@ is not the one the frontend hits. A signup that fails leaves the invite unused. 
 ### `POST /api/public/setup`
 
 Create this backend's first administrator with the one-time token of the setup link it printed in its logs (feature 43 §5). Served by the backend
-itself, behind a resolver too, where the username is reserved at the resolver first. The registration mode does not apply. Counts in the registration
-rate limit.
+itself, behind a resolver too, where the username is reserved at the resolver first. The registration mode does not apply. Not rate
+limited.
 
 **Auth:** None (the token)
 
 **Request:** `{ token, username, email, display_name, password }` (strings) · **Response `200`:** `{ username: string, global_domain: string }`
 
-**Errors:** `403` wrong token; `410` no link is pending, or this backend already has a user; `400` invalid field; `409` username or email taken; `429`.
+**Errors:** `403` wrong token; `410` no link is pending, or this backend already has a user; `400` invalid field; `409` username or email taken.
 After any error but `410` the link still works.
 
 ---

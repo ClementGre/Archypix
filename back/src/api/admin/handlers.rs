@@ -52,7 +52,7 @@ pub async fn create_user(
         },
     )
     .await?;
-    services::starter::seed_new_user(&state, user.id).await;
+    services::users::welcome(&state, user.id).await;
     Ok(Json(AdminUserResponse {
         id: user.id,
         username: user.username,

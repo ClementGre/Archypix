@@ -20,7 +20,7 @@ use crate::services::grouping::faces::{self, FaceEdit, PersonChoice};
 use crate::services::pictures::UploadMetadata;
 use crate::services::shares::public::PublicShareInput;
 use crate::services::users::NewUser;
-use crate::services::{self, starter, user_settings};
+use crate::services::{self, user_settings};
 use crate::state::AppState;
 use archypix_common::error::AppError;
 use archypix_ml::MODEL_SET;
@@ -226,7 +226,7 @@ async fn seed_steps(
             ..Default::default()
         };
         user_settings::update(&state.db, user.id, &patch).await.map_err(keep(&all))?;
-        starter::seed_new_user(state, user.id).await;
+        services::users::welcome(state, user.id).await;
         ids.insert(role.as_str(), (user.id, u.username.as_str()));
     }
 

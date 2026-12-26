@@ -38,6 +38,10 @@ async fn pending(api: &Api) -> bool {
     info["setup_pending"].as_bool().unwrap()
 }
 
+async fn delete_users(db: &PgPool) {
+    sqlx::query("DELETE FROM users").execute(db).await.unwrap();
+}
+
 async fn is_admin(db: &PgPool, username: &str) -> Option<bool> {
     UserRepository::find_by_username(db, username).await.unwrap().map(|u| u.is_admin)
 }
@@ -73,8 +77,54 @@ async fn a_printed_link_dies_with_the_first_user(db: PgPool) {
     let (api, _, token) = start(&db, &[]).await;
     common::seed_user(&db, "bob", "pw").await;
     assert!(!pending(&api).await);
+    delete_users(&db).await;
+    assert!(!pending(&api).await);
     assert_eq!(claim(&api, &token.unwrap(), "admin", "password1").await.0, 410);
     assert_eq!(is_admin(&db, "admin").await, None);
+}
+
+/// Nobody has asked for the login page between the account and its deletion.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_link_does_not_revive_with_a_deleted_account(db: PgPool) {
+    let (api, _, token) = start(&db, &[("REGISTRATION_MODE", "open")]).await;
+    let body = json!({
+        "username": "bob", "email": "bob@test.com", "display_name": "Bob", "password": "password1",
+    });
+    assert_eq!(api.request("POST", "/api/public/register", Some(body)).await.0, 200);
+    delete_users(&db).await;
+    assert_eq!(claim(&api, &token.unwrap(), "admin", "password1").await.0, 410);
+}
+
+/// Behind a proxy that hides them, all visitors are one client.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn refused_attempts_do_not_block_the_link(db: PgPool) {
+    let (api, _, token) = start(&db, &[("RATE_LIMIT_REGISTER_MAX", "1")]).await;
+    for _ in 0..5 {
+        assert_eq!(claim(&api, "wrong", "eve", "password1").await.0, 403);
+    }
+    assert_eq!(claim(&api, &token.unwrap(), "admin", "password1").await.0, 200);
+}
+
+/// Only an account that came after the user named `operator` can have been invited by them.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_dashboard_is_nobody_s_inviter(db: PgPool) {
+    let invited = async |name: &str| {
+        let id = common::seed_user(&db, name, "pw").await;
+        sqlx::query("UPDATE users SET invited_by = 'operator' WHERE id = $1").bind(id).execute(&db).await.unwrap();
+    };
+    let migrate = async || {
+        sqlx::raw_sql(include_str!("../migrations/0043_operator_invited_by.up.sql")).execute(&db).await.unwrap();
+        sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE invited_by = 'operator'")
+            .fetch_all(&db)
+            .await
+            .unwrap()
+    };
+    invited("before").await;
+    assert!(migrate().await.is_empty());
+    invited("before2").await;
+    common::seed_user(&db, "operator", "pw").await;
+    invited("after").await;
+    assert_eq!(migrate().await, ["after"]);
 }
 
 /// An account being created when the link is used is the first one.

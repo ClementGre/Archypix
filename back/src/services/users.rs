@@ -8,6 +8,8 @@ use crate::repository::invite::InviteRepository;
 use crate::repository::picture::PictureRepository;
 use crate::repository::user::UserRepository;
 use crate::repository::user_storage::UserStorageRepository;
+use crate::services::{setup, starter};
+use crate::state::AppState;
 use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::registration::{RegistrationError, RegistrationMode, authorize_registration};
 use archypix_common::settings::Settings;
@@ -144,6 +146,12 @@ pub async fn register(
     let user = insert(&mut tx, new, &password_hash).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     Ok(user)
+}
+
+/// What follows every new account: the setup link ends and the starter pack is seeded.
+pub async fn welcome(state: &AppState, user_id: Uuid) {
+    setup::account_exists(state).await;
+    starter::seed_new_user(state, user_id).await;
 }
 
 async fn insert(

@@ -66,7 +66,7 @@ pub async fn register(
         },
     )
     .await?;
-    services::starter::seed_new_user(&state, user.id).await;
+    services::users::welcome(&state, user.id).await;
     Ok(Json(UserResponse {
         id: user.id,
         username: user.username,
@@ -103,14 +103,13 @@ pub struct SetupResponse {
     pub global_domain: String,
 }
 
-/// `POST /api/public/setup`: the setup link creates this server's administrator (feature 43 §5.2).
+/// `POST /api/public/setup`: the setup link creates this server's administrator (feature 43 §5.2). Not
+/// rate limited: the token cannot be guessed, and nothing is done before it matches.
 #[tracing::instrument(skip(state, payload), fields(user = %payload.username))]
 pub async fn setup(
     State(state): State<AppState>,
-    ClientIp(client_ip): ClientIp,
     Json(payload): Json<SetupRequest>,
 ) -> Result<Json<SetupResponse>, AppError> {
-    limit_registrations(&state, client_ip).await?;
     let new = NewUser {
         username: &payload.username,
         email: &payload.email,

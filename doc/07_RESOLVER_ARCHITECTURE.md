@@ -30,7 +30,8 @@ the apex domain. Handler paths are unchanged inside the mount.
   picks a backend by the configured **selection strategy** (honouring an invite's `instance_pin`),
   reserves the name, uses the invite, then forwards the signup to that backend (replaying its delegation
   token). A backend that refuses it, or cannot be reached, gets both given back. When it gives no clear
-  answer (timeout, `5xx`), both stay taken, since the account may exist: `MappingReconcile` settles the name.
+  answer (timeout, `5xx`), both stay taken, since the account may exist: `MappingReconcile`
+  settles the name, but the invite's use is not given back (the operator mints another if the account is not there).
 - **Backend self-registration + heartbeat** — backends `POST /api/backends` at startup and
   `POST /api/backends/heartbeat` periodically (delivering a fresh delegation token + fleet metrics).
 - **Fleet admin dashboard** — native aggregate/self-monitoring endpoints, resolver-own runtime config,

@@ -211,8 +211,9 @@ attached to the code.
 `POST /api/public/setup` `{ token, username, email, display_name, password }` →
 `{ username, global_domain }`. It only creates an account; it never promotes one.
 
-1. Per-IP `register` limiter, then the token hash. Wrong → `403`; no token pending → `410`. Nothing else
-   runs before this check: no password hashing, no lookup.
+1. The token hash. Wrong → `403`; no token pending → `410`. Nothing else runs before this check: no password
+   hashing, no lookup. So there is no rate limit either: the token has 256 bits, and behind an undeclared proxy
+   (§4) a shared limit would let any visitor keep the owner out.
 2. Unless `force`: a user exists → forget the token, `410`.
 3. With a resolver, reserve the username (§5.5).
 4. Create the user with `is_admin = true` and the default quota, then the starter pack, as in `register`.
@@ -228,6 +229,9 @@ hashed and the resolver called before the lock is taken.
 
 A `tokio::sync::Mutex` around the token, held through steps 1–5, keeps it single-use under `force` too. A
 failure other than `410` (name taken, weak password) keeps the token, so the person can retry.
+
+Unless `force`, the token is forgotten as soon as the server sees a user, whichever way the account is created
+(`users::welcome`): deleting the accounts later does not revive an old link; a restart prints a new one.
 
 `GET /api/public/registration-info` gains `setup_pending: bool`: a token is pending and there is no user (false
 under `force`). It says only that the server is not set up

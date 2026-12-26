@@ -3,7 +3,6 @@
 use crate::domain::user::User;
 use crate::infra::settings::{self, AdminSetup, keys};
 use crate::repository::user::UserRepository;
-use crate::services::starter;
 use crate::services::users::{self, NewUser};
 use crate::state::AppState;
 use archypix_common::error::AppError;
@@ -56,9 +55,21 @@ pub fn message(settings: &Settings, token: &str) -> String {
 
 /// Whether the login page should send visitors to the server's logs.
 pub async fn is_pending(state: &AppState) -> Result<bool, AppError> {
-    Ok(state.settings.get(keys::ADMIN_SETUP) == AdminSetup::Auto
-        && state.setup.lock().await.is_some()
-        && !UserRepository::any(&state.db).await?)
+    if state.settings.get(keys::ADMIN_SETUP) != AdminSetup::Auto || state.setup.lock().await.is_none() {
+        return Ok(false);
+    }
+    let taken = UserRepository::any(&state.db).await?;
+    if taken {
+        account_exists(state).await;
+    }
+    Ok(!taken)
+}
+
+/// An account ends the link for good, even if it is deleted later. `force` is for servers that have some.
+pub async fn account_exists(state: &AppState) {
+    if state.settings.get(keys::ADMIN_SETUP) != AdminSetup::Force {
+        *state.setup.lock().await = None;
+    }
 }
 
 /// Create the administrator `new` for the holder of `token`. The lock is held throughout: one claim at a time.
@@ -91,7 +102,7 @@ pub async fn claim(state: &AppState, token: &str, new: NewUser<'_>) -> Result<Us
     let user = created?;
     drop(pending);
     tracing::info!(username = %user.username, "administrator created with the setup link");
-    starter::seed_new_user(state, user.id).await;
+    users::welcome(state, user.id).await;
     Ok(user)
 }
 
