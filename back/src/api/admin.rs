@@ -48,6 +48,11 @@ pub fn routes() -> Router<AppState> {
             post(handlers::regenerate_thumbnails),
         )
         .route("/pictures/recheck-exif", post(handlers::recheck_exif))
+        .route("/pictures/unwritten-edits", get(handlers::list_unwritten_edits))
+        .route(
+            "/pictures/unwritten-edits/write",
+            post(handlers::write_unwritten_edits),
+        )
         .route("/pictures/retry-ml", post(handlers::retry_ml))
         .route("/pictures/reanalyze-ml", post(handlers::reanalyze_ml))
         // ── Share management ──────────────────────────────────────────────────

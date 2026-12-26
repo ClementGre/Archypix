@@ -366,7 +366,8 @@ is an incident, not a migration. The routine gives backpressure and resumability
 - `file` — rows in `unsupported_file`, after an engine upgrade. Rare and mostly futile; never the default.
 - `failed` — rows in `extract_failed`, after a tool outage.
 
-The sweep skips `pending`/`pending_job_creation`/`write_failed` for the reason above.
+The sweep skips `pending`/`pending_job_creation`/`write_failed` for the reason above, and so does
+`regenerate-thumbnails` with `reextract_exif`. All three also spare a `synced` row whose file lacks an edit (31 §3.5).
 
 Feature 36 §5 later added `synced` (re-read after the extractor learns a field), a keyset cursor over
 `(ingested_at, id)` so no row is re-read twice in one sweep, and per-row `metadata_only` so an

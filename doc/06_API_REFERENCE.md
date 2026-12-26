@@ -2920,13 +2920,49 @@ twice in one sweep. Returns as soon as the sweep is triggered.
 - `scope: "file"` — rows in `unsupported_file`, after a read-engine upgrade. Rare and mostly futile.
 - `scope: "failed"` — rows in `extract_failed`, after a tool outage.
 - `scope: "synced"` — rows in `synced` that have observed their own file (`file_exif` set), after
-  the extractor learns a new field (feature 36 §5). DB and file agree, so nothing is lost.
+  the extractor learns a new field (feature 36 §5). Those listed by `unwritten-edits` below are skipped,
+  and their number is logged.
 
 Rows holding unsynced DB edits (`pending`, `pending_job_creation`, `write_failed`) are never in
 scope, and rows with a `gen_thumbnail` job already in flight are skipped. Each swept row is stamped
 `extracting`. A row that already has thumbnails is re-read **without** regenerating them.
 
 **Response `200`:** `{ started: true }`
+
+---
+
+### `GET /api/admin/pictures/unwritten-edits`
+
+Pictures marked `synced` whose file lacks a metadata edit of the library (feature 31 §3.5), in the order they were
+added. Read-only; it compares stored values and reads no file.
+
+**Query params:** `limit` (default 50, 1–200), `offset` (default 0).
+
+**Response `200`:**
+
+```ts
+{
+    total: number;           // all of them, whatever the page
+    pictures: {
+        picture_id: string;
+        owner_id: string;
+        owner_username: string;
+        mime_type: string | null;
+        // What differs, never the values: "captured_at" | "gps_lat" | "gps_lng" | "gps_alt" | "gps_accuracy_m" | "orientation" |
+        // "camera_brand" | "camera_model" | "focal_length_mm" | "f_number" | "iso_speed" | "exposure_time"
+        fields: string[];
+    }[];
+}
+```
+
+---
+
+### `POST /api/admin/pictures/unwritten-edits/write`
+
+Queue the library's metadata of all of them to be written to their files, through the usual reconcile: they become
+`pending_job_creation`, then `synced`, or `write_failed` when the format cannot hold a value. No body.
+
+**Response `200`:** `{ queued: number }`
 
 ---
 

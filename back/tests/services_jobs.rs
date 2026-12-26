@@ -9,6 +9,7 @@ use archypix_back::routines::Routine;
 use archypix_back::routines::job_watchdog::JobCleanupRoutine;
 use archypix_back::services::jobs;
 use archypix_common::error::AppError;
+use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -603,11 +604,11 @@ async fn recheck_sweep_enqueues_and_stamps_extracting(db: PgPool) {
         .await
         .unwrap();
 
-    let (enqueued, _) =
+    let pass =
         jobs::recheck_exif_batch(&db, RecheckScope::Mime, None, Uuid::new_v4(), None, 10)
             .await
             .unwrap();
-    assert_eq!(enqueued, 1);
+    assert_eq!(pass.enqueued, 1);
 
     let picture = PictureRepository::find_by_id(&db, pic_id)
         .await
@@ -698,10 +699,10 @@ async fn synced_sweep_reads_metadata_only_and_terminates(db: PgPool) {
     set_file_snapshot(&db, pic_id).await;
     let sweep = Uuid::new_v4();
 
-    let (n, cursor) = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, sweep, None, 10)
+    let pass = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, sweep, None, 10)
         .await
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(pass.enqueued, 1);
     let cfg = gen_thumbnail_config(&db, pic_id).await;
     assert!(cfg.is_initial && cfg.metadata_only);
 
@@ -717,10 +718,10 @@ async fn synced_sweep_reads_metadata_only_and_terminates(db: PgPool) {
         .await
         .unwrap();
 
-    let (again, _) = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, sweep, cursor, 10)
+    let again = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, sweep, pass.cursor, 10)
         .await
         .unwrap();
-    assert_eq!(again, 0, "the cursor must not revisit a row the sweep already re-read");
+    assert_eq!(again.enqueued, 0, "the cursor must not revisit a row the sweep already re-read");
 }
 
 /// A `synced` row that never observed its own file (a physical copy seeded from a received
@@ -731,10 +732,10 @@ async fn synced_sweep_skips_rows_without_a_file_snapshot(db: PgPool) {
     let pic_id = common::seed_picture(&db, alice_id).await;
     make_editable(&db, pic_id).await;
 
-    let (n, _) = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, Uuid::new_v4(), None, 10)
+    let pass = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, Uuid::new_v4(), None, 10)
         .await
         .unwrap();
-    assert_eq!(n, 0);
+    assert_eq!(pass.enqueued + pass.skipped, 0);
     let picture = PictureRepository::find_by_id(&db, pic_id).await.unwrap().unwrap();
     assert_eq!(picture.exif_sync_status, ExifSyncStatus::Synced, "left untouched");
 }
@@ -752,6 +753,98 @@ async fn recheck_of_an_unthumbnailed_row_is_a_full_job(db: PgPool) {
         .await
         .unwrap();
     assert!(!gen_thumbnail_config(&db, pic_id).await.metadata_only);
+}
+
+/// The state left by a worker that took a refused write for done: only pictures whose file really lacks
+/// an edit are found, never re-read, and written again with the library's values (feature 31 §3.5).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn edits_taken_for_written_are_found_spared_and_written(db: PgPool) {
+    let settings = archypix_back::infra::settings::test_settings_with(&[]);
+    let alice = common::seed_user(&db, "alice", "pass").await;
+    let library = "captured_at = '2024-06-01 12:00:00.5', gps_lat = 48.858370123, gps_lng = -2.294481,
+                   exif_data = '{\"iso_speed\":100000,\"focal_length_mm\":26.4}'";
+    let rounded = r#"{"captured_at":"2024-06-01T12:00:00","gps_lat":48.85837,"gps_lng":-2.29448,
+                      "iso_speed":100000,"focal_length_mm":26.0}"#;
+    let add = async |mime: Option<&str>, file: Option<String>, then: &str| {
+        let id = common::seed_picture(&db, alice).await;
+        make_editable(&db, id).await;
+        let first = format!("UPDATE pictures SET {library}, mime_type = $2, file_exif = $3::jsonb WHERE id = $1");
+        sqlx::query(sqlx::AssertSqlSafe(first)).bind(id).bind(mime).bind(file).execute(&db).await.unwrap();
+        if !then.is_empty() {
+            let then = format!("UPDATE pictures SET {then} WHERE id = $1");
+            sqlx::query(sqlx::AssertSqlSafe(then)).bind(id).execute(&db).await.unwrap();
+        }
+        id
+    };
+    let jpeg = Some("image/jpeg");
+    let without = |field: &str| {
+        let mut file: serde_json::Value = serde_json::from_str(rounded).unwrap();
+        file.as_object_mut().unwrap().remove(field).unwrap();
+        Some(file.to_string())
+    };
+
+    // Nothing to report: rounded by its tags, never read, a video, in the trash, still pending.
+    let same = add(jpeg, Some(rounded.into()), "").await;
+    add(jpeg, None, "").await;
+    add(Some("video/mp4"), without("iso_speed"), "").await;
+    add(jpeg, without("iso_speed"), "deleted_at = now()").await;
+    let pending = add(jpeg, without("iso_speed"), "exif_sync_status = 'pending'").await;
+    // A value the file lacks, a location removed from the library only, a type nobody recorded.
+    let lacks = add(jpeg, without("iso_speed"), "").await;
+    let kept_gps = add(jpeg, Some(rounded.into()), "gps_lat = NULL, gps_lng = NULL").await;
+    let untyped = add(None, without("captured_at"), "").await;
+
+    let admin = common::Api::with(
+        &db,
+        &settings,
+        common::federation::admin_jwt(&settings, "admin", Uuid::new_v4()),
+    );
+    let uri = "/api/admin/pictures/unwritten-edits";
+    let (status, body) = admin.request("GET", &format!("{uri}?limit=2&offset=1"), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["pictures"].as_array().unwrap().len(), 2);
+    let (_, body) = admin.request("GET", uri, None).await;
+    let found = |i: usize| (body["pictures"][i]["picture_id"].clone(), body["pictures"][i]["fields"].clone());
+    let mut all = [found(0), found(1), found(2)];
+    let mut expected = [
+        (json!(lacks), json!(["iso_speed"])),
+        (json!(kept_gps), json!(["gps_lat", "gps_lng"])),
+        (json!(untyped), json!(["captured_at"])),
+    ];
+    all.sort_by_key(|f| f.0.to_string());
+    expected.sort_by_key(|f| f.0.to_string());
+    assert_eq!(all, expected);
+    assert_eq!(body["pictures"][0]["owner_username"], "alice");
+    assert!(!body.to_string().contains("48.85"), "no value: {body}");
+    let user = common::Api::new(&db, "alice", alice);
+    assert_eq!(user.request("GET", uri, None).await.0, 401);
+
+    // No path re-reads them.
+    let waker = RoutineHandle::<Uuid>::disconnected();
+    let reread = jobs::reextract_picture_exif(&db, &waker, alice, lacks).await;
+    assert!(matches!(reread, Err(AppError::Conflict(_))));
+    let pass = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, Uuid::new_v4(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!((pass.enqueued, pass.skipped), (2, 3), "the rounded one and the video are read");
+    jobs::regenerate_thumbnails(&db, false, true, 100).await.unwrap();
+    let status_of = async |id| PictureRepository::find_by_id(&db, id).await.unwrap().unwrap().exif_sync_status;
+    assert_eq!(status_of(same).await, ExifSyncStatus::Extracting);
+    assert_eq!(status_of(pending).await, ExifSyncStatus::Pending);
+    for id in [lacks, kept_gps, untyped] {
+        assert_eq!(status_of(id).await, ExifSyncStatus::Synced);
+    }
+
+    // Their owner can have one written; the admin, the others.
+    jobs::resync_picture_exif(&db, &waker, alice, lacks).await.unwrap();
+    let (status, body) = admin.request("POST", &format!("{uri}/write"), None).await;
+    assert_eq!((status.as_u16(), &body["queued"]), (200, &json!(2)));
+    assert_eq!(jobs::create_deferred_exif_jobs(&db, 10).await.unwrap(), 2);
+    let row = PictureRepository::find_by_id(&db, kept_gps).await.unwrap().unwrap();
+    assert_eq!((row.exif_sync_status, row.gps_lat), (ExifSyncStatus::Pending, None));
+    let (_, body) = admin.request("GET", uri, None).await;
+    assert_eq!(body["total"], 0);
 }
 
 // ── Job cleanup routine (was src/routines/job_watchdog.rs::tests) ─────────────

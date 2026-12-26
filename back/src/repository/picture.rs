@@ -305,6 +305,25 @@ pub struct RecheckTarget {
     pub has_thumbnails: bool,
 }
 
+/// The library's and the file's metadata of a `synced` picture (feature 31 §3.5).
+#[derive(Debug, sqlx::FromRow)]
+pub struct SyncedExif {
+    pub picture_id: Uuid,
+    pub owner_id: Uuid,
+    pub owner_username: String,
+    pub mime_type: Option<String>,
+    #[sqlx(json)]
+    library: FullExif,
+    #[sqlx(json)]
+    file: FullExif,
+}
+
+impl SyncedExif {
+    pub fn differing_fields(&self) -> Vec<&'static str> {
+        self.library.differing_from(&self.file)
+    }
+}
+
 mod aggregate;
 mod batch;
 mod crud;

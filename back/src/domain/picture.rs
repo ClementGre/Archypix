@@ -160,6 +160,21 @@ impl Picture {
 }
 
 impl Picture {
+    /// Whether the library holds an edit that the file does not: one on its way, one that failed, or
+    /// one wrongly taken for written (feature 31 §3.5).
+    pub fn holds_unwritten_edit(&self) -> bool {
+        match self.exif_sync_status {
+            ExifSyncStatus::Pending
+            | ExifSyncStatus::PendingJobCreation
+            | ExifSyncStatus::WriteFailed => true,
+            ExifSyncStatus::Synced => self
+                .file_exif
+                .as_ref()
+                .is_some_and(|file| !self.full_exif().differing_from(file).is_empty()),
+            _ => false,
+        }
+    }
+
     pub fn is_owned(&self) -> bool {
         self.remote_picture_id.is_none()
     }

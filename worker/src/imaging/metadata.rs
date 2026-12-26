@@ -46,7 +46,7 @@ pub fn write_target(path: &Path, target: &FullExif) -> Result<ExtractedExif> {
         }
         e => e,
     })?;
-    let missing = exiftool::missing_fields(target, &written.exif);
+    let missing = target.missing_from(&written.exif);
     if !missing.is_empty() {
         let missing = missing.join(", ");
         return Err(WorkerError::Exif(format!(

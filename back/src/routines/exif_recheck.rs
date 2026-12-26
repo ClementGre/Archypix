@@ -48,17 +48,17 @@ impl Routine for ExifRecheckRoutine {
         input.scope
     }
 
-    /// Drain in bounded batches, walking a keyset cursor, until a pass enqueues fewer than `batch`.
+    /// Drain in bounded batches, walking a keyset cursor, until a pass sees fewer than `batch`.
     /// The sweep id is minted here, so the idempotency key is idempotent within this sweep and never
     /// against a previous one.
     async fn run(&self, input: ExifRecheckInput) -> anyhow::Result<()> {
         let batch = self.settings.get(keys::EXIF_RECHECK_BATCH);
         let sweep_id = Uuid::new_v4();
         let mimes = (!input.mime_types.is_empty()).then_some(input.mime_types.as_slice());
-        let mut total = 0usize;
+        let (mut enqueued, mut skipped) = (0, 0);
         let mut after = None;
         loop {
-            let (n, cursor) = crate::services::jobs::recheck_exif_batch(
+            let pass = crate::services::jobs::recheck_exif_batch(
                 &self.db,
                 input.scope,
                 mimes,
@@ -67,14 +67,15 @@ impl Routine for ExifRecheckRoutine {
                 batch,
             )
             .await?;
-            total += n;
-            after = cursor;
-            if (n as i64) < batch {
+            enqueued += pass.enqueued;
+            skipped += pass.skipped;
+            after = pass.cursor;
+            if ((pass.enqueued + pass.skipped) as i64) < batch {
                 break;
             }
         }
-        if total > 0 {
-            info!(scope = ?input.scope, enqueued = total, "exif recheck sweep enqueued re-extractions");
+        if enqueued + skipped > 0 {
+            info!(scope = ?input.scope, enqueued, skipped, "exif recheck sweep enqueued re-extractions");
         }
         Ok(())
     }

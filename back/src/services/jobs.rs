@@ -14,7 +14,9 @@ use archypix_common::routine::RoutineHandle;
 use archypix_common::mime::{supports_exif, supports_video};
 use archypix_common::settings::Settings;
 use chrono::NaiveDateTime;
+use futures_util::{Stream, TryStreamExt};
 use sqlx::{Executor, PgPool, Postgres};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// Enqueue a thumbnail + EXIF extraction job for a picture.
@@ -84,7 +86,8 @@ pub fn copy_exif_status(source: ExifSyncStatus) -> ExifSyncStatus {
 /// 30 minutes (failed/never-run jobs); `false` targets the whole owned library (e.g. to recompute
 /// `content_hash`). `reextract_exif` controls whether the job re-extracts EXIF (`is_initial`): keep
 /// it `false` to recompute only thumbnails/hashes/`content_hash` without touching stored EXIF, or
-/// `true` to also re-extract EXIF from the file. Pictures with an in-flight `gen_thumbnail` job are
+/// `true` to also re-extract EXIF from the file, except from those that lack an edit of the library.
+/// Pictures with an in-flight `gen_thumbnail` job are
 /// skipped. Returns the number of jobs enqueued.
 #[tracing::instrument(skip(db))]
 pub async fn regenerate_thumbnails(
@@ -97,10 +100,24 @@ pub async fn regenerate_thumbnails(
         .map(str::to_lowercase)
         .collect();
     let targets =
-        PictureRepository::find_for_thumbnail_regen(db, only_missing, &thumbnailable, limit)
-            .await?;
+        PictureRepository::find_for_thumbnail_regen(
+            db,
+            only_missing,
+            reextract_exif,
+            &thumbnailable,
+            limit,
+        )
+        .await?;
+    let ids: Vec<Uuid> = targets.iter().map(|t| t.0).collect();
+    let unwritten = match reextract_exif {
+        true => unwritten_among(db, &ids).await?,
+        false => HashSet::new(),
+    };
     let mut enqueued: Vec<Uuid> = Vec::new();
     for (picture_id, owner_id) in targets {
+        if unwritten.contains(&picture_id) {
+            continue;
+        }
         // No idempotency key: an admin regen is content-agnostic, and `find_for_thumbnail_regen`
         // already excludes pictures with an in-flight `gen_thumbnail`.
         let config = JobConfig::GenThumbnail(GenThumbnailConfig {
@@ -300,8 +317,9 @@ async fn enqueue_if_absent_edit(
     Ok(Some(job.id))
 }
 
-/// Manually re-enqueue a reconcile for a picture stuck in `pending` with no in-flight job
-/// (the rare crash-mid-completion case). Returns the new job.
+/// Manually re-enqueue a reconcile for a picture whose edit did not reach its file: stuck in `pending`
+/// with no in-flight job (the rare crash-mid-completion case), failed, or wrongly `synced`. Returns the
+/// new job.
 #[tracing::instrument(skip(db, waker), fields(user_id = %user_id, picture_id = %picture_id))]
 pub async fn resync_picture_exif(
     db: &PgPool,
@@ -315,10 +333,9 @@ pub async fn resync_picture_exif(
     if picture.local_user_id != user_id || !picture.is_owned() {
         return Err(AppError::NotFound);
     }
-    if !matches!(
-        picture.exif_sync_status,
-        ExifSyncStatus::Pending | ExifSyncStatus::WriteFailed
-    ) {
+    if picture.exif_sync_status == ExifSyncStatus::PendingJobCreation
+        || !picture.holds_unwritten_edit()
+    {
         return Err(AppError::BadRequest(
             "picture is not awaiting EXIF reconcile".into(),
         ));
@@ -359,10 +376,7 @@ pub async fn reextract_picture_exif(
     if picture.local_user_id != user_id || !picture.is_owned() {
         return Err(AppError::NotFound);
     }
-    if matches!(
-        picture.exif_sync_status,
-        ExifSyncStatus::Pending | ExifSyncStatus::PendingJobCreation | ExifSyncStatus::WriteFailed
-    ) {
+    if picture.holds_unwritten_edit() {
         return Err(AppError::Conflict(
             "picture has EXIF edits that have not reached the file; sync or revert them first"
                 .into(),
@@ -389,12 +403,11 @@ pub async fn reextract_picture_exif(
 }
 
 /// One bounded tick of the admin EXIF recheck sweep (feature 33 §8): enqueue a re-extraction for up
-/// to `limit` rows in `scope` after the keyset cursor `after`, stamping each `extracting`. Returns
-/// the number enqueued and the cursor to resume from; a short count means the worklist is drained.
+/// to `limit` rows in `scope` after the keyset cursor `after`, stamping each `extracting`.
 ///
 /// The cursor is what terminates a sweep: a re-extracted row returns to a status the scope may
-/// match (always, for `synced`), and without it the sweep would pick it up again. Rows holding
-/// unsynced DB edits are never in scope, so no edit can be discarded. An already-thumbnailed row
+/// match (always, for `synced`), and without it the sweep would pick it up again. Rows awaiting a
+/// write are never in scope, and those wrongly `synced` are skipped, so no edit is discarded. An already-thumbnailed row
 /// reads metadata only (feature 36 §5).
 #[tracing::instrument(skip(db, mime_types))]
 pub async fn recheck_exif_batch(
@@ -404,7 +417,7 @@ pub async fn recheck_exif_batch(
     sweep_id: Uuid,
     after: Option<(NaiveDateTime, Uuid)>,
     limit: i64,
-) -> Result<(usize, Option<(NaiveDateTime, Uuid)>), AppError> {
+) -> Result<RecheckPass, AppError> {
     let targets = PictureRepository::find_by_exif_sync_status(
         db,
         &[scope.status()],
@@ -414,8 +427,13 @@ pub async fn recheck_exif_batch(
     )
     .await?;
     let cursor = targets.last().map(|t| (t.ingested_at, t.id)).or(after);
+    let ids: Vec<Uuid> = targets.iter().map(|t| t.id).collect();
+    let unwritten = unwritten_among(db, &ids).await?;
     let mut enqueued = Vec::new();
     for t in targets {
+        if unwritten.contains(&t.id) {
+            continue;
+        }
         let config = JobConfig::GenThumbnail(GenThumbnailConfig {
             picture_id: t.id,
             is_initial: true,
@@ -427,7 +445,97 @@ pub async fn recheck_exif_batch(
     }
     PictureRepository::set_exif_sync_status_bulk(db, &enqueued, None, ExifSyncStatus::Extracting)
         .await?;
-    Ok((enqueued.len(), cursor))
+    Ok(RecheckPass {
+        enqueued: enqueued.len(),
+        skipped: unwritten.len(),
+        cursor,
+    })
+}
+
+/// What one tick of the recheck sweep did.
+pub struct RecheckPass {
+    pub enqueued: usize,
+    /// Left alone: their file lacks an edit of the library.
+    pub skipped: usize,
+    pub cursor: Option<(NaiveDateTime, Uuid)>,
+}
+
+// ── Edits taken for written (feature 31 §3.5) ─────────────────────────────────
+
+/// A `synced` picture whose file lacks an edit of the library.
+#[derive(Debug, serde::Serialize)]
+pub struct UnwrittenEdit {
+    pub picture_id: Uuid,
+    pub owner_id: Uuid,
+    pub owner_username: String,
+    pub mime_type: Option<String>,
+    pub fields: Vec<&'static str>,
+}
+
+fn unwritten_edits<'a>(
+    db: &'a PgPool,
+    ids: Option<&'a [Uuid]>,
+) -> impl Stream<Item = Result<UnwrittenEdit, AppError>> + 'a {
+    PictureRepository::synced_with_another_file_exif(db, ids).try_filter_map(async |p| {
+        let fields = p.differing_fields();
+        Ok((!fields.is_empty()).then_some(UnwrittenEdit {
+            picture_id: p.picture_id,
+            owner_id: p.owner_id,
+            owner_username: p.owner_username,
+            mime_type: p.mime_type,
+            fields,
+        }))
+    })
+}
+
+async fn unwritten_among(db: &PgPool, ids: &[Uuid]) -> Result<HashSet<Uuid>, AppError> {
+    unwritten_edits(db, Some(ids))
+        .map_ok(|e| e.picture_id)
+        .try_collect()
+        .await
+}
+
+/// How many there are, and those of one page.
+#[tracing::instrument(skip(db))]
+pub async fn list_unwritten_edits(
+    db: &PgPool,
+    limit: usize,
+    offset: usize,
+) -> Result<(usize, Vec<UnwrittenEdit>), AppError> {
+    let mut all = std::pin::pin!(unwritten_edits(db, None));
+    let (mut total, mut page) = (0, Vec::new());
+    while let Some(edit) = all.try_next().await? {
+        if total >= offset && page.len() < limit {
+            page.push(edit);
+        }
+        total += 1;
+    }
+    Ok((total, page))
+}
+
+/// Hand every one of them to the EXIF drain, which writes the library's values to the files. Returns
+/// how many.
+#[tracing::instrument(skip(db, drain))]
+pub async fn write_unwritten_edits(
+    db: &PgPool,
+    drain: &RoutineHandle<()>,
+) -> Result<u64, AppError> {
+    let ids: Vec<Uuid> = unwritten_edits(db, None)
+        .map_ok(|e| e.picture_id)
+        .try_collect()
+        .await?;
+    let mut queued = 0;
+    for ids in ids.chunks(1000) {
+        queued += PictureRepository::set_exif_sync_status_bulk(
+            db,
+            ids,
+            Some(ExifSyncStatus::Synced),
+            ExifSyncStatus::PendingJobCreation,
+        )
+        .await?;
+    }
+    drain.trigger(());
+    Ok(queued)
 }
 
 /// Reset a picture's DB EXIF to its persisted physical-file snapshot (`file_exif`), the user's way

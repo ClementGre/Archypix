@@ -1,7 +1,9 @@
 use crate::domain::job::FullExif;
 use crate::domain::picture::{ExifSyncStatus, Picture};
 use archypix_common::error::{AppError, map_sqlx_error};
+use archypix_common::mime::MIME_TYPES_EXIF;
 use chrono::NaiveDateTime;
+use futures_util::{Stream, TryStreamExt};
 use sqlx::{Executor, PgPool, Postgres};
 use uuid::Uuid;
 use super::*;
@@ -361,6 +363,35 @@ impl PictureRepository {
             .map_err(map_sqlx_error)
     }
 
+    /// Owned `synced` pictures whose library metadata is not literally that of their file, in the
+    /// order they were added: all writable ones out of the trash, or those among `ids`. Most were
+    /// only rounded by the file; [`SyncedExif::differing_fields`] tells.
+    pub fn synced_with_another_file_exif<'a>(
+        db: &'a PgPool,
+        ids: Option<&'a [Uuid]>,
+    ) -> impl Stream<Item = Result<SyncedExif, AppError>> + 'a {
+        let writable: Vec<String> = MIME_TYPES_EXIF.iter().map(|m| m.to_string()).collect();
+        sqlx::query_as::<_, SyncedExif>(
+            "SELECT p.id AS picture_id, p.local_user_id AS owner_id, u.username AS owner_username, \
+                    p.mime_type, l.exif AS library, p.file_exif AS file \
+             FROM pictures p \
+             JOIN users u ON u.id = p.local_user_id \
+             CROSS JOIN LATERAL (SELECT p.exif_data || jsonb_strip_nulls(jsonb_build_object( \
+                 'captured_at', p.captured_at, 'gps_lat', p.gps_lat, 'gps_lng', p.gps_lng, \
+                 'gps_alt', p.gps_alt, 'gps_accuracy_m', p.gps_accuracy_m, \
+                 'orientation', p.orientation)) AS exif) l \
+             WHERE p.remote_picture_id IS NULL AND p.exif_sync_status = 'synced' \
+               AND p.file_exif IS NOT NULL AND p.file_exif <> l.exif \
+               AND (p.mime_type IS NULL OR lower(p.mime_type) = ANY($1)) \
+               AND CASE WHEN $2::uuid[] IS NULL THEN p.deleted_at IS NULL ELSE p.id = ANY($2) END \
+             ORDER BY p.ingested_at, p.id",
+        )
+        .bind(writable)
+        .bind(ids)
+        .fetch(db)
+        .map_err(map_sqlx_error)
+    }
+
     /// Update only the persisted physical-file EXIF snapshot (`file_exif`) after a successful
     /// worker write, without mutating the authoritative DB EXIF columns.
     #[tracing::instrument(skip(ex, file_exif), fields(picture_id = %id))]
@@ -389,6 +420,8 @@ impl PictureRepository {
     /// - `only_missing = false` — **all** owned pictures (e.g. to recompute `content_hash` across the
     ///   library), regardless of MIME.
     ///
+    /// `reextract_exif` leaves out the pictures awaiting a write to their file, which a read would undo.
+    ///
     /// Pictures with an in-flight `gen_thumbnail` job are always excluded. Received pictures are never
     /// included (the backend does not hold their file). `thumbnailable_mimes` is the lower-cased
     /// whitelist. Returns `(picture_id, owner_id)`.
@@ -396,6 +429,7 @@ impl PictureRepository {
     pub async fn find_for_thumbnail_regen<'e, E>(
         ex: E,
         only_missing: bool,
+        reextract_exif: bool,
         thumbnailable_mimes: &[String],
         limit: i64,
     ) -> Result<Vec<(Uuid, Uuid)>, AppError>
@@ -415,6 +449,7 @@ impl PictureRepository {
                      AND lower(p.mime_type) = ANY($2::text[])
                    )
                  )
+                 AND NOT ($4 AND p.exif_sync_status IN ('pending', 'pending_job_creation', 'write_failed'))
                  AND NOT EXISTS (
                    SELECT 1 FROM jobs j
                    WHERE j.picture_id = p.id
@@ -426,6 +461,7 @@ impl PictureRepository {
             only_missing,
             thumbnailable_mimes,
             limit,
+            reextract_exif,
         )
         .fetch_all(ex)
         .await

@@ -48,7 +48,7 @@ pub enum RecheckScope {
     /// Rows whose extraction never returned, after a tool outage.
     Failed,
     /// Rows in sync with their file, re-read after the extractor learns a new field (feature 36 §5).
-    /// Safe by construction: DB and file agree, so nothing the user edited can be lost.
+    /// Those whose file lacks an edit of the library are skipped (feature 31 §3.5).
     Synced,
 }
 

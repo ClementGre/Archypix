@@ -1,7 +1,7 @@
 use crate::api::admin::models::{
     AdminJobResponse, AdminUserResponse, ConsistencyResponse, CreateUserRequest,
     ErroredShareResponse, FederationInstanceResponse, InstanceHealthResponse,
-    InstanceStatsResponse, ListJobsQuery, UpdateUserRequest, UserStatsResponse,
+    InstanceStatsResponse, ListJobsQuery, PageQuery, UpdateUserRequest, UserStatsResponse,
 };
 use crate::api::middleware::auth_admin::AuthAdmin;
 use crate::infra::redis::{cache_get_json, cache_set_json_ex, RedisKey};
@@ -391,6 +391,32 @@ pub async fn recheck_exif(
             mime_types,
         });
     Ok(Json(serde_json::json!({ "started": true })))
+}
+
+// ── Edits taken for written (feature 31 §3.5) ─────────────────────────────────
+
+/// `GET /api/admin/pictures/unwritten-edits` — names the fields, never their values.
+#[tracing::instrument(skip(_auth, state, page), fields(user = %_auth.claims.sub))]
+pub async fn list_unwritten_edits(
+    _auth: AuthAdmin,
+    State(state): State<AppState>,
+    Query(page): Query<PageQuery>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let (total, pictures) =
+        services::jobs::list_unwritten_edits(&state.db, page.limit.clamp(1, 200), page.offset)
+            .await?;
+    Ok(Json(serde_json::json!({ "total": total, "pictures": pictures })))
+}
+
+/// `POST /api/admin/pictures/unwritten-edits/write`
+#[tracing::instrument(skip(_auth, state), fields(user = %_auth.claims.sub))]
+pub async fn write_unwritten_edits(
+    _auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let queued =
+        services::jobs::write_unwritten_edits(&state.db, &state.routines.exif_drain).await?;
+    Ok(Json(serde_json::json!({ "queued": queued })))
 }
 
 // ── ML analysis retry / re-analysis (feature 40 §5.3) ─────────────────────────

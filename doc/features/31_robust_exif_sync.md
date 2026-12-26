@@ -105,11 +105,32 @@ sync, because the DB is the source of truth for every editable field. Only tags 
 are ever cleared, so this is limited to rows whose EXIF was seeded from somewhere other than the file
 (e.g. a physical copy, feature 11).
 
+### 3.5 Edits taken for written
+
+Until the worker checked the written file (37 §3.3), a write that ExifTool refused, or from which it dropped a
+value, could end in `synced`. The read-back was stored all the same, so `file_exif` tells: such a picture's columns
+**differ** from it (`FullExif::differing_from`, with the tolerance the worker checks a write with, a value on one
+side only included). No file is read.
+
+- **Finding them** — `GET /api/admin/pictures/unwritten-edits`: owned, `synced`, out of the trash, in a writable
+  format (or an unknown one), with a `file_exif`. Received pictures, copies that never observed their file, videos and
+  DB-only edits are left out. It names the fields, never their values.
+- **Writing them** — `POST …/unwritten-edits/write` stamps them `pending_job_creation`; from there it is the ordinary
+  reconcile, library → file, with its versions, quota and `write_failed`. A value that the format cannot hold thus ends as
+  `write_failed`, which its owner sees.
+- **An admin's action**, on every library at once: the fault was the server's, the values are those the owners chose,
+  and nothing is shown of them. An owner can still have one picture written with *Retry* (`exif/resync` accepts it), or
+  take the file's values with *Revert to file*.
+- **Nothing re-reads them** — `exif/reextract` answers 409, and the recheck sweep and
+  `regenerate-thumbnails` with `reextract_exif` skip them: a read would undo the edit.
+
+Not detectable: edits older than `file_exif` itself, which migration 0013 filled in from the library.
+
 ## 4. User Actions on Failure
 
 A `write_failed` picture offers:
 
-1. **Retry** — `POST /pictures/{id}/exif/resync` re-enqueues the reconcile (target rebound at claim).
+1. **Retry** — `POST /pictures/{id}/exif/resync` (also for a `synced` picture of §3.5) re-enqueues the reconcile (target rebound at claim).
 2. **Edit** — a new edit enqueues a job as usual.
 3. **Revert to file** — `POST /pictures/{id}/exif/revert` rewrites the row's EXIF columns from
    `file_exif` and marks it `synced`. Refused (409) with no snapshot, or while a job is in flight —
@@ -162,6 +183,7 @@ never lost.
 
 ## 8. Implementation Status
 
+- [x] Edits taken for written: listed and written again by an admin, spared by every re-read (§3.5).
 - [x] Migration: `file_exif` + `write_failed`, with a backfill for already-synced rows.
 - [x] `PictureRepository`: `file_exif` in every read, `update_from_worker` (extraction),
       `set_file_exif` (read-back); revert reuses `write_exif_snapshot`.

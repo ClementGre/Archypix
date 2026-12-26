@@ -63,7 +63,8 @@ The column starts `NULL`; the files already hold the tag. `POST /api/admin/pictu
 (33 §8) gains `scope: "synced"`, and the admin Jobs tab a panel to start any scope.
 
 - **Why `synced` is safe.** DB and file agree, so re-reading loses no edit; rows holding an unsynced
-  edit are in other statuses and never touched. One exception, guarded in the finder: a `synced` row
+  edit are in other statuses and never touched. Two exceptions. A `synced` row whose file lacks an edit
+  (31 §3.5) is skipped and counted in the log; its new field is read once the edit is written. And a `synced` row
   with **no `file_exif`** never observed its own file — a physical copy of a *received* picture is
   seeded with the recipient's overrides while its bytes hold the owner's original — so it is skipped.
 - **No thumbnails.** `GenThumbnailConfig.metadata_only`: the claim hands out no thumbnail write URLs,

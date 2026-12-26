@@ -51,8 +51,16 @@ pub struct ListJobsQuery {
     pub offset: i64,
 }
 
-fn default_limit() -> i64 {
-    50
+fn default_limit<T: From<u8>>() -> T {
+    50.into()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+    #[serde(default)]
+    pub offset: usize,
 }
 
 // ── Response models ───────────────────────────────────────────────────────────

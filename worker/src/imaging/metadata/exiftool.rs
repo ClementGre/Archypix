@@ -3,7 +3,7 @@
 use super::stay_open::{CallError, Pool};
 use crate::error::{Result, WorkerError};
 use crate::tool;
-use archypix_common::job::{CameraExif, ExtractedExif, FullExif, drop_null_island};
+use archypix_common::job::{CameraExif, ExtractedExif, FullExif, drop_null_island, tag_text};
 use chrono::NaiveDateTime;
 use serde_json::Value;
 use std::path::Path;
@@ -271,8 +271,8 @@ pub fn write_target(path: &Path, target: &FullExif) -> Result<()> {
             "GPSHPositioningError",
             target.gps_accuracy_m.map(|v| v.to_string()),
         ),
-        ("Make", camera.camera_brand.as_deref().map(text)),
-        ("Model", camera.camera_model.as_deref().map(text)),
+        ("Make", camera.camera_brand.as_deref().map(tag_text)),
+        ("Model", camera.camera_model.as_deref().map(tag_text)),
         ("ISO", camera.iso_speed.map(|v| v.to_string())),
         (
             "FocalLengthIn35mmFormat",
@@ -303,94 +303,8 @@ pub fn write_target(path: &Path, target: &FullExif) -> Result<()> {
     Ok(())
 }
 
-/// The fields `target` sets that the file does not hold. ExifTool drops a value its tag cannot take
-/// (an ISO above 65535) and still reports success. Tolerances cover the tags' own rounding.
-pub fn missing_fields(target: &FullExif, file: &FullExif) -> Vec<&'static str> {
-    fn lands<T>(want: Option<T>, got: Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
-        want.is_none_or(|want| got.is_some_and(|got| same(&want, &got)))
-    }
-    let close = |tolerance: f64| move |a: &f64, b: &f64| (a - b).abs() <= tolerance;
-    let stored = |s: &Option<String>| {
-        s.as_deref()
-            .map(|s| text(s).trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-    let seconds = |c: &CameraExif| {
-        (c.exposure_time_num.is_some() || c.exposure_time_den.is_some()).then(|| {
-            let den = c.exposure_time_den.unwrap_or(1).max(1);
-            f64::from(c.exposure_time_num.unwrap_or(0)) / f64::from(den)
-        })
-    };
-    let mut want = target.clone();
-    want.normalize();
-    drop_null_island(
-        &mut want.gps_lat,
-        &mut want.gps_lng,
-        &mut want.gps_alt,
-        &mut want.gps_accuracy_m,
-    );
-    let (w, f) = (&want.camera, &file.camera);
-    [
-        (
-            "captured_at",
-            lands(want.captured_at, file.captured_at, |a, b| {
-                a.and_utc().timestamp() == b.and_utc().timestamp()
-            }),
-        ),
-        ("gps_lat", lands(want.gps_lat, file.gps_lat, close(1e-4))),
-        ("gps_lng", lands(want.gps_lng, file.gps_lng, close(1e-4))),
-        ("gps_alt", lands(want.gps_alt, file.gps_alt, |a, b| a == b)),
-        (
-            "gps_accuracy_m",
-            lands(want.gps_accuracy_m, file.gps_accuracy_m, close(0.1)),
-        ),
-        (
-            "orientation",
-            lands(want.orientation, file.orientation, |a, b| a == b),
-        ),
-        (
-            "camera_brand",
-            lands(stored(&w.camera_brand), stored(&f.camera_brand), |a, b| {
-                a == b
-            }),
-        ),
-        (
-            "camera_model",
-            lands(stored(&w.camera_model), stored(&f.camera_model), |a, b| {
-                a == b
-            }),
-        ),
-        (
-            "focal_length_mm",
-            lands(w.focal_length_mm, f.focal_length_mm, close(0.1)),
-        ),
-        ("f_number", lands(w.f_number, f.f_number, close(0.1))),
-        (
-            "iso_speed",
-            lands(w.iso_speed.filter(|&v| v != 0), f.iso_speed, |a, b| a == b),
-        ),
-        (
-            // The print form it is read from is rounded, by up to a fifth (33 §3.3).
-            "exposure_time",
-            lands(seconds(w), seconds(f), |a, b| {
-                (a - b).abs() <= 0.2 * a.max(*b)
-            }),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(field, landed)| (!landed).then_some(field))
-    .collect()
-}
-
 fn hemisphere(v: f64, positive: &str, negative: &str) -> String {
     if v >= 0.0 { positive } else { negative }.to_string()
-}
-
-/// Stay-open arguments are newline-separated: a control character in a value would inject options.
-fn text(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
 }
 
 #[cfg(test)]
@@ -436,6 +350,6 @@ mod tests {
 
     #[test]
     fn control_characters_cannot_split_an_argument() {
-        assert_eq!(text("Canon\n-o\r\n/tmp/x\0"), "Canon -o  /tmp/x ");
+        assert_eq!(tag_text("Canon\n-o\r\n/tmp/x\0"), "Canon -o  /tmp/x ");
     }
 }

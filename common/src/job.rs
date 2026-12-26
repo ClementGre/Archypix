@@ -237,6 +237,14 @@ pub fn drop_null_island(
     }
 }
 
+/// `s` as a text tag stores it. A control character would also inject an argument in ExifTool's
+/// newline-separated input.
+pub fn tag_text(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// The full editable EXIF: the five promoted fields (their own `pictures` columns) plus the
 /// [`CameraExif`] camera/lens fields. One canonical typed shape for every EXIF carrier — an owner's
 /// authoritative snapshot (`remote_exif_data`), a recipient's sticky overrides
@@ -420,6 +428,97 @@ impl FullExif {
         diff_c!(exposure_time_den, ExposureTimeDen);
         (set, clear)
     }
+
+    /// The fields set here that `file`, a read of the picture's file, does not hold. Tolerances cover
+    /// the tags' own rounding.
+    pub fn missing_from(&self, file: &FullExif) -> Vec<&'static str> {
+        fn lands<T>(want: Option<T>, got: Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+            want.is_none_or(|want| got.is_some_and(|got| same(&want, &got)))
+        }
+        let close = |tolerance: f64| move |a: &f64, b: &f64| (a - b).abs() <= tolerance;
+        let stored = |s: &Option<String>| {
+            s.as_deref()
+                .map(|s| tag_text(s).trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let seconds = |c: &CameraExif| {
+            (c.exposure_time_num.is_some() || c.exposure_time_den.is_some()).then(|| {
+                let den = c.exposure_time_den.unwrap_or(1).max(1);
+                f64::from(c.exposure_time_num.unwrap_or(0)) / f64::from(den)
+            })
+        };
+        let (mut want, mut file) = (self.clone(), file.clone());
+        want.normalize();
+        file.normalize();
+        drop_null_island(
+            &mut want.gps_lat,
+            &mut want.gps_lng,
+            &mut want.gps_alt,
+            &mut want.gps_accuracy_m,
+        );
+        let (w, f) = (&want.camera, &file.camera);
+        [
+            (
+                "captured_at",
+                lands(want.captured_at, file.captured_at, |a, b| {
+                    a.and_utc().timestamp() == b.and_utc().timestamp()
+                }),
+            ),
+            ("gps_lat", lands(want.gps_lat, file.gps_lat, close(1e-4))),
+            ("gps_lng", lands(want.gps_lng, file.gps_lng, close(1e-4))),
+            ("gps_alt", lands(want.gps_alt, file.gps_alt, |a, b| a == b)),
+            (
+                "gps_accuracy_m",
+                lands(want.gps_accuracy_m, file.gps_accuracy_m, close(0.1)),
+            ),
+            (
+                "orientation",
+                lands(want.orientation, file.orientation, |a, b| a == b),
+            ),
+            (
+                "camera_brand",
+                lands(stored(&w.camera_brand), stored(&f.camera_brand), |a, b| {
+                    a == b
+                }),
+            ),
+            (
+                "camera_model",
+                lands(stored(&w.camera_model), stored(&f.camera_model), |a, b| {
+                    a == b
+                }),
+            ),
+            (
+                "focal_length_mm",
+                lands(w.focal_length_mm, f.focal_length_mm, close(0.1)),
+            ),
+            ("f_number", lands(w.f_number, f.f_number, close(0.1))),
+            (
+                "iso_speed",
+                lands(w.iso_speed.filter(|&v| v != 0), f.iso_speed, |a, b| a == b),
+            ),
+            (
+                // The print form it is read from is rounded, by up to a fifth (33 §3.3).
+                "exposure_time",
+                lands(seconds(w), seconds(f), |a, b| {
+                    (a - b).abs() <= 0.2 * a.max(*b)
+                }),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, landed)| (!landed).then_some(field))
+        .collect()
+    }
+
+    /// The fields on which this state and `file` disagree, a value on one side only included.
+    pub fn differing_from(&self, file: &FullExif) -> Vec<&'static str> {
+        let mut fields = self.missing_from(file);
+        for field in file.missing_from(self) {
+            if !fields.contains(&field) {
+                fields.push(field);
+            }
+        }
+        fields
+    }
 }
 
 /// Pixel-level visual transformations to apply to the image file.
@@ -457,6 +556,40 @@ pub struct ResizeTransform {
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    fn exif(json: &str) -> FullExif {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_file_read_back_from_its_own_state_does_not_differ() {
+        let library = exif(
+            r#"{"captured_at":"2024-06-01T12:00:00.734","gps_lat":48.858370123,"gps_lng":-2.294481,
+                "gps_alt":35,"gps_accuracy_m":12.3456,"orientation":6,"camera_brand":" Canon\u0000",
+                "focal_length_mm":26.4,"f_number":1.7799,"iso_speed":0,
+                "exposure_time_num":10,"exposure_time_den":1250}"#,
+        );
+        let file = exif(
+            r#"{"captured_at":"2024-06-01T12:00:00","gps_lat":48.85837,"gps_lng":-2.29448,
+                "gps_alt":35,"gps_accuracy_m":12.35,"orientation":6,"camera_brand":"Canon",
+                "focal_length_mm":26,"f_number":1.78,"exposure_time_num":1,"exposure_time_den":125}"#,
+        );
+        assert!(library.differing_from(&file).is_empty());
+        assert!(library.differing_from(&library).is_empty());
+        let (origin, none) = (exif(r#"{"gps_lat":0,"gps_lng":0}"#), FullExif::default());
+        assert!(origin.differing_from(&none).is_empty());
+    }
+
+    #[test]
+    fn a_changed_an_added_and_a_removed_value_differ() {
+        let library = exif(r#"{"captured_at":"2024-06-01T12:00:00","iso_speed":100000}"#);
+        let file = exif(r#"{"captured_at":"2024-06-01T10:00:00","gps_lat":48.8,"gps_lng":2.3}"#);
+        assert_eq!(library.missing_from(&file), ["captured_at", "iso_speed"]);
+        assert_eq!(
+            library.differing_from(&file),
+            ["captured_at", "iso_speed", "gps_lat", "gps_lng"]
+        );
+    }
 
     /// The `file_exif` shape the 0013 migration backfills (promoted columns + flattened camera
     /// keys) must deserialize into [`FullExif`] — the column is read as `Json<FullExif>`.
