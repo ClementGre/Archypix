@@ -80,7 +80,7 @@ any argument that still holds one.
 
 **Then check the file.** ExifTool reports success when it drops a value its tag cannot take (an ISO
 above 65535), so `write_target` reads the file back and fails when a value it set is not there, within
-the tags' own rounding. That read is the `file_exif` the backend records.
+the tags' own rounding, or when one it removed still is. That read is the `file_exif` the backend records.
 
 **One capture date per file.** The untagged date names also update their same-named XMP copies
 (`xmp:CreateDate`, `exif:DateTimeOriginal`); every other copy — `photoshop:DateCreated`,

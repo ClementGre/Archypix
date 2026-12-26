@@ -49,7 +49,8 @@ imaging/metadata.rs  — read() / write_target() (feature 37), blocking. ExifToo
                        by FullExif::normalize, as edits are. Write rewrites the editable EXIF to a
                        FullExif target in one pass — every Some set, every None deleted, the IPTC and
                        differently named XMP date copies dropped — with control characters stripped
-                       from text values, then checks that the file read back holds each set value.
+                       from text values, then checks that the file read back holds each set
+                       value and no removed one.
   metadata/bmff.rs     — HEIF `irot`/`imir` (viewers ignore EXIF Orientation there): reads the primary
                        item's composition, rewrites `ipco`/`ipma` in ImageIO's encoding for the
                        primary and its thumbnails, shifts `iloc`. Sniffed from the bytes, not the MIME.

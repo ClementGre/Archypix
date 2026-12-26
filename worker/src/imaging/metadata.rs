@@ -32,7 +32,7 @@ pub fn read(path: &Path) -> Result<ExtractedExif> {
 }
 
 /// Rewrite the file's editable metadata to exactly `target` (feature 31 §3.3) and return what the
-/// file then holds. `Ok` means every value was found in it.
+/// file then holds. `Ok` means the file was found to hold every value set and none removed.
 #[instrument(skip(path, target), fields(file = ?path.file_name()))]
 pub fn write_target(path: &Path, target: &FullExif) -> Result<ExtractedExif> {
     exiftool::write_target(path, target)?;
@@ -46,14 +46,22 @@ pub fn write_target(path: &Path, target: &FullExif) -> Result<ExtractedExif> {
         }
         e => e,
     })?;
-    let missing = target.missing_from(&written.exif);
-    if !missing.is_empty() {
-        let missing = missing.join(", ");
-        return Err(WorkerError::Exif(format!(
-            "the file cannot hold the new {missing}"
-        )));
-    }
+    check_written(target, &written.exif)?;
     Ok(written)
+}
+
+/// ExifTool reports success when it drops a value or leaves one behind (feature 31 §3.3).
+fn check_written(target: &FullExif, written: &FullExif) -> Result<()> {
+    for (what, fields) in [
+        ("cannot hold the new", target.missing_from(written)),
+        ("still holds the removed", written.missing_from(target)),
+    ] {
+        if !fields.is_empty() {
+            let fields = fields.join(", ");
+            return Err(WorkerError::Exif(format!("the file {what} {fields}")));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -479,6 +487,25 @@ mod tests {
             matches!(&err, WorkerError::Exif(m) if m.ends_with("iso_speed")),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_removed_value_still_in_the_file_is_a_write_failure() {
+        let written = FullExif {
+            orientation: Some(6),
+            gps_alt: Some(12),
+            ..Default::default()
+        };
+        let target = FullExif {
+            orientation: Some(6),
+            ..Default::default()
+        };
+        let err = check_written(&target, &written).unwrap_err();
+        assert!(
+            matches!(&err, WorkerError::Exif(m) if m.ends_with("the removed gps_alt")),
+            "{err}"
+        );
+        check_written(&target, &target).unwrap();
     }
 
     /// The check on the written file must not refuse what the tags merely round.
