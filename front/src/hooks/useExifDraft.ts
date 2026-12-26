@@ -77,34 +77,6 @@ function buildSnapshotDraft(snapshot: Record<string, unknown> | null, missing: E
     }
 }
 
-/** What a file read can differ by without lacking the value: the rounding of its tags. */
-const FILE_TOLERANCE: Partial<Record<keyof ExifDraft, number>> = {
-    gps_lat: 1e-4, gps_lng: 1e-4, gps_accuracy_m: 0.1, f_number: 0.1,
-}
-
-/** The stored fields that the file does not hold; same rules as the backend's `differing_from` (feature 31 §3.5). */
-export function fieldsNotInFile(library: ExifDraft, file: ExifDraft): Set<keyof ExifDraft> {
-    const seconds = (d: ExifDraft) => d.exposure_time_num === '' && d.exposure_time_den === ''
-        ? null : Number(d.exposure_time_num) / Math.max(1, Number(d.exposure_time_den || 1))
-    const comparable = (d: ExifDraft, k: keyof ExifDraft) => {
-        if ((GPS_KEYS as readonly string[]).includes(k) && Number(d.gps_lat) === 0 && Number(d.gps_lng) === 0) return ''
-        if (k === 'captured_at') return d[k].slice(0, 19)
-        if (k === 'iso_speed' && Number(d[k]) === 0) return ''
-        if (k === 'focal_length_mm' && d[k]) return String(Math.round(Number(d[k])))
-        return d[k].trim()
-    }
-    const same = (k: keyof ExifDraft) => {
-        if (k === 'exposure_time_num' || k === 'exposure_time_den') {
-            const [a, b] = [seconds(library), seconds(file)]
-            return a === null || b === null ? a === b : Math.abs(a - b) <= 0.2 * Math.max(a, b)
-        }
-        const [a, b] = [comparable(library, k), comparable(file, k)]
-        const tolerance = FILE_TOLERANCE[k]
-        return a === b || (!!tolerance && a !== '' && b !== '' && Math.abs(Number(a) - Number(b)) <= tolerance)
-    }
-    return new Set((Object.keys(EMPTY_DRAFT) as Array<keyof ExifDraft>).filter((k) => !same(k)))
-}
-
 function buildPayload(
     draft: ExifDraft,
     initial: ExifDraft,

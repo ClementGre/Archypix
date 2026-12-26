@@ -129,6 +129,8 @@ export interface PictureDetail {
     exif_sync_status: ExifSyncStatus
     /** Last EXIF snapshot extracted from the physical file (owned rows only). */
     file_exif: Record<string, unknown> | null
+    /** Fields on which `file_exif` disagrees, beyond the rounding of the tags; `exposure_time` is one field. */
+    exif_fields_differing_from_file: string[]
     owner_username: string | null
     owner_instance_domain: string | null
     /** Creator attribution (feature 26). Resolved display: override → stored → owner default. */

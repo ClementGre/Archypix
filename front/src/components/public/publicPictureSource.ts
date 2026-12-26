@@ -26,6 +26,7 @@ function toDetail(id: string, d: PublicPictureDetail): PictureDetail {
         exif_data: (d.exif_data as Record<string, unknown>) ?? {},
         exif_sync_status: 'synced',
         file_exif: null,
+        exif_fields_differing_from_file: [],
         owner_username: null,
         owner_instance_domain: null,
         creator: d.creator,

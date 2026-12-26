@@ -12,7 +12,7 @@ import {type FieldState, FieldStateHint} from './FieldStateHint'
 import {cn, formatDuration, isAudioMime, isVideoMime} from '@/lib/utils'
 import {formatAccuracy} from '@/lib/gpsInterpolation'
 import type {ExifField, ExifSyncStatus, PictureDetail} from '@/lib/types'
-import {type ExifDraft, fieldsNotInFile, GPS_KEYS, type useExifDraft} from '@/hooks/useExifDraft'
+import {type ExifDraft, GPS_KEYS, type useExifDraft} from '@/hooks/useExifDraft'
 
 /** A read-only metadata row (label + value), matching the editable rows' layout. */
 export function ReadOnlyRow({label, value}: { label: string; value: string }) {
@@ -301,9 +301,8 @@ export function ExifInlineEditor({
     const canEdit = true
 
     // `synced` with a difference is an edit wrongly taken for written: same state for its owner (feature 31 §3.5).
-    const notInFile = fieldsNotInFile(initialDraft, fileDraft)
     const writeFailed = owned && (picture.exif_sync_status === 'write_failed'
-        || (picture.exif_sync_status === 'synced' && hasFileSnapshot && !isMedia && notInFile.size > 0))
+        || (picture.exif_sync_status === 'synced' && !isMedia && picture.exif_fields_differing_from_file.length > 0))
     const syncLabel = SYNC_BADGE[writeFailed ? 'write_failed' : picture.exif_sync_status]
     // "We never read this file" (feature 33 §4.2): edits are allowed and repair the row, and a
     // re-extract can settle it. Unlike `unsupported_file`, offering a retry here is not a lie.
@@ -311,6 +310,10 @@ export function ExifInlineEditor({
 
     const dirty = (k: keyof ExifDraft) => draft[k] !== initialDraft[k]
     const isOverridden = (...keys: Array<keyof ExifDraft>) => !owned && keys.some((k) => overriddenKeys.has(k))
+    // Without a snapshot nothing is known to be in the file: every stored value counts.
+    const differsFromFile = (k: keyof ExifDraft) => hasFileSnapshot
+        ? picture.exif_fields_differing_from_file.includes(k.replace(/^exposure_time_(num|den)$/, 'exposure_time'))
+        : initialDraft[k] !== ''
     /**
      * The annotation a row carries, if any: a recipient's local override, or (owned)
      * a value that never reached the file. Rendered as a tint + hover popup rather than an inline
@@ -324,7 +327,7 @@ export function ExifInlineEditor({
                 onRevert: () => removeOverride(...(keys as ExifField[])),
             }
         }
-        if (writeFailed && keys.some((k) => notInFile.has(k))) {
+        if (writeFailed && keys.some(differsFromFile)) {
             return {
                 tone: 'diff',
                 reference: keys.map((k) => fileDraft[k]).filter(Boolean).join(', '),

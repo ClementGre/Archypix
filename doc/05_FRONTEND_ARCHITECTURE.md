@@ -792,10 +792,10 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   on unsaved changes, **write error** when the file sync failed permanently, or **overridden** when a received picture has sticky overrides. Per-field
   annotations are a **background tint + hover popup** (`FieldStateHint`), not inline badges — the rows are narrow and a badge pushed the value out of
   the panel: amber for a recipient override (popup shows the owner's value from `exif_origin`), red for an owned field whose stored value never
-  reached the file (popup shows `file_exif`'s value; owned `write_failed`, or `synced` with a difference: `fieldsNotInFile`, feature 31 §3.5, which shows the same badge and actions). Each popup carries the matching revert, and **both reverts are
+  reached the file (popup shows `file_exif`'s value; owned `write_failed`, or `synced` with a difference: feature 31 §3.5, which shows the same badge and actions). Each popup carries the matching revert, and **both reverts are
   draft-only** — the field flips to the reference value and counts as dirty, persisted by Save (an override removal travels as `clear`, a file revert
-  as an ordinary `set`); typing in the field again cancels a queued override removal. The mismatch against `file_exif` allows for the rounding of the tags, with
-  the backend's rules (a round-trip drifts, and an exact compare would flag every coordinate). The sync badge has one label per state (feature 33 §11: `extracting` → "reading metadata",
+  as an ordinary `set`); typing in the field again cancels a queued override removal. The mismatch against `file_exif` is the backend's
+  (`exif_fields_differing_from_file`), which allows for the rounding of the tags. The sync badge has one label per state (feature 33 §11: `extracting` → "reading metadata",
   `extract_failed` → "metadata unread", `unsupported_mime` → "n/a", `unsupported_file` → "unreadable",
   `pending_job_creation` → "pending") — never a raw enum; a row in `extract_failed` also offers
   **Re-extract** (`POST /exif/reextract`), which reads the file into the row rather than writing the
