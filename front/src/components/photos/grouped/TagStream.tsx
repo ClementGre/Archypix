@@ -3,7 +3,7 @@
 // view mode, grouping and placement — which is what makes the rule work identically at the root, at
 // `Era`, and at `Era/2026/Vietnam` with no special cases.
 
-import {type CSSProperties, type ReactNode, useEffect, useMemo, useRef} from 'react'
+import {type ReactNode, useEffect, useMemo, useRef} from 'react'
 import {AlertCircle, ChevronRight, Hash, ImageOff, Loader2} from 'lucide-react'
 import {apiErrorMessage} from '@/api/client'
 import {usePictures} from '@/hooks/usePictures'
@@ -29,28 +29,20 @@ import type {PictureFilters, PictureListItem, TagTileShape, TagViewMode} from '@
 import {useRegisterSection} from './GroupedGridContext'
 import {PhotoCards, useFixTargetDetail, useGridVariant} from './PhotoCards'
 import {OpenTagButton, SubtagBlock} from './SubtagBlock'
-import {cn, formatRange} from '@/lib/utils'
+import {formatRange} from '@/lib/utils'
 
 /** Blocks placed once before the first section (`top`); `-1` keeps them ahead of it in order (§8). */
 const TOP_BLOCKS = -1
 
-/** Every sticky header is this tall (`h-7`), so a nested one can offset itself by its ancestors' heights. */
+/** Every sticky header is this tall, so a nested one can offset itself by its ancestors' heights. */
 const HEADER_H = 28
 
-/** From md, headers stack below their ancestors'. Below it they all pin at the same place, deeper ones
- *  covering their ancestors, so only the innermost shows (hence its trail, and one shared height). */
-const PINNED = 'sticky top-[calc(var(--sticky-base,0px)+var(--pin-top))] z-(--pin-z) h-7 max-md:top-(--sticky-base) max-md:z-(--pin-depth) max-md:h-11'
-
-const pin = (stickyTop: number) => {
-    const depth = stickyTop / HEADER_H
-    return {'--pin-top': `${stickyTop}px`, '--pin-z': Math.max(1, 30 - depth), '--pin-depth': depth + 1} as CSSProperties
-}
-
-/** The expanded tags a pinned header sits in, shown where it covers theirs (below md). */
-function Trail({names}: { names: string[] }) {
-    if (!names.length) return null
-    return <span className="min-w-0 shrink-[4] truncate font-normal text-muted-foreground md:hidden">{names.join(' / ')} /</span>
-}
+/** Pins a header below its ancestors' headers, offset by `--sticky-base` (the app bar where the document
+ *  scrolls, set by `PhotoGrid`). Outermost on top; deeper ones slide *under* their ancestors. */
+const pin = (stickyTop: number) => ({
+    top: `calc(var(--sticky-base, 0px) + ${stickyTop}px)`,
+    zIndex: Math.max(1, 30 - stickyTop / HEADER_H),
+})
 
 /** What every level of the recursion carries down unchanged. */
 export interface StreamContext {
@@ -77,13 +69,9 @@ export interface TagStreamProps extends StreamContext {
     gated?: boolean
     /** Where this level's sticky headers pin, below the headers of every level above it. */
     stickyTop?: number
-    /** Names of the tags expanded around this level, outermost first. */
-    trail?: string[]
 }
 
-const NO_TRAIL: string[] = []
-
-export function TagStream({path, node, order, modeOverride, groupingOverride, gated, stickyTop = 0, trail = NO_TRAIL, ...ctx}: TagStreamProps) {
+export function TagStream({path, node, order, modeOverride, groupingOverride, gated, stickyTop = 0, ...ctx}: TagStreamProps) {
     const {trash, bucketCtx, base, hideCounts} = ctx
     const {params} = useGalleryParams()
     const {tree, metaByPath} = useTagTree(trash)
@@ -171,7 +159,7 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
         <>
             {topBlocks.length > 0 && (
                 <Blocks blocks={topBlocks} order={[...order, TOP_BLOCKS]} autoExpand={autoExpand}
-                        shape={shape} stickyTop={stickyTop} trail={trail} ctx={inner}/>
+                        shape={shape} stickyTop={stickyTop} ctx={inner}/>
             )}
             {lastLoaded < 0 && sentinel}
             {sections.flatMap((section, i) => [
@@ -182,7 +170,6 @@ export function TagStream({path, node, order, modeOverride, groupingOverride, ga
                     settled={!q.hasNextPage && !q.isFetching}
                     order={[...order, i]}
                     stickyTop={stickyTop}
-                    trail={trail}
                     blocks={inSections ? dated.filter((c) => bucketKeyOf(c).key === section.key) : []}
                     sectionKey={`${path}::${section.key}`}
                     fetchNextPage={q.fetchNextPage}
@@ -240,7 +227,7 @@ function Notice({icon: Icon, big, children}: {
 }) {
     if (!big) {
         return (
-            <p className="flex items-center gap-1.5 px-1 py-3 text-xs max-md:px-2 text-muted-foreground">
+            <p className="flex items-center gap-1.5 px-1 py-3 text-xs text-muted-foreground">
                 <Icon className="h-3.5 w-3.5 shrink-0"/>
                 {children}
             </p>
@@ -280,7 +267,6 @@ function Blocks({
                     autoExpand,
                     shape,
                     stickyTop,
-                    trail,
                     ctx,
                 }: {
     blocks: TagNode[]
@@ -289,7 +275,6 @@ function Blocks({
     /** The parent's `children_shape`. */
     shape: TagTileShape
     stickyTop: number
-    trail: string[]
     ctx: StreamContext
 }) {
     const {update} = useGalleryParams()
@@ -329,7 +314,6 @@ function Blocks({
                         child={child}
                         order={[...order, j]}
                         stickyTop={stickyTop}
-                        trail={trail}
                         ctx={ctx}
                         onCollapse={() => setExpanded(child.path, false)}
                         onOpen={() => open(child.path)}
@@ -341,11 +325,10 @@ function Blocks({
 }
 
 /** The expanded block: the same card widened to full width, with its stream inside it (§5). */
-function ExpandedChild({child, order, stickyTop, trail, ctx, onCollapse, onOpen}: {
+function ExpandedChild({child, order, stickyTop, ctx, onCollapse, onOpen}: {
     child: TagNode
     order: number[]
     stickyTop: number
-    trail: string[]
     ctx: StreamContext
     onCollapse: () => void
     onOpen: () => void
@@ -362,12 +345,12 @@ function ExpandedChild({child, order, stickyTop, trail, ctx, onCollapse, onOpen}
 
     return (
         // No `overflow-hidden`: it would make this card the scrollport of its own sticky headers,
-        // which then never pin. The header rounds its own top corners instead.
-        // Below md its side borders *are* the grid gutter, so nesting never insets (doc/05 §8).
-        <section className="group/block relative rounded-[3px] border max-md:-mx-grid max-md:rounded-none max-md:border-x-(length:--spacing-grid) max-md:bg-background"
+        // which then never pin. The header rounds its own top corners instead,
+        // or `clip` does on phones, so that photos do not show past a pinned header's corners.
+        <section className="group/block relative rounded-[3px] border max-md:overflow-clip"
                  style={accent ? {borderColor: `${accent}80`} : undefined}>
             <div
-                className={cn(PINNED, 'flex items-center gap-1.5 rounded-t-[2px] border-b bg-background pr-1 max-md:-mx-grid max-md:rounded-none max-md:pr-0')}
+                className="sticky flex h-7 items-center gap-1.5 rounded-t-[2px] border-b bg-background pr-1 max-md:rounded-none"
                 style={{
                     ...pin(stickyTop),
                     backgroundImage: `linear-gradient(${tint}, ${tint})`,
@@ -384,10 +367,7 @@ function ExpandedChild({child, order, stickyTop, trail, ctx, onCollapse, onOpen}
                     ) : (
                         <Hash className="h-3 w-3 shrink-0 opacity-70"/>
                     )}
-                    <span className="flex min-w-0 gap-1 text-xs font-medium">
-                        <Trail names={trail}/>
-                        <span className="truncate">{child.name}</span>
-                    </span>
+                    <span className="truncate text-xs font-medium">{child.name}</span>
                     <span className="min-w-0 truncate text-[10px] text-muted-foreground">
                         {range}
                         {range && !ctx.hideCounts && ' · '}
@@ -397,9 +377,9 @@ function ExpandedChild({child, order, stickyTop, trail, ctx, onCollapse, onOpen}
                 </button>
                 <OpenTagButton onOpen={onOpen} name={child.name}/>
             </div>
-            <div className="p-1.5 max-md:px-0 max-md:py-grid-gap md:[--stream-pad:--spacing(1.5)]">
+            <div className="p-grid-card [--stream-pad:var(--spacing-grid-card)]">
                 <TagStream path={child.path} node={child} order={order} gated
-                           stickyTop={stickyTop + HEADER_H} trail={[...trail, child.name]} {...ctx} />
+                           stickyTop={stickyTop + HEADER_H} {...ctx} />
             </div>
         </section>
     )
@@ -412,7 +392,6 @@ function GroupSection({
                           settled,
                           order,
                           stickyTop,
-                          trail,
                           blocks,
                           sectionKey,
                           fetchNextPage,
@@ -428,7 +407,6 @@ function GroupSection({
     settled: boolean
     order: number[]
     stickyTop: number
-    trail: string[]
     blocks: TagNode[]
     sectionKey: string
     fetchNextPage: () => void
@@ -450,12 +428,9 @@ function GroupSection({
             {showHeader && (
                 // Opaque, full-bleed, and no margin — each of the three is a way for the page to show
                 // through around a pinned header.
-                <h4 className={cn(PINNED, '-mx-(--stream-pad) flex items-center gap-2 border-b border-border/60 bg-background px-(--stream-pad) text-xs font-medium max-md:px-2')}
+                <h4 className="sticky -mx-(--stream-pad) flex h-7 items-center gap-2 border-b border-border/60 bg-background px-(--stream-pad) text-xs font-medium max-md:px-2"
                     style={pin(stickyTop)}>
-                    <span className="flex min-w-0 gap-1">
-                        <Trail names={trail}/>
-                        <span className="shrink-0">{section.label}</span>
-                    </span>
+                    <span>{section.label}</span>
                     {settled && section.items.length > 0 && (
                         <span className="text-[10px] font-normal text-muted-foreground">{section.items.length}</span>
                     )}
@@ -463,7 +438,7 @@ function GroupSection({
             )}
             {blocks.length > 0 && (
                 <Blocks blocks={blocks} order={[...order, 0]} autoExpand={autoExpand} shape={shape}
-                        stickyTop={stickyTop + (showHeader ? HEADER_H : 0)} trail={trail} ctx={ctx}/>
+                        stickyTop={stickyTop + (showHeader ? HEADER_H : 0)} ctx={ctx}/>
             )}
             <ul className="m-0 flex list-none flex-wrap content-start gap-grid-gap p-0 select-none">
                 <PhotoCards items={section.items} sourceTag={sourceTag}/>

@@ -755,18 +755,16 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   accumulated offset of the levels above it, so a nested date header pins directly under its tag's header instead of over it (z-index decreases
   with depth so a deeper one slides *under*). Three separate things let the page show through around a pinned header, and all three are handled:
   spacing between sections is a flex `gap`, never a margin (a margin offsets where a sticky element pins); every header is opaque; and each header
-  **bleeds** out of the horizontal padding it sits in — the grid's gutter, or an expanded card's `p-1.5` for the stream nested in it, both exposed as `--stream-pad` — by negative
+  **bleeds** out of the horizontal padding it sits in — the grid's gutter, or an expanded card's `--spacing-grid-card` for the stream nested in it, both exposed as `--stream-pad` — by negative
   inline margins, so the background spans edge to edge while the text stays aligned with the rows below. That padding is a wrapper *inside* the scroll
   container rather than on it, so the vertical half scrolls away under a pinned header instead of holding it off the top. An expanded card carries no
-  `overflow-hidden`, which would make it the scrollport of its own sticky headers; it rounds the header's top corners instead. Block headers are
+  `overflow-hidden`, which would make it the scrollport of its own sticky headers; it rounds the header's top corners instead (`overflow: clip` below `md`, which does not affect pinning). Block headers are
   tinted with the tag's own colour over an opaque base, so the tint says which tag the rows below belong to. Below `md` the document scrolls under
   the sticky `TopBar`, so the grid content offsets every pin by `--sticky-base` (the bar's `--spacing-topbar`) and is `isolate`d, keeping the
-  headers' z-indexes beneath the bar. There the headers do not stack: they are all 44 px tall and pin at the same place, a deeper one *over* its
-  ancestors, so only the innermost shows; it names the tags around it (`Trail`).
+  headers' z-indexes beneath the bar.
 - **Gutter:** `--spacing-grid` / `--spacing-grid-gap` (`index.css`) are the grid's side padding and tile gap in every photo grid (gallery, model
-  members, public album): 12 px / 6 px, and 2 px / 2 px below `md`. There an expanded card adds no inset: it bleeds over the gutter and its side
-  borders *are* the gutter, so pictures keep the same width at any depth and the edge line takes the innermost open tag's colour. The selection
-  ring drops its offset below `md` to fit in those 2 px.
+  members, public album): 12 px / 6 px, and 2 px / 2 px below `md`. `--spacing-grid-card` is an expanded card's padding: 6 px, and 3 px below `md`, so a level costs
+  4 px a side there with its border. The blocks are the same on both. The selection ring drops its offset below `md` to fit in the gutter.
 - **Laziness:** a collapsed block costs zero requests; an expanded child mounts its own infinite query only once `useInView` says it is near the
   viewport, and each stream carries its own pagination sentinel so a nested section advances its own query — placed after the last section holding loaded photos, since `in_sections` can merge block-only sections past it.
 - `grouped/GroupedGridContext` is what keeps selection coherent across all that: every mounted section registers
