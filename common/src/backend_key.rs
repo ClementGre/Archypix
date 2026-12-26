@@ -2,9 +2,8 @@
 //! fleet holds the shared secret; this one is its own, and the resolver only ever sees the public half.
 
 use crate::auth::AuthError;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use chrono::Utc;
-use ed25519_dalek::SigningKey;
-use ed25519_dalek::pkcs8::EncodePrivateKey;
 use jsonwebtoken::errors::{Error, ErrorKind};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
@@ -37,11 +36,11 @@ impl BackendKey {
             .chain_update(b"archypix-resolver-push:")
             .chain_update(jwt_secret)
             .finalize();
-        let key = SigningKey::from_bytes(&seed.into());
-        let der = key.to_pkcs8_der().map_err(|_| invalid())?;
+        let key = Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| invalid())?;
+        let der = key.to_pkcs8().map_err(|_| invalid())?;
         Ok(Self {
-            private: EncodingKey::from_ed_der(der.as_bytes()),
-            public: hex(key.verifying_key().as_bytes()),
+            private: EncodingKey::from_ed_der(der.as_ref()),
+            public: hex(key.public_key().as_ref()),
         })
     }
 
@@ -90,6 +89,23 @@ mod tests {
         assert_eq!(BackendKey::derive("secret-one").unwrap().public, key.public);
         assert_ne!(BackendKey::derive("secret-two").unwrap().public, key.public);
         assert!(verify_proof(&token, "other.com").is_err());
+    }
+
+    /// Resolvers remember these keys: the same secret must give the same one in every version.
+    #[test]
+    fn the_key_of_a_secret_never_changes() {
+        for (secret, public) in [
+            (
+                "secret-one",
+                "4d4ae84cbec670c8214fbd372982d26b31b42a50036bf31574fb29c3f00e6643",
+            ),
+            (
+                "0123456789abcdef0123456789abcdef",
+                "e1479c4f7f07f59416f7330d33a12ac09e4e29da68406dc1eec4fd625aac5f09",
+            ),
+        ] {
+            assert_eq!(BackendKey::derive(secret).unwrap().public, public);
+        }
     }
 
     /// Naming another backend's key does not make its signature.

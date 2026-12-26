@@ -6,7 +6,7 @@ use crate::common::federation::{seed_backend_url, user_jwt};
 use crate::common::{self, InMemoryCache, MockStorage};
 use crate::{body_json, post_no_auth};
 
-use archypix_back::infra::settings::{keys, test_settings_with};
+use archypix_back::infra::settings::test_settings_with;
 use archypix_back::repository::picture::PictureRepository;
 use archypix_back::repository::user_storage::UserStorageRepository;
 use archypix_back::services::pictures::{self, PictureVariant};

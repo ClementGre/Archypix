@@ -20,7 +20,7 @@ async-trait = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
-jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
 strum = { version = "0.26", features = ["derive"] }
 rand = { version = "0.10", features = ["std"] }
 sha2 = "0.10"

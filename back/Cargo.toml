@@ -26,11 +26,11 @@ thiserror = "2.0.18"
 uuid = { version = "1.0", features = ["v4", "serde"] }
 chrono = { version = "0.4.44", features = ["serde"] }
 dotenvy = "0.15.7"
-jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
 rand = { version = "0.10", features = ["std"] }
 bb8-redis = "0.26.0"
-aws-config = "1.5"
-aws-sdk-s3 = "1.64"
+aws-config = { version = "1.15", default-features = false, features = ["default-https-client", "rt-tokio"] }
+aws-sdk-s3 = { version = "1.167", default-features = false, features = ["default-https-client", "http-1x", "rt-tokio"] }
 md5 = "0.7"
 base64 = "0.22"
 http = "1"
