@@ -161,6 +161,29 @@ export async function recheckExif(client: AxiosInstance, scope: RecheckScope): P
     return data
 }
 
+/** A picture marked in sync whose file lacks an edit (feature 31 §3.5); `fields` are names, never values. */
+export interface UnwrittenEdit {
+    picture_id: string
+    owner_id: string
+    owner_username: string
+    mime_type: string | null
+    fields: string[]
+}
+
+export async function listUnwrittenEdits(client: AxiosInstance, params: { limit: number; offset: number }): Promise<{
+    total: number
+    pictures: UnwrittenEdit[]
+}> {
+    const {data} = await client.get('/api/admin/pictures/unwritten-edits', {params})
+    return data
+}
+
+/** Queue the library's metadata of all of them to be written to their files. */
+export async function writeUnwrittenEdits(client: AxiosInstance): Promise<{ queued: number }> {
+    const {data} = await client.post('/api/admin/pictures/unwritten-edits/write')
+    return data
+}
+
 /** Set every `failed` picture back to pending ML analysis (feature 40 §5.3). */
 export async function retryMl(client: AxiosInstance): Promise<{ reset: number }> {
     const {data} = await client.post('/api/admin/pictures/retry-ml')

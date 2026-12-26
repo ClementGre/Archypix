@@ -168,6 +168,7 @@ export const queryKeys = {
     adminUserStorageAudit: (id: string) => ['admin', 'users', id, 'storage-audit'] as const,
     adminJobs: (params?: unknown) => ['admin', 'jobs', params] as const,
     adminStaleJobs: () => ['admin', 'jobs', 'stale'] as const,
+    adminUnwrittenEdits: () => ['admin', 'pictures', 'unwritten-edits'] as const,
     adminErroredShares: () => ['admin', 'shares', 'errored'] as const,
     adminFederationInstances: () => ['admin', 'federation', 'instances'] as const,
     adminRateLimits: () => ['admin', 'rate-limits'] as const,

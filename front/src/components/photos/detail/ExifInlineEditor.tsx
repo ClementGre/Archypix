@@ -12,7 +12,7 @@ import {type FieldState, FieldStateHint} from './FieldStateHint'
 import {cn, formatDuration, isAudioMime, isVideoMime} from '@/lib/utils'
 import {formatAccuracy} from '@/lib/gpsInterpolation'
 import type {ExifField, ExifSyncStatus, PictureDetail} from '@/lib/types'
-import {type ExifDraft, GPS_KEYS, type useExifDraft} from '@/hooks/useExifDraft'
+import {type ExifDraft, fieldsNotInFile, GPS_KEYS, type useExifDraft} from '@/hooks/useExifDraft'
 
 /** A read-only metadata row (label + value), matching the editable rows' layout. */
 export function ReadOnlyRow({label, value}: { label: string; value: string }) {
@@ -300,30 +300,19 @@ export function ExifInlineEditor({
     // recipient-local override.
     const canEdit = true
 
-    const syncLabel = SYNC_BADGE[picture.exif_sync_status]
-    const writeFailed = owned && picture.exif_sync_status === 'write_failed'
+    // `synced` with a difference is an edit wrongly taken for written: same state for its owner (feature 31 §3.5).
+    const notInFile = fieldsNotInFile(initialDraft, fileDraft)
+    const writeFailed = owned && (picture.exif_sync_status === 'write_failed'
+        || (picture.exif_sync_status === 'synced' && hasFileSnapshot && !isMedia && notInFile.size > 0))
+    const syncLabel = SYNC_BADGE[writeFailed ? 'write_failed' : picture.exif_sync_status]
     // "We never read this file" (feature 33 §4.2): edits are allowed and repair the row, and a
     // re-extract can settle it. Unlike `unsupported_file`, offering a retry here is not a lie.
     const extractFailed = owned && picture.exif_sync_status === 'extract_failed'
-    const fileExif = (picture.file_exif ?? {}) as Record<string, unknown>
 
     const dirty = (k: keyof ExifDraft) => draft[k] !== initialDraft[k]
     const isOverridden = (...keys: Array<keyof ExifDraft>) => !owned && keys.some((k) => overriddenKeys.has(k))
-    // A field whose stored value no longer matches the file (feature 31 §8). Numbers are compared
-    // with a tolerance: EXIF keeps GPS and exposure as rationals, so a round-trip drifts slightly
-    // and an exact string compare would badge every coordinate as different.
-    const differsFromFile = (k: keyof ExifDraft) => {
-        const dbv = initialDraft[k]
-        const fv = fileExif[k]
-        const fvs = fv == null ? '' : String(fv)
-        if (dbv === fvs) return false
-        const a = Number(dbv)
-        const b = Number(fvs)
-        if (dbv !== '' && fvs !== '' && !isNaN(a) && !isNaN(b)) return Math.abs(a - b) > 1e-5
-        return true
-    }
     /**
-     * The annotation a row carries, if any: a recipient's local override, or (owned, `write_failed`)
+     * The annotation a row carries, if any: a recipient's local override, or (owned)
      * a value that never reached the file. Rendered as a tint + hover popup rather than an inline
      * badge — these rows are narrow and a badge pushed the value out of the panel.
      */
@@ -335,7 +324,7 @@ export function ExifInlineEditor({
                 onRevert: () => removeOverride(...(keys as ExifField[])),
             }
         }
-        if (writeFailed && keys.some(differsFromFile)) {
+        if (writeFailed && keys.some((k) => notInFile.has(k))) {
             return {
                 tone: 'diff',
                 reference: keys.map((k) => fileDraft[k]).filter(Boolean).join(', '),
@@ -396,7 +385,7 @@ export function ExifInlineEditor({
                                         || picture.exif_sync_status === 'pending_job_creation'
                                         || picture.exif_sync_status === 'extracting')
                                         ? 'border-yellow-500 text-yellow-500'
-                                        : owned && picture.exif_sync_status === 'write_failed'
+                                        : writeFailed
                                             ? 'border-red-500 text-red-500'
                                             : extractFailed
                                                 ? 'border-amber-500 text-amber-500'
@@ -431,6 +420,7 @@ export function ExifInlineEditor({
                                 className="h-6 px-2 text-[10px]"
                                 onClick={retrySync}
                                 disabled={retrying || reverting}
+                                title="Write these values to the file again"
                             >
                                 Retry
                             </Button>

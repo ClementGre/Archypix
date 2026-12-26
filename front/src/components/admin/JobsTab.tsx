@@ -1,8 +1,8 @@
 import {useState} from 'react'
-import {useMutation} from '@tanstack/react-query'
-import {AlertTriangle, FileSearch, Loader2, RefreshCw, RotateCcw, Sparkles, XCircle} from 'lucide-react'
+import {useMutation, useQueryClient} from '@tanstack/react-query'
+import {AlertTriangle, FilePen, FileSearch, Loader2, RefreshCw, RotateCcw, Sparkles, XCircle} from 'lucide-react'
 import {toast} from 'sonner'
-import {reanalyzeMl, type RecheckScope, recheckExif, regenerateThumbnails, retryMl} from '@/api/admin'
+import {reanalyzeMl, type RecheckScope, recheckExif, regenerateThumbnails, retryMl, writeUnwrittenEdits} from '@/api/admin'
 import {useAdminClient} from '@/api/adminClient'
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table'
 import {Button} from '@/components/ui/button'
@@ -11,8 +11,10 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/c
 import {Skeleton} from '@/components/ui/skeleton'
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {ConfirmDialog} from '@/components/common/ConfirmDialog'
-import {useAdminJobMutations, useAdminJobs, useStaleJobs} from '@/hooks/useAdmin'
+import {useAdminJobMutations, useAdminJobs, useStaleJobs, useUnwrittenEdits} from '@/hooks/useAdmin'
 import {apiErrorMessage} from '@/api/client'
+import {queryKeys} from '@/lib/constants'
+import {fieldLabel} from '@/lib/predicate'
 import type {AdminJobResponse, JobStatus, JobType} from '@/lib/types'
 
 const JOB_STATUS_COLORS: Record<JobStatus, string> = {
@@ -287,7 +289,7 @@ function RecheckExifPanel() {
                 <h3 className="text-sm font-medium">Re-read EXIF from files</h3>
                 <p className="text-xs text-muted-foreground">
                     Re-extracts metadata from the stored originals. Pictures with an edit not yet written to the file
-                    are skipped, so no edit is lost, and pictures that already have thumbnails keep them.
+                    are skipped, those listed below included, so no edit is lost, and pictures that already have thumbnails keep them.
                 </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -317,6 +319,97 @@ function RecheckExifPanel() {
         </div>
     )
 }
+
+const UNWRITTEN_PAGE = 50
+
+/** Pictures marked in sync whose file lacks an edit (feature 31 §3.5). */
+function UnwrittenEditsPanel() {
+    const [offset, setOffset] = useState(0)
+    const {client} = useAdminClient()
+    const queryClient = useQueryClient()
+    const {data, error, isFetching} = useUnwrittenEdits({limit: UNWRITTEN_PAGE, offset})
+    const write = useMutation({
+        mutationFn: () => writeUnwrittenEdits(client),
+        onSuccess: (r) => {
+            toast.success(`${countPictures(r.queued)} queued`, {description: 'The files are written in the background.'})
+            setOffset(0)
+            void queryClient.invalidateQueries({queryKey: queryKeys.adminUnwrittenEdits()})
+        },
+        onError: (e: unknown) => toast.error('Could not write the edits', {description: apiErrorMessage(e)}),
+    })
+    const total = data?.total ?? 0
+    return (
+        <div className="space-y-3 rounded-md border border-border p-4">
+            <div>
+                <h3 className="text-sm font-medium">Edits that never reached the photo file</h3>
+                <p className="text-xs text-muted-foreground">
+                    These pictures are marked as in sync, but their file lacks a change made in the library, such as a
+                    corrected date or place. The library shows the right values; the file, and so a download, does not.
+                </p>
+            </div>
+            {error ? (
+                <p className="text-sm text-destructive">{apiErrorMessage(error)}</p>
+            ) : !data ? (
+                <Skeleton className="h-4 w-48"/>
+            ) : total === 0 ? (
+                <p className="text-sm text-muted-foreground">None: every edit is in its file.</p>
+            ) : (
+                <>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <span className="text-sm font-medium">{countPictures(total)}</span>
+                        <ConfirmDialog
+                            trigger={
+                                <Button variant="outline" size="sm" className="gap-1.5" disabled={write.isPending}>
+                                    {write.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <FilePen className="h-3.5 w-3.5"/>}
+                                    Write to the files
+                                </Button>
+                            }
+                            title={`Write the edits of ${countPictures(total)}?`}
+                            description="The library's metadata replaces that of each file, for every user, in the background. Where a file format cannot hold a value, its owner sees a write error on the picture."
+                            confirmLabel="Write to the files"
+                            onConfirm={() => write.mutate()}
+                        />
+                    </div>
+                    <div className="max-h-96 overflow-y-auto rounded-md border">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Owner</TableHead>
+                                    <TableHead>Not in the file</TableHead>
+                                    <TableHead>Type</TableHead>
+                                    <TableHead>Picture ID</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {data.pictures.map((p) => (
+                                    <TableRow key={p.picture_id}>
+                                        <TableCell className="font-mono text-xs">{p.owner_username}</TableCell>
+                                        <TableCell className="min-w-40 text-xs">{p.fields.map((f) => f === 'gps_accuracy_m' ? 'GPS accuracy' : fieldLabel(f)).join(', ')}</TableCell>
+                                        <TableCell className="text-xs text-muted-foreground">{p.mime_type ?? '—'}</TableCell>
+                                        <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">{p.picture_id}</TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </div>
+                    {(offset > 0 || total > UNWRITTEN_PAGE) && (
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <Button variant="outline" size="sm" disabled={offset === 0 || isFetching}
+                                    onClick={() => setOffset(offset - UNWRITTEN_PAGE)}>Previous</Button>
+                            <Button variant="outline" size="sm" disabled={offset + UNWRITTEN_PAGE >= total || isFetching}
+                                    onClick={() => setOffset(offset + UNWRITTEN_PAGE)}>Next</Button>
+                            <span className="tabular-nums">
+                                {Math.min(offset + 1, total)}–{Math.min(offset + UNWRITTEN_PAGE, total)} of {total}
+                            </span>
+                        </div>
+                    )}
+                </>
+            )}
+        </div>
+    )
+}
+
+const countPictures = (n: number) => `${n} picture${n !== 1 ? 's' : ''}`
 
 /** ML analysis retry and full re-analysis (feature 40 §5.3). */
 function MlAnalysisPanel() {
@@ -371,6 +464,7 @@ export function JobsTab() {
         <div className="space-y-4">
             <RegenPanel/>
             <RecheckExifPanel/>
+            <UnwrittenEditsPanel/>
             <MlAnalysisPanel/>
             <Tabs defaultValue="all">
                 <TabsList>

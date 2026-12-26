@@ -23,7 +23,7 @@ const TONE = {
     diff: {
         tint: 'bg-red-500/15 hover:bg-red-500/25',
         title: 'Not written to the file',
-        body: 'Writing this picture\'s metadata to its file failed permanently, so the stored value never reached the file. Retry the sync, or revert the field to what the file actually holds.',
+        body: 'This value is in your library but never reached the picture\'s file. Retry the sync, or revert the field to what the file actually holds.',
         referenceLabel: 'Value in the file',
         action: 'Revert to the file value',
     },

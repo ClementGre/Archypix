@@ -77,7 +77,8 @@ write of the latest state, and the completion handler knows exactly which state 
 **At completion.**
 
 1. The worker rewrote the file to `target`, read the file back, checked that every value it set is
-   there (within the tags' rounding; otherwise the write failed), and returned that read-back.
+   there (within the tags' rounding) and every value it removed is gone (otherwise the write
+   failed), and returned that read-back.
 2. The backend stores the read-back in `file_exif`.
 3. It compares the **DB row** against the **job's target**:
    - equal → `synced`;
@@ -184,6 +185,7 @@ never lost.
 ## 8. Implementation Status
 
 - [x] Edits taken for written: listed and written again by an admin, spared by every re-read (§3.5).
+- [x] Frontend: admin list and button (*Jobs*); Retry / Revert on the owner's picture (§3.5).
 - [x] Migration: `file_exif` + `write_failed`, with a backfill for already-synced rows.
 - [x] `PictureRepository`: `file_exif` in every read, `update_from_worker` (extraction),
       `set_file_exif` (read-back); revert reuses `write_exif_snapshot`.

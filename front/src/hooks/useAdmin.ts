@@ -1,4 +1,4 @@
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
+import {keepPreviousData, useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {
     cancelJob,
     createAdminUser,
@@ -22,6 +22,7 @@ import {
     listAdminUsers,
     listFederationInstances,
     type ListJobsParams,
+    listUnwrittenEdits,
     patchAdminSetting,
     resetAdminSetting,
     resetJob,
@@ -123,6 +124,15 @@ export function useStaleJobs() {
         queryKey: [...queryKeys.adminStaleJobs(), scope],
         queryFn: () => getStaleJobs(client),
         refetchInterval: 15_000,
+    })
+}
+
+export function useUnwrittenEdits(params: Parameters<typeof listUnwrittenEdits>[1]) {
+    const {client, scope} = useAdminClient()
+    return useQuery({
+        queryKey: [...queryKeys.adminUnwrittenEdits(), scope, params],
+        queryFn: () => listUnwrittenEdits(client, params),
+        placeholderData: keepPreviousData,
     })
 }
 

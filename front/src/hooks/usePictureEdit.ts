@@ -13,7 +13,7 @@ import {
     setCreator,
     trashPicture,
 } from '@/api/pictures'
-import {apiErrorMessage} from '@/api/client'
+import {apiErrorMessage, errorStatus} from '@/api/client'
 import {invalidatePictures, invalidatePicturesAndTags, invalidateStorageDebounced, invalidateTags, removePicturesFromLists,} from '@/lib/invalidation'
 import {queryKeys} from '@/lib/constants'
 import type {CreatorEditMode, EditPictureResponse, ExifEditMode, ExifField, ExifOverrides, PictureDetail, SetCreatorResponse} from '@/lib/types'
@@ -111,7 +111,11 @@ export function useReextractExif(pictureId: string) {
             }
         },
         onError: (error: unknown) => {
-            toast.error('Could not re-extract EXIF', {description: apiErrorMessage(error)})
+            toast.error('Could not re-extract EXIF', {
+                description: errorStatus(error) === 409
+                    ? 'The file is already being read, or it lacks an edit of yours that reading it would undo: write the edit to the file or revert it first.'
+                    : apiErrorMessage(error),
+            })
         },
     })
     return {mutation, extracting}

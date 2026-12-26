@@ -652,7 +652,7 @@ excludes; `drop` is a name + assign-tags inbox editor, created with `trashedDupl
 tagging-service gates and keep-list.
 
 **`admin/`** (backend `/admin` + shared) — `OverviewTab` (stats, health, consistency, **ML analysis** card from `/admin/ml`)/`UsersTab` (edit dialog: role, quota, set new password)/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
-recheck sweep, one `scope` select, feature 33 §8 / 36 §5, and **ML analysis** — *Retry failed* pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
+recheck sweep, one `scope` select, feature 33 §8 / 36 §5, *Edits that never reached the photo file* — the pictures the recheck skips, paged, and one button to write them, feature 31 §3.5 — and **ML analysis** — *Retry failed* pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
 metadata-driven runtime-config editor — a filter box, then groups `FieldMeta[]` by `group`, renders a control per `kind` (bool→Switch, enum→Select,
 numbers→**`NumberInput` with per-kind min/max/step** — u16 0–65535 etc., list→comma-string), a `FieldInfoPopover` (i) with the copyable env name /
 type /
@@ -792,11 +792,10 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   on unsaved changes, **write error** when the file sync failed permanently, or **overridden** when a received picture has sticky overrides. Per-field
   annotations are a **background tint + hover popup** (`FieldStateHint`), not inline badges — the rows are narrow and a badge pushed the value out of
   the panel: amber for a recipient override (popup shows the owner's value from `exif_origin`), red for an owned field whose stored value never
-  reached the file (popup shows `file_exif`'s value; owned `write_failed` only). Each popup carries the matching revert, and **both reverts are
+  reached the file (popup shows `file_exif`'s value; owned `write_failed`, or `synced` with a difference: `fieldsNotInFile`, feature 31 §3.5, which shows the same badge and actions). Each popup carries the matching revert, and **both reverts are
   draft-only** — the field flips to the reference value and counts as dirty, persisted by Save (an override removal travels as `clear`, a file revert
-  as an ordinary `set`); typing in the field again cancels a queued override removal. The mismatch against `file_exif` is compared with a numeric
-  tolerance (EXIF stores GPS and exposure as
-  rationals, so a round-trip drifts and an exact compare would flag every coordinate). The sync badge has one label per state (feature 33 §11: `extracting` → "reading metadata",
+  as an ordinary `set`); typing in the field again cancels a queued override removal. The mismatch against `file_exif` allows for the rounding of the tags, with
+  the backend's rules (a round-trip drifts, and an exact compare would flag every coordinate). The sync badge has one label per state (feature 33 §11: `extracting` → "reading metadata",
   `extract_failed` → "metadata unread", `unsupported_mime` → "n/a", `unsupported_file` → "unreadable",
   `pending_job_creation` → "pending") — never a raw enum; a row in `extract_failed` also offers
   **Re-extract** (`POST /exif/reextract`), which reads the file into the row rather than writing the

@@ -506,7 +506,8 @@ export function isWithin(root: BNode, ancestorId: string, descendantId: string):
 
 // ── Human-readable describer (RulePredicate JSON → string) ───────────────────────
 
-function fieldLabel(name: string): string {
+/** The readable name of a metadata field. */
+export function fieldLabel(name: string): string {
     return fieldDef(name)?.label ?? name
 }
 
