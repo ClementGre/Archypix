@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incoming_shares\n               SET last_announcement_received_at = now() AT TIME ZONE 'utc',\n                   shared_tag_path = $2::text::ltree\n               WHERE id = $1 AND status = 'active'::share_status",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "161d61c3e66a206a98ed92c2f1c23aacb36302ea530e3278317b61b4e2a7f042"
+}

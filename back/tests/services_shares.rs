@@ -80,6 +80,11 @@ async fn alice_shares_with_bob(
     .unwrap()
 }
 
+/// The recipient's acceptance alone, without the announcement that follows it.
+async fn activate(db: &PgPool, incoming_id: Uuid) {
+    IncomingShareRepository::set_status(db, incoming_id, ShareStatus::Active).await.unwrap();
+}
+
 // ── create_outgoing_share ─────────────────────────────────────────────────────
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -588,6 +593,7 @@ async fn register_received_pictures_is_idempotent(db: PgPool) {
         .unwrap()
         .unwrap();
 
+    activate(&db, incoming.id).await;
     let shared_tag = TagPath::shared_to_me("alice", "test.com", &TagPath::from_ltree("vacation"));
     let pics = vec![AnnouncedPicture {
         picture_id: Uuid::new_v4().to_string(),
@@ -669,6 +675,7 @@ async fn register_received_pictures_propagates_creator_and_preserves_override(db
         .await
         .unwrap()
         .unwrap();
+    activate(&db, incoming.id).await;
     let shared_tag = TagPath::shared_to_me("alice", "test.com", &TagPath::from_ltree("vacation"));
 
     let mut pic = AnnouncedPicture {
@@ -755,6 +762,7 @@ async fn register_received_pictures_persists_hash_and_thumbnail_ts(db: PgPool) {
         .await
         .unwrap()
         .unwrap();
+    activate(&db, incoming.id).await;
     let shared_tag = TagPath::shared_to_me("alice", "test.com", &TagPath::from_ltree("vacation"));
 
     let thumb_ts = chrono::NaiveDate::from_ymd_opt(2024, 6, 1)
@@ -932,6 +940,7 @@ async fn reannounce_moves_last_modified_only_when_the_owner_bytes_change(db: PgP
         .await
         .unwrap()
         .unwrap();
+    activate(&db, incoming.id).await;
     let shared_tag = TagPath::shared_to_me("alice", "test.com", &TagPath::from_ltree("vacation"));
 
     let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
@@ -998,4 +1007,84 @@ async fn reannounce_moves_last_modified_only_when_the_owner_bytes_change(db: PgP
         mtime_after_overwrite > mtime_first,
         "new owner bytes must move the recipient's last-modified"
     );
+}
+
+/// An announcement and the revocation of its share, in either order, leave nothing at the recipient.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_announcement_racing_a_revocation_leaves_no_picture(db: PgPool) {
+    use archypix_back::domain::tag::TagPath;
+    use archypix_back::repository::picture::PictureRepository;
+    use archypix_back::repository::tag::TagRepository;
+    use archypix_back::services::shares::register_received_pictures;
+    use std::time::Duration;
+
+    let settings = test_settings_with(&[]);
+    let alice_id = common::seed_user(&db, "alice", "pass").await;
+    let bob_id = common::seed_user(&db, "bob", "pass").await;
+    let tag = TagPath::shared_to_me("alice", "test.com", &TagPath::from_ltree("vacation"));
+    let pic: AnnouncedPicture = serde_json::from_value(serde_json::json!({
+        "picture_id": Uuid::new_v4(), "owner_username": "alice", "owner_instance_domain": "test.com",
+        "picture_token": Uuid::new_v4(), "creator": "",
+    }))
+    .unwrap();
+
+    let start = async || {
+        let share = alice_shares_with_bob(&db, alice_id, "vacation").await;
+        let incoming = IncomingShareRepository::find_by_outgoing_share(&db, share.id, "test.com")
+            .await
+            .unwrap()
+            .unwrap();
+        activate(&db, incoming.id).await;
+        (share.id, incoming.id)
+    };
+    let revoke = |share_id: Uuid| {
+        let (db, settings) = (db.clone(), settings.clone());
+        async move {
+            let (fed, cache) = common::make_federation(&settings);
+            let (tq, notify) = common::test_task_queue(&db, &settings);
+            shares::revoke_outgoing_share(
+                &db, cache.as_ref(), &fed, &settings, &tq, &notify, alice_id, "alice", share_id,
+            )
+            .await
+        }
+    };
+
+    // The revocation is under way when the announcement arrives.
+    let (share_id, incoming_id) = start().await;
+    let mut revoking = db.begin().await.unwrap();
+    IncomingShareRepository::set_status(&mut *revoking, incoming_id, ShareStatus::Revoked)
+        .await
+        .unwrap();
+    let (db2, tag2, pic2) = (db.clone(), tag.clone(), pic.clone());
+    let announcing = tokio::spawn(async move {
+        register_received_pictures(&db2, bob_id, incoming_id, &tag2, &[pic2]).await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!announcing.is_finished());
+    revoking.commit().await.unwrap();
+    assert!(matches!(announcing.await.unwrap(), Err(AppError::NotFound)));
+    assert_eq!(common::count_received_pictures(&db, bob_id).await, 0);
+    revoke(share_id).await.unwrap();
+
+    // The announcement is under way when the revocation arrives.
+    let (share_id, incoming_id) = start().await;
+    let mut announcing = db.begin().await.unwrap();
+    assert!(IncomingShareRepository::record_announcement(&mut *announcing, incoming_id, tag.as_ltree()).await.unwrap());
+    let revoking = tokio::spawn(revoke(share_id));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!revoking.is_finished());
+    let received = PictureRepository::create_received(
+        &mut *announcing, bob_id, &pic.picture_id, "alice", "test.com", None, None, None, None, None, None,
+        None, None, None, &pic.exif, None, None, None, None,
+    )
+    .await
+    .unwrap();
+    TagRepository::assign_incoming_share_tag(
+        &mut *announcing, received.id, tag.as_ltree(), incoming_id, pic.picture_token,
+    )
+    .await
+    .unwrap();
+    announcing.commit().await.unwrap();
+    revoking.await.unwrap().unwrap();
+    assert_eq!(common::count_received_pictures(&db, bob_id).await, 0);
 }

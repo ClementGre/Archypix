@@ -323,6 +323,9 @@ signup reserves its username before the account is created (doc/07 §E, §H).
 An announcement on its way when a share is revoked or rejected no longer changes the share's status or
 its tokens, and a token opens a picture only while its share has not ended (`features/02` §4).
 
+An announcement that arrives while the recipient's side is being revoked is ordered against it by the lock on the
+incoming share: registered before and cleaned up, or refused. No picture is left without a share.
+
 ### 2.22 — [FIXED] A failed signup uses neither its name nor its invite
 
 The invite is used in the transaction that creates the account, or given back when the backend refuses it;

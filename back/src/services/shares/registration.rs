@@ -18,7 +18,7 @@ use uuid::Uuid;
 ///
 /// Both `create_received` (ON CONFLICT DO UPDATE) and `assign_incoming_share_tag`
 /// (ON CONFLICT DO UPDATE SET picture_token) are idempotent, so replaying the same
-/// announcement is safe and refreshes the token.
+/// announcement is safe and refreshes the token. `NotFound` when the share is not, or no longer, active.
 #[tracing::instrument(skip(db, pictures, shared_tag), fields(user_id = %recipient_id, incoming_share_id = %incoming_share_id))]
 pub async fn register_received_pictures(
     db: &PgPool,
@@ -35,6 +35,18 @@ pub async fn register_received_pictures(
         .begin()
         .await
         .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+
+    // First, so that a revocation comes entirely before or after this transaction. Also refreshes the
+    // advisory shared-tag path (a sender-side tag rename / re-target).
+    if !IncomingShareRepository::record_announcement(
+        &mut *tx,
+        incoming_share_id,
+        shared_tag.as_ltree(),
+    )
+    .await?
+    {
+        return Err(AppError::NotFound);
+    }
 
     // Picture rows registered/refreshed this batch — classified for the boomerang guard after commit.
     let mut registered_ids: Vec<Uuid> = Vec::new();
@@ -101,15 +113,6 @@ pub async fn register_received_pictures(
 
         registered_ids.push(received.id);
     }
-
-    // Stamp the announcement and refresh the advisory shared-tag path (reflects a sender-side
-    // tag rename / re-target on the next announcement).
-    IncomingShareRepository::record_announcement(
-        &mut *tx,
-        incoming_share_id,
-        shared_tag.as_ltree(),
-    )
-    .await?;
 
     tx.commit().await.map_err(map_sqlx_error)?;
 

@@ -47,14 +47,18 @@ pub async fn cleanup_incoming_share(
     share: &IncomingShare,
     final_status: ShareStatus,
 ) -> Result<u64, AppError> {
-    // Capture the SharedToMe tag paths before the tags are removed (needed for transitive
-    // revocation scoping).
-    let shared_paths = TagRepository::incoming_share_tag_paths(db, share.id).await?;
-
     let mut tx = db
         .begin()
         .await
         .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+
+    // First: it waits for an announcement being registered and refuses later ones. Mapping brokenness is
+    // derived from this status (feature 20 §10.1).
+    IncomingShareRepository::set_status(&mut *tx, share.id, final_status.clone()).await?;
+
+    // Capture the SharedToMe tag paths before the tags are removed (needed for transitive
+    // revocation scoping).
+    let shared_paths = TagRepository::incoming_share_tag_paths(&mut *tx, share.id).await?;
 
     let affected = TagRepository::remove_incoming_share_tags(&mut *tx, share.id).await?;
     let survivors = PictureRepository::find_with_any_incoming_share_tag(
@@ -83,9 +87,6 @@ pub async fn cleanup_incoming_share(
     .await?;
     ShareAnnouncementRepository::delete_for_pictures(&mut *tx, &deleted_ids).await?;
     PipelineRepository::invalidate(&mut *tx, &survivors).await?;
-    // Mapping brokenness is derived from the share status (feature 20 §10.1) — setting the share's
-    // status below is all that's needed; no tagging-config write here.
-    IncomingShareRepository::set_status(&mut *tx, share.id, final_status.clone()).await?;
 
     tx.commit().await.map_err(map_sqlx_error)?;
 

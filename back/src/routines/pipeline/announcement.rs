@@ -353,18 +353,12 @@ async fn deliver_announce(
         )
         .await?
         .ok_or(AppError::NotFound)?;
-        // The recipient must have accepted; otherwise this would record phantom tracking. Surface
-        // it as an error so nothing is recorded and the share backs off and retries.
-        if incoming.status != ShareStatus::Active {
-            return Err(AppError::Conflict(
-                "recipient incoming share is not active".to_string(),
-            ));
-        }
         let shared_tag = TagPath::shared_to_me(
             sender_username,
             &run.settings.get(keys::GLOBAL_DOMAIN),
             &TagPath::from_ltree(&share.tag_path),
         );
+        // Fails unless the recipient has accepted: nothing is recorded, and the share backs off and retries.
         register_received_pictures(
             run.db,
             incoming.recipient_id,

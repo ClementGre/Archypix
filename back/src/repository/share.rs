@@ -689,28 +689,29 @@ impl IncomingShareRepository {
 
     /// Record that the sender just announced pictures for this share: stamp
     /// `last_announcement_received_at` and refresh the advisory `shared_tag_path` to the tag the
-    /// pictures landed under (so a sender-side tag rename / re-target is reflected).
+    /// pictures landed under (so a sender-side tag rename / re-target is reflected). Returns `false`
+    /// when the share is not active; otherwise a revocation waits for the end of the transaction.
     #[tracing::instrument(skip(ex), fields(share_id = %share_id))]
     pub async fn record_announcement<'e, E>(
         ex: E,
         share_id: Uuid,
         shared_tag_path: &str,
-    ) -> Result<(), AppError>
+    ) -> Result<bool, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
-        sqlx::query!(
+        let stamped = sqlx::query!(
             r#"UPDATE incoming_shares
                SET last_announcement_received_at = now() AT TIME ZONE 'utc',
                    shared_tag_path = $2::text::ltree
-               WHERE id = $1"#,
+               WHERE id = $1 AND status = 'active'::share_status"#,
             share_id,
             shared_tag_path,
         )
         .execute(ex)
         .await
         .map_err(map_sqlx_error)?;
-        Ok(())
+        Ok(stamped.rows_affected() > 0)
     }
 }
 
