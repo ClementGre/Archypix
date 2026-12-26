@@ -3,7 +3,7 @@ import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
 import {useQueryClient} from '@tanstack/react-query'
 import {Link, useLocation, useNavigate} from 'react-router-dom'
-import {KeyRound, Loader2} from 'lucide-react'
+import {KeyRound, Loader2, TriangleAlert} from 'lucide-react'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -15,7 +15,7 @@ import {Notice} from '@/components/common/Notice'
 import {useInstanceInfo} from '@/hooks/useInstanceInfo'
 import {APP_BASE, GLOBAL_DOMAIN, NOT_A_LOGIN, originFor, setFormInstance} from '@/lib/constants'
 import {type AccountForm, accountFormSchema} from '@/lib/schemas'
-import {parseSetupLink, type SetupLink} from '@/lib/setupLink'
+import {isOwnServer, parseSetupLink, type SetupLink} from '@/lib/setupLink'
 import {login, setupServer} from '@/api/auth'
 import {apiErrorMessage, errorStatus, isDemoReadOnly} from '@/api/client'
 
@@ -39,8 +39,9 @@ export default function SetupPage() {
     }, [hash, navigate])
 
     // A bare token means this app's own server; behind a resolver only the full link names the backend.
-    const own = useInstanceInfo(link && !link.server ? originFor(GLOBAL_DOMAIN) : null)
+    const own = useInstanceInfo(link ? originFor(GLOBAL_DOMAIN) : null)
     const server = link?.server ?? (own.data?.is_resolver === false ? own.data.api_url : undefined)
+    const serverName = server && <span className="break-words font-medium text-foreground">{server.replace(/^https?:\/\//, '')}</span>
 
     const {register, handleSubmit, formState: {errors, isSubmitting}} = useForm<AccountForm>({
         resolver: zodResolver(accountFormSchema),
@@ -82,7 +83,7 @@ export default function SetupPage() {
                     <CardTitle className="text-2xl">Set up your server</CardTitle>
                     <CardDescription>
                         {server && problem !== 'used' ? (
-                            <>Create the administrator of <span className="break-all font-medium text-foreground">{server.replace(/^https?:\/\//, '')}</span>.</>
+                            <>Create the administrator of {serverName}.</>
                         ) : 'Create the first account of a new Archypix server.'}
                     </CardDescription>
                 </CardHeader>
@@ -100,7 +101,16 @@ export default function SetupPage() {
                                 <InstanceHealthWarning instance={server} origin={server}
                                                        corsHint={`If you run it, add ${APP_BASE.origin} to its CORS_ORIGINS setting.`}/>
                             </AccountFields>
-                            <Button type="submit" className="w-full" disabled={isSubmitting}>
+                            {own.isLoading || isOwnServer(server, own.data?.api_url) ? (
+                                <p className="text-xs text-muted-foreground">Your password is sent to {serverName}.</p>
+                            ) : (
+                                // The link names the server that gets the password, and anyone can craft one.
+                                <Notice tone="warning" icon={TriangleAlert}>
+                                    This will create an account on {serverName}, not on <span className="font-medium text-foreground">{GLOBAL_DOMAIN}</span>,
+                                    and send your password there. Continue only if you got this link from your own server's logs.
+                                </Notice>
+                            )}
+                            <Button type="submit" className="w-full" disabled={isSubmitting || own.isLoading}>
                                 {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
                                 Create the administrator
                             </Button>

@@ -1,3 +1,5 @@
+import {GLOBAL_DOMAIN} from '@/lib/constants'
+
 export interface SetupLink {
     token: string
     /** Absent when only the token was pasted: the app's own instance is meant. */
@@ -19,4 +21,10 @@ export function parseSetupLink(text: string): SetupLink | null {
     } catch {
         return null
     }
+}
+
+/** Whether `server` belongs to this app's default instance: its API, its domain or a subdomain (a backend behind its resolver). */
+export function isOwnServer(server: string, ownApi?: string): boolean {
+    const {host} = new URL(server)
+    return server === ownApi || host === GLOBAL_DOMAIN || host.endsWith(`.${GLOBAL_DOMAIN}`)
 }

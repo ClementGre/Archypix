@@ -238,7 +238,8 @@ yet, which gives nothing without the token.
 `/setup`, public. It reads `server` and `token` from the fragment, shows the server's name, and has:
 
 - **Create the administrator:** the register page's fields, extracted into one shared `AccountFields`
-  (same password-manager attributes);
+  (same password-manager attributes). Above the button it says where the password goes, and warns when the link's
+  server is not of this web app's default instance (its API, its domain or a subdomain): anyone can craft such a link;
 - **no token in the URL:** a field to paste the link or the token, and where to find it;
 - **`410`:** *This link no longer works, this server already has an account*, with a link to the login page.
 
