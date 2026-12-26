@@ -914,3 +914,71 @@ async fn cleanup_task_tick_deletes_old_terminal_jobs(db: PgPool) {
         .unwrap();
     assert_eq!(remaining, 2, "only the old completed job should be deleted");
 }
+
+/// Run `work` on a picture whose status another transaction, not committed yet, changes to `to`. Returns its
+/// result, the status left and the number of extraction jobs.
+async fn racing<T>(
+    db: &PgPool,
+    pic_id: Uuid,
+    to: ExifSyncStatus,
+    work: impl Future<Output = T>,
+) -> (T, ExifSyncStatus, i64) {
+    let mut other = db.begin().await.unwrap();
+    PictureRepository::set_exif_sync_status(&mut *other, pic_id, to).await.unwrap();
+    let (result, ()) = tokio::join!(work, async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        other.commit().await.unwrap();
+    });
+    let picture = PictureRepository::find_by_id(db, pic_id).await.unwrap().unwrap();
+    let extractions =
+        sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE picture_id = $1 AND job_type = 'gen_thumbnail'")
+            .bind(pic_id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    (result, picture.exif_sync_status, extractions)
+}
+
+/// An edit saved while a re-extraction is being queued wins, and one that comes later is refused.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_edit_and_a_reextraction_exclude_each_other(db: PgPool) {
+    let alice = common::seed_user(&db, "alice", "pass").await;
+    let pic = common::seed_picture(&db, alice).await;
+    make_editable(&db, pic).await;
+    set_file_exif(&db, pic, json!({})).await;
+    let waker = RoutineHandle::<Uuid>::disconnected();
+    let cache = common::InMemoryCache::new();
+    let synced = async || {
+        PictureRepository::set_exif_sync_status(&db, pic, ExifSyncStatus::Synced).await.unwrap()
+    };
+    let pending = ExifSyncStatus::Pending;
+
+    let sweep = jobs::recheck_exif_batch(&db, RecheckScope::Synced, None, Uuid::new_v4(), None, 10);
+    let (pass, status, extractions) = racing(&db, pic, pending, sweep).await;
+    assert_eq!((pass.unwrap().enqueued, status, extractions), (0, pending, 0));
+
+    synced().await;
+    let regeneration = jobs::regenerate_thumbnails(&db, false, true, 10);
+    let (queued, status, extractions) = racing(&db, pic, pending, regeneration).await;
+    assert_eq!((queued.unwrap(), status, extractions), (0, pending, 0));
+
+    synced().await;
+    let reading = jobs::reextract_picture_exif(&db, &waker, alice, pic);
+    let (job, status, extractions) = racing(&db, pic, pending, reading).await;
+    assert!(matches!(job, Err(AppError::Conflict(_))));
+    assert_eq!((status, extractions), (pending, 0));
+
+    synced().await;
+    let (set, clear) = gps_edit();
+    let pics = [pic];
+    let edit = jobs::edit_pictures_exif(&db, &cache, &waker, alice, &pics, set, clear);
+    let (edited, status, _) = racing(&db, pic, ExifSyncStatus::Extracting, edit).await;
+    assert!(matches!(edited, Err(AppError::Conflict(_))));
+    assert_eq!(status, ExifSyncStatus::Extracting);
+
+    PictureRepository::set_exif_sync_status(&db, pic, ExifSyncStatus::WriteFailed).await.unwrap();
+    let resync = jobs::resync_picture_exif(&db, &waker, alice, pic);
+    let (job, status, _) = racing(&db, pic, ExifSyncStatus::Extracting, resync).await;
+    assert!(job.is_err());
+    assert_eq!(status, ExifSyncStatus::Extracting);
+}

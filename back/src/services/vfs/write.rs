@@ -7,7 +7,7 @@ use crate::repository::picture_version::PictureVersionRepository;
 use crate::repository::user_settings::UserSettingsRepository;
 use crate::services::hierarchy::{ChainNode, node_chain, transition};
 use crate::services::pictures::{self};
-use archypix_common::error::AppError;
+use archypix_common::error::{AppError, map_sqlx_error};
 use chrono::NaiveDateTime;
 use std::path::Path;
 use tracing::trace;
@@ -156,8 +156,9 @@ impl<'a> Vfs<'a> {
                 .await;
                 // is_initial = true so the exif is re-extracted from the new bytes. Keyed on the
                 // new file hash so the overwrite is not blocked by the first-upload extraction job.
+                let mut tx = self.state.db.begin().await.map_err(map_sqlx_error)?;
                 crate::services::jobs::enqueue_thumbnail_job(
-                    &self.state.db,
+                    &mut *tx,
                     self.user_id,
                     pid,
                     true,
@@ -166,11 +167,12 @@ impl<'a> Vfs<'a> {
                 .await?;
                 // The new bytes are the source of truth until the extraction reads them (33 §6.2).
                 PictureRepository::set_exif_sync_status(
-                    &self.state.db,
+                    &mut *tx,
                     pid,
                     crate::domain::picture::ExifSyncStatus::Extracting,
                 )
                 .await?;
+                tx.commit().await.map_err(map_sqlx_error)?;
                 self.state.routines.pipeline.trigger_debounced(self.user_id);
                 return Ok(false);
             }

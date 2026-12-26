@@ -4,7 +4,7 @@ use archypix_common::error::{AppError, map_sqlx_error};
 use archypix_common::mime::MIME_TYPES_EXIF;
 use chrono::NaiveDateTime;
 use futures_util::{Stream, TryStreamExt};
-use sqlx::{Executor, PgPool, Postgres};
+use sqlx::{Executor, Postgres};
 use uuid::Uuid;
 use super::*;
 
@@ -310,7 +310,24 @@ impl PictureRepository {
         Ok(res.rows_affected())
     }
 
-    /// Up to `limit` owned pictures whose `exif_sync_status` is one of `statuses` and that have no
+    /// Lock pictures until the end of the transaction, in the order the sweeps take them, so that a
+    /// decision made on their status still holds when it is written.
+    #[tracing::instrument(skip(ex, ids), fields(count = ids.len()))]
+    pub async fn lock<'e, E>(ex: E, ids: &[Uuid]) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "SELECT id FROM pictures WHERE id = ANY($1) ORDER BY ingested_at, id FOR NO KEY UPDATE",
+            ids,
+        )
+        .fetch_all(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    /// Lock up to `limit` owned pictures whose `exif_sync_status` is one of `statuses` and that have no
     /// `gen_thumbnail` job in flight, optionally narrowed to `mime_types` (lower-cased), strictly
     /// after the keyset cursor `after` in `(ingested_at, id)` order.
     ///
@@ -318,13 +335,16 @@ impl PictureRepository {
     /// copy seeded from a received picture is `synced` on the recipient's overrides while its bytes
     /// hold the owner's original, and re-reading it would discard them (feature 36 §5).
     #[tracing::instrument(skip(ex, statuses, mime_types))]
-    pub async fn find_by_exif_sync_status(
-        ex: &PgPool,
+    pub async fn lock_by_exif_sync_status<'e, E>(
+        ex: E,
         statuses: &[ExifSyncStatus],
         mime_types: Option<&[String]>,
         after: Option<(NaiveDateTime, Uuid)>,
         limit: i64,
-    ) -> Result<Vec<RecheckTarget>, AppError> {
+    ) -> Result<Vec<RecheckTarget>, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
         if statuses.is_empty() {
             return Ok(Vec::new());
         }
@@ -356,7 +376,7 @@ impl PictureRepository {
                                 AND j.status IN ('pending', 'processing')) \
              ORDER BY p.ingested_at, p.id LIMIT ",
         );
-        q.push_bind(limit);
+        q.push_bind(limit).push(" FOR NO KEY UPDATE OF p");
         q.build_query_as::<RecheckTarget>()
             .fetch_all(ex)
             .await
@@ -366,10 +386,13 @@ impl PictureRepository {
     /// Owned `synced` pictures whose library metadata is not literally that of their file, in the
     /// order they were added: all writable ones out of the trash, or those among `ids`. Most were
     /// only rounded by the file; [`SyncedExif::differing_fields`] tells.
-    pub fn synced_with_another_file_exif<'a>(
-        db: &'a PgPool,
+    pub fn synced_with_another_file_exif<'a, E>(
+        ex: E,
         ids: Option<&'a [Uuid]>,
-    ) -> impl Stream<Item = Result<SyncedExif, AppError>> + 'a {
+    ) -> impl Stream<Item = Result<SyncedExif, AppError>> + 'a
+    where
+        E: Executor<'a, Database = Postgres> + 'a,
+    {
         let writable: Vec<String> = MIME_TYPES_EXIF.iter().map(|m| m.to_string()).collect();
         sqlx::query_as::<_, SyncedExif>(
             "SELECT p.id AS picture_id, p.local_user_id AS owner_id, u.username AS owner_username, \
@@ -388,7 +411,7 @@ impl PictureRepository {
         )
         .bind(writable)
         .bind(ids)
-        .fetch(db)
+        .fetch(ex)
         .map_err(map_sqlx_error)
     }
 
@@ -424,9 +447,9 @@ impl PictureRepository {
     ///
     /// Pictures with an in-flight `gen_thumbnail` job are always excluded. Received pictures are never
     /// included (the backend does not hold their file). `thumbnailable_mimes` is the lower-cased
-    /// whitelist. Returns `(picture_id, owner_id)`.
+    /// whitelist. Returns `(picture_id, owner_id)`, locked.
     #[tracing::instrument(skip(ex, thumbnailable_mimes))]
-    pub async fn find_for_thumbnail_regen<'e, E>(
+    pub async fn lock_for_thumbnail_regen<'e, E>(
         ex: E,
         only_missing: bool,
         reextract_exif: bool,
@@ -456,8 +479,9 @@ impl PictureRepository {
                      AND j.job_type = 'gen_thumbnail'
                      AND j.status IN ('pending', 'processing')
                  )
-               ORDER BY p.ingested_at
-               LIMIT $3"#,
+               ORDER BY p.ingested_at, p.id
+               LIMIT $3
+               FOR NO KEY UPDATE OF p"#,
             only_missing,
             thumbnailable_mimes,
             limit,

@@ -15,7 +15,7 @@ use archypix_common::mime::{supports_exif, supports_video};
 use archypix_common::settings::Settings;
 use chrono::NaiveDateTime;
 use futures_util::{Stream, TryStreamExt};
-use sqlx::{Executor, PgPool, Postgres};
+use sqlx::{Executor, PgConnection, PgPool, Postgres};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -99,9 +99,10 @@ pub async fn regenerate_thumbnails(
     let thumbnailable: Vec<String> = archypix_common::mime::thumbnailable_mimes()
         .map(str::to_lowercase)
         .collect();
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let targets =
-        PictureRepository::find_for_thumbnail_regen(
-            db,
+        PictureRepository::lock_for_thumbnail_regen(
+            &mut *tx,
             only_missing,
             reextract_exif,
             &thumbnailable,
@@ -110,7 +111,7 @@ pub async fn regenerate_thumbnails(
         .await?;
     let ids: Vec<Uuid> = targets.iter().map(|t| t.0).collect();
     let unwritten = match reextract_exif {
-        true => unwritten_among(db, &ids).await?,
+        true => unwritten_among(&mut *tx, &ids).await?,
         false => HashSet::new(),
     };
     let mut enqueued: Vec<Uuid> = Vec::new();
@@ -118,26 +119,27 @@ pub async fn regenerate_thumbnails(
         if unwritten.contains(&picture_id) {
             continue;
         }
-        // No idempotency key: an admin regen is content-agnostic, and `find_for_thumbnail_regen`
+        // No idempotency key: an admin regen is content-agnostic, and `lock_for_thumbnail_regen`
         // already excludes pictures with an in-flight `gen_thumbnail`.
         let config = JobConfig::GenThumbnail(GenThumbnailConfig {
             picture_id,
             is_initial: reextract_exif,
             metadata_only: false,
         });
-        JobRepository::create(db, owner_id, Some(picture_id), &config).await?;
+        JobRepository::create(&mut *tx, owner_id, Some(picture_id), &config).await?;
         enqueued.push(picture_id);
     }
     // A re-extraction is authoritative, so the rows must refuse edits until it lands (§8, §12 E).
     if reextract_exif {
         PictureRepository::set_exif_sync_status_bulk(
-            db,
+            &mut *tx,
             &enqueued,
             None,
             ExifSyncStatus::Extracting,
         )
         .await?;
     }
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(enqueued.len())
 }
 
@@ -199,10 +201,13 @@ pub async fn edit_pictures_exif(
     let (set, _empty, clear) = crate::domain::validation::validate_exif_edit(set, vec![], clear)
         .map_err(AppError::BadRequest)?;
 
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    PictureRepository::lock(&mut *tx, picture_ids).await?;
+
     // ── Validate the whole batch before any mutation (reject on first violation) ──
     let mut pictures = Vec::with_capacity(picture_ids.len());
     for &id in picture_ids {
-        let picture = PictureRepository::find_by_id(db, id)
+        let picture = PictureRepository::find_by_id(&mut *tx, id)
             .await?
             .ok_or(AppError::NotFound)?;
         if picture.local_user_id != user_id {
@@ -229,10 +234,6 @@ pub async fn edit_pictures_exif(
         jobs: Vec::new(),
         unsupported: Vec::new(),
     };
-    let mut tx = db
-        .begin()
-        .await
-        .map_err(|e| AppError::InternalServerError(e.to_string()))?;
 
     for picture in &pictures {
         let new_state = picture.full_exif().applied(&set, &clear);
@@ -327,7 +328,9 @@ pub async fn resync_picture_exif(
     user_id: Uuid,
     picture_id: Uuid,
 ) -> Result<Job, AppError> {
-    let picture = PictureRepository::find_by_id(db, picture_id)
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    PictureRepository::lock(&mut *tx, &[picture_id]).await?;
+    let picture = PictureRepository::find_by_id(&mut *tx, picture_id)
         .await?
         .ok_or(AppError::NotFound)?;
     if picture.local_user_id != user_id || !picture.is_owned() {
@@ -340,7 +343,7 @@ pub async fn resync_picture_exif(
             "picture is not awaiting EXIF reconcile".into(),
         ));
     }
-    if JobRepository::find_inflight_edit(db, picture_id)
+    if JobRepository::find_inflight_edit(&mut *tx, picture_id)
         .await?
         .is_some()
     {
@@ -349,8 +352,9 @@ pub async fn resync_picture_exif(
         ));
     }
     let config = exif_reconcile_config(picture_id);
-    PictureRepository::set_exif_sync_status(db, picture_id, ExifSyncStatus::Pending).await?;
-    let job = JobRepository::create(db, user_id, Some(picture_id), &config).await?;
+    PictureRepository::set_exif_sync_status(&mut *tx, picture_id, ExifSyncStatus::Pending).await?;
+    let job = JobRepository::create(&mut *tx, user_id, Some(picture_id), &config).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     // Debounced: EXIF resync is a worker-driven reconcile path.
     waker.trigger_debounced(user_id);
     Ok(job)
@@ -370,7 +374,9 @@ pub async fn reextract_picture_exif(
     user_id: Uuid,
     picture_id: Uuid,
 ) -> Result<Job, AppError> {
-    let picture = PictureRepository::find_by_id(db, picture_id)
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    PictureRepository::lock(&mut *tx, &[picture_id]).await?;
+    let picture = PictureRepository::find_by_id(&mut *tx, picture_id)
         .await?
         .ok_or(AppError::NotFound)?;
     if picture.local_user_id != user_id || !picture.is_owned() {
@@ -382,13 +388,12 @@ pub async fn reextract_picture_exif(
                 .into(),
         ));
     }
-    if JobRepository::has_inflight_thumbnail(db, picture_id).await? {
+    if JobRepository::has_inflight_thumbnail(&mut *tx, picture_id).await? {
         return Err(AppError::Conflict(
             "an extraction job is already in flight for this picture".into(),
         ));
     }
 
-    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
     let config = JobConfig::GenThumbnail(GenThumbnailConfig {
         picture_id,
         is_initial: true,
@@ -418,8 +423,9 @@ pub async fn recheck_exif_batch(
     after: Option<(NaiveDateTime, Uuid)>,
     limit: i64,
 ) -> Result<RecheckPass, AppError> {
-    let targets = PictureRepository::find_by_exif_sync_status(
-        db,
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    let targets = PictureRepository::lock_by_exif_sync_status(
+        &mut *tx,
         &[scope.status()],
         mime_types,
         after,
@@ -428,7 +434,7 @@ pub async fn recheck_exif_batch(
     .await?;
     let cursor = targets.last().map(|t| (t.ingested_at, t.id)).or(after);
     let ids: Vec<Uuid> = targets.iter().map(|t| t.id).collect();
-    let unwritten = unwritten_among(db, &ids).await?;
+    let unwritten = unwritten_among(&mut *tx, &ids).await?;
     let mut enqueued = Vec::new();
     for t in targets {
         if unwritten.contains(&t.id) {
@@ -440,11 +446,18 @@ pub async fn recheck_exif_batch(
             metadata_only: t.has_thumbnails,
         });
         let key = format!("gen_thumbnail_reextract:{}:{sweep_id}", t.id);
-        JobRepository::create_idempotent(db, t.local_user_id, Some(t.id), &config, &key).await?;
+        JobRepository::create_idempotent(&mut *tx, t.local_user_id, Some(t.id), &config, &key)
+            .await?;
         enqueued.push(t.id);
     }
-    PictureRepository::set_exif_sync_status_bulk(db, &enqueued, None, ExifSyncStatus::Extracting)
-        .await?;
+    PictureRepository::set_exif_sync_status_bulk(
+        &mut *tx,
+        &enqueued,
+        None,
+        ExifSyncStatus::Extracting,
+    )
+    .await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(RecheckPass {
         enqueued: enqueued.len(),
         skipped: unwritten.len(),
@@ -472,11 +485,14 @@ pub struct UnwrittenEdit {
     pub fields: Vec<&'static str>,
 }
 
-fn unwritten_edits<'a>(
-    db: &'a PgPool,
+fn unwritten_edits<'a, E>(
+    ex: E,
     ids: Option<&'a [Uuid]>,
-) -> impl Stream<Item = Result<UnwrittenEdit, AppError>> + 'a {
-    PictureRepository::synced_with_another_file_exif(db, ids).try_filter_map(async |p| {
+) -> impl Stream<Item = Result<UnwrittenEdit, AppError>> + 'a
+where
+    E: Executor<'a, Database = Postgres> + 'a,
+{
+    PictureRepository::synced_with_another_file_exif(ex, ids).try_filter_map(async |p| {
         let fields = p.differing_fields();
         Ok((!fields.is_empty()).then_some(UnwrittenEdit {
             picture_id: p.picture_id,
@@ -488,8 +504,11 @@ fn unwritten_edits<'a>(
     })
 }
 
-async fn unwritten_among(db: &PgPool, ids: &[Uuid]) -> Result<HashSet<Uuid>, AppError> {
-    unwritten_edits(db, Some(ids))
+async fn unwritten_among(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, AppError> {
+    unwritten_edits(conn, Some(ids))
         .map_ok(|e| e.picture_id)
         .try_collect()
         .await

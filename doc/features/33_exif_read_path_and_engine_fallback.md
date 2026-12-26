@@ -221,6 +221,9 @@ to write. A format that is neither readable nor writable never arrives here at a
 - `file_exif IS NOT NULL` ⟺ at least one successful extraction or read-back happened. It is **not**
   in bijection with any status — which is why retriability cannot be derived from it.
 - `extracting` is the only state that refuses edits.
+- A re-extraction checks and stamps the row, and creates its job, in one transaction that holds the row lock; an edit
+  and a resync take the same lock before they read the status. So neither overwrites the other, and `extracting` always
+  has its job.
 - `unsupported_mime` and `unsupported_file` are the only states that suppress job creation.
 - For received (federated) rows the column is inert: they never reach the write path (`is_owned()`
   guards) and have no local original to extract.
