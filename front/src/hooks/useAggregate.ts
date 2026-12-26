@@ -46,9 +46,9 @@ export function useAggregate(
 /**
  * Resolved count of the current selection. Explicit selections are counted client-side (zero
  * requests); a select-all reads the resolved `summary.count` (shared cache with the panel/status
- * bar, so it's one request total).
+ * bar, so it's one request total), `null` when that request failed.
  */
-export function useSelectionCount(): { count: number; isQuery: boolean; loading: boolean } {
+export function useSelectionCount(): { count: number | null; isQuery: boolean; loading: boolean } {
     const query = useSelectionStore((s) => s.query)
     const includeIds = useSelectionStore((s) => s.includeIds)
     const excludeIds = useSelectionStore((s) => s.excludeIds)
@@ -58,5 +58,5 @@ export function useSelectionCount(): { count: number; isQuery: boolean; loading:
     )
     const {data, isFetching} = useAggregate(selection, ['summary'], {enabled: query !== null})
     if (query === null) return {count: includeIds.length, isQuery: false, loading: false}
-    return {count: data?.count ?? 0, isQuery: true, loading: isFetching && !data}
+    return {count: data?.count ?? null, isQuery: true, loading: isFetching && !data}
 }

@@ -56,7 +56,7 @@ export function SelectionActionBar({scope, collapsedGroups = 0, partial = false}
         <FloatingBar>
             <div className="pointer-events-auto flex items-center whitespace-nowrap gap-1 rounded-full border border-border bg-card/95 p-1 shadow-lg backdrop-blur">
                 <span className="flex items-center gap-1 px-2 text-sm font-medium tabular-nums">
-                    {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : count}
+                    {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : count ?? '?'}
                     <span className="hidden font-normal text-muted-foreground sm:inline">selected</span>
                     {/* The query covers the subtree, not the visible set (feature 35 §7). */}
                     {query !== null && collapsedGroups > 0 && (

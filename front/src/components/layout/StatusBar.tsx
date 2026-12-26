@@ -81,7 +81,7 @@ export function StatusBar() {
                             <span className="max-w-[14rem] truncate">{viewLabel}</span>
                         </span>
                     )}
-                    {isGallery && selectedCount > 0 && (
+                    {isGallery && !!selectedCount && (
                         <span className="hidden font-medium text-foreground tabular-nums md:inline">{selectedCount} selected</span>
                     )}
                     {isGallery && <ThumbnailSizeSlider/>}
