@@ -2,9 +2,11 @@
 # Build context must be the repo root (contains both worker/ and common/).
 FROM rust:1.96-slim-trixie AS builder
 WORKDIR /workspace
+# g++: the statically linked ONNX Runtime needs libstdc++ (feature 40 §13.1).
 RUN apt-get update && apt-get install -y \
     pkg-config \
     libssl-dev \
+    g++ \
     libclang-dev \
     libmagickwand-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -36,8 +38,9 @@ RUN find common/src ml/src worker/src -type f -exec touch {} + && cargo build --
 
 # ── Production runtime ─────────────────────────────────────────────────────────
 FROM debian:trixie-slim AS prod
+# The Q16 library the builder's libmagickwand-dev links, not its -dev or HDRI siblings.
 RUN apt-get update && \
-    MAGICKWAND_PKG=$(apt-cache pkgnames | grep -E '^libmagickwand-7\.' | sort -V | tail -n1) && \
+    MAGICKWAND_PKG=$(apt-cache pkgnames | grep -E '^libmagickwand-7\.q16-[0-9]' | sort -V | tail -n1) && \
     apt-get install -y \
     "$MAGICKWAND_PKG" \
     libimage-exiftool-perl \
@@ -62,6 +65,7 @@ FROM rust:1.96-slim-trixie AS dev
 RUN apt-get update && apt-get install -y \
     pkg-config \
     libssl-dev \
+    g++ \
     libclang-dev \
     libmagickwand-dev \
     libimage-exiftool-perl \
