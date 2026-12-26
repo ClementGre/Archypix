@@ -1038,7 +1038,8 @@ through the `exif_sync` histogram from `POST /pictures/aggregate`.
 
 #### `POST /api/authenticated/pictures/{id}/exif/resync`
 
-Re-enqueue a stuck EXIF sync (picture stuck in `exif_sync_status = "pending"` or `"write_failed"` with no active job).
+Re-enqueue a stuck EXIF sync (picture stuck in `exif_sync_status = "pending"` or `"write_failed"` with no active job), or write the
+library's metadata of a `synced` picture whose file lacks an edit (feature 31 §3.5).
 
 **Path params:** `id: string`
 
@@ -1056,7 +1057,7 @@ Re-read the picture's EXIF **from the file** into the row (feature 33 §8) — t
 
 **Errors:** `409` when the row is `pending`, `pending_job_creation` or `write_failed` (extraction
 makes the file authoritative and would silently discard the unsynced DB edit — sync or revert it
-first), or when a `gen_thumbnail` job is already in flight for the picture.
+first), when it is `synced` but its file lacks an edit (feature 31 §3.5), or when a `gen_thumbnail` job is already in flight for the picture.
 
 **Response `200`:** Full `Job` object (the newly enqueued job).
 
@@ -2891,7 +2892,8 @@ across the library.
 - `scope: "all"` — every owned picture (e.g. to recompute `content_hash` library-wide).
 - `reextract_exif: true` also re-extracts EXIF from the file (`is_initial`) and stamps the touched
   rows `extracting`, so an edit cannot race the in-flight extraction (feature 33 §8); the default
-  recomputes thumbnails/hashes/`content_hash` only, leaving stored EXIF and status untouched.
+  recomputes thumbnails/hashes/`content_hash` only, leaving stored EXIF and status untouched. It skips the
+  pictures whose file lacks an edit of the library (feature 31 §3.5).
 
 Pictures with an in-flight `gen_thumbnail` job are skipped. Received pictures are never included.
 

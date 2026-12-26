@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "archypix-back"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "archypix-common"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "archypix-ml"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "archypix-common",
  "fast_image_resize",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "archypix-resolver"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "archypix-worker"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "archypix-common",
