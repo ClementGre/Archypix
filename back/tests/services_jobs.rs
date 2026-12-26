@@ -785,7 +785,7 @@ async fn edits_taken_for_written_are_found_spared_and_written(db: PgPool) {
 
     // Nothing to report: rounded by its tags, never read, a video, in the trash, still pending.
     let same = add(jpeg, Some(rounded.into()), "").await;
-    add(jpeg, None, "").await;
+    let never_read = add(jpeg, None, "").await;
     add(Some("video/mp4"), without("iso_speed"), "").await;
     add(jpeg, without("iso_speed"), "deleted_at = now()").await;
     let pending = add(jpeg, without("iso_speed"), "exif_sync_status = 'pending'").await;
@@ -819,6 +819,17 @@ async fn edits_taken_for_written_are_found_spared_and_written(db: PgPool) {
     assert!(!body.to_string().contains("48.85"), "no value: {body}");
     let user = common::Api::new(&db, "alice", alice);
     assert_eq!(user.request("GET", uri, None).await.0, 401);
+
+    // Their owner sees the same fields on the picture itself.
+    let details = async |id: Uuid| {
+        let (_, body) = user.request("GET", &format!("/api/authenticated/pictures/{id}"), None).await;
+        body["exif_fields_differing_from_file"].clone()
+    };
+    assert_eq!(details(lacks).await, json!(["iso_speed"]));
+    assert_eq!(details(kept_gps).await, json!(["gps_lat", "gps_lng"]));
+    assert_eq!(details(pending).await, json!(["iso_speed"]), "whatever the status");
+    assert_eq!(details(same).await, json!([]));
+    assert_eq!(details(never_read).await, json!([]));
 
     // No path re-reads them.
     let waker = RoutineHandle::<Uuid>::disconnected();

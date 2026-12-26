@@ -869,6 +869,8 @@ Full picture details including version history.
   local_exif_overrides: object | null;// received only: the recipient's sticky per-field EXIF overrides
   exif_origin: object | null;         // received only: owner-authoritative EXIF the overrides sit on — what dropping one restores
   file_exif: object | null;           // owned only: last EXIF snapshot read back from the file (feature 31)
+  exif_fields_differing_from_file: string[]; // fields whose library value is not the file's, its rounding allowed for (names as
+                                      // `fields` in unwritten-edits, whatever the sync status); empty without a `file_exif`
     versions: PictureVersion[];
 }
 

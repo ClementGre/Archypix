@@ -239,6 +239,7 @@ pub async fn details(
         "exif_data": d.picture.exif_data,
         "exif_sync_status": d.picture.exif_sync_status,
         "file_exif": d.picture.file_exif,
+        "exif_fields_differing_from_file": d.picture.fields_differing_from_file(),
         "owner_username": d.picture.owner_username,
         "owner_instance_domain": d.picture.owner_instance_domain,
         // Creator attribution (feature 26). `creator` is the resolved display (override → stored →

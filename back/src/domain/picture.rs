@@ -167,12 +167,16 @@ impl Picture {
             ExifSyncStatus::Pending
             | ExifSyncStatus::PendingJobCreation
             | ExifSyncStatus::WriteFailed => true,
-            ExifSyncStatus::Synced => self
-                .file_exif
-                .as_ref()
-                .is_some_and(|file| !self.full_exif().differing_from(file).is_empty()),
+            ExifSyncStatus::Synced => !self.fields_differing_from_file().is_empty(),
             _ => false,
         }
+    }
+
+    /// The EXIF fields whose value in the library is not that of the file, beyond its rounding. None for a
+    /// picture whose file was never read, received ones included.
+    pub fn fields_differing_from_file(&self) -> Vec<&'static str> {
+        let file = self.file_exif.as_ref();
+        file.map_or_else(Vec::new, |file| self.full_exif().differing_from(file))
     }
 
     pub fn is_owned(&self) -> bool {
