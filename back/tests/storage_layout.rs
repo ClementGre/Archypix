@@ -298,3 +298,38 @@ async fn a_layout_without_the_pictures_is_refused(db: PgPool) {
     store.down.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(check(&one).await.is_ok(), "a storage that does not answer proves nothing");
 }
+
+/// A bucket that was the staging one keeps its rule: pictures would not survive a day there.
+#[tokio::test]
+async fn a_bucket_with_the_staging_rule_is_refused() {
+    use axum::http::{Method, StatusCode, Uri};
+    // Just what `connect` asks of a store.
+    let store = async |method: Method, uri: Uri| {
+        let (code, body) = match (method, uri.path().trim_matches('/'), uri.query()) {
+            (Method::GET, "", _) => (200, "<ListAllMyBucketsResult><Buckets/></ListAllMyBucketsResult>"),
+            (Method::GET, "old-staging", Some(q)) if q.contains("lifecycle") => (
+                200,
+                "<LifecycleConfiguration><Rule><ID>expire-staging</ID><Status>Enabled</Status><Filter><Prefix/>\
+                 </Filter><Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>",
+            ),
+            (Method::GET, "own-rule", Some(q)) if q.contains("lifecycle") => (
+                200,
+                "<LifecycleConfiguration><Rule><ID>versions</ID><Status>Enabled</Status><Filter><Prefix/>\
+                 </Filter><Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>",
+            ),
+            (Method::GET, _, _) => (404, "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>"),
+            _ => (200, ""),
+        };
+        (StatusCode::from_u16(code).unwrap(), body)
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(store)).await });
+    let connect = async |bucket: &str| {
+        s3::connect(&test_settings_with(&[("S3_ENDPOINT", &url), ("S3_BUCKET", bucket)])).await.map(|_| ())
+    };
+    let refused = connect("old-staging").await.unwrap_err().to_string();
+    assert!(refused.contains("old-staging") && refused.contains("expire-staging"), "{refused}");
+    connect("photos").await.unwrap();
+    connect("own-rule").await.unwrap();
+}

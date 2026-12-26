@@ -530,13 +530,16 @@ pub async fn connect(settings: &Arc<Settings>) -> anyhow::Result<StorageClient> 
         })?;
     info!("Connected to MinIO/S3");
 
-    ensure_buckets(&client, &buckets(settings)).await?;
-    if let Err(e) = ensure_staging_lifecycle(&client, &settings.get(keys::S3_BUCKET_STAGING)).await
-    {
+    let (staging, buckets) = (settings.get(keys::S3_BUCKET_STAGING), buckets(settings));
+    ensure_buckets(&client, &buckets).await?;
+    for bucket in buckets.iter().filter(|b| **b != staging) {
+        refuse_staging_lifecycle(&client, bucket).await?;
+    }
+    if let Err(e) = ensure_staging_lifecycle(&client, &staging).await {
         warn!("{}", e);
         warn!(
             "Staging bucket '{}' will not auto-expire — orphaned objects must be cleaned manually.",
-            settings.get(keys::S3_BUCKET_STAGING)
+            staging
         );
     }
 
@@ -600,10 +603,37 @@ fn content_md5(req: &mut aws_sdk_s3::config::http::HttpRequest) {
     }
 }
 
+/// The id of the rule put on the staging bucket.
+const STAGING_RULE: &str = "expire-staging";
+
+/// A bucket that was once the staging one still has its rule, which would delete the pictures.
+async fn refuse_staging_lifecycle(client: &Client, bucket: &str) -> anyhow::Result<()> {
+    let rules = match client.get_bucket_lifecycle_configuration().bucket(bucket).send().await {
+        Ok(found) => found.rules.unwrap_or_default(),
+        Err(e) => {
+            let svc = e.into_service_error();
+            if svc.meta().code() != Some("NoSuchLifecycleConfiguration") {
+                warn!(bucket, "could not check that the bucket's objects do not expire: {svc}");
+            }
+            return Ok(());
+        }
+    };
+    let expires = |r: &LifecycleRule| {
+        r.id() == Some(STAGING_RULE) && *r.status() == ExpirationStatus::Enabled
+    };
+    if rules.iter().any(expires) {
+        anyhow::bail!(
+            "The bucket {bucket:?} has the {STAGING_RULE:?} lifecycle rule of a staging bucket: everything in \
+             it is deleted after a day. Remove that rule, or configure another bucket."
+        );
+    }
+    Ok(())
+}
+
 async fn ensure_staging_lifecycle(client: &Client, bucket: &str) -> anyhow::Result<()> {
     let expiration = LifecycleExpiration::builder().days(1).build();
     let rule = LifecycleRule::builder()
-        .id("expire-staging")
+        .id(STAGING_RULE)
         .status(ExpirationStatus::Enabled)
         .filter(LifecycleRuleFilter::builder().prefix("").build())
         .expiration(expiration)

@@ -81,6 +81,8 @@
         installs from before `S3_BUCKET`, which have nothing to change.
       - Keys are derived, never stored: `{user_id}/{picture_id}`, and `{user_id}/{picture_id}/{version_id}` for versions. Bucket and key come
         only from `infra/s3.rs` (`Kind`, `picture`, `version`, `staging`).
+      - Startup refuses a permanent bucket that still has the staging expiry rule (`expire-staging`), left from a time when it was
+        the staging one. It removes no rule: that is for the operator to do.
       - Startup refuses buckets that would mix kinds, and settings that lead to none of the pictures looked for
         (`S3_ALLOW_MISSING_PICTURES=true` for a database restored without its files). A storage that does not answer is no reason to refuse.
       - Three S3 endpoint slots: `S3_ENDPOINT` (server-side), `S3_PUBLIC_ENDPOINT` (browser presigns), `S3_WORKERS_ENDPOINT` (worker presigns,
