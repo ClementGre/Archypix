@@ -46,8 +46,8 @@ rules you write, or by smart groups that recognize people, trips and kinds of pi
   pictures stay on their owner's server.
 - **Private by design.** Image recognition runs on your own server, on CPU. No picture is sent to an outside service.
 
-> **Status:** Archypix is young and developed quickly. Everything listed under [Features](#features) works today, and what does not exist yet is
-> in the [Roadmap](#roadmap). Pin a tagged release, and keep your own backups of Postgres and the object store: Archypix does not make them for
+> **Status:** Everything listed under [Features](#features) works in 1.0.0, and what does not exist yet is in the
+> [Roadmap](#roadmap). Pin a tagged release, and keep your own backups of Postgres and the object store: Archypix does not make them for
 > you. The full specification is in [doc/01_GENERAL_SPECIFICATIONS.md](doc/01_GENERAL_SPECIFICATIONS.md).
 
 ## Features
@@ -140,7 +140,7 @@ Not yet implemented, full detail in [doc/99_ROADMAP.md](doc/99_ROADMAP.md):
 - **External shared-album import** — one-time import from Google Photos and iCloud shared albums.
 - **iOS background uploader** — reliable camera-roll backup on iPhone.
 - **Backup & recovery** — object replication, Postgres point-in-time recovery.
-- **Managed hosting** — a fully-managed `archypix.com` offering.
+- **Managed hosting** — an instance run for you, if you don't want to host your own.
 - **Versions UI** — browsing and restoring previous versions of a picture.
 - **Metadata edit history** — a per-picture revision log for review and undo.
 - **Advanced WebDAV** — directory-level move/copy, real locking, hiding sensitive pictures.
@@ -241,7 +241,7 @@ In `.env`, also check:
 - **`S3_BUCKET` and `S3_BUCKET_STAGING`**: the bucket of all files, and the one of uploads in progress, both created at the first start.
   Choose the names before the first upload.
 
-Set `TAG` to a release (e.g. `0.3.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
+Set `TAG` to a release (e.g. `1.0.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
 bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
 
 **First administrator.** While it has no account, the backend prints a setup link in its logs at each start. Open it to create your administrator:
@@ -257,8 +257,12 @@ Registration is then **closed**: invite people from the admin dashboard, or open
 volume, about 1.8 GB in total. To run without it, set `ML_ENABLED: "false"` on the `worker` service and turn `ml_enabled` off in the admin
 dashboard: people and kinds are then not recognized, and search by description finds nothing.
 
-**Using the hosted web app instead of your own:** remove the `front` service and add `https://archypix.com` to `CORS_ORIGINS`. On its
-login page, click the instance next to your username and enter your `GLOBAL_DOMAIN`.
+**Using another web app.** Your server does not depend on `archypix.com`, which is an instance like any other. The web app is only a client:
+any copy of it can open your server, once its origin is in `CORS_ORIGINS`. To use the one at <https://archypix.com/app> instead of running yours:
+
+1. Remove the `front` service, and set `CORS_ORIGINS=https://archypix.com` in `.env` (an origin has no path).
+2. On the `backend` service, set `FRONT_URL: https://archypix.com/app`, so that the setup link opens there.
+3. On its login page, click the instance next to your username and enter your `GLOBAL_DOMAIN`.
 
 See [`.env.example`](.env.example) for every variable, and [doc/02_INFRASTRUCTURE_DESIGN.md](doc/02_INFRASTRUCTURE_DESIGN.md) for what each
 component does.
@@ -266,12 +270,13 @@ component does.
 ### Multiple backends behind one domain
 
 Once a single backend's resources become the limit, put a Resolver in front of several backends sharing one public domain
-(`@user:example.com` resolves to whichever backend owns that user). [`docker/docker-compose.prod.yml`](docker/docker-compose.prod.yml) is the
-`archypix.com` deployment and a worked example of this topology: a resolver, two backends, a shared worker and a frontend behind Traefik, with
-external Postgres/Redis/Traefik networks and per-backend MinIO buckets (one bucket per kind of file, from before `S3_BUCKET`; a new backend needs only `S3_BUCKET` and `S3_BUCKET_STAGING`). Adapt its environment variables and Traefik labels to your own domains
-and secrets.
+(`@user:example.com` resolves to whichever backend owns that user). [`docker/docker-compose.prod.yml`](docker/docker-compose.prod.yml) is a
+worked example, used by the `archypix.com` instance: a resolver, two backends, a shared worker and a frontend behind Traefik, with external
+Postgres/Redis/Traefik networks and MinIO. Adapt its environment variables and Traefik labels to your own domains and secrets.
 
 - **Secrets**: `RESOLVER_JWT_SECRET` is the same on the resolver and all backends; give each backend its own `JWT_SECRET`.
+- **Buckets**: each backend has its own `S3_BUCKET` and `S3_BUCKET_STAGING`. The example has six buckets per backend because it is older than
+  `S3_BUCKET`; don't copy them.
 - **Administrator**: open the setup link of any one backend. Its account administers that backend only.
 - **Fleet dashboard**: `/admin/resolver` in the web app, opened with the operator token the resolver prints once, at its first start. You can
   replace it there. If you lose it, run `docker compose exec resolver archypix-resolver reset-operator-token`.

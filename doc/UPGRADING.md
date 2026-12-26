@@ -1,4 +1,4 @@
-# Upgrading from 0.3.0
+# Upgrading from 0.3.0 to 1.0.0
 
 For existing installs. Coming from an older release, first give Postgres the pgvector extension (see
 *Self-Hosting* in the [README](../README.md#self-hosting)).
@@ -40,6 +40,8 @@ Requests to other instances also ignore `HTTP_PROXY` and `HTTPS_PROXY`.
 
 ## 3. Upgrade
 
+Set `TAG=1.0.0` in `.env` if you pin a release.
+
 With the single-backend stack, everything goes at once:
 
 ```bash
@@ -67,8 +69,8 @@ Do not go back to 0.3.0 on a single backend of a fleet: once upgraded, the resol
 
 ## 5. What does not change
 
-- **Your storage buckets.** New servers use one bucket (`S3_BUCKET`) and a staging one; a server with six buckets keeps them. Do
-  not add `S3_BUCKET` to your `.env`: the backend would refuse to start, as your pictures are not in it.
+- **Your storage buckets.** New servers use one bucket (`S3_BUCKET`) and a staging one; a server with six buckets keeps them,
+  and there is no automatic move. Do not add `S3_BUCKET` to your `.env`: the backend would refuse to start, as your pictures are not in it.
 - **Registration stays open** if it was and the server has users: only new servers start closed. The admin dashboard and the logs
   now say when it is open.
 - Administrators keep their rights, and no setup link is printed. To recover from a lost administrator, set
