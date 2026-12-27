@@ -242,6 +242,8 @@ each new JPEG original (`common::jpeg::is_incomplete`):
   marker itself, so a new photo is only marked. It cannot replace a complete one (`45_incomplete_photos.md` §4).
 - `false`: the main image has its end marker. EXIF thumbnails do not count, and anything after it (padding,
   Samsung trailers, motion photos, the other images of an MPF file) is ignored, cut or not.
+- Also `false`: a file that ends with a well-formed Samsung trailer (`SEFH` directory, its length, `SEFT`). Samsung
+  panoramas have no end marker: their image data runs into that trailer, which is written last.
 - Not known: another format, or an unusual structure. Damage inside the image data is not detected.
 
 ### 7.1 Operation taxonomy

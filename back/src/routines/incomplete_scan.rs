@@ -1,5 +1,5 @@
-//! Scan of the originals nobody checked for a cut (feature 45 §3). An admin starts it; its state is a
-//! database row, so the sweep at start-up resumes a scan that a restart interrupted.
+//! Scan of the originals unchecked for a cut, or marked cut (feature 45 §3). An admin starts it; its state
+//! is a database row, so the sweep at start-up resumes a scan that a restart interrupted.
 
 use crate::infra::s3::Storage;
 use crate::infra::settings::keys;
@@ -60,7 +60,7 @@ impl Routine for IncompleteScanRoutine {
         };
         let mut cursor = state.cursor;
         loop {
-            let batch = IncompleteScanRepository::unchecked(&self.db, cursor, BATCH).await?;
+            let batch = IncompleteScanRepository::to_check(&self.db, cursor, BATCH).await?;
             if batch.is_empty() {
                 IncompleteScanRepository::finish(&self.db).await?;
                 info!("scan for incomplete originals finished");
@@ -77,6 +77,7 @@ impl Routine for IncompleteScanRoutine {
                     picture.local_user_id,
                     picture.id,
                     picture.file_hash.as_deref(),
+                    picture.file_incomplete,
                 )
                 .await
                 .inspect_err(|e| warn!(picture_id = %picture.id, error = %e, "original not checked"))

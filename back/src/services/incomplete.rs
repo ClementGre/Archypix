@@ -48,7 +48,17 @@ async fn check_object(storage: &dyn Storage, at: &Location) -> Result<Option<boo
     check_file(file.path()).await
 }
 
-/// Check the original of a picture whose row says nothing, and store the verdict.
+/// Whether the file a mark is on ends with a Samsung trailer: older checks marked those panoramas. Anything
+/// else would not do, an edit giving a cut file a proper ending (feature 45 §3).
+async fn wrongly_marked(storage: &dyn Storage, at: &Location) -> Result<bool, AppError> {
+    let size = storage.object_size(&at.bucket, &at.key).await? as u64;
+    let start = size.saturating_sub(TAIL);
+    let tail = storage.get_range(&at.bucket, &at.key, start, TAIL).await?;
+    Ok(jpeg::ends_with_samsung_trailer(&tail))
+}
+
+/// Check the original of a picture whose row says nothing, or that it is incomplete (`known`), and store
+/// the verdict.
 #[tracing::instrument(skip(db, storage, settings, user_id, file_hash))]
 pub async fn check_original(
     db: &PgPool,
@@ -57,11 +67,15 @@ pub async fn check_original(
     user_id: Uuid,
     picture_id: Uuid,
     file_hash: Option<&str>,
+    known: Option<bool>,
 ) -> Result<Option<bool>, AppError> {
     let at = s3::picture(settings, Kind::Original, user_id, picture_id);
-    let verdict = check_object(storage, &at).await?;
-    if let Some(verdict) = verdict {
-        IncompleteScanRepository::record(db, picture_id, file_hash, verdict).await?;
+    let verdict = match known {
+        Some(true) => Some(!wrongly_marked(storage, &at).await?),
+        _ => check_object(storage, &at).await?,
+    };
+    if let Some(new) = verdict.filter(|_| verdict != known) {
+        IncompleteScanRepository::record(db, picture_id, file_hash, known, new).await?;
     }
     Ok(verdict)
 }

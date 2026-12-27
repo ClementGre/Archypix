@@ -2,12 +2,15 @@
 //! (06_webdav.md §7).
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Result};
+use std::io::{BufRead, BufReader, Read, Result, Seek, SeekFrom};
 use std::path::Path;
 
 const SOI: u8 = 0xD8;
 const EOI: u8 = 0xD9;
 const SOS: u8 = 0xDA;
+
+/// The longest end of a Samsung trailer looked at: directory, its length and end tag. Real ones are far shorter.
+const SAMSUNG_MAX: u64 = 0x10000;
 
 /// Where a walk over marker segments stopped.
 #[derive(Debug, PartialEq)]
@@ -22,7 +25,8 @@ enum Stop {
 }
 
 /// Whether the main image of the JPEG at `path` ends before its end marker. `None` when the file is
-/// not a JPEG, or is one this cannot judge. What follows the main image is not looked at.
+/// not a JPEG, or is one this cannot judge. Of what follows the main image, only a Samsung trailer
+/// counts ([`ends_with_samsung_trailer`]).
 ///
 /// Reads the file up to that marker in constant memory. Blocking.
 pub fn is_incomplete(path: &Path) -> Result<Option<bool>> {
@@ -42,18 +46,47 @@ pub fn ends_prove_complete(head: &[u8], tail: &[u8], tail_start: u64) -> bool {
     }
     let scan_start = (head.len() - rest.len()) as u64;
     let skipped = usize::try_from(scan_start.saturating_sub(tail_start)).unwrap_or(usize::MAX);
-    tail.get(skipped..)
-        .is_some_and(|t| t.windows(2).any(|w| w == [0xFF, EOI]))
+    tail.get(skipped..).is_some_and(|t| {
+        t.windows(2).any(|w| w == [0xFF, EOI]) || ends_with_samsung_trailer(t)
+    })
 }
 
-fn check(mut r: impl BufRead) -> Result<Option<bool>> {
+/// Whether a file with this end was written to its last byte by a Samsung camera, whose panoramas
+/// have no end marker. The trailer closes with its directory (`SEFH`…), that one's length and `SEFT`.
+pub fn ends_with_samsung_trailer(tail: &[u8]) -> bool {
+    let u32_at = |b: &[u8], at: usize| {
+        Some(u64::from(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?)))
+    };
+    let directory = || {
+        let (rest, end) = tail.split_last_chunk::<8>()?;
+        let len = u32_at(end, 0).filter(|&len| end.ends_with(b"SEFT") && len + 8 <= SAMSUNG_MAX)?;
+        rest.get(rest.len().checked_sub(len as usize)?..)
+    };
+    // Header, version, number of entries, then 12 bytes for each.
+    directory().is_some_and(|d| {
+        d.starts_with(b"SEFH") && u32_at(d, 8).is_some_and(|n| 12 + 12 * n <= d.len() as u64)
+    })
+}
+
+fn check(mut r: impl BufRead + Seek) -> Result<Option<bool>> {
     let mut stop = open(&mut r)?;
     if stop == Stop::Eoi {
         return Ok(None); // tables without an image
     }
+    let has_image = stop == Stop::Scan;
     while stop == Stop::Scan {
         let marker = scan_end(&mut r)?;
         stop = segments(&mut r, marker)?;
+    }
+    // The walk ends anywhere in a trailer that no end marker precedes.
+    if has_image && stop != Stop::Eoi {
+        let size = r.seek(SeekFrom::End(0))?;
+        r.seek(SeekFrom::Start(size.saturating_sub(SAMSUNG_MAX)))?;
+        let mut tail = Vec::new();
+        r.take(SAMSUNG_MAX).read_to_end(&mut tail)?;
+        if ends_with_samsung_trailer(&tail) {
+            return Ok(Some(false));
+        }
     }
     Ok(match stop {
         Stop::Eoi => Some(false),
@@ -186,7 +219,7 @@ mod tests {
     }
 
     fn verdict(bytes: &[u8]) -> Option<bool> {
-        check(bytes).unwrap()
+        check(std::io::Cursor::new(bytes)).unwrap()
     }
 
     #[test]
@@ -247,6 +280,7 @@ mod tests {
             let at = (x >> 8) as usize % img.len();
             img[at] = x as u8;
             let _ = verdict(&img);
+            let _ = ends_with_samsung_trailer(&img[at..]);
             let _ = ends_prove_complete(&img, &img[at..], at as u64);
         }
         assert!(!ends_prove_complete(&img, &[], u64::MAX));
@@ -270,6 +304,63 @@ mod tests {
             ));
             assert!(!ends_prove_complete(&img[..1200], &img[..1200], 0));
         }
+    }
+
+    /// A Samsung trailer holding `data`.
+    fn samsung(data: &[u8]) -> Vec<u8> {
+        let mut dir = [&b"SEFH"[..], &101u32.to_le_bytes(), &1u32.to_le_bytes()].concat();
+        dir.extend([0, 0, 0x01, 0x0A]);
+        dir.extend([data.len() as u32; 2].map(u32::to_le_bytes).as_flattened());
+        [data, &dir, &(dir.len() as u32).to_le_bytes(), b"SEFT"].concat()
+    }
+
+    #[test]
+    fn a_samsung_panorama_has_no_end_marker() {
+        let eoi_less = |progressive| image(progressive).strip_suffix(&[0xFF, EOI]).unwrap().to_vec();
+        // What the walk meets in there: nothing, a marker it does not know, a segment past the end, an image.
+        let contents: [&[u8]; 5] = [
+            b"Image_UTC_Data1700000000000",
+            &[0xFF, 0x42, 1, 2, 3],
+            &[0xFF, 0xE1, 0xFF, 0xF0, 1],
+            &image(false)[..1500],
+            &[0xFF],
+        ];
+        for progressive in [false, true] {
+            let img = eoi_less(progressive);
+            for (i, data) in contents.into_iter().enumerate() {
+                let file = [&img[..], &samsung(data)].concat();
+                assert_eq!(verdict(&file), Some(false), "case {i}");
+                let start = file.len() - 60;
+                assert!(ends_prove_complete(&file[..1200], &file[start..], start as u64));
+                for n in 3..file.len() {
+                    // Inside the trailer, the walk may meet something unknown before the cut.
+                    let seen = verdict(&file[..n]);
+                    assert!(seen == Some(true) || seen.is_none() && n > img.len(), "case {i} cut at {n}");
+                    assert!(!ends_with_samsung_trailer(&file[..n]));
+                }
+            }
+        }
+        // Its last bytes prove nothing of a file whose image is not reached, or that is none.
+        let trailer = samsung(b"x");
+        assert_eq!(verdict(&trailer), None);
+        assert!(!ends_prove_complete(&image(false)[..100], &trailer, 5000));
+    }
+
+    #[test]
+    fn a_samsung_trailer_must_hold_together() {
+        let good = samsung(b"data");
+        assert!(ends_with_samsung_trailer(&good));
+        let n = good.len();
+        // Its end tag, length, header and number of entries.
+        for at in [n - 1, n - 8, n - 7, n - 5, n - 32, n - 24, n - 21] {
+            let mut bad = good.clone();
+            bad[at] ^= 0xFF;
+            assert!(!ends_with_samsung_trailer(&bad), "byte {at}");
+        }
+        for tail in [&b""[..], b"SEFT", b"\0\0\0\0SEFT", b"SEFH\x04\0\0\0SEFT", &[0xFF; 12], &good[5..]] {
+            assert!(!ends_with_samsung_trailer(tail));
+        }
+        assert!(!ends_with_samsung_trailer(&[&good[..], b"\0"].concat()));
     }
 
     #[test]

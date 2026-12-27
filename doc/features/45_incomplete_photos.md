@@ -29,13 +29,16 @@ originals are judged; the rules and limits of the check are in `06_webdav.md` §
 ## 3. Scan of older photos
 
 An admin starts it once after the upgrade (`/api/admin/pictures/incomplete-scan`, see 06). The `incomplete_scan` routine
-reads the JPEG originals whose flag is `NULL`, one at a time in id order, `incomplete_scan_pause_ms` (300) apart, and only
-writes the flag.
+visits the JPEG originals whose flag is `NULL` or `true`, one at a time in id order, `incomplete_scan_pause_ms` (300)
+apart, and only writes the flag.
 
 - **Little is downloaded:** the first 256 KiB and the last 64 KiB prove most complete files so. The others are read whole.
+- **A `true` is only cleared for a Samsung trailer** at the end of the file (`06_webdav.md` §7), which takes one small read:
+  earlier versions marked complete Samsung panoramas. Any other ending proves nothing, as an edit may have added it. A mark
+  that stays is counted as found again.
 - **Its state is one row** (`incomplete_scan`: status, cursor, counters), so it resumes after a restart and a stop, and
   visits each photo once per scan, even those that stay `NULL`.
-- A failed read leaves `NULL` and is counted. A new scan tries it again.
+- A failed read leaves the flag as it was and is counted. A new scan tries it again.
 - A verdict is stored only if the row still has the hash it was read under.
 - The admin sees counts per user, never which photos.
 
@@ -43,7 +46,8 @@ writes the flag.
 
 A write (PUT, or the MOVE/COPY that ends an atomic save) of a JPEG found cut over an existing JPEG original is a `400`,
 before anything is snapshotted, stored or replaced, unless the current original is found cut too. A current one with
-`NULL` is checked at that moment; if that cannot tell, it is kept. As a new picture, a cut file is accepted and marked.
+`NULL` is checked at that moment, and a `true` as in §3; if that cannot tell, it is kept. As a new picture, a cut file is
+accepted and marked.
 
 An atomic save is checked while its bytes are staged, and the verdict kept with the scratch marker.
 
@@ -56,10 +60,17 @@ An atomic save is checked while its bytes are staged, and the verdict kept with 
 **Replacing one:** a web upload of the complete original is a new photo, without the tags and edits of the other, so the
 user copies those over and moves the first to the trash. Written over the same path by WebDAV, it replaces the file in place.
 
-## 6. Work breakdown
+## 6. Limits
+
+A **metadata edit of a Samsung panorama** without end marker is not written to the file (`write_failed`): ExifTool refuses
+it ("JPEG EOI marker not found"), unless the trailer happens to contain such a marker. The file stays as it was, and the
+edit stays in the library.
+
+## 7. Work breakdown
 
 - [x] Column, worker report, resets, copies (`tests/incomplete_photos.rs`).
 - [x] Field and `incomplete` filter.
 - [x] Admin scan.
 - [x] WebDAV guard.
+- [x] Samsung panoramas are complete; a new scan clears their marks.
 - [x] Web app (05): badge, filter, admin panel.

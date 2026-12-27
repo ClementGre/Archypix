@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, local_user_id, file_hash FROM pictures\n             WHERE file_incomplete IS NULL AND remote_picture_id IS NULL AND mime_type = 'image/jpeg'\n               AND ($1::uuid IS NULL OR id > $1)\n             ORDER BY id LIMIT $2",
+  "query": "SELECT id, local_user_id, file_hash, file_incomplete FROM pictures\n             WHERE file_incomplete IS NOT FALSE AND remote_picture_id IS NULL AND mime_type = 'image/jpeg'\n               AND ($1::uuid IS NULL OR id > $1)\n             ORDER BY id LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "file_hash"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "file_incomplete",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pictures",
+            "name": "file_incomplete"
+          }
+        }
       }
     ],
     "parameters": {
@@ -46,8 +57,9 @@
     "nullable": [
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "d7651c88422be7770f6d8a722d2a787c6093f5e43bc8e0dca86357f752007da1"
+  "hash": "bbaea88838b5eee75ac9662fa35966b888b4b8be3372f51fb4e156c39cd3c8e5"
 }

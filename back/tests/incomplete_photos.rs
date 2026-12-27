@@ -41,6 +41,20 @@ fn cut(seed: u8) -> Vec<u8> {
     jpeg(seed, 500)[..300].to_vec()
 }
 
+/// A Samsung panorama: no end marker, the image data running into the trailer.
+fn panorama(seed: u8, len: usize) -> Vec<u8> {
+    let mut v = jpeg(seed, len);
+    v.truncate(v.len() - 2);
+    // What a real one holds may look like markers.
+    v.extend([0xFF, 0xE1, 0xFF, 0xF0]);
+    for word in [*b"SEFH", 101u32.to_le_bytes(), [1, 0, 0, 0], [0, 0, 1, 10], [4, 0, 0, 0], [4, 0, 0, 0]] {
+        v.extend(word);
+    }
+    v.extend(24u32.to_le_bytes());
+    v.extend(b"SEFT");
+    v
+}
+
 async fn row(db: &PgPool, id: Uuid) -> Picture {
     PictureRepository::find_by_id(db, id).await.unwrap().unwrap()
 }
@@ -143,7 +157,7 @@ async fn a_verdict_is_not_an_edit(db: PgPool) {
     let (state, _) = state_with_storage(db.clone());
     let (_, pic) = alice_with(&state, &cut(1), None).await;
     let before = row(&db, pic).await;
-    Scan::record(&db, pic, before.file_hash.as_deref(), true).await.unwrap();
+    Scan::record(&db, pic, before.file_hash.as_deref(), None, true).await.unwrap();
     let after = row(&db, pic).await;
     assert_eq!((after.file_incomplete, after.updated_at), (Some(true), before.updated_at));
     // New bytes are one, and unchecked.
@@ -152,7 +166,7 @@ async fn a_verdict_is_not_an_edit(db: PgPool) {
     assert_eq!(after.file_incomplete, None);
     assert!(after.updated_at > before.updated_at);
     // A verdict on the former bytes comes too late.
-    Scan::record(&db, pic, before.file_hash.as_deref(), true).await.unwrap();
+    Scan::record(&db, pic, before.file_hash.as_deref(), None, true).await.unwrap();
     assert_eq!(row(&db, pic).await.file_incomplete, None);
 }
 
@@ -286,10 +300,40 @@ async fn the_scan_checks_older_originals(db: PgPool) {
     assert_eq!(report["users"], json!([counts(alice, "alice", 1, 0), counts(bob, "bob", 1, 2)]));
     assert!(!report.to_string().contains(".jpg"));
 
-    // Another scan starts from zero, on what is left.
+    // Another scan starts from zero, on what is left and what is marked.
     Scan::start(&db).await.unwrap();
     routine.run(()).await.unwrap();
-    assert_eq!(Scan::state(&db).await.unwrap().unwrap().checked, 2);
+    let scan = Scan::state(&db).await.unwrap().unwrap();
+    assert_eq!((scan.checked, scan.incomplete, scan.undecided, scan.failed), (4, 2, 1, 1));
+}
+
+/// Marks that an older check put on Samsung panoramas go away with a new scan, and no others: an edit gave
+/// a cut photo a proper ending, not its missing part.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_new_scan_clears_the_marks_of_panoramas(db: PgPool) {
+    let (state, storage) = state_with_storage(db.clone());
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let seed = async |name: &str, bytes: &[u8], flag| {
+        let id = seed_full_picture(&state, user, name, "image/jpeg", bytes, "Photos").await;
+        PictureRepository::set_file_incomplete(&db, id, flag).await.unwrap();
+        id
+    };
+    let small = seed("small.jpg", &panorama(1, 500), Some(true)).await;
+    let large = seed("large.jpg", &panorama(2, 500_000), Some(true)).await;
+    let unchecked = seed("new.jpg", &panorama(3, 500_000), None).await;
+    let edited = seed("edited.jpg", &jpeg(4, 500), Some(true)).await;
+    let cut_one = seed("cut.jpg", &panorama(5, 500)[..530], Some(true)).await;
+    let before = row(&db, small).await.updated_at;
+
+    Scan::start(&db).await.unwrap();
+    routine(&state).0.run(()).await.unwrap();
+    for (id, flag) in [(small, false), (large, false), (unchecked, false), (edited, true), (cut_one, true)] {
+        assert_eq!(row(&db, id).await.file_incomplete, Some(flag), "{id}");
+    }
+    assert_eq!(row(&db, small).await.updated_at, before);
+    assert_eq!(storage.gets.load(Ordering::Relaxed), 0);
+    let scan = Scan::state(&db).await.unwrap().unwrap();
+    assert_eq!((scan.checked, scan.incomplete, scan.undecided, scan.failed), (5, 2, 0, 0));
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -306,7 +350,7 @@ async fn the_scan_stops_and_resumes(db: PgPool) {
     };
     // Stopped while on its first photo: the run ends there, and another does nothing.
     Scan::start(&db).await.unwrap();
-    let first = Scan::unchecked(&db, None, 1).await.unwrap()[0].id;
+    let first = Scan::to_check(&db, None, 1).await.unwrap()[0].id;
     Scan::stop(&db).await.unwrap();
     assert!(!Scan::advance(&db, first, Some(None)).await.unwrap());
     routine(&state).0.run(()).await.unwrap();
@@ -416,6 +460,20 @@ async fn a_current_file_that_cannot_be_judged_is_kept(db: PgPool) {
     let before = lib.snapshot().await;
     assert_eq!(lib.mount.status("PUT", "Photos/a.jpg", &cut(1)).await, 400);
     assert_eq!(lib.snapshot().await, before);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_panorama_is_a_complete_photo(db: PgPool) {
+    // Marked by an older check, it is still protected.
+    let lib = library(db.clone(), &panorama(1, 500)).await;
+    PictureRepository::set_file_incomplete(&db, lib.pic, Some(true)).await.unwrap();
+    assert_eq!(lib.mount.status("PUT", "Photos/a.jpg", &cut(1)).await, 400);
+    assert_eq!(row(&db, lib.pic).await.file_incomplete, Some(false));
+    // And it can replace another photo, by both ways.
+    assert_eq!(lib.mount.status("PUT", "Photos/a.jpg", &panorama(2, 500)).await, 204);
+    assert_eq!(lib.mount.status("PUT", "Photos/a.jpg.tmp", &panorama(3, 500)).await, 201);
+    assert_eq!(lib.mount.status("MOVE", "Photos/a.jpg.tmp", b"").await, 204);
+    assert_eq!(lib.stored(), panorama(3, 500));
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

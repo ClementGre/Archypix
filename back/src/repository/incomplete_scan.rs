@@ -23,10 +23,11 @@ pub struct ScanState {
 }
 
 #[derive(Debug, Clone)]
-pub struct UncheckedOriginal {
+pub struct OriginalToCheck {
     pub id: Uuid,
     pub local_user_id: Uuid,
     pub file_hash: Option<String>,
+    pub file_incomplete: Option<bool>,
 }
 
 /// One user's live photos, as the gallery counts them.
@@ -112,16 +113,16 @@ impl IncompleteScanRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// The next unchecked JPEG originals past `after`, by id.
-    pub async fn unchecked(
+    /// The next JPEG originals past `after`, by id, that are unchecked or marked incomplete.
+    pub async fn to_check(
         db: &PgPool,
         after: Option<Uuid>,
         limit: i64,
-    ) -> Result<Vec<UncheckedOriginal>, AppError> {
+    ) -> Result<Vec<OriginalToCheck>, AppError> {
         sqlx::query_as!(
-            UncheckedOriginal,
-            "SELECT id, local_user_id, file_hash FROM pictures
-             WHERE file_incomplete IS NULL AND remote_picture_id IS NULL AND mime_type = 'image/jpeg'
+            OriginalToCheck,
+            "SELECT id, local_user_id, file_hash, file_incomplete FROM pictures
+             WHERE file_incomplete IS NOT FALSE AND remote_picture_id IS NULL AND mime_type = 'image/jpeg'
                AND ($1::uuid IS NULL OR id > $1)
              ORDER BY id LIMIT $2",
             after,
@@ -132,18 +133,21 @@ impl IncompleteScanRepository {
         .map_err(map_sqlx_error)
     }
 
-    /// Store a verdict on the bytes `file_hash` names, unless others replaced them or gave theirs.
+    /// Store a verdict on the bytes `file_hash` names, unless others replaced them or changed the
+    /// flag from `known`.
     pub async fn record(
         db: &PgPool,
         id: Uuid,
         file_hash: Option<&str>,
+        known: Option<bool>,
         verdict: bool,
     ) -> Result<(), AppError> {
         sqlx::query!(
-            "UPDATE pictures SET file_incomplete = $3
-             WHERE id = $1 AND file_incomplete IS NULL AND file_hash IS NOT DISTINCT FROM $2",
+            "UPDATE pictures SET file_incomplete = $4
+             WHERE id = $1 AND file_incomplete IS NOT DISTINCT FROM $3 AND file_hash IS NOT DISTINCT FROM $2",
             id,
             file_hash,
+            known,
             verdict
         )
         .execute(db)

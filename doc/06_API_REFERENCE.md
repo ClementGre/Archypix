@@ -3016,7 +3016,7 @@ Scan for possibly incomplete originals (feature 45 §3). Counts only: nothing sa
     scan: {                      // null until a first scan is started
         status: "running" | "stopped" | "finished";
         checked: number;         // photos visited; the next three are part of it
-        incomplete: number;
+        incomplete: number;      // newly found, or marked before and still so
         undecided: number;       // read, but the check cannot tell
         failed: number;          // could not be read; a new scan tries them again
         started_at: string;      // naive UTC datetime

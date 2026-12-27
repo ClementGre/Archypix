@@ -202,7 +202,8 @@ impl<'a> Vfs<'a> {
             return Ok(());
         }
         let current_is_cut = match current.file_incomplete {
-            None => {
+            Some(false) => Some(false),
+            known => {
                 incomplete::check_original(
                     &self.state.db,
                     self.state.storage.as_ref(),
@@ -210,10 +211,10 @@ impl<'a> Vfs<'a> {
                     current.local_user_id,
                     current.id,
                     current.file_hash.as_deref(),
+                    known,
                 )
                 .await?
             }
-            known => known,
         };
         if current_is_cut == Some(true) {
             return Ok(());
