@@ -5,12 +5,14 @@ import type {ServiceConfig} from '@/lib/types'
 export interface ConfigDraft {
     config: ServiceConfig
     dirty: boolean
+    /** Why it can't be saved as it is. */
+    error: string | null
 }
 
 /** Report a type editor's draft up to the service editor whenever it changes. */
-export function useReportDraft(onDraft: (d: ConfigDraft) => void, config: ServiceConfig, dirty: boolean) {
+export function useReportDraft(onDraft: (d: ConfigDraft) => void, config: ServiceConfig, dirty: boolean, error: string | null = null) {
     const key = JSON.stringify(config)
     useEffect(() => {
-        onDraft({config: JSON.parse(key) as ServiceConfig, dirty})
-    }, [key, dirty, onDraft])
+        onDraft({config: JSON.parse(key) as ServiceConfig, dirty, error})
+    }, [key, dirty, error, onDraft])
 }

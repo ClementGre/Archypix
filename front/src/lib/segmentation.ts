@@ -2,6 +2,7 @@
 // Pure functions mirroring the backend resolution (§7) for preview + lints; the
 // backend remains authoritative — these are presentation/UX aids only.
 
+import {TagPath} from '@/lib/utils'
 import type {PartConfig, PartFormat, SegmentationBand, SegmentationConfig, SegmentationOffset, SegmentationPlaceholder,} from '@/lib/types'
 
 export const PLACEHOLDERS: SegmentationPlaceholder[] = [
@@ -27,8 +28,9 @@ export function placeholderDefaultsToName(ph: SegmentationPlaceholder): boolean 
     return NAME_DEFAULT.has(ph)
 }
 
+/** What a new calendar starts from. */
 export function emptyConfig(): SegmentationConfig {
-    return {version: 1, root_tag: 'Photos', hemisphere: 'north', catch_all: null, bands: []}
+    return {version: 1, root_tag: 'Photos', hemisphere: 'north', catch_all: null, bands: [], bind_dir_name: true}
 }
 
 export function newBand(): SegmentationBand {
@@ -162,25 +164,71 @@ function renderPlaceholder(name: SegmentationPlaceholder, d: Date, part: PartCon
     return `${renderOne(start)}${fmt?.range_sep ?? '_'}${renderOne(end)}`
 }
 
-/** Sanitize a rendered level to a valid ltree label (§4). */
-function sanitizeLevel(s: string): string {
-    return s.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '')
+/** One rendered level: its display name, and the tag label it is slugged to. */
+export interface RenderedLevel {
+    name: string
+    label: string
 }
 
-/** Render a band's full path (relative to root) for `captured_at = d`. '' on failure. */
-export function renderBandPath(band: SegmentationBand, d: Date, hemisphere: 'north' | 'south'): string {
+/** A band's levels under the root for `captured_at = d`; empty when the template renders to nothing. */
+export function renderBand(band: SegmentationBand, d: Date, hemisphere: 'north' | 'south'): RenderedLevel[] {
     const shifted = applyOffset(d, band.offset)
-    const levels = band.template.split('.')
-    const out: string[] = []
-    for (const level of levels) {
-        const rendered = level.replace(/\{([a-z_]+)\}/g, (_, ph: string) => {
-            if (!isKnownPlaceholder(ph)) return ''
-            return renderPlaceholder(ph, shifted, band.parts?.[ph], hemisphere)
-        })
-        const clean = sanitizeLevel(rendered)
-        if (clean) out.push(clean)
+    return band.template.split('/').flatMap((level) => {
+        const name = level.replace(/\{([a-z_]+)\}/g, (_, ph: string) =>
+            isKnownPlaceholder(ph) ? renderPlaceholder(ph, shifted, band.parts?.[ph], hemisphere) : '').trim()
+        return name ? [{name, label: TagPath.slugify(name)}] : []
+    })
+}
+
+/** The display names of rendered levels, and their tag path when it reads differently. */
+export function levelsText(levels: RenderedLevel[]): { names: string; tag: string | null } {
+    const names = levels.map((l) => l.name).join('/')
+    const tag = levels.map((l) => l.label).join('/')
+    return {names, tag: tag === names ? null : tag}
+}
+
+// ── Validation + serialisation ──────────────────────────────────────────────
+
+/** Why a template can't be saved, or null. */
+export function templateError(template: string): string | null {
+    if (/[{}]/.test(template.replace(/\{[^{}]*\}/g, ''))) return 'A “{” or “}” is not closed.'
+    const unknown = [...template.matchAll(/\{([^{}]*)\}/g)].find((m) => !isKnownPlaceholder(m[1]))
+    if (unknown) return `“${unknown[0]}” is not a placeholder.`
+    for (const level of template.split('/')) {
+        if (!level.trim()) return 'A level is empty: check for a “/” at the start or the end, or two in a row.'
+        if (!/\{/.test(level) && !/[A-Za-z0-9]/.test(level.normalize('NFD'))) {
+            return `“${level.trim()}” needs a letter, a digit or a placeholder, to give its tag a name.`
+        }
     }
-    return out.join('.')
+    return null
+}
+
+/** What blocks saving a config, naming its band, or null. */
+export function configError(config: SegmentationConfig): string | null {
+    for (const [i, band] of config.bands.entries()) {
+        const separator = Object.values(band.parts ?? {}).some((p) => p.format?.range_sep?.includes('/'))
+        const error = templateError(band.template) ?? (separator ? RANGE_SEP_ERROR : null)
+        if (error) return `Band #${i + 1}: ${error}`
+    }
+    return null
+}
+
+export const RANGE_SEP_ERROR = 'The range separator can’t contain a “/”.'
+
+/** A band as it is saved: only the parts its template uses, and block settings only with a stride.
+ *  The editor keeps what is dropped here, so it comes back if the stride or placeholder does. */
+export function serializeBand(band: SegmentationBand): SegmentationBand {
+    const used = templatePlaceholders(band.template)
+    const kept = Object.entries(band.parts ?? {}).flatMap(([ph, {stride = 1, format = {}}]): [string, PartConfig][] => {
+        if (!used.includes(ph)) return []
+        const {bound, range_sep, inclusive_end, ...single} = format
+        const part: PartConfig = {}
+        if (stride > 1) part.stride = stride
+        const fmt = stride > 1 ? {...single, bound, range_sep, inclusive_end} : single
+        if (Object.values(fmt).some((v) => v !== undefined)) part.format = fmt
+        return Object.keys(part).length ? [[ph, part]] : []
+    })
+    return {...band, parts: kept.length ? Object.fromEntries(kept) : undefined}
 }
 
 // ── Resolution + preview (§7) ───────────────────────────────────────────────
@@ -208,8 +256,8 @@ export function resolveBandIndex(config: SegmentationConfig, d: Date): number {
 }
 
 export interface PreviewBucket {
-    /** rendered path relative to root, e.g. "2024.August" */
-    path: string
+    /** rendered levels relative to root, e.g. 2024, August */
+    levels: RenderedLevel[]
     /** band index that produced it */
     bandIndex: number
     /** representative sample date */
@@ -228,11 +276,11 @@ export function previewBuckets(config: SegmentationConfig, start: Date, end: Dat
     while (cursor <= end && guard++ < 2400) {
         const bi = resolveBandIndex(config, cursor)
         if (bi >= 0) {
-            const path = renderBandPath(config.bands[bi], cursor, hemisphere)
-            const key = `${bi}|${path}`
-            if (path && !seen.has(key)) {
+            const levels = renderBand(config.bands[bi], cursor, hemisphere)
+            const key = `${bi}|${levels.map((l) => l.name).join('/')}`
+            if (levels.length && !seen.has(key)) {
                 seen.add(key)
-                out.push({path, bandIndex: bi, sample: new Date(cursor)})
+                out.push({levels, bandIndex: bi, sample: new Date(cursor)})
             }
         }
         cursor.setMonth(cursor.getMonth() + 1)
@@ -251,10 +299,10 @@ function rangeContains(a: SegmentationBand, b: SegmentationBand): boolean {
     return aFrom <= bFrom && bTo <= aTo
 }
 
-/** `child`'s template extends `parent`'s (dot-segment prefix) — a subdivision (§2). */
+/** `child`'s template extends `parent`'s (leading levels) — a subdivision (§2). */
 function templatePrefixed(parent: string, child: string): boolean {
-    const p = parent.split('.')
-    const c = child.split('.')
+    const p = parent.split('/')
+    const c = child.split('/')
     if (c.length < p.length) return false
     for (let i = 0; i < p.length; i++) {
         if (p[i] !== c[i]) return false

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT tag_path::text as \"tag_path!\", display_name, description, cover_picture_id,\n                      cover_focus, color, date_from, date_to, show_when_empty, sort_index,\n                      children_order as \"children_order!: TagOrder\", children_order_desc,\n                      view_mode as \"view_mode!: TagViewMode\",\n                      subtag_placement as \"subtag_placement?: TagSubtagPlacement\",\n                      grouping, webdav_dir_name, sensitive, children_collapsed,\n                      children_shape as \"children_shape!: TagTileShape\", children_thumbnails\n               FROM tag_metadata\n               WHERE user_id = $1\n                 AND ($2::text[] IS NULL OR tag_path = ANY($2::text[]::ltree[]))",
+  "query": "SELECT tag_path::text as \"tag_path!\", display_name, description, cover_picture_id,\n                      cover_focus, color, date_from, date_to, show_when_empty, sort_index,\n                      children_order as \"children_order!: TagOrder\", children_order_desc,\n                      view_mode as \"view_mode!: TagViewMode\",\n                      subtag_placement as \"subtag_placement?: TagSubtagPlacement\",\n                      grouping, webdav_dir_name, sensitive, children_collapsed,\n                      children_shape as \"children_shape!: TagTileShape\", children_thumbnails,\n                      generated_name, generated_at\n               FROM tag_metadata\n               WHERE user_id = $1\n                 AND ($2::text[] IS NULL OR tag_path = ANY($2::text[]::ltree[]))",
   "describe": {
     "columns": [
       {
@@ -263,6 +263,28 @@
             "name": "children_thumbnails"
           }
         }
+      },
+      {
+        "ordinal": 20,
+        "name": "generated_name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "tag_metadata",
+            "name": "generated_name"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "generated_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "tag_metadata",
+            "name": "generated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -291,8 +313,10 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "4736f14e4dde734394049a74a487d72701079dc5f98a95667c74193baacd580a"
+  "hash": "e83c6f8a271541b69eecfca7114f38bec26337b53033286920ae2c56cdc422db"
 }

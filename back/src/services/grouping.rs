@@ -123,14 +123,14 @@ pub struct Solution {
 }
 
 impl Solution {
-    /// The solution as if faces smaller than `min` were not on the picture, except those the user
-    /// placed someone on (feature 44 §3).
+    /// The solution as if faces smaller than `min` were not on the picture, whoever placed the people
+    /// on them (feature 44 §3).
     pub fn without_small_faces(&self, min: f64) -> Self {
         let mut out = self.clone();
         if let Some(fs) = &mut out.faces {
             out.members
-                .retain(|m| fs.tested_size(m).is_none_or(|s| s >= min));
-            fs.faces.retain(|f| f.by_user || f.size >= min);
+                .retain(|m| fs.sizes.get(&m.group_id).is_none_or(|s| *s >= min));
+            fs.faces.retain(|f| f.size >= min);
         }
         out
     }
@@ -236,7 +236,7 @@ impl LoadedModel {
                     PersonFact {
                         id: m.group_id,
                         category: cat.map(str::to_string),
-                        size: s.faces.as_ref().and_then(|f| f.tested_size(m)),
+                        size: s.faces.as_ref().and_then(|f| f.sizes.get(&m.group_id).copied()),
                     }
                 })
                 .collect(),
@@ -894,11 +894,10 @@ mod tests {
     use crate::domain::grouping::How;
     use crate::domain::grouping::people::SolvedFace;
 
-    fn face(size: f64, by_user: bool, free: bool) -> SolvedFace {
+    fn face(size: f64, free: bool) -> SolvedFace {
         SolvedFace {
             id: Uuid::new_v4(),
             size,
-            by_user,
             free,
             held: false,
         }
@@ -911,14 +910,14 @@ mod tests {
     }
 
     #[test]
-    fn small_faces_go_unless_the_user_placed_someone_on_them() {
+    fn small_faces_go_whoever_placed_the_people_on_them() {
         let faces = [
-            face(0.25, false, false),
-            face(0.12, false, false),
-            face(0.12, true, false),
-            face(0.12, true, false),
-            face(0.12, false, true),
-            face(0.3, false, true),
+            face(0.25, false),
+            face(0.12, false),
+            face(0.12, false),
+            face(0.25, false),
+            face(0.12, true),
+            face(0.3, true),
         ];
         let members = vec![
             on(Some(&faces[0]), How::Auto),
@@ -928,19 +927,21 @@ mod tests {
             on(None, How::Manual),
             on(None, How::Pin),
         ];
+        let mut sizes: HashMap<Uuid, f64> =
+            members.iter().zip(&faces).take(4).map(|(m, f)| (m.group_id, f.size)).collect();
+        sizes.insert(members[5].group_id, 0.12); // drawn; members[4] is on no known face
         let solution = Solution {
             members: members.clone(),
             faces: Some(FaceSolution {
                 members: vec![],
                 faces: faces.to_vec(),
+                sizes,
             }),
         };
         let kept = solution.without_small_faces(0.25);
-        let mut want = members;
-        want.remove(1);
-        assert_eq!(kept.members, want);
+        assert_eq!(kept.members, [&members[0], &members[3], &members[4]].map(Clone::clone));
         let fs = kept.faces.unwrap();
-        assert_eq!((fs.eligible(), fs.free_eligible()), (4, 1));
+        assert_eq!((fs.eligible(), fs.free_eligible()), (3, 1));
         assert_eq!(fs.pool().collect::<Vec<_>>(), [faces[5].id]);
         assert_eq!(solution.without_small_faces(0.1), solution);
     }

@@ -1,7 +1,8 @@
 import type {ComponentType} from 'react'
-import {useSearchParams} from 'react-router-dom'
 import {Eye, HardDrive, Sparkles, Ticket, UserCog} from 'lucide-react'
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs'
+import {TabLink} from '@/components/common/AppLink'
+import {Tabs, TabsContent, TabsList} from '@/components/ui/tabs'
+import {useUrlTab} from '@/hooks/useUrlTab'
 import {AccountTab} from '@/components/settings/AccountTab'
 import {DisplayTab} from '@/components/settings/DisplayTab'
 import {OrganisationTab} from '@/components/settings/OrganisationTab'
@@ -17,21 +18,20 @@ const TABS: { value: string; label: string; icon: ComponentType<{ className?: st
 ]
 
 export default function SettingsPage() {
-    const [params, setParams] = useSearchParams()
-    const tab = TABS.some((t) => t.value === params.get('tab')) ? params.get('tab')! : TABS[0].value
+    const tab = useUrlTab(TABS.map((t) => t.value))
 
     return (
         // Panes scroll on md+ only, like the other list/detail pages.
-        <Tabs value={tab} onValueChange={(v) => setParams({tab: v}, {replace: true})} orientation="vertical"
+        <Tabs {...tab} orientation="vertical"
               className="flex flex-col md:h-full md:flex-row">
             <div className="shrink-0 space-y-3 border-b bg-sidebar p-4 md:w-56 md:overflow-y-auto md:border-b-0 md:border-r">
                 <h1 className="text-base font-semibold">Settings</h1>
                 <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0 md:flex-col md:items-stretch">
                     {TABS.map(({value, label, icon: Icon}) => (
-                        <TabsTrigger key={value} value={value}
-                                     className="justify-start gap-2 px-3 py-2 data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none">
+                        <TabLink key={value} value={value}
+                                 className="justify-start gap-2 px-3 py-2 data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none">
                             <Icon className="h-4 w-4"/>{label}
-                        </TabsTrigger>
+                        </TabLink>
                     ))}
                 </TabsList>
             </div>

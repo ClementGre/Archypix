@@ -1,6 +1,6 @@
 //! Grouping models, groups, rejections and the derived-member cache (feature 40 §6).
 
-use crate::domain::grouping::people::{HintWho, Pin};
+use crate::domain::grouping::people::{HintWho, Pin, bbox_size};
 use crate::domain::grouping::{GroupingKind, GroupingModel, How, Member, ModelGroup};
 use archypix_common::error::{AppError, map_sqlx_error};
 use pgvector::Vector;
@@ -1061,17 +1061,17 @@ impl GroupingRepository {
         Ok(())
     }
 
-    /// The persons on the model's drawn faces, by picture (§10.5).
+    /// The persons on the model's drawn faces with the face sizes, by picture (§10.5).
     #[tracing::instrument(skip(ex))]
     pub async fn drawn_people<'e, E>(
         ex: E,
         model_id: Uuid,
-    ) -> Result<HashMap<Uuid, Vec<Uuid>>, AppError>
+    ) -> Result<HashMap<Uuid, Vec<(Uuid, f64)>>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         let rows = sqlx::query!(
-            "SELECT uf.picture_id, uf.person_id FROM user_faces uf
+            "SELECT uf.picture_id, uf.person_id, uf.bbox FROM user_faces uf
                JOIN model_groups g ON g.id = uf.person_id
               WHERE g.model_id = $1 ORDER BY uf.created_at",
             model_id
@@ -1079,9 +1079,10 @@ impl GroupingRepository {
         .fetch_all(ex)
         .await
         .map_err(map_sqlx_error)?;
-        let mut out: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        let mut out: HashMap<Uuid, Vec<(Uuid, f64)>> = HashMap::new();
         for r in rows {
-            out.entry(r.picture_id).or_default().push(r.person_id);
+            let size = bbox_size(r.bbox.try_into().unwrap_or_default());
+            out.entry(r.picture_id).or_default().push((r.person_id, size));
         }
         Ok(out)
     }

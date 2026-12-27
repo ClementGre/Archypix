@@ -56,6 +56,7 @@ pub fn empty_segmentation() -> SegmentationConfig {
         root_tag: "Photos".to_string(),
         hemisphere: Default::default(),
         catch_all: None,
+        bind_dir_name: false,
         bands: vec![],
     }
 }

@@ -6,6 +6,21 @@ import {formatRange, TagPath} from '@/lib/utils'
 /** A model-wide picture list (no group): `GET …/pictures?state=`. */
 export type ModelList = 'unmatched' | 'face_unknown' | 'pool'
 
+/** What the members grid shows: a group's members (or, people, its face-unknown pictures), a
+ *  model-wide list, or (null) every member. */
+export type BoardPick = { group: string; faceUnknown?: boolean } | ModelList | null
+
+/** The model page's query string (with its `?`) that shows `pick`. */
+export function pickSearch(pick: BoardPick): string {
+    const params = new URLSearchParams()
+    if (typeof pick === 'string') params.set('state', pick)
+    else if (pick) {
+        params.set('group', pick.group)
+        if (pick.faceUnknown) params.set('state', 'face_unknown')
+    }
+    return `?${params}`
+}
+
 export const FACES_OUT_OF_SCOPE = 'Outside what face recognition applies to'
 
 export const MODEL_KIND_LABEL: Record<ModelKind, string> = {concepts: 'Concepts', timeline: 'Timeline', people: 'People'}

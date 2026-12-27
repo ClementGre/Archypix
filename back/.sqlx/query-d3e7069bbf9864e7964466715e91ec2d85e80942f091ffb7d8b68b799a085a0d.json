@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT uf.picture_id, uf.person_id FROM user_faces uf\n               JOIN model_groups g ON g.id = uf.person_id\n              WHERE g.model_id = $1 ORDER BY uf.created_at",
+  "query": "SELECT uf.picture_id, uf.person_id, uf.bbox FROM user_faces uf\n               JOIN model_groups g ON g.id = uf.person_id\n              WHERE g.model_id = $1 ORDER BY uf.created_at",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "person_id"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "bbox",
+        "type_info": "Float4Array",
+        "origin": {
+          "Table": {
+            "table": "user_faces",
+            "name": "bbox"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "f6e84881ce3153a75ad2422b1685c32763c530035262c13cb6dde57149af9b94"
+  "hash": "d3e7069bbf9864e7964466715e91ec2d85e80942f091ffb7d8b68b799a085a0d"
 }

@@ -1,5 +1,6 @@
 import type {CSSProperties, ReactNode} from 'react'
 import {AlertTriangle} from 'lucide-react'
+import {AppLink} from '@/components/common/AppLink'
 import {Badge} from '@/components/ui/badge'
 import {ServiceActions} from './ServiceActions'
 import type {ServiceDetailResponse} from '@/lib/types'
@@ -29,7 +30,6 @@ function itemCount(service: ServiceDetailResponse): string {
 interface ServiceRowProps {
     service: ServiceDetailResponse
     selected: boolean
-    onSelect: () => void
     /** Drag-handle node (pipeline rows only); omitted for non-reorderable mappings. */
     dragHandle?: ReactNode
     setNodeRef?: (el: HTMLElement | null) => void
@@ -40,7 +40,6 @@ interface ServiceRowProps {
 export function ServiceRow({
                                service,
                                selected,
-                               onSelect,
                                dragHandle,
                                setNodeRef,
                                style
@@ -51,8 +50,7 @@ export function ServiceRow({
         <div
             ref={setNodeRef}
             style={style}
-            onClick={onSelect}
-            className={`flex cursor-pointer items-center gap-2 rounded-md border px-2 py-2 text-sm transition-colors ${
+            className={`relative flex items-center gap-2 rounded-md border px-2 py-2 text-sm transition-colors ${
                 selected ? 'border-primary bg-primary/5' : 'bg-card hover:bg-muted/50'
             }`}
         >
@@ -61,14 +59,15 @@ export function ServiceRow({
                 {TYPE_LABEL[service.service_type]}
             </Badge>
             <div className="min-w-0 flex-1">
-                <div className={`truncate ${service.name ? '' : 'italic text-muted-foreground'} ${service.enabled ? '' : 'opacity-50'}`}>
+                <AppLink to={`/tagging/${service.id}`} draggable={false}
+                         className={`stretched-link block truncate ${service.name ? '' : 'italic text-muted-foreground'} ${service.enabled ? '' : 'opacity-50'}`}>
                     {service.name || `Unnamed ${TYPE_LABEL[service.service_type].toLowerCase()}`}
-                </div>
+                </AppLink>
                 <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {itemCount(service)}
                     {!service.enabled && <span>· disabled</span>}
                     {service.last_error_msg && (
-                        <span className="inline-flex items-center gap-0.5 text-red-500" title={service.last_error_msg}>
+                        <span className="relative z-[1] inline-flex items-center gap-0.5 text-red-500" title={service.last_error_msg}>
                             <AlertTriangle className="h-3 w-3"/> error
                         </span>
                     )}

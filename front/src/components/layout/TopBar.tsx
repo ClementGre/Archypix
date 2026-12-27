@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom'
+import {useLocation, useNavigate} from 'react-router-dom'
 import {TERMS} from '@/lib/terms'
 import {useQueryClient} from '@tanstack/react-query'
 import {
@@ -9,6 +9,7 @@ import {
     Download,
     Images,
     Info,
+    Keyboard,
     LogOut,
     Moon,
     Network,
@@ -32,18 +33,22 @@ import {
     DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuSeparator,
+    DropdownMenuShortcut,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {AppLink, AppNavLink} from '@/components/common/AppLink'
 import {Logo} from '@/components/common/Logo'
 import {useAuthStore} from '@/stores/auth'
 import {useThemeStore} from '@/stores/theme'
 import {useUIStore} from '@/stores/ui'
 import {useUploadStore} from '@/stores/upload'
-import {useUnsavedChanges} from '@/stores/unsavedChanges'
+import {useAppNavigate} from '@/hooks/useAppNavigate'
 import {useIsMobile} from '@/hooks/useMediaQuery'
-import {isGalleryPath} from '@/hooks/useGalleryParams'
+import {useShortcuts} from '@/hooks/useShortcuts'
+import {isGalleryPath, type LeftPanelTab, useGalleryNav} from '@/hooks/useGalleryParams'
 import {logout} from '@/api/auth'
 import {AboutDialog} from './AboutDialog'
+import {ShortcutsDialog} from './ShortcutsDialog'
 import {MenuLinkItems} from '@/components/common/MenuLinks'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
 import {cn} from '@/lib/utils'
@@ -89,13 +94,7 @@ export function TopBar() {
     const queryClient = useQueryClient()
     const isMobile = useIsMobile()
     const isGallery = isGalleryPath(useLocation().pathname)
-    // Leaving the page goes through the unsaved-changes guard of an open editor.
-    const go = (to: string) => useUnsavedChanges.getState().guard(() => navigate(to))
-    const guardLink = (to: string) => (e: React.MouseEvent) => {
-        if (!useUnsavedChanges.getState().save) return
-        e.preventDefault()
-        go(to)
-    }
+    const go = useAppNavigate()
 
     // Manual catch-all refresh — for the residual cases proper invalidation can't cover
     // (asynchronous pipeline re-tagging / federated share delivery that lands after the settle pass).
@@ -111,12 +110,40 @@ export function TopBar() {
     const tourMenu = useTourStore((s) => s.userMenu)
     const [menuOpen, setMenuOpen] = useState(false)
     const [aboutOpen, setAboutOpen] = useState(false)
+    const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
     // On mobile the toggles drive the overlay drawers; on desktop the docked panels.
     const onToggleLeft = () => (isMobile ? toggleMobileDrawer('left') : toggleLeft())
     const onToggleRight = () => (isMobile ? toggleMobileDrawer('right') : toggleRight())
     const leftActive = isMobile ? mobileDrawer === 'left' : leftSidebarOpen
     const rightActive = isMobile ? mobileDrawer === 'right' : rightSidebarOpen
+
+    const {update, hrefFor} = useGalleryNav()
+    const goPanel = (panel: LeftPanelTab) => () => {
+        if (isGallery) update({panel})
+        else go(hrefFor({panel}))
+        if (isMobile) useUIStore.getState().openMobileDrawer('left')
+        else useUIStore.getState().setLeftOpen(true)
+    }
+    useShortcuts({
+        help: () => {
+            // Nothing outside the full-screen element shows.
+            if (document.fullscreenElement) void document.exitFullscreen()
+            setShortcutsOpen(true)
+        },
+        goGallery: () => go('/'),
+        goTags: goPanel('tags'),
+        goSharedWithMe: goPanel('incoming'),
+        goSharedByMe: goPanel('outgoing'),
+        goHierarchies: goPanel('hierarchies'),
+        goAutomations: () => go('/tagging'),
+        goSmartGroups: () => go('/models'),
+        goSettings: () => go('/settings'),
+        leftPanel: isGallery && onToggleLeft,
+        detailsPanel: isGallery && onToggleRight,
+        upload: isGallery && (() => openUpload()),
+        refresh: isGallery && refreshAll,
+    })
 
     const handleLogout = async () => {
         await logout()
@@ -147,19 +174,18 @@ export function TopBar() {
                 </Button>
             )}
 
-            <Link to="/" aria-label="Archypix home" className="shrink-0" onClick={guardLink('/')}>
+            <AppLink to="/" aria-label="Archypix home" className="shrink-0">
                 <Logo/>
-            </Link>
+            </AppLink>
 
             {/* Primary nav — collapses into the user menu on mobile. */}
             <nav className="ml-1 hidden items-center gap-0.5 md:flex">
                 {items.map(({to, label, icon: Icon, end, tour}) => (
-                    <NavLink
+                    <AppNavLink
                         key={to}
                         data-tour={tour}
                         to={to}
                         end={end}
-                        onClick={guardLink(to)}
                         title={label}
                         aria-label={label}
                         className={({isActive}) =>
@@ -170,7 +196,7 @@ export function TopBar() {
                         }
                     >
                         <Icon className="h-4 w-4"/>
-                    </NavLink>
+                    </AppNavLink>
                 ))}
             </nav>
 
@@ -251,9 +277,11 @@ export function TopBar() {
                         {/* Mobile-only nav + theme toggle (hidden once the in-bar controls are visible). */}
                         <div className="md:hidden">
                             {items.map(({to, label, icon: Icon, tour}) => (
-                                <DropdownMenuItem key={to} data-tour={tour} onClick={() => go(to)}>
-                                    <Icon className="mr-2 h-4 w-4"/>
-                                    {label}
+                                <DropdownMenuItem key={to} data-tour={tour} asChild>
+                                    <AppLink to={to}>
+                                        <Icon className="mr-2 h-4 w-4"/>
+                                        {label}
+                                    </AppLink>
                                 </DropdownMenuItem>
                             ))}
                             <DropdownMenuSeparator/>
@@ -264,13 +292,20 @@ export function TopBar() {
                             <DropdownMenuSeparator/>
                         </div>
 
-                        <DropdownMenuItem onClick={() => go('/settings')}>
-                            <Settings className="mr-2 h-4 w-4"/>
-                            Settings
+                        <DropdownMenuItem asChild>
+                            <AppLink to="/settings">
+                                <Settings className="mr-2 h-4 w-4"/>
+                                Settings
+                            </AppLink>
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={startTour}>
                             <Compass className="mr-2 h-4 w-4"/>
                             Take the tour
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
+                            <Keyboard className="mr-2 h-4 w-4"/>
+                            Keyboard shortcuts
+                            <DropdownMenuShortcut>?</DropdownMenuShortcut>
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={(e) => e.preventDefault()} onClick={() => setAdvanced(!advanced)}>
                             <SlidersHorizontal className="mr-2 h-4 w-4"/>
@@ -286,14 +321,18 @@ export function TopBar() {
                         {user?.is_admin && (
                             <>
                                 <DropdownMenuSeparator/>
-                                <DropdownMenuItem onClick={() => go('/admin')}>
-                                    <Shield className="mr-2 h-4 w-4"/>
-                                    Admin
+                                <DropdownMenuItem asChild>
+                                    <AppLink to="/admin">
+                                        <Shield className="mr-2 h-4 w-4"/>
+                                        Admin
+                                    </AppLink>
                                 </DropdownMenuItem>
                                 {isResolver && (
-                                    <DropdownMenuItem onClick={() => go('/admin/resolver')}>
-                                        <Network className="mr-2 h-4 w-4"/>
-                                        Fleet dashboard
+                                    <DropdownMenuItem asChild>
+                                        <AppLink to="/admin/resolver">
+                                            <Network className="mr-2 h-4 w-4"/>
+                                            Fleet dashboard
+                                        </AppLink>
                                     </DropdownMenuItem>
                                 )}
                             </>
@@ -311,6 +350,7 @@ export function TopBar() {
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
+            <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}/>
             <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen}/>
         </header>
     )

@@ -1,9 +1,9 @@
 import {useMemo, useState} from 'react'
 import {Link2, Loader2, Send, Share2} from 'lucide-react'
+import {GalleryLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
 import {Section} from '@/components/photos/detail/Section'
 import {useIncomingShares, useOutgoingShares, useShareMutations} from '@/hooks/useShares'
-import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {apiErrorMessage} from '@/api/client'
 import {TagPath} from '@/lib/utils'
 import type {IncomingShareResponse, ShareResponse} from '@/lib/types'
@@ -24,13 +24,11 @@ function GroupedShareRow({
                              shares,
                              revoking,
                              sharebackLabel,
-                             onFilterTag,
                          }: {
     tag: string
     shares: ShareResponse[]
     revoking: boolean
     sharebackLabel: (share: ShareResponse) => string | null
-    onFilterTag: (tag: string) => void
 }) {
     const nameLabel = summarizeNames(shares.map((s) => s.name))
     const entries: ShareInfoEntry[] = shares.map((s) => outgoingEntry(s, sharebackLabel))
@@ -45,13 +43,13 @@ function GroupedShareRow({
                 <ShareInfoPopover entries={entries}/>
             </div>
 
-            <button
-                onClick={() => onFilterTag(tag)}
+            <GalleryLink
+                patch={{tag}}
                 className="block max-w-full truncate text-left text-[11px] text-muted-foreground hover:text-primary"
                 title="Filter to this tag"
             >
                 {TagPath.toDisplay(tag)}
-            </button>
+            </GalleryLink>
 
             <div className="mt-1.5 space-y-1">
                 {shares.map((share) => (
@@ -84,12 +82,9 @@ export function OutgoingSharesList() {
     const {data: shares, isPending, isError, error} = useOutgoingShares()
     const {data: incoming} = useIncomingShares()
     const {revoke} = useShareMutations()
-    const {update} = useGalleryParams()
 
     const [shareOpen, setShareOpen] = useState(false)
     const [publicOpen, setPublicOpen] = useState(false)
-
-    const onFilterTag = (tag: string) => update({tag})
 
     // outgoing.shareback_of references the original outgoing share, which is the user's incoming
     // share's `outgoing_share_id`. Resolve it to that incoming share for a human label.
@@ -169,7 +164,6 @@ export function OutgoingSharesList() {
                 shares={group}
                 revoking={revoke.isPending}
                 sharebackLabel={sharebackLabel}
-                onFilterTag={onFilterTag}
             />
         ))
 

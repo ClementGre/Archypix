@@ -127,6 +127,7 @@ export const queryKeys = {
     pictureJobs: (id: string) => ['pictures', 'jobs', id] as const,
     aggregate: (selection: unknown, sections: unknown, provenance: unknown) =>
         ['pictures', 'aggregate', selection, sections, provenance] as const,
+    activity: () => ['activity'] as const,
     tags: () => ['tags', 'list'] as const,
     pictureTags: (id: string) => ['tags', 'detail', id] as const,
     taggingServices: () => ['tagging', 'list'] as const,

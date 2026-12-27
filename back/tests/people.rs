@@ -688,6 +688,65 @@ async fn f3_not_a_person(db: PgPool) {
     assert_eq!(rows(&db, poster).await, [r("People.Unknown", "grouping")]);
 }
 
+/// Suggestions (§10.5): the nearest other people of every detected face, placed or not, without
+/// the hidden, the rejected and those too far.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn faces_carry_suggestions(db: PgPool) {
+    let k = setup(&db, json!({})).await;
+    let alice = person(&db, &k, "Alice", Some(ALICE)).await;
+    let bob = person_data(&db, &k, "Person_1", Some(BOB), true).await;
+    let carol = person(&db, &k, "Carol", Some(CAROL)).await;
+    let mixed = common::face_vector(&[(ALICE, 0.6), (BOB, 0.35), (CAROL, 0.3), (100, 0.65)]);
+    let (p, f) = pic(&db, &k, "a", &[mixed, near(60, 1.0, 101)]).await;
+    let suggested = |v: &faces::PictureFaces, i: usize| -> Vec<(Uuid, bool)> {
+        let s = &v.faces[i].suggestions;
+        s.iter().map(|s| (s.person_id, s.likely)).collect()
+    };
+
+    let view = faces::picture_faces(&db, &text(), k.user, p).await.unwrap();
+    assert_eq!(view.faces[0].person.as_ref().unwrap().person_id, alice);
+    assert_eq!(suggested(&view, 0), [(bob, true), (carol, true)], "not Alice");
+    assert!(suggested(&view, 1).is_empty(), "a stranger");
+    let sent = serde_json::to_value(&view).unwrap();
+    assert_eq!(sent["faces"][1]["suggestions"], json!([]));
+    assert_eq!(sent["faces"][0]["suggestions"][0]["person_id"], json!(bob));
+
+    // A correction returns the same payload: Alice is now the alternative.
+    let edit_to = |choice| FaceEdit { person: choice };
+    let (_, view) = faces::edit_face(
+        &db,
+        &text(),
+        k.user,
+        p,
+        f[0],
+        edit_to(Some(PersonChoice::Id(bob))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(suggested(&view, 0), [(alice, true), (carol, true)]);
+
+    sqlx::query("UPDATE model_groups SET hidden = true WHERE id = $1")
+        .bind(carol)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO rejections (model_id, picture_id, group_id) VALUES ($1, $2, $3)")
+        .bind(k.model)
+        .bind(p)
+        .bind(alice)
+        .execute(&db)
+        .await
+        .unwrap();
+    let view = faces::picture_faces(&db, &text(), k.user, p).await.unwrap();
+    assert!(suggested(&view, 0).is_empty(), "hidden and rejected");
+
+    let flag = Some(PersonChoice::Keyword("not_a_person".into()));
+    let (_, view) = faces::edit_face(&db, &text(), k.user, p, f[0], edit_to(flag))
+        .await
+        .unwrap();
+    assert!(view.faces[0].not_a_person && suggested(&view, 0).is_empty());
+}
+
 async fn display_name(db: &PgPool, user: Uuid, path: &str) -> Option<String> {
     use archypix_back::repository::tag_metadata::TagMetadataRepository;
     TagMetadataRepository::find_many(db, user, &[path.to_string()])
@@ -1489,10 +1548,10 @@ async fn min_face_size_belongs_to_people_views(db: PgPool) {
     );
 }
 
-/// A view's minimum hides small automatic people, never one the user placed; the primary and the
+/// A view's minimum hides small people, tagged, pinned or drawn ones too; the primary and the
 /// solver do not see it (feature 44 §3, §4).
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn a_view_ignores_small_faces_unless_the_user_placed_them(db: PgPool) {
+async fn a_view_ignores_small_faces_whoever_placed_them(db: PgPool) {
     let k = setup(&db, json!({})).await;
     person(&db, &k, "Alice", Some(ALICE)).await;
     let bob = person(&db, &k, "Bob", Some(BOB)).await;
@@ -1518,6 +1577,7 @@ async fn a_view_ignores_small_faces_unless_the_user_placed_them(db: PgPool) {
     let (p, f) = pic(&db, &k, "a", &couple).await;
     resize(&db, f[0], 0.25).await;
     resize(&db, f[1], 0.125).await;
+    let small = f[1];
     let (tiny, f) = pic(&db, &k, "b", &[near(90, 1.0, 102)]).await;
     resize(&db, f[0], 0.125).await;
     let (stranger, f) = pic(&db, &k, "c", &[near(BOB, STRONG, 103), near(91, 1.0, 104)]).await;
@@ -1537,15 +1597,21 @@ async fn a_view_ignores_small_faces_unless_the_user_placed_them(db: PgPool) {
     assert!(stable_tags(&db, &k, tiny, "Big").await.is_empty());
     assert_eq!(stable_tags(&db, &k, stranger, "Big").await, ["Big.Nobody"]);
 
+    // Tagged under the main view, then pinned: who he is, not how big.
     manual(&db, k.user, p, "People.Bob").await;
-    assert_eq!(
-        stable_tags(&db, &k, p, "Big").await,
-        ["Big.Alice", "Big.Bob"]
-    );
-    assert!(
-        stable_tags(&db, &k, p, "Alone").await.is_empty(),
-        "two people count"
-    );
+    assert_eq!(stable_tags(&db, &k, p, "Big").await, ["Big.Alice"]);
+    edit(&db, &k, p, small, Some(PersonChoice::Id(bob))).await;
+    assert_eq!(stable_tags(&db, &k, p, "Big").await, ["Big.Alice"]);
+    assert_eq!(stable_tags(&db, &k, p, "Alone").await, ["Alone.Alice"]);
+    for (name, size, seen) in [("Dan", 0.2, false), ("Eve", 0.3, true)] {
+        let face = faces::NewFace {
+            bbox: [0.5, 0.5, size, size],
+            person: PersonChoice::New { new: name.into() },
+        };
+        faces::draw_face(&db, &text(), k.user, tiny, face).await.unwrap();
+        let tags = stable_tags(&db, &k, tiny, "Big").await;
+        assert_eq!(tags.contains(&format!("Big.{name}")), seen, "{tags:?}");
+    }
     remove(&db, k.user, p, "People.Bob").await;
     assert_eq!(stable_tags(&db, &k, p, "Big").await, ["Big.Alice"]);
     assert_eq!(rejected(&db, k.model, p).await, [bob]);
@@ -1589,7 +1655,7 @@ async fn a_view_ignores_small_faces_unless_the_user_placed_them(db: PgPool) {
 
 /// The people leaves take their own minimum, whatever the views use (feature 44 §5).
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn rules_ignore_small_faces_unless_the_user_placed_them(db: PgPool) {
+async fn rules_ignore_small_faces_whoever_placed_them(db: PgPool) {
     let k = setup(&db, json!({})).await;
     person(&db, &k, "Alice", Some(ALICE)).await;
     let bob = person(&db, &k, "Bob", Some(BOB)).await;
@@ -1621,6 +1687,9 @@ async fn rules_ignore_small_faces_unless_the_user_placed_them(db: PgPool) {
     };
     assert_eq!(ruled().await, ["R.Bob", "R.NoBigBob"]);
     edit(&db, &k, p, f[1], Some(PersonChoice::Id(bob))).await;
+    assert_eq!(ruled().await, ["R.Bob", "R.NoBigBob"], "pinned");
+    resize(&db, f[1], 0.25).await;
+    PipelineRepository::invalidate(&db, &[p]).await.unwrap();
     assert_eq!(ruled().await, ["R.BigBob", "R.Bob", "R.TwoBig"]);
 }
 

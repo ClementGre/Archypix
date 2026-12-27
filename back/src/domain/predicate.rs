@@ -368,7 +368,7 @@ pub enum Predicate {
         min: f32,
     },
     /// A member of the people model (feature 40 §11), on a face of at least `min_face_size`
-    /// unless the user placed them (feature 44 §3).
+    /// (feature 44 §3).
     Person {
         id: uuid::Uuid,
         min_face_size: Option<f64>,
@@ -1657,7 +1657,7 @@ mod tests {
             assert!(!yes(person(id, 0.13)));
             assert!(yes(json!({"not": person(id, 0.13)})));
         }
-        assert!(yes(person(bob, 1.0)), "placed by the user");
+        assert!(yes(person(bob, 1.0)), "on no known face");
         let count = |min: f64| json!({"people_count": {"min": 2, "min_face_size": min}});
         assert!(yes(count(0.07)) && !yes(count(0.25)));
         assert!(!yes(json!({

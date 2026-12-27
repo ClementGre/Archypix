@@ -1,6 +1,8 @@
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[sqlx(type_name = "tag_source", rename_all = "snake_case")]
@@ -45,6 +47,11 @@ pub struct Tag {
 /// Stored ltree form uses dots: `Photos.Travel.Alps`
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TagPath(String);
+
+/// Accents stripped (`Été` → `Ete`).
+pub fn fold_accents(raw: &str) -> String {
+    raw.nfd().filter(|c| !is_combining_mark(*c)).collect()
+}
 
 impl TagPath {
     /// Parse and validate a user-supplied tag path in dot-separated `ltree` form
@@ -107,6 +114,12 @@ impl TagPath {
         } else {
             trimmed.to_string()
         }
+    }
+
+    /// [`Self::slugify_label`] of a name a user typed, accents folded first (`Été 2024` → `Ete_2024`).
+    /// Place and folder labels do not fold: their existing tags would be renamed.
+    pub fn slugify_name(raw: &str) -> String {
+        Self::slugify_label(&fold_accents(raw))
     }
 
     /// Parse from the human-readable slash-separated form (`/Photos/Travel/Alps`).
@@ -426,6 +439,15 @@ mod tests {
         // The result always parses as a valid tag label.
         assert!(TagPath::parse(&TagPath::slugify_label("dossier sans titre"), true).is_ok());
     }
+
+    #[test]
+    fn slugify_name_folds_accents() {
+        assert_eq!(TagPath::slugify_name("Été 2024"), "Ete_2024");
+        assert_eq!(TagPath::slugify_name("E\u{301}lodie – Noël"), "Elodie_Noel");
+        assert_eq!(TagPath::slugify_name("☀️"), "untitled");
+        assert_eq!(TagPath::slugify_label("Été"), "t", "places and folders keep theirs");
+    }
+
     #[test]
     fn parse_rejects_protected_prefix() {
         assert!(TagPath::parse("SharedToMe.Test", false).is_err());

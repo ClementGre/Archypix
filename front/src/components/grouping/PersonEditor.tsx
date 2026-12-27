@@ -4,6 +4,7 @@
 import {useState} from 'react'
 import {Loader2, Save} from 'lucide-react'
 import {toast} from 'sonner'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Label} from '@/components/ui/label'
@@ -50,6 +51,9 @@ export function PersonEditor({model, group}: { model: GroupingModel; group: Mode
             {onSuccess: () => toast.success('Person saved'), onError: (e) => toast.error(apiErrorMessage(e))},
         )
 
+    const canSave = dirty && valid && (!identity || !!parsed) && !updateGroup.isPending
+    useSaveShortcut(save, canSave)
+
     return (
         <div className="space-y-3 rounded-lg border p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -60,7 +64,7 @@ export function PersonEditor({model, group}: { model: GroupingModel; group: Mode
                 </span>
                 <div className="flex-1"/>
                 <Button size="sm" className="h-7 gap-1.5" onClick={save}
-                        disabled={!dirty || !valid || (!!identity && !parsed) || updateGroup.isPending}>
+                        disabled={!canSave}>
                     {updateGroup.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Save className="h-3.5 w-3.5"/>}
                     Save
                 </Button>

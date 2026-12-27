@@ -15,11 +15,10 @@ export type PipelineService = Exclude<ServiceDetailResponse, SharedTagMappingSer
 interface PipelineListProps {
     services: PipelineService[]
     selectedId: string | null
-    onSelect: (id: string) => void
 }
 
 /** The reorderable rule, segmentation and grouping services (execution order = drag order). */
-export function PipelineList({services, selectedId, onSelect}: PipelineListProps) {
+export function PipelineList({services, selectedId}: PipelineListProps) {
     const {reorder} = useTaggingMutations()
 
     // Keep only the ORDER locally for smooth drag; service objects are read fresh from props.
@@ -59,7 +58,6 @@ export function PipelineList({services, selectedId, onSelect}: PipelineListProps
                             key={service.id}
                             service={service}
                             selected={service.id === selectedId}
-                            onSelect={() => onSelect(service.id)}
                         />
                     ))}
                 </div>
@@ -74,14 +72,12 @@ function SortableRow({
                      }: {
     service: PipelineService
     selected: boolean
-    onSelect: () => void
 }) {
     const {attributes, listeners, setNodeRef, transform, transition, isDragging} = useSortable({id: service.id})
     const style = {transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1}
     const handle = (
         <button
-            className="cursor-grab touch-none text-muted-foreground/60 hover:text-foreground"
-            onClick={(e) => e.stopPropagation()}
+            className="relative z-[1] cursor-grab touch-none text-muted-foreground/60 hover:text-foreground"
             {...attributes}
             {...listeners}
             aria-label="Drag to reorder"

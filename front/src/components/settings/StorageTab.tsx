@@ -1,9 +1,9 @@
-import {useNavigate} from 'react-router-dom'
 import {History, HardDrive, Trash2} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
 import {Skeleton} from '@/components/ui/skeleton'
-import {NumberInput} from '@/components/ui/number-input'
+import {AppLink} from '@/components/common/AppLink'
+import {NumberField} from '@/components/common/DraftInput'
 import {STORAGE_SEGMENT_CLASS, StorageBar} from '@/components/StorageBar'
 import {useStorage} from '@/hooks/useSettings'
 import {cn, formatBytes} from '@/lib/utils'
@@ -42,9 +42,9 @@ function RetentionSection() {
                 <div className="space-y-1.5">
                     <Label htmlFor="trash-retention">Trash retention</Label>
                     <div className="flex items-center gap-2">
-                        <NumberInput id="trash-retention" className="h-10 w-28" min={1} max={3650} step={1}
+                        <NumberField id="trash-retention" className="h-10 w-28" integer
                                      value={draft.trash_retention_days}
-                                     onChange={(e) => set({trash_retention_days: Math.round(Number(e.target.value) || 0)})}/>
+                                     onChange={(trash_retention_days) => set({trash_retention_days})}/>
                         <span className="text-sm text-muted-foreground">days</span>
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -76,7 +76,6 @@ function BreakdownRow({label, bytes, swatchClassName}: { label: string; bytes: n
 }
 
 function UsageSection() {
-    const navigate = useNavigate()
     const {data: storage} = useStorage()
     if (!storage) {
         return <SettingsSection icon={HardDrive} title="Usage"><Skeleton className="h-24 w-full"/></SettingsSection>
@@ -122,8 +121,8 @@ function UsageSection() {
                         Empty your trash to reclaim{' '}
                         <span className="font-medium text-foreground">{formatBytes(reclaimable_trash_bytes)}</span>
                     </span>
-                    <Button variant="outline" size="sm" className="h-7 shrink-0 gap-1.5" onClick={() => navigate('/?trash=only')}>
-                        <Trash2 className="h-3.5 w-3.5"/>Open trash
+                    <Button asChild variant="outline" size="sm" className="h-7 shrink-0 gap-1.5">
+                        <AppLink to="/?trash=only"><Trash2 className="h-3.5 w-3.5"/>Open trash</AppLink>
                     </Button>
                 </div>
             )}

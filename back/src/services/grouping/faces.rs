@@ -7,8 +7,8 @@ use super::corrections::reject_under;
 use super::{
     LoadedModel, PictureInput, Solution, Tree, load_model, model_groups, primary_tree, trees,
 };
-use crate::domain::grouping::people::{Face, Pin};
-use crate::domain::grouping::{How, name_label};
+use crate::domain::grouping::people::{Face, FaceSuggestion, Pin};
+use crate::domain::grouping::{Decisions, How, name_label};
 use crate::domain::tag::{TagPath, TagSource};
 use crate::repository::grouping::{DrawnFace, GroupingRepository};
 use crate::repository::ml::MlRepository;
@@ -56,6 +56,9 @@ pub struct FaceView {
     pub person: Option<Placed>,
     /// Drawn by the user: always on a person, no embedding.
     pub drawn: bool,
+    /// The nearest other people, best first: none on a drawn or *not a person* face, nor anyone
+    /// rejected on the picture.
+    pub suggestions: Vec<FaceSuggestion>,
 }
 
 #[derive(Debug, Serialize)]
@@ -150,20 +153,21 @@ async fn context(db: &PgPool, user_id: Uuid, picture_id: Uuid) -> Result<Context
     })
 }
 
-/// The live solve of the picture (§9.2), empty outside the scope.
+/// The live solve of the picture (§9.2), empty outside the scope: whether it is in scope, the
+/// decisions read from its tags, the solution.
 async fn solve(
     db: &PgPool,
     loaded: &LoadedModel,
     cx: &Context,
-) -> Result<(bool, Solution), AppError> {
-    if !loaded.in_scope(&cx.all_tags) {
-        return Ok((false, Solution::default()));
-    }
+) -> Result<(bool, Decisions, Solution), AppError> {
     let rejected = GroupingRepository::rejections(db, loaded.model.id, Some(&[cx.picture_id]))
         .await?
         .remove(&cx.picture_id)
         .unwrap_or_default();
     let d = loaded.decisions(cx.picture_id, &cx.manual, rejected);
+    if !loaded.in_scope(&cx.all_tags) {
+        return Ok((false, d, Solution::default()));
+    }
     let ids = [cx.picture_id];
     let prior = GroupingRepository::derived(db, loaded.model.id, Some(&ids))
         .await?
@@ -174,7 +178,8 @@ async fn solve(
         faces: cx.embedding.as_ref().map(|_| cx.faces.as_slice()),
         prior: &prior,
     };
-    Ok((true, loaded.solve(input, &d)))
+    let solution = loaded.solve(input, &d);
+    Ok((true, d, solution))
 }
 
 async fn load_people(
@@ -199,9 +204,9 @@ pub async fn picture_faces(
     let cx = context(db, user_id, picture_id).await?;
     let loaded = load_people(db, text, user_id).await?;
     let flags = GroupingRepository::flags(db, user_id).await?;
-    let (in_scope, solution) = match &loaded {
+    let (in_scope, decisions, solution) = match &loaded {
         Some(l) => solve(db, l, &cx).await?,
-        None => (true, Solution::default()),
+        None => (true, Decisions::default(), Solution::default()),
     };
     let person = |id: Uuid| -> (String, Option<String>) {
         let Some(l) = &loaded else {
@@ -219,29 +224,38 @@ pub async fn picture_faces(
             .map(|p| p.as_ltree().to_string());
         (slug, path)
     };
-    let pins = loaded.as_ref().and_then(|l| l.people()).map(|p| &p.pins);
-    let detected = cx.faces.iter().map(|f| FaceView {
-        id: f.id,
-        index: f.index,
-        bbox: f.bbox,
-        score: f.score,
-        eligible: f.eligible,
-        not_a_person: flags.contains(&f.id),
-        pin: pins.and_then(|p| p.get(&f.id)).map(|p| match p {
-            Pin::Person(id) => PinView {
-                person_id: Some(*id),
-                state: "pinned",
-            },
-            Pin::Hold => PinView {
-                person_id: None,
-                state: "hold",
-            },
-        }),
-        person: solution
-            .members
-            .iter()
-            .find(|m| m.face_id == Some(f.id))
-            .map(|m| {
+    let people = loaded.as_ref().and_then(|l| Some((l.groups(), l.people()?)));
+    let suggest = |f: &Face, placed: Option<Uuid>| -> Vec<FaceSuggestion> {
+        let Some((groups, p)) = people.filter(|_| !flags.contains(&f.id)) else {
+            return Vec::new();
+        };
+        p.suggest(&f.embedding, |id| {
+            Some(id) != placed
+                && p.pins.get(&f.id) != Some(&Pin::Person(id))
+                && !decisions.rejected.contains(&id)
+                && groups.get(id).is_some_and(|g| !g.hidden)
+        })
+    };
+    let detected = cx.faces.iter().map(|f| {
+        let placed = solution.members.iter().find(|m| m.face_id == Some(f.id));
+        FaceView {
+            id: f.id,
+            index: f.index,
+            bbox: f.bbox,
+            score: f.score,
+            eligible: f.eligible,
+            not_a_person: flags.contains(&f.id),
+            pin: people.and_then(|(_, p)| p.pins.get(&f.id)).map(|p| match p {
+                Pin::Person(id) => PinView {
+                    person_id: Some(*id),
+                    state: "pinned",
+                },
+                Pin::Hold => PinView {
+                    person_id: None,
+                    state: "hold",
+                },
+            }),
+            person: placed.map(|m| {
                 let (slug, path) = person(m.group_id);
                 Placed {
                     person_id: m.group_id,
@@ -251,7 +265,9 @@ pub async fn picture_faces(
                     score: m.score,
                 }
             }),
-        drawn: false,
+            drawn: false,
+            suggestions: suggest(f, placed.map(|m| m.group_id)),
+        }
     });
     let drawn = cx.drawn.iter().map(|d| {
         let (slug, path) = person(d.person_id);
@@ -274,6 +290,7 @@ pub async fn picture_faces(
                 score: None,
             }),
             drawn: true,
+            suggestions: Vec::new(),
         }
     });
     let face_unknown = solution
@@ -376,9 +393,9 @@ pub async fn flag_unknown(
         return Err(AppError::Conflict("the picture is in the trash".into()));
     }
     let loaded = load_people(db, text, user_id).await?;
-    let (_, solution) = match &loaded {
-        Some(l) => solve(db, l, &cx).await?,
-        None => (true, Solution::default()),
+    let solution = match &loaded {
+        Some(l) => solve(db, l, &cx).await?.2,
+        None => Solution::default(),
     };
     let flags = GroupingRepository::flags(db, user_id).await?;
     let pins = loaded.as_ref().and_then(|l| l.people()).map(|p| &p.pins);
@@ -417,7 +434,7 @@ async fn apply_edit(
     let model_id = model.id;
     let trees = trees(db, user_id).await?;
     let loaded = load_model(db, text, model, &trees).await?;
-    let (_, before) = solve(db, &loaded, &cx).await?;
+    let (_, _, before) = solve(db, &loaded, &cx).await?;
     let previous = match target {
         Target::Detected(id) => before
             .members

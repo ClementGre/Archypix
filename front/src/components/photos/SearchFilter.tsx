@@ -1,11 +1,12 @@
 // Semantic search (feature 40 §13) as a grid-header filter: a button that expands into a query box,
 // and the "more like this" reference chip. Writes the `q` / `sim` URL params via useGalleryParams.
 
-import {type FormEvent, useState} from 'react'
+import {type FormEvent, useRef, useState} from 'react'
 import {Search, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
+import {useShortcuts} from '@/hooks/useShortcuts'
 import {cn} from '@/lib/utils'
 import {OrientedCoverImage} from './CoverThumb'
 
@@ -13,6 +14,13 @@ export function SearchFilter() {
     const {params, update} = useGalleryParams()
     const [open, setOpen] = useState(false)
     const search = (text: string | null) => update({semantic: text, similarTo: null, fix: null})
+    const folded = !open && !params.semantic
+    useShortcuts({
+        search: (folded || !!params.similarTo) && (() => {
+            if (params.similarTo) update({similarTo: null})
+            setOpen(true)
+        }),
+    })
 
     if (params.similarTo) {
         return (
@@ -26,7 +34,7 @@ export function SearchFilter() {
             </span>
         )
     }
-    if (!open && !params.semantic) {
+    if (folded) {
         return (
             <Button variant="outline" size="sm" aria-label="Search" onClick={() => setOpen(true)}
                     className="gap-1.5 text-xs font-normal text-muted-foreground">
@@ -54,6 +62,8 @@ function QueryInput({initial, onSubmit, onClose}: {
         setSynced(initial)
         setText(initial)
     }
+    const input = useRef<HTMLInputElement>(null)
+    useShortcuts({search: () => input.current?.select()})
     // Escape drops the edit; with no search running it also folds the box.
     const escape = (input: HTMLInputElement) => {
         if (!initial) return onClose()
@@ -68,7 +78,7 @@ function QueryInput({initial, onSubmit, onClose}: {
     return (
         <form onSubmit={submit} className="relative w-64 max-w-full">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"/>
-            <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoFocus={!initial}
+            <Input ref={input} value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoFocus={!initial}
                    onKeyDown={(e) => e.key === 'Escape' && escape(e.currentTarget)}
                    onBlur={() => !text.trim() && !initial && onClose()}
                    placeholder="A dog on a beach, une facture…"

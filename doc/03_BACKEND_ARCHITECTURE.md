@@ -265,7 +265,8 @@ types (gating is `TaggingService::gate`). The API edits config **uniformly** —
 sub-resources. `shared_tag_mapping` is **one service per incoming share** (scalar `incoming_share_id`
 
 + `assign_tags`), brokenness derived from the share's status. **Segmentation** is the calendar
-  partition operator (resolves to 0 or 1 tag, first-covering-band-wins). See
+  partition operator (resolves to 0 or 1 tag, first-covering-band-wins); the text of its levels names
+  the tags (`services::tag_metadata::name_levels`, once per batch). See
   `doc/features/20_calendar_segmentation.md`.
 
 **Tag storage (per-source)** — two partial unique indexes: `(picture_id, tag_path) WHERE source='manual'` and

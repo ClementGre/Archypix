@@ -1,19 +1,20 @@
 // The details panel's Faces section (feature 40 §16): who is on the picture with their face crops,
 // the face-unknown people, how many faces nobody is on, and *Edit faces* (the Lightbox faces mode).
 
-import {useNavigate, useSearchParams} from 'react-router-dom'
+import {useSearchParams} from 'react-router-dom'
 import {ScanFace} from 'lucide-react'
+import {AppLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
 import {Section} from '@/components/photos/detail/Section'
 import {OrientedCoverImage} from '@/components/photos/CoverThumb'
+import {AcceptPerson} from './AcceptPerson'
 import {usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
 import {useLightboxStore} from '@/stores/lightbox'
-import {isUnknownFace, personName, personNames} from '@/lib/faces'
+import {isUnknownFace, likelyPerson, personName, personNames} from '@/lib/faces'
 import {cn} from '@/lib/utils'
-import {FACES_OUT_OF_SCOPE} from '@/lib/models'
+import {FACES_OUT_OF_SCOPE, pickSearch} from '@/lib/models'
 
 export function FacesSection({pictureId}: { pictureId: string }) {
-    const navigate = useNavigate()
     const [, setSp] = useSearchParams()
     const setFacesMode = useLightboxStore((s) => s.setFacesMode)
     const {data: faces} = usePictureFaces(pictureId)
@@ -30,7 +31,11 @@ export function FacesSection({pictureId}: { pictureId: string }) {
             return next
         })
     }
-    const openPerson = (id: string) => model && navigate(`/models/${model.id}?group=${id}`)
+    const personHref = (id: string) => `/models/${model?.id ?? ''}${pickSearch({group: id})}`
+    const offered = faces.faces.flatMap((face) => {
+        const person = likelyPerson(face, groups)
+        return person ? [{face, person}] : []
+    })
 
     return (
         <Section
@@ -48,24 +53,34 @@ export function FacesSection({pictureId}: { pictureId: string }) {
                     {placed.length > 0 && (
                         <div className="flex flex-wrap gap-2">
                             {placed.map((f) => (
-                                <button key={f.id} onClick={() => openPerson(f.person!.person_id)}
-                                        className="flex w-14 flex-col items-center gap-0.5 text-[11px] hover:text-primary">
+                                <AppLink key={f.id} to={personHref(f.person!.person_id)}
+                                         className="flex w-14 flex-col items-center gap-0.5 text-[11px] hover:text-primary">
                                     <OrientedCoverImage pictureId={pictureId} focus={f.bbox} className="h-12 w-12 rounded-full bg-muted"/>
                                     <span className={cn('w-full truncate text-center', f.person!.how === 'auto' && 'italic text-muted-foreground')}>
                                         {personName(names, f.person!)}
                                     </span>
-                                </button>
+                                </AppLink>
+                            ))}
+                        </div>
+                    )}
+                    {offered.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                            {offered.map(({face, person}) => (
+                                <AcceptPerson key={face.id} pictureId={pictureId} faceId={face.id} person={person}
+                                              className="flex max-w-full items-center gap-1.5 rounded-full border border-dashed p-0.5 pr-2 text-xs hover:border-primary hover:text-primary disabled:opacity-50">
+                                    <OrientedCoverImage pictureId={pictureId} focus={face.bbox} className="h-8 w-8 shrink-0 rounded-full bg-muted"/>
+                                </AcceptPerson>
                             ))}
                         </div>
                     )}
                     {faces.face_unknown.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1">
                             {faces.face_unknown.map((p) => (
-                                <button key={p.person_id} onClick={() => openPerson(p.person_id)}
-                                        className="rounded-full border border-dashed px-2 py-0.5 text-xs hover:border-primary/60"
-                                        title="Tagged, but on no face of this picture">
+                                <AppLink key={p.person_id} to={personHref(p.person_id)}
+                                         className="rounded-full border border-dashed px-2 py-0.5 text-xs hover:border-primary/60"
+                                         title="Tagged, but on no face of this picture">
                                     {personName(names, p)}
-                                </button>
+                                </AppLink>
                             ))}
                             <span className="text-[11px] text-muted-foreground">face unknown</span>
                         </div>

@@ -7,11 +7,6 @@ export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs))
 }
 
-/** Delete, or ⌘/Ctrl+Backspace: the keyboard shortcut that trashes the selection. */
-export function isTrashShortcut(e: KeyboardEvent): boolean {
-    return e.key === 'Delete' || ((e.metaKey || e.ctrlKey) && e.key === 'Backspace')
-}
-
 /** Clipboard write that reports failure instead of throwing. Every copy goes through it: plain-http
  *  origins have no `navigator.clipboard`, so it falls back to `execCommand('copy')`. */
 export async function copyText(text: string): Promise<boolean> {

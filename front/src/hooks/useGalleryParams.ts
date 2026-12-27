@@ -102,15 +102,84 @@ const splitList = (raw: string | null): string[] =>
 /** Encode an array back to a comma list (or `null` to drop the param when empty). */
 const joinList = (xs: string[] | undefined): string | null => (xs && xs.length ? xs.join(',') : null)
 
+/** The gallery's search params with `patch` applied. */
+function patchParams(prev: URLSearchParams, patch: GalleryParamsPatch): URLSearchParams {
+    const next = new URLSearchParams(prev)
+    if (leavesSearch(patch)) {
+        next.delete('q')
+        next.delete('sim')
+    }
+    // A new search closes the viewer: its picture may not be in the results.
+    if ('semantic' in patch || 'similarTo' in patch) next.delete('view')
+    if (!('hedit' in patch) && closesEditor(patch)) next.delete('hedit')
+    const setOrDelete = (key: string, value: string | null | undefined, isDefault: boolean) => {
+        if (value == null || value === '' || isDefault) next.delete(key)
+        else next.set(key, value)
+    }
+    if ('tag' in patch) setOrDelete('tag', patch.tag, false)
+    if ('include' in patch) setOrDelete('inc', joinList(patch.include), false)
+    if ('exclude' in patch) setOrDelete('exc', joinList(patch.exclude), false)
+    if ('scope' in patch) setOrDelete('scope', patch.scope, patch.scope === 'all')
+    if ('trash' in patch) setOrDelete('trash', patch.trash, patch.trash === 'exclude')
+    if ('sort' in patch) setOrDelete('sort', patch.sort, patch.sort === DEFAULT_SORT)
+    if ('order' in patch) setOrDelete('order', patch.order, patch.order === DEFAULT_ORDER)
+    if ('capturedAfter' in patch) setOrDelete('after', patch.capturedAfter, false)
+    if ('capturedBefore' in patch) setOrDelete('before', patch.capturedBefore, false)
+    if ('gps' in patch) setOrDelete('gps', patch.gps, patch.gps === 'any')
+    if ('captureDate' in patch) setOrDelete('cdate', patch.captureDate, patch.captureDate === 'any')
+    if ('missingAny' in patch) setOrDelete('issue', patch.missingAny ? '1' : null, false)
+    if ('incomplete' in patch) setOrDelete('incomplete', patch.incomplete, patch.incomplete === 'any')
+    if ('nearTime' in patch) setOrDelete('nt', patch.nearTime, false)
+    if ('nearLat' in patch) setOrDelete('nlat', patch.nearLat?.toString(), false)
+    if ('nearLng' in patch) setOrDelete('nlng', patch.nearLng?.toString(), false)
+    if ('panel' in patch) setOrDelete('panel', patch.panel, patch.panel === 'tags')
+    if ('share' in patch) setOrDelete('share', patch.share, false)
+    if ('hierarchy' in patch) setOrDelete('hierarchy', patch.hierarchy, false)
+    if ('hpath' in patch) setOrDelete('hpath', patch.hpath, false)
+    if ('hedit' in patch) setOrDelete('hedit', patch.hedit, false)
+    if ('fix' in patch) setOrDelete('fix', patch.fix, false)
+    if ('semantic' in patch) setOrDelete('q', patch.semantic?.trim(), false)
+    if ('similarTo' in patch) setOrDelete('sim', patch.similarTo, false)
+    return next
+}
+
+/** Changing the gallery's URL state, without reading it. */
+export function useGalleryNav() {
+    const [sp, setSp] = useSearchParams()
+    const {pathname} = useLocation()
+    const navigate = useNavigate()
+
+    const update = useCallback(
+        (patch: GalleryParamsPatch, opts?: { replace?: boolean }) => {
+            // Off the gallery (a picture panel on a model page), a view change opens it fresh.
+            const apply = () => isGalleryPath(pathname)
+                ? setSp((prev) => patchParams(prev, patch), {replace: opts?.replace})
+                : navigate(`/?${patchParams(new URLSearchParams(), patch)}`, {replace: opts?.replace})
+            const {owner, guard} = useUnsavedChanges.getState()
+            const leaving = owner?.startsWith('hierarchy:') && closesEditor(patch) && owner !== `hierarchy:${patch.hedit}`
+            if (leaving) guard(apply)
+            else apply()
+        },
+        [setSp, pathname, navigate],
+    )
+
+    /** The address `update(patch)` leads to, for a link. */
+    const hrefFor = useCallback(
+        (patch: GalleryParamsPatch) => `/?${patchParams(isGalleryPath(pathname) ? sp : new URLSearchParams(), patch)}`,
+        [sp, pathname],
+    )
+
+    return {update, hrefFor}
+}
+
 /**
  * Single source of truth for the gallery view: all filters, sort, search query
  * and the active left-panel tab live in the URL so the view is shareable and
  * survives back/forward navigation.
  */
 export function useGalleryParams() {
-    const [sp, setSp] = useSearchParams()
-    const {pathname} = useLocation()
-    const navigate = useNavigate()
+    const [sp] = useSearchParams()
+    const {update, hrefFor} = useGalleryNav()
 
     const params: GalleryParams = useMemo(
         () => ({
@@ -142,59 +211,6 @@ export function useGalleryParams() {
         [sp],
     )
     const searching = !!(params.semantic || params.similarTo)
-
-    const update = useCallback(
-        (patch: GalleryParamsPatch, opts?: { replace?: boolean }) => {
-            const write = (prev: URLSearchParams) => {
-                const next = new URLSearchParams(prev)
-                if (leavesSearch(patch)) {
-                    next.delete('q')
-                    next.delete('sim')
-                }
-                // A new search closes the viewer: its picture may not be in the results.
-                if ('semantic' in patch || 'similarTo' in patch) next.delete('view')
-                if (!('hedit' in patch) && closesEditor(patch)) next.delete('hedit')
-                const setOrDelete = (key: string, value: string | null | undefined, isDefault: boolean) => {
-                    if (value == null || value === '' || isDefault) next.delete(key)
-                    else next.set(key, value)
-                }
-                if ('tag' in patch) setOrDelete('tag', patch.tag, false)
-                if ('include' in patch) setOrDelete('inc', joinList(patch.include), false)
-                if ('exclude' in patch) setOrDelete('exc', joinList(patch.exclude), false)
-                if ('scope' in patch) setOrDelete('scope', patch.scope, patch.scope === 'all')
-                if ('trash' in patch) setOrDelete('trash', patch.trash, patch.trash === 'exclude')
-                if ('sort' in patch) setOrDelete('sort', patch.sort, patch.sort === DEFAULT_SORT)
-                if ('order' in patch) setOrDelete('order', patch.order, patch.order === DEFAULT_ORDER)
-                if ('capturedAfter' in patch) setOrDelete('after', patch.capturedAfter, false)
-                if ('capturedBefore' in patch) setOrDelete('before', patch.capturedBefore, false)
-                if ('gps' in patch) setOrDelete('gps', patch.gps, patch.gps === 'any')
-                if ('captureDate' in patch) setOrDelete('cdate', patch.captureDate, patch.captureDate === 'any')
-                if ('missingAny' in patch) setOrDelete('issue', patch.missingAny ? '1' : null, false)
-                if ('incomplete' in patch) setOrDelete('incomplete', patch.incomplete, patch.incomplete === 'any')
-                if ('nearTime' in patch) setOrDelete('nt', patch.nearTime, false)
-                if ('nearLat' in patch) setOrDelete('nlat', patch.nearLat?.toString(), false)
-                if ('nearLng' in patch) setOrDelete('nlng', patch.nearLng?.toString(), false)
-                if ('panel' in patch) setOrDelete('panel', patch.panel, patch.panel === 'tags')
-                if ('share' in patch) setOrDelete('share', patch.share, false)
-                if ('hierarchy' in patch) setOrDelete('hierarchy', patch.hierarchy, false)
-                if ('hpath' in patch) setOrDelete('hpath', patch.hpath, false)
-                if ('hedit' in patch) setOrDelete('hedit', patch.hedit, false)
-                if ('fix' in patch) setOrDelete('fix', patch.fix, false)
-                if ('semantic' in patch) setOrDelete('q', patch.semantic?.trim(), false)
-                if ('similarTo' in patch) setOrDelete('sim', patch.similarTo, false)
-                return next
-            }
-            // Off the gallery (a picture panel on a model page), a view change opens it fresh.
-            const apply = () => isGalleryPath(pathname)
-                ? setSp(write, {replace: opts?.replace})
-                : navigate(`/?${write(new URLSearchParams())}`, {replace: opts?.replace})
-            const {owner, guard} = useUnsavedChanges.getState()
-            const leaving = owner?.startsWith('hierarchy:') && closesEditor(patch) && owner !== `hierarchy:${patch.hedit}`
-            if (leaving) guard(apply)
-            else apply()
-        },
-        [setSp, pathname, navigate],
-    )
 
     const clearFilters = useCallback(() => {
         update(
@@ -266,25 +282,19 @@ export function useGalleryParams() {
      *  selection (§7); only presence filters carry over. */
     const scopeFilter = useMemo(() => scopeParams(filters), [filters])
 
-    return {params, filters, scopeFilter, update, clearFilters, hasActiveFilters, searching}
+    return {params, filters, scopeFilter, update, hrefFor, clearFilters, hasActiveFilters, searching}
 }
 
 /** "More like this" (feature 40 §13): rank by similarity to a picture, keeping the scope, trash and
  *  date filters but not the tag, presence or hierarchy ones, like feature 29's "Nearby". */
-export function useMoreLikeThis() {
-    const {update} = useGalleryParams()
-    return useCallback(
-        (pictureId: string) => update({
-            similarTo: pictureId,
-            semantic: null,
-            tag: null,
-            include: [],
-            exclude: [],
-            ...NO_PRESENCE,
-            hierarchy: null,
-            hpath: '',
-            fix: null,
-        }),
-        [update],
-    )
-}
+export const moreLikeThis = (pictureId: string): GalleryParamsPatch => ({
+    similarTo: pictureId,
+    semantic: null,
+    tag: null,
+    include: [],
+    exclude: [],
+    ...NO_PRESENCE,
+    hierarchy: null,
+    hpath: '',
+    fix: null,
+})

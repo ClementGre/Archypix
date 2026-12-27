@@ -17,4 +17,8 @@ export const TERMS = {
     notWhenTagged: 'Not when tagged',
     editable: 'Editable',
     possiblyIncomplete: 'Possibly incomplete',
+    updatingTags: 'Updating tags',
+    savingMetadata: 'Saving details to files',
+    creatingThumbnails: 'Creating thumbnails',
+    analyzingPhotos: 'Analyzing photos',
 } as const

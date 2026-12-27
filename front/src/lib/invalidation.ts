@@ -69,18 +69,23 @@ export function invalidateTags(qc: QueryClient): void {
     void qc.invalidateQueries({queryKey: ['tags']})
 }
 
+/** Refetch everything the tagging pipeline changes: pictures, tags, and model boards (feature 40 §10). */
+export function refreshPicturesAndTags(qc: QueryClient): void {
+    invalidatePictures(qc)
+    invalidateTags(qc)
+    void qc.invalidateQueries({queryKey: ['grouping']})
+}
+
 /**
  * Invalidate pictures + tags **now and again after the pipeline settle window**, so both the
  * synchronous change and any asynchronously-assigned rule/segment tags surface. Use for anything
  * that can trigger background re-tagging: uploads, manual tag edits, EXIF/metadata edits,
- * tagging-service edits, share accept.
+ * tagging-service edits, share accept. The activity indicator follows right away.
  */
 export function invalidatePicturesAndTags(qc: QueryClient): void {
     const run = () => {
-        invalidatePictures(qc)
-        invalidateTags(qc)
-        // Model boards and member lists follow tags (feature 40 §10).
-        void qc.invalidateQueries({queryKey: ['grouping']})
+        refreshPicturesAndTags(qc)
+        void qc.invalidateQueries({queryKey: ['activity']})
     }
     run()
     setTimeout(run, PIPELINE_SETTLE_MS)

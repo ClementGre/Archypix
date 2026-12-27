@@ -8,8 +8,6 @@ pub mod timeline;
 use crate::domain::tag::{Tag, TagPath, TagSource};
 use crate::domain::tag_metadata::validate_display_name;
 use chrono::NaiveDateTime;
-use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -156,8 +154,7 @@ pub fn parse_slug(raw: &str) -> Result<String, String> {
 /// The label a name slugifies to, accents stripped (`Élodie` → `Elodie`); `None` when nothing is
 /// left. Capped well under the ltree label limit.
 pub fn name_slug(name: &str) -> Option<String> {
-    let plain: String = name.nfd().filter(|c| !is_combining_mark(*c)).collect();
-    let slug = TagPath::slugify_label(&plain);
+    let slug = TagPath::slugify_name(name);
     let slug: String = slug.chars().take(MAX_NAME_LABEL).collect();
     let slug = slug.trim_end_matches('_');
     (slug != "untitled" || name.trim().eq_ignore_ascii_case("untitled")).then(|| slug.to_string())
@@ -430,8 +427,9 @@ pub struct Decisions {
     pub last: Option<Uuid>,
     pub rejected: HashSet<Uuid>,
     pub seeds: Vec<Seed>,
-    /// People: persons on a user-drawn face of the picture (§10.5), placed without a face.
-    pub drawn: Vec<Uuid>,
+    /// People: persons on a user-drawn face of the picture (§10.5) with its size, placed without a
+    /// detected face.
+    pub drawn: Vec<(Uuid, f64)>,
 }
 
 impl Decisions {

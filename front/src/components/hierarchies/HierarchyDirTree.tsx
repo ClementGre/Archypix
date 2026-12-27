@@ -1,4 +1,5 @@
 import {ChevronRight, Folder, FolderOpen, Loader2, Lock} from 'lucide-react'
+import {GalleryLink} from '@/components/common/AppLink'
 import {useHierarchyTree} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {apiErrorMessage} from '@/api/client'
@@ -18,13 +19,12 @@ function DirRow({
     path: string // full path of this directory (slash-separated names)
     depth: number
 }) {
-    const {params, update} = useGalleryParams()
+    const {params} = useGalleryParams()
     const tree = `hierarchy:${hierarchyId}`
     const open = useExpanded(tree).includes(path)
     const toggle = () => useTreeExpansion.getState().toggle(tree, path)
     const hasChildren = entry.child_count > 0
     const isActive = params.hpath === path
-    const navigate = () => update({hierarchy: hierarchyId, hpath: path, hedit: null})
 
     const {data, isPending, isError, error} = useHierarchyTree(hierarchyId, path, {
         enabled: open && hasChildren,
@@ -33,33 +33,25 @@ function DirRow({
     return (
         <div>
             <div
-                onClick={navigate}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        navigate()
-                    }
-                }}
-                title={entry.writable ? undefined : 'Read-only directory'}
                 className={cn(
-                    'group flex cursor-pointer items-center gap-1 rounded-md py-1 pr-2 text-sm',
+                    'relative flex items-center gap-1 rounded-md py-1 pr-2 text-sm',
                     isActive ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted',
                 )}
                 style={{paddingLeft: depth * 12 + 4}}
             >
                 <button
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        if (hasChildren) toggle()
-                    }}
-                    className={cn('flex h-4 w-4 shrink-0 items-center justify-center', !hasChildren && 'invisible')}
+                    onClick={toggle}
+                    className={cn('relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center', !hasChildren && 'invisible')}
                     aria-label={open ? 'Collapse' : 'Expand'}
                 >
                     <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')}/>
                 </button>
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <GalleryLink
+                    patch={{hierarchy: hierarchyId, hpath: path, hedit: null}}
+                    title={entry.writable ? undefined : 'Read-only directory'}
+                    draggable={false}
+                    className="stretched-link flex min-w-0 flex-1 items-center gap-1.5"
+                >
                     {open && hasChildren ? (
                         <FolderOpen className="h-3.5 w-3.5 shrink-0 opacity-70"/>
                     ) : (
@@ -72,7 +64,7 @@ function DirRow({
                             {entry.picture_count}
                         </span>
                     )}
-                </div>
+                </GalleryLink>
             </div>
 
             {open && hasChildren && (
@@ -104,13 +96,13 @@ function DirRow({
 
 /** The navigable directory tree of one hierarchy; clicking a folder drives the center grid. */
 export function HierarchyDirTree({hierarchyId}: { hierarchyId: string }) {
-    const {params, update} = useGalleryParams()
+    const {params} = useGalleryParams()
     const {data, isPending, isError, error} = useHierarchyTree(hierarchyId, '')
 
     return (
         <div className="px-1 py-1">
-            <button
-                onClick={() => update({hierarchy: hierarchyId, hpath: '', hedit: null})}
+            <GalleryLink
+                patch={{hierarchy: hierarchyId, hpath: '', hedit: null}}
                 className={cn(
                     'mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium',
                     params.hpath === '' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
@@ -118,7 +110,7 @@ export function HierarchyDirTree({hierarchyId}: { hierarchyId: string }) {
             >
                 <FolderOpen className="h-4 w-4"/>
                 All directories
-            </button>
+            </GalleryLink>
 
             {isPending && (
                 <div className="flex items-center justify-center py-6 text-muted-foreground">

@@ -1,7 +1,7 @@
 import {Network, Ticket, UserCircle} from 'lucide-react'
-import {useNavigate} from 'react-router-dom'
 import {toast} from 'sonner'
 import {InvitesManager} from '@/components/admin/InvitesManager'
+import {AppLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
 import {useAdminInviteRevoke, useAllAdminInvites} from '@/hooks/useAdmin'
 import {useInviteMutations, useRegistrationInfo} from '@/hooks/useInvites'
@@ -23,7 +23,6 @@ export function InvitesTab() {
 }
 
 function ResolverModeNotice() {
-    const navigate = useNavigate()
     const isAdmin = useAuthStore((s) => s.user?.is_admin ?? false)
     return (
         <div className="mx-auto max-w-2xl">
@@ -36,16 +35,18 @@ function ResolverModeNotice() {
                     </p>
                     <div className="flex flex-wrap gap-2">
                         {isAdmin && (
-                            <Button variant="outline" size="sm" className="h-8 gap-1.5"
-                                    onClick={() => navigate('/admin/resolver')}>
-                                <Network className="h-3.5 w-3.5"/>
-                                Fleet dashboard
+                            <Button asChild variant="outline" size="sm" className="h-8 gap-1.5">
+                                <AppLink to="/admin/resolver">
+                                    <Network className="h-3.5 w-3.5"/>
+                                    Fleet dashboard
+                                </AppLink>
                             </Button>
                         )}
-                        <Button variant="outline" size="sm" className="h-8 gap-1.5"
-                                onClick={() => navigate('/settings?tab=invites')}>
-                            <UserCircle className="h-3.5 w-3.5"/>
-                            Your invites (Settings)
+                        <Button asChild variant="outline" size="sm" className="h-8 gap-1.5">
+                            <AppLink to="/settings?tab=invites">
+                                <UserCircle className="h-3.5 w-3.5"/>
+                                Your invites (Settings)
+                            </AppLink>
                         </Button>
                     </div>
                 </div>

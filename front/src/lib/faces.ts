@@ -33,6 +33,13 @@ export const unorientBox = (box: number[], orientation?: number | null) =>
 /** A face nobody is placed on that could still be someone (the pool, plus held faces). */
 export const isUnknownFace = (f: FaceView) => !f.person && f.eligible && !f.not_a_person
 
+/** The person to offer for a face nobody is on or decided about, when one is likely. */
+export function likelyPerson(f: FaceView, groups: ModelGroup[]): ModelGroup | null {
+    const best = f.suggestions?.[0]
+    if (!best?.likely || !isUnknownFace(f) || f.pin) return null
+    return groups.find((g) => g.id === best.person_id) ?? null
+}
+
 /** What *the rest are not people* flags: detected faces nobody is on or pinned to, unflagged. */
 export const isRestFace = (f: FaceView) => !f.drawn && !f.person && !f.pin && !f.not_a_person
 

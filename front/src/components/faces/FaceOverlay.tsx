@@ -7,12 +7,13 @@ import {toast} from 'sonner'
 import {Popover, PopoverAnchor, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {CommandGroup, CommandItem, CommandSeparator} from '@/components/ui/command'
 import {Button} from '@/components/ui/button'
+import {AcceptPerson} from './AcceptPerson'
 import {GroupPicker} from '@/components/grouping/GroupPicker'
 import {useDrawFace, useEditFace, useFlagUnknownFaces, useGroupingMutations, usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
 import {useWriteTagMetaNow} from '@/hooks/useTags'
 import {useLightboxStore} from '@/stores/lightbox'
 import {apiErrorMessage} from '@/api/client'
-import {isRestFace, isUnknownFace, orientBox, personName, personNames, unorientBox} from '@/lib/faces'
+import {isRestFace, isUnknownFace, likelyPerson, orientBox, personName, personNames, unorientBox} from '@/lib/faces'
 import {groupName, FACES_OUT_OF_SCOPE} from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
 import type {FaceChoice, FaceView, ModelGroup, PictureFaces} from '@/lib/types'
@@ -110,9 +111,12 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
                                 busy={mergeGroup.isPending || updateGroup.isPending || edit.isPending}
                                 onWhole={whole} onMerge={merge} onFace={() => write(pending)}/>
     }
-    // Tagged here but on no face: the likeliest picks first.
+    // The likeliest picks first: people tagged here but on no face, then the closest faces.
     const hinted = new Set(faces.face_unknown.map((p) => p.person_id))
-    const people = [...groups].sort((a, b) => Number(hinted.has(b.id)) - Number(hinted.has(a.id)))
+    const closest = (face?.suggestions ?? []).map((s) => s.person_id)
+    const rank = (id: string) => (hinted.has(id) ? -1 : closest.includes(id) ? closest.indexOf(id) : closest.length)
+    const people = [...groups].sort((a, b) => rank(a.id) - rank(b.id))
+    const badge = (id: string) => (hinted.has(id) ? 'tagged here' : closest.includes(id) ? 'looks like' : null)
 
     return (
         <>
@@ -126,7 +130,7 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
                          selected={face?.pin?.person_id ?? undefined}
                          onPick={(g) => pick(g.id)} onCreate={(name) => pick({new: name})} createLabel="New person"
                          disabled={(g) => current?.person_id === g.id && current.how === 'pin'}
-                         badge={(g) => hinted.has(g.id) && <span className="text-[10px] text-muted-foreground">tagged here</span>}>
+                         badge={(g) => badge(g.id) && <span className="text-[10px] text-muted-foreground">{badge(g.id)}</span>}>
                 {face && (
                     <>
                         <CommandSeparator/>
@@ -165,10 +169,12 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
 
 const container = () => document.fullscreenElement as HTMLElement | null
 
-function FaceBox({pictureId, faces, face, names, orientation}: {
+function FaceBox({pictureId, faces, face, likely, names, orientation}: {
     pictureId: string
     faces: PictureFaces
     face: FaceView
+    /** Offered beside the box in place of its `?`. */
+    likely: ModelGroup | null
     names: Map<string, string>
     orientation: number
 }) {
@@ -179,44 +185,53 @@ function FaceBox({pictureId, faces, face, names, orientation}: {
     // Near a side the label hugs that edge instead of being clipped by the image box.
     const cx = x + w / 2
     const side = cx < 0.2 ? 'left' : cx > 0.8 ? 'right' : 'center'
+    const tag = {
+        className: cn(
+            'absolute flex items-center gap-0.5 whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 text-[11px] leading-tight',
+            side === 'left' ? 'left-0' : side === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2',
+            low ? 'bottom-full mb-1' : 'top-full mt-1',
+        ),
+        // `--zoom` (ZoomableArea) keeps the label and the stroke at a constant screen size.
+        style: {scale: 'calc(1 / var(--zoom, 1))', transformOrigin: `${side} ${low ? 'bottom' : 'top'}`},
+    }
     return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-                <button
-                    {...stop}
-                    aria-label={label ? `Face: ${label}` : 'Unknown face'}
-                    className={cn(
-                        'group/face pointer-events-auto absolute rounded-sm border transition-colors hover:border-white',
-                        face.person ? 'border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.4)]'
-                            : isUnknownFace(face) ? 'border-dashed border-amber-400'
-                                : face.eligible || face.not_a_person || face.pin ? 'border-dashed border-white/40'
-                                    : 'border-dotted border-white/25',
-                        open && 'border-primary',
-                    )}
-                    // `--zoom` (ZoomableArea) keeps the stroke and the label at a constant screen size.
-                    style={{
-                        left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
-                        borderWidth: 'calc(2px / var(--zoom, 1))',
-                    }}
-                >
-                    {(label || isUnknownFace(face)) && (
-                        <span className={cn(
-                            'absolute flex max-w-[12rem] items-center gap-0.5 whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 text-[11px] leading-tight text-white',
-                            side === 'left' ? 'left-0' : side === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2',
-                            low ? 'bottom-full mb-1' : 'top-full mt-1',
-                            face.person?.how === 'auto' && 'italic text-white/80',
-                            !face.person && 'text-white/60',
-                        )} style={{scale: 'calc(1 / var(--zoom, 1))', transformOrigin: `${side} ${low ? 'bottom' : 'top'}`}}>
-                            {face.pin?.state === 'pinned' && <Pin className="h-2.5 w-2.5 shrink-0"/>}
-                            <span className="truncate">{label ?? '?'}</span>
-                        </span>
-                    )}
-                </button>
-            </PopoverTrigger>
-            <PopoverContent {...stop} className="w-64 p-0" align="start" container={container()}>
-                <FaceMenu pictureId={pictureId} faces={faces} face={face} names={names} onDone={() => setOpen(false)}/>
-            </PopoverContent>
-        </Popover>
+        <div className="absolute" style={{left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`}}>
+            <Popover open={open} onOpenChange={setOpen}>
+                <PopoverTrigger asChild>
+                    <button
+                        {...stop}
+                        aria-label={label ? `Face: ${label}` : 'Unknown face'}
+                        className={cn(
+                            'pointer-events-auto absolute inset-0 rounded-sm border transition-colors hover:border-white',
+                            face.person ? 'border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.4)]'
+                                : isUnknownFace(face) ? 'border-dashed border-amber-400'
+                                    : face.eligible || face.not_a_person || face.pin ? 'border-dashed border-white/40'
+                                        : 'border-dotted border-white/25',
+                            open && 'border-primary',
+                        )}
+                        style={{borderWidth: 'calc(2px / var(--zoom, 1))'}}
+                    >
+                        {!likely && (label || isUnknownFace(face)) && (
+                            <span className={cn(
+                                tag.className, 'max-w-[12rem] text-white',
+                                face.person?.how === 'auto' && 'italic text-white/80',
+                                !face.person && 'text-white/60',
+                            )} style={tag.style}>
+                                {face.pin?.state === 'pinned' && <Pin className="h-2.5 w-2.5 shrink-0"/>}
+                                <span className="truncate">{label ?? '?'}</span>
+                            </span>
+                        )}
+                    </button>
+                </PopoverTrigger>
+                <PopoverContent {...stop} className="w-64 p-0" align="start" container={container()}>
+                    <FaceMenu pictureId={pictureId} faces={faces} face={face} names={names} onDone={() => setOpen(false)}/>
+                </PopoverContent>
+            </Popover>
+            {likely && (
+                <AcceptPerson pictureId={pictureId} faceId={face.id} person={likely} {...stop} style={tag.style}
+                              className={cn(tag.className, 'pointer-events-auto z-[1] max-w-[9rem] text-amber-200 hover:z-[2] hover:bg-black hover:text-white max-md:py-1.5')}/>
+            )}
+        </div>
     )
 }
 
@@ -286,7 +301,7 @@ export function FaceOverlay({pictureId, orientation}: { pictureId: string; orien
     return (
         <div className="pointer-events-none absolute inset-0">
             {faces.faces.map((f) => (
-                <FaceBox key={f.id} pictureId={pictureId} faces={faces} face={f} names={names} orientation={orientation}/>
+                <FaceBox key={f.id} pictureId={pictureId} faces={faces} face={f} likely={likelyPerson(f, groups)} names={names} orientation={orientation}/>
             ))}
             {drawing && faces.analysed && <DrawLayer pictureId={pictureId} faces={faces} names={names} orientation={orientation}/>}
         </div>

@@ -1,6 +1,7 @@
 import {type ReactNode, useMemo, useState} from 'react'
 import {Check, Images, Inbox, Loader2, Share2, X} from 'lucide-react'
 import {toast} from 'sonner'
+import {GalleryLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
 import {Badge} from '@/components/ui/badge'
 import {Section} from '@/components/photos/detail/Section'
@@ -84,7 +85,6 @@ function ShareRow({
                       sharebackOfLabel,
                       onAccept,
                       onReject,
-                      onView,
                       onShareBack,
                       mapping,
                   }: {
@@ -95,7 +95,6 @@ function ShareRow({
     sharebackOfLabel: string | null
     onAccept: () => void
     onReject: () => void
-    onView: () => void
     onShareBack: () => void
     mapping?: ReactNode
 }) {
@@ -129,14 +128,10 @@ function ShareRow({
                         />
                     )}
                     {share.status === 'active' && (
-                        <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                            title="View photos"
-                            onClick={onView}
-                        >
-                            <Images className="h-3.5 w-3.5"/>
+                        <Button asChild size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-foreground">
+                            <GalleryLink patch={{tag: sharedToMeTag(share), scope: 'all'}} title="View photos">
+                                <Images className="h-3.5 w-3.5"/>
+                            </GalleryLink>
                         </Button>
                     )}
                     <ShareInfoPopover
@@ -190,7 +185,7 @@ export function IncomingSharesList() {
   const {data: shares, isPending, isError, error} = useIncomingShares()
     const {data: outgoing} = useOutgoingShares()
   const {accept, reject} = useShareMutations()
-  const {update, params} = useGalleryParams()
+  const {params} = useGalleryParams()
     const {forShare, addMapping, removeTag, isBusy} = useShareMappings()
     const [sharebackTarget, setSharebackTarget] = useState<IncomingShareResponse | null>(null)
 
@@ -248,7 +243,6 @@ export function IncomingSharesList() {
             sharebackOfLabel={sharebackLabel(share)}
             onAccept={() => accept.mutate(share.id, {onError: (e) => toast.error(apiErrorMessage(e))})}
             onReject={() => reject.mutate(share.id, {onError: (e) => toast.error(apiErrorMessage(e))})}
-            onView={() => update({tag: sharedToMeTag(share), scope: 'all'})}
             onShareBack={() => setSharebackTarget(share)}
             mapping={
                 <MappingControl

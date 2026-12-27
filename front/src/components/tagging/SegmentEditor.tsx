@@ -8,21 +8,27 @@ import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Switch} from '@/components/ui/switch'
 import {Checkbox} from '@/components/ui/checkbox'
-import {NumberInput} from '@/components/ui/number-input'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
+import {Advanced} from '@/components/common/Advanced'
 import {DateRangePicker} from '@/components/common/DateRangePicker'
+import {NumberField, TextField} from '@/components/common/DraftInput'
 import {TagPicker} from '@/components/tags/TagPicker'
 import {TagPath, uuid} from '@/lib/utils'
 import {type ConfigDraft, useReportDraft} from './useReportDraft'
 import {
+    configError,
     displayDepths,
+    levelsText,
     lintConfig,
     NAMED_PLACEHOLDERS,
     newBand,
     parseDate,
     placeholderDefaultsToName,
     previewBuckets,
-    renderBandPath,
+    RANGE_SEP_ERROR,
+    renderBand,
+    serializeBand,
+    templateError,
     templatePlaceholders,
 } from '@/lib/segmentation'
 import type {
@@ -47,16 +53,7 @@ const nextKey = uuid
 const strip = (b: DraftBand): SegmentationBand => {
     const {_key, ...rest} = b
     void _key
-    return pruneParts(rest)
-}
-
-/** Drop `parts` entries whose placeholder is no longer in the template (else the backend rejects). */
-function pruneParts(band: SegmentationBand): SegmentationBand {
-    if (!band.parts) return band
-    const used = new Set(templatePlaceholders(band.template))
-    const kept: Record<string, PartConfig> = {}
-    for (const [ph, cfg] of Object.entries(band.parts)) if (used.has(ph)) kept[ph] = cfg
-    return {...band, parts: Object.keys(kept).length ? kept : undefined}
+    return serializeBand(rest)
 }
 
 /** Order-insensitive JSON, skipping `undefined`, so equal configs compare equal regardless of key
@@ -88,6 +85,7 @@ export function SegmentEditor({service, onDraft}: SegmentEditorProps) {
     const [rootTag, setRootTag] = useState(cfg.root_tag)
     const [hemisphere, setHemisphere] = useState<Hemisphere>(cfg.hemisphere ?? 'north')
     const [catchAll, setCatchAll] = useState<CatchAll | null>(cfg.catch_all)
+    const [bindDirName, setBindDirName] = useState(cfg.bind_dir_name ?? false)
     const [bands, setBands] = useState<DraftBand[]>(() => cfg.bands.map((b) => ({...b, _key: nextKey()})))
     const [selectedKey, setSelectedKey] = useState<string | null>(null)
 
@@ -98,23 +96,25 @@ export function SegmentEditor({service, onDraft}: SegmentEditorProps) {
         setRootTag(cfg.root_tag)
         setHemisphere(cfg.hemisphere ?? 'north')
         setCatchAll(cfg.catch_all)
+        setBindDirName(cfg.bind_dir_name ?? false)
         setBands(cfg.bands.map((b) => ({...b, _key: nextKey()})))
         setSyncedKey(serverKey)
     }
 
     const draft: SegmentationConfig = useMemo(
-        () => ({version: 1, root_tag: rootTag, hemisphere, catch_all: catchAll, bands: bands.map(strip)}),
-        [rootTag, hemisphere, catchAll, bands],
+        () => ({version: 1, root_tag: rootTag, hemisphere, catch_all: catchAll, bands: bands.map(strip), bind_dir_name: bindDirName}),
+        [rootTag, hemisphere, catchAll, bands, bindDirName],
     )
-    // Compare canonically against the server config normalized the same way `draft` is (pruned
-    // parts, hemisphere default), so a pristine load — and an add-then-remove round-trip — is clean.
+    // Compare canonically against the server config normalized the same way `draft` is (serialized
+    // bands, defaults), so a pristine load — and an add-then-remove round-trip — is clean.
     const serverNormalized: SegmentationConfig = useMemo(
         () => ({
             version: 1,
             root_tag: cfg.root_tag,
             hemisphere: cfg.hemisphere ?? 'north',
             catch_all: cfg.catch_all,
-            bands: cfg.bands.map(pruneParts)
+            bands: cfg.bands.map(serializeBand),
+            bind_dir_name: cfg.bind_dir_name ?? false,
         }),
         [cfg],
     )
@@ -122,7 +122,7 @@ export function SegmentEditor({service, onDraft}: SegmentEditorProps) {
     const depths = useMemo(() => displayDepths(bands), [bands])
     const lints = useMemo(() => lintConfig(draft), [draft])
 
-    useReportDraft(onDraft, draft, dirty)
+    useReportDraft(onDraft, draft, dirty, configError(draft))
 
     const patchBand = (key: string, patch: Partial<SegmentationBand>) =>
         setBands((bs) => bs.map((b) => (b._key === key ? {...b, ...patch} : b)))
@@ -178,6 +178,19 @@ export function SegmentEditor({service, onDraft}: SegmentEditorProps) {
                 <div className="sm:col-span-2">
                     <CatchAllEditor value={catchAll} onChange={setCatchAll}/>
                 </div>
+                <div className="sm:col-span-2">
+                    <Advanced>
+                        <label className="flex items-start gap-2 text-sm">
+                            <Checkbox checked={bindDirName} onCheckedChange={(c) => setBindDirName(c === true)} className="mt-0.5"/>
+                            <span>
+                                Also use these names for WebDAV folders
+                                <span className="block text-[11px] text-muted-foreground">
+                                    Folders keep the emojis, dashes and accents of the template. Off, they are named after the tags.
+                                </span>
+                            </span>
+                        </label>
+                    </Advanced>
+                </div>
             </div>
 
             {/* Timeline preview */}
@@ -224,7 +237,7 @@ export function SegmentEditor({service, onDraft}: SegmentEditorProps) {
                                     onToggleExpand={() => setSelectedKey(selectedKey === band._key ? null : band._key)}
                                     onChange={(patch) => patchBand(band._key, patch)}
                                     onDelete={() => setBands((bs) => bs.filter((b) => b._key !== band._key))}
-                                    onSubdivide={() => addBand({from: band.from, to: band.to, template: `${band.template}.{month}`}, i)}
+                                    onSubdivide={() => addBand({from: band.from, to: band.to, template: `${band.template}/{month}`}, i)}
                                 />
                             ))}
                         </div>
@@ -238,17 +251,19 @@ export function SegmentEditor({service, onDraft}: SegmentEditorProps) {
 
 // ── Catch-all ───────────────────────────────────────────────────────────────
 
+const CATCH_ALL_NAME = 'Unsorted'
+
 function CatchAllEditor({value, onChange}: { value: CatchAll | null; onChange: (v: CatchAll | null) => void }) {
     return (
         <div className="flex flex-wrap items-center gap-2 text-sm">
             <label className="flex items-center gap-1.5">
-                <Switch checked={!!value} onCheckedChange={(on) => onChange(on ? {name: 'Unsorted', include_undated: true} : null)}/>
+                <Switch checked={!!value} onCheckedChange={(on) => onChange(on ? {name: CATCH_ALL_NAME, include_undated: true} : null)}/>
                 <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Catch-all</span>
             </label>
             {value && (
                 <>
-                    <Input value={value.name} onChange={(e) => onChange({...value, name: e.target.value})} placeholder="Unsorted"
-                           className="h-8 w-40 text-sm"/>
+                    <TextField value={value.name} empty={CATCH_ALL_NAME} onChange={(name) => onChange({...value, name})} aria-label="Catch-all tag"
+                               className="h-8 w-40 text-sm"/>
                     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <Checkbox checked={value.include_undated} onCheckedChange={(c) => onChange({...value, include_undated: c === true})}/>
                         Include undated photos
@@ -337,11 +352,12 @@ function Timeline({
                         <button
                             key={i}
                             onClick={() => onSelect(bandKeys[bk.bandIndex])}
-                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                            title={`Tag: ${TagPath.toDisplay([config.root_tag, ...bk.levels.map((l) => l.label)].join('.'))}`}
+                            className={`rounded px-1.5 py-0.5 text-[10px] ${
                                 bandKeys[bk.bandIndex] === selectedKey ? 'bg-sky-500/25 text-sky-700 dark:text-sky-200' : 'bg-muted text-muted-foreground hover:text-foreground'
                             }`}
                         >
-                            {bk.path}
+                            {levelsText(bk.levels).names}
                         </button>
                     ))}
                     {buckets.length > 40 && <span className="self-center text-[10px] text-muted-foreground">+{buckets.length - 40} more</span>}
@@ -429,7 +445,8 @@ function BandConfig({band, hemisphere, onChange}: {
 }) {
     const placeholders = templatePlaceholders(band.template).filter((p): p is SegmentationPlaceholder => KNOWN_PLACEHOLDERS.includes(p))
     const [showOffset, setShowOffset] = useState(!!band.offset)
-    const sample = renderBandPath(band, new Date(), hemisphere)
+    const error = templateError(band.template)
+    const sample = levelsText(renderBand(band, new Date(), hemisphere))
 
     return (
         <div className="space-y-3 border-t px-3 py-3">
@@ -450,13 +467,19 @@ function BandConfig({band, hemisphere, onChange}: {
 
             <div className="space-y-1">
                 <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Template</span>
-                <Input value={band.template} onChange={(e) => onChange({template: e.target.value})} placeholder="{year}.{month}"
-                       className="h-8 font-mono text-sm"/>
+                <Input value={band.template} onChange={(e) => onChange({template: e.target.value})} placeholder="{year}/{month}"
+                       aria-invalid={!!error} className="h-8 font-mono text-sm"/>
+                {error && <p className="text-[11px] text-destructive">{error}</p>}
                 <p className="text-[11px] text-muted-foreground">
-                    Placeholders: <code>{'{year} {iso_year} {quarter} {season} {month} {week} {day} {weekday} {daypart}'}</code>. <code>.</code> separates
-                    sub-tag levels.
-                    {sample && <> Sample today → <code className="text-foreground">{sample}</code></>}
+                    Placeholders: <code>{'{year} {iso_year} {quarter} {season} {month} {week} {day} {weekday} {daypart}'}</code>. <code>/</code> separates
+                    sub-tag levels. Everything else is kept as you type it, emojis and dashes included; the tag path drops what a tag can’t contain.
                 </p>
+                {!error && (
+                    <p className="text-[11px] text-muted-foreground">
+                        Today: <span className="font-medium text-foreground">{sample.names}</span>
+                        {sample.tag && <> · tag path <code className="text-foreground">{sample.tag}</code></>}
+                    </p>
+                )}
             </div>
 
             {placeholders.length > 0 && (
@@ -520,7 +543,7 @@ function PartEditor({placeholder, value, onChange}: {
 
             <label className="flex items-center gap-1 text-muted-foreground">
                 stride
-                <NumberInput value={stride} min={1} onChange={(e) => setStride(Number(e.target.value) || 1)} className="h-7 w-20"/>
+                <NumberField value={stride} min={1} integer empty={1} onChange={setStride} className="h-7 w-20"/>
             </label>
 
             {named && (
@@ -544,7 +567,7 @@ function PartEditor({placeholder, value, onChange}: {
             {!asName && (
                 <label className="flex items-center gap-1 text-muted-foreground">
                     pad
-                    <NumberInput value={fmt.pad ?? 0} min={0} max={4} onChange={(e) => setFmt({pad: Number(e.target.value) || undefined})}
+                    <NumberField value={fmt.pad ?? 0} min={0} max={4} integer empty={0} onChange={(n) => setFmt({pad: n || undefined})}
                                  className="h-7 w-16"/>
                 </label>
             )}
@@ -577,8 +600,9 @@ function PartEditor({placeholder, value, onChange}: {
             {stride > 1 && fmt.bound === 'range' && (
                 <label className="flex items-center gap-1 text-muted-foreground">
                     sep
-                    <Input value={fmt.range_sep ?? '_'} onChange={(e) => setFmt({range_sep: e.target.value || undefined})}
-                           className="h-7 w-12 text-xs"/>
+                    <TextField value={fmt.range_sep ?? '_'} empty="_" onChange={(range_sep) => setFmt({range_sep})}
+                               aria-invalid={!!fmt.range_sep?.includes('/')} className="h-7 w-12 text-xs"/>
+                    {fmt.range_sep?.includes('/') && <span className="text-destructive">{RANGE_SEP_ERROR}</span>}
                 </label>
             )}
             {stride > 1 && (fmt.bound === 'end' || fmt.bound === 'range') && (
@@ -603,7 +627,7 @@ function OffsetEditor({value, onChange}: { value: SegmentationOffset | undefined
             {fields.map((f) => (
                 <label key={f} className="flex items-center gap-1 text-xs text-muted-foreground">
                     {f}
-                    <NumberInput value={value?.[f] ?? 0} min={0} onChange={(e) => set(f, Number(e.target.value) || 0)} className="h-7 w-16"/>
+                    <NumberField value={value?.[f] ?? 0} min={0} integer empty={0} onChange={(n) => set(f, n)} className="h-7 w-16"/>
                 </label>
             ))}
             <span className="self-center text-[11px] text-muted-foreground">Subtracted from capture time before projecting (e.g. 4 h photographic day).</span>

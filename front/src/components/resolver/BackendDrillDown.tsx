@@ -1,6 +1,7 @@
 import {useMemo, useState} from 'react'
 import {AlertTriangle, KeyRound, Save} from 'lucide-react'
 import {toast} from 'sonner'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
 import {Switch} from '@/components/ui/switch'
@@ -32,6 +33,8 @@ function CapacityEditor({b}: { b: ResolverBackend }) {
             toast.error('Could not update capacity', {description: apiErrorMessage(e)})
         }
     }
+
+    useSaveShortcut(save, dirty && !mutation.isPending)
 
     return (
         <div className="flex flex-wrap items-end gap-4 rounded-lg border border-border bg-muted/20 p-3">
@@ -131,8 +134,6 @@ export function BackendDrillDown({b}: { b: ResolverBackend }) {
         <AdminClientProvider value={ctx}>
             <AdminDashboard
                 showInvites={false}
-                extraTabsFirst
-                defaultTab="resolver"
                 extraTabs={[{
                     value: 'resolver',
                     label: 'Resolver',

@@ -2,6 +2,7 @@
 // and the selected group's concept / person editor or timeline facts over its members grid.
 
 import {useEffect, useState} from 'react'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Advanced} from '@/components/common/Advanced'
 import {TERMS} from '@/lib/terms'
 import {Link, Navigate, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom'
@@ -30,7 +31,7 @@ import {FlatStream, GridLightbox} from '@/components/photos/grouped/FlatStream'
 import {useGridVariant} from '@/components/photos/grouped/PhotoCards'
 import {SERVICE_TYPE_COLOR} from '@/components/tagging/serviceTypes'
 import {NewGroupingDialog} from '@/components/tagging/NewGroupingDialog'
-import {type BoardPick, GroupBoard} from '@/components/grouping/GroupBoard'
+import {GroupBoard} from '@/components/grouping/GroupBoard'
 import {ConceptEditor} from '@/components/grouping/ConceptEditor'
 import {PersonEditor} from '@/components/grouping/PersonEditor'
 import {TimelineGroupInfo} from '@/components/grouping/TimelineGroupInfo'
@@ -44,7 +45,7 @@ import {hasSelection, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {apiErrorMessage} from '@/api/client'
 import type {ModelPictureState} from '@/api/grouping'
-import {groupName, kindCopy, type ModelList} from '@/lib/models'
+import {type BoardPick, groupName, kindCopy, type ModelList, pickSearch} from '@/lib/models'
 import {cn, TagPath, withPendingChip} from '@/lib/utils'
 import type {GroupingModel, GroupingServiceDetail, ModelGroup, PeopleSettings, TimelineSettings} from '@/lib/types'
 
@@ -124,6 +125,8 @@ function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGro
                 onError: (e) => toast.error(apiErrorMessage(e)),
             },
         )
+
+    useSaveShortcut(save, dirty && !updateModel.isPending)
 
     return (
         <section className="space-y-2">
@@ -266,16 +269,6 @@ export default function ModelPage() {
     const pick: BoardPick = sp.get('group')
         ? {group: sp.get('group')!, faceUnknown: state === 'face_unknown'}
         : state && LISTS.has(state) ? (state as ModelList) : null
-    const setPick = (p: BoardPick) =>
-        setSp(() => {
-            const next = new URLSearchParams()
-            if (typeof p === 'string') next.set('state', p)
-            else if (p) {
-                next.set('group', p.group)
-                if (p.faceUnknown) next.set('state', 'face_unknown')
-            }
-            return next
-        })
     const picked = typeof pick === 'object' && pick ? groups.find((g) => g.id === pick.group) ?? null : null
 
     const isMobile = useIsMobile()
@@ -298,15 +291,14 @@ export default function ModelPage() {
                 </Link>
                 <ModelSettings model={model} groups={groups}/>
                 <ModelTrees modelId={model.id} trees={trees}/>
-                <GroupBoard model={model} groups={groups} pick={pick} onPick={setPick}/>
+                <GroupBoard model={model} groups={groups} pick={pick} onPick={(p) => setSp(pickSearch(p))}/>
             </div>
 
             <div className={`${pick ? 'flex' : 'hidden lg:flex'} min-w-0 flex-1 flex-col md:overflow-y-auto`}>
                 <div className="space-y-3 border-b p-4">
                     <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="ghost" size="icon" onClick={() => setPick(null)} aria-label="Back to the board"
-                                className="-ml-2 h-8 w-8 text-muted-foreground lg:hidden">
-                            <ArrowLeft className="h-4 w-4"/>
+                        <Button asChild variant="ghost" size="icon" className="-ml-2 h-8 w-8 text-muted-foreground lg:hidden">
+                            <Link to={pickSearch(null)} aria-label="Back to the board"><ArrowLeft className="h-4 w-4"/></Link>
                         </Button>
                         <h2 className="min-w-0 flex-1 truncate text-base font-semibold">
                             {picked ? groupName(picked) : listLabel ?? 'All members'}
@@ -314,11 +306,11 @@ export default function ModelPage() {
                         {picked && people && (
                             <div className="flex rounded-md border p-0.5 text-xs">
                                 {([false, true] as const).map((fu) => (
-                                    <button key={String(fu)} onClick={() => setPick({group: picked.id, faceUnknown: fu})}
-                                            className={cn('rounded px-2 py-0.5', (typeof pick === 'object' && !!pick?.faceUnknown) === fu
+                                    <Link key={String(fu)} to={pickSearch({group: picked.id, faceUnknown: fu})}
+                                          className={cn('rounded px-2 py-0.5', (typeof pick === 'object' && !!pick?.faceUnknown) === fu
                                                 ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}>
                                         {fu ? 'Face unknown' : `${picked.member_count} members`}
-                                    </button>
+                                    </Link>
                                 ))}
                             </div>
                         )}

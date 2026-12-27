@@ -64,6 +64,11 @@ interface UIState extends Persisted {
   setLeftWidth: (width: number) => void
   setRightWidth: (width: number) => void
   setRowHeight: (rowHeight: number) => void
+  /** The details panel's tag picker is open (session-only). */
+  tagging: boolean
+  setTagging: (open: boolean) => void
+  /** Show the details panel with its tag picker open. */
+  startTagging: (mobile: boolean) => void
   toggleTagProvenance: () => void
   setPeopleSort: (sort: PeopleSort) => void
   toggleMobileDrawer: (side: 'left' | 'right') => void
@@ -90,6 +95,13 @@ function save(state: Persisted) {
 export const useUIStore = create<UIState>((set, get) => ({
   ...load(),
   mobileDrawer: null,
+  tagging: false,
+  setTagging: (tagging) => set({tagging}),
+  startTagging: (mobile) => {
+    if (mobile) get().openMobileDrawer('right')
+    else get().setRightOpen(true)
+    set({tagging: true})
+  },
   toggleMobileDrawer: (side) => set({mobileDrawer: get().mobileDrawer === side ? null : side}),
   openMobileDrawer: (side) => set({mobileDrawer: side}),
   closeMobileDrawer: () => set({mobileDrawer: null}),
@@ -120,7 +132,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     save(get())
   },
   setRowHeight: (rowHeight) => {
-    set({rowHeight})
+    set({rowHeight: clamp(rowHeight, ROW_HEIGHT_MIN, ROW_HEIGHT_MAX)})
     save(get())
   },
   toggleTagProvenance: () => {

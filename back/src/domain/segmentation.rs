@@ -4,7 +4,8 @@
 //! covering band wins and its template renders a single tag path under `root_tag`. Everything here
 //! is a pure function of `captured_at` + the config — see `doc/features/20_calendar_segmentation.md`.
 
-use crate::domain::tag::TagPath;
+use crate::domain::tag::{TagPath, fold_accents};
+use crate::domain::tag_metadata::{LevelName, MAX_DISPLAY_NAME_LEN, validate_display_name};
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,9 @@ pub struct SegmentationConfig {
     pub hemisphere: Hemisphere,
     #[serde(default)]
     pub catch_all: Option<CatchAll>,
+    /// A level's text also names its WebDAV directory (§4.2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bind_dir_name: bool,
     #[serde(default)]
     pub bands: Vec<Band>,
 }
@@ -161,7 +165,7 @@ impl Placeholder {
 
 // ── Template parsing (§4) ─────────────────────────────────────────────────────────
 
-/// One dot-separated level of a template: a sequence of literal text and placeholder names.
+/// One level of a template: a sequence of literal text and placeholder names.
 #[derive(Debug, Clone)]
 struct Level {
     parts: Vec<TemplatePart>,
@@ -175,30 +179,26 @@ enum TemplatePart {
     Named(&'static str),
 }
 
-/// Parse a template into dot-separated levels, returning an error string (with no band index — the
-/// caller adds that) on a malformed level / unknown placeholder. `extras` are the text placeholders
-/// the caller renders itself.
-fn parse_template(template: &str, extras: &[&'static str]) -> Result<Vec<Level>, String> {
-    let mut levels = Vec::new();
-    for raw_level in template.split('.') {
-        let parts = parse_level(raw_level, extras)?;
-        // Each level must carry at least one placeholder or alphanumeric literal char.
-        let has_content = parts.iter().any(|p| match p {
-            TemplatePart::Placeholder(_) | TemplatePart::Named(_) => true,
-            TemplatePart::Literal(s) => s.chars().any(|c| c.is_ascii_alphanumeric()),
-        });
-        if !has_content {
-            return Err(format!("template level {raw_level:?} is empty"));
-        }
-        levels.push(Level { parts });
+/// Parse a template into its `/`-separated levels. Errors carry no band index: the caller adds it.
+fn parse_template(template: &str) -> Result<Vec<Level>, String> {
+    if template.chars().any(char::is_control) {
+        return Err("template must not contain control characters".to_string());
     }
-    if levels.is_empty() {
-        return Err("template is empty".to_string());
-    }
-    Ok(levels)
+    template
+        .split('/')
+        .map(|level| {
+            if level.trim().is_empty() {
+                return Err(format!(
+                    "template {template:?} has an empty level (leading, trailing or doubled '/')"
+                ));
+            }
+            parse_level(level, &[])
+        })
+        .collect()
 }
 
-fn parse_level(level: &str, extras: &[&'static str]) -> Result<Vec<TemplatePart>, String> {
+/// `extras` are the text placeholders the caller renders itself.
+fn parse_level(level: &str, extras: &[&'static str]) -> Result<Level, String> {
     let mut parts = Vec::new();
     let mut chars = level.chars().peekable();
     let mut literal = String::new();
@@ -237,7 +237,19 @@ fn parse_level(level: &str, extras: &[&'static str]) -> Result<Vec<TemplatePart>
     if !literal.is_empty() {
         parts.push(TemplatePart::Literal(literal));
     }
-    Ok(parts)
+    // Its slug must not be empty.
+    let has_label = parts.iter().any(|p| match p {
+        TemplatePart::Placeholder(_) | TemplatePart::Named(_) => true,
+        TemplatePart::Literal(s) => {
+            fold_accents(s).chars().any(|c| c.is_ascii_alphanumeric())
+        }
+    });
+    if !has_label {
+        return Err(format!(
+            "template level {level:?} needs a placeholder, a Latin letter or a digit"
+        ));
+    }
+    Ok(Level { parts })
 }
 
 // ── Validation (§9) ───────────────────────────────────────────────────────────────
@@ -270,7 +282,7 @@ impl Band {
                 return Err("from must be < to".to_string());
             }
         }
-        let levels = parse_template(&self.template, &[])?;
+        let levels = parse_template(&self.template)?;
         // Collect the placeholders present.
         let mut present: Vec<(&str, Placeholder)> = Vec::new();
         for level in &levels {
@@ -324,6 +336,13 @@ fn validate_part(ph: Placeholder, name: &str, pc: &PartConfig) -> Result<(), Str
                 return Err(format!("parts.{name}.format.pad: must be ≥ 1"));
             }
         }
+        if let Some(sep) = &fmt.range_sep {
+            if sep.contains('/') || sep.chars().any(char::is_control) {
+                return Err(format!(
+                    "parts.{name}.format.range_sep: must not contain '/' or control characters"
+                ));
+            }
+        }
         if (fmt.bound.is_some() && fmt.bound != Some(Bound::Start) || fmt.range_sep.is_some())
             && !strided
         {
@@ -355,31 +374,76 @@ impl Offset {
 
 // ── Resolution (§7) ─────────────────────────────────────────────────────────────
 
+/// Where a picture lands: its one tag, and what every level of it under `root_tag` is called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub tag: TagPath,
+    pub levels: Vec<LevelName>,
+}
+
+/// A rendered level: the tag label is the slug of the text.
+struct Rendered {
+    label: String,
+    text: String,
+}
+
+impl Rendered {
+    fn new(text: String) -> Self {
+        Self {
+            label: TagPath::slugify_name(&text),
+            text,
+        }
+    }
+
+    /// The text as a tag name, when the label does not already say it.
+    fn name(&self) -> Option<String> {
+        let text: String = self.text.trim().chars().take(MAX_DISPLAY_NAME_LEN).collect();
+        validate_display_name(&text).ok().filter(|n| *n != self.label)
+    }
+}
+
 impl SegmentationConfig {
-    /// Resolve the single segment tag for a picture, or `None`. Pure (§7). Assumes a validated
+    /// Resolve the single segment of a picture, or `None`. Pure (§7). Assumes a validated
     /// config (an unparseable template / placeholder yields `None` defensively).
-    pub fn resolve(&self, captured_at: Option<NaiveDateTime>) -> Option<TagPath> {
+    pub fn resolve(&self, captured_at: Option<NaiveDateTime>) -> Option<Segment> {
         let Some(t) = captured_at else {
             // Undated: catch-all only when it opts in.
             return self
                 .catch_all
                 .as_ref()
                 .filter(|ca| ca.include_undated)
-                .map(|ca| self.catch_all_tag(ca));
+                .map(|ca| self.catch_all_segment(ca));
         };
 
         for band in &self.bands {
             if band.enabled && band.contains(t) {
-                return band.render(t, self.hemisphere).map(|rendered| {
-                    TagPath::from_ltree(format!("{}.{}", self.root_tag, rendered))
-                });
+                return Some(self.segment(band.render(t, self.hemisphere)?));
             }
         }
-        self.catch_all.as_ref().map(|ca| self.catch_all_tag(ca))
+        self.catch_all.as_ref().map(|ca| self.catch_all_segment(ca))
     }
 
-    fn catch_all_tag(&self, ca: &CatchAll) -> TagPath {
-        TagPath::from_ltree(format!("{}.{}", self.root_tag, ca.name))
+    fn catch_all_segment(&self, ca: &CatchAll) -> Segment {
+        self.segment(vec![Rendered::new(ca.name.clone())])
+    }
+
+    fn segment(&self, rendered: Vec<Rendered>) -> Segment {
+        let mut path = self.root_tag.clone();
+        let levels = rendered
+            .iter()
+            .map(|r| {
+                path = format!("{path}.{}", r.label);
+                LevelName {
+                    path: path.clone(),
+                    name: r.name(),
+                    bind_dir: self.bind_dir_name,
+                }
+            })
+            .collect();
+        Segment {
+            tag: TagPath::from_ltree(path),
+            levels,
+        }
     }
 }
 
@@ -389,63 +453,55 @@ impl Band {
         self.from.map(|f| d >= f).unwrap_or(true) && self.to.map(|to| d < to).unwrap_or(true)
     }
 
-    /// Render this band's template for `t`, returning the path **relative to root_tag** (levels
-    /// joined with `.`, each sanitized). `None` on a malformed template (defensive).
-    fn render(&self, t: NaiveDateTime, hemisphere: Hemisphere) -> Option<String> {
+    /// Render this band's template for `t`, the levels **relative to root_tag**. `None` on a
+    /// malformed template (defensive).
+    fn render(&self, t: NaiveDateTime, hemisphere: Hemisphere) -> Option<Vec<Rendered>> {
         let shifted = self.offset.map(|o| o.apply(t)).unwrap_or(t);
-        let levels = parse_template(&self.template, &[]).ok()?;
-        Some(render_levels(
-            &levels,
-            shifted,
-            hemisphere,
-            &self.parts,
-            |_| String::new(),
-        ))
+        let levels = parse_template(&self.template).ok()?;
+        Some(
+            levels
+                .iter()
+                .map(|l| Rendered::new(l.render(shifted, hemisphere, &self.parts, |_| String::new())))
+                .collect(),
+        )
     }
 }
 
-/// Render parsed levels for `t`, each sanitized to a tag label, joined with `.`.
-fn render_levels(
-    levels: &[Level],
-    t: NaiveDateTime,
-    hemisphere: Hemisphere,
-    parts: &std::collections::HashMap<String, PartConfig>,
-    named: impl Fn(&str) -> String,
-) -> String {
-    let mut out_levels = Vec::with_capacity(levels.len());
-    for level in levels {
-        let mut rendered = String::new();
-        for part in &level.parts {
+impl Level {
+    fn render(
+        &self,
+        t: NaiveDateTime,
+        hemisphere: Hemisphere,
+        parts: &std::collections::HashMap<String, PartConfig>,
+        named: impl Fn(&str) -> String,
+    ) -> String {
+        let mut text = String::new();
+        for part in &self.parts {
             match part {
-                TemplatePart::Literal(s) => rendered.push_str(s),
+                TemplatePart::Literal(s) => text.push_str(s),
                 TemplatePart::Placeholder(ph) => {
                     let pc = parts.get(placeholder_name(*ph));
-                    rendered.push_str(&render_placeholder(*ph, t, hemisphere, pc));
+                    text.push_str(&render_placeholder(*ph, t, hemisphere, pc));
                 }
-                TemplatePart::Named(n) => rendered.push_str(&named(n)),
+                TemplatePart::Named(n) => text.push_str(&named(n)),
             }
         }
-        out_levels.push(TagPath::slugify_label(&rendered));
+        text
     }
-    out_levels.join(".")
 }
 
 /// A single-label name template over the §4.1 placeholders plus caller-defined text ones (feature
-/// 40 §7.3 reuses it for timeline names), with default formatting.
+/// 40 §7.3 reuses it for timeline names), with default formatting. One level: `/` and `.` are
+/// literals like any other, slugged.
 #[derive(Debug, Clone)]
 pub struct NameTemplate {
-    levels: Vec<Level>,
+    level: Level,
     parts: std::collections::HashMap<String, PartConfig>,
 }
 
 impl NameTemplate {
     pub fn parse(template: &str, extras: &[&'static str]) -> Result<Self, String> {
-        let levels = parse_template(template, extras)?;
-        if levels.len() != 1 {
-            return Err(format!(
-                "template {template:?} must name a single label (no '.')"
-            ));
-        }
+        let level = parse_level(template, extras)?;
         // Sortable labels: `2024_05`, not `2024_5`.
         let pad2 = PartConfig {
             stride: None,
@@ -458,12 +514,12 @@ impl NameTemplate {
             .into_iter()
             .map(|p| (p.to_string(), pad2.clone()))
             .collect();
-        Ok(Self { levels, parts })
+        Ok(Self { level, parts })
     }
 
     /// The label for `t`; `named` renders the extra placeholders.
     pub fn render(&self, t: NaiveDateTime, named: impl Fn(&str) -> String) -> String {
-        render_levels(&self.levels, t, Hemisphere::North, &self.parts, named)
+        TagPath::slugify_label(&self.level.render(t, Hemisphere::North, &self.parts, named))
     }
 }
 
@@ -687,7 +743,7 @@ mod tests {
     }
 
     fn resolve(c: &SegmentationConfig, s: &str) -> Option<String> {
-        c.resolve(Some(dt(s))).map(|t| t.as_ltree().to_string())
+        c.resolve(Some(dt(s))).map(|s| s.tag.as_ltree().to_string())
     }
 
     #[test]
@@ -700,7 +756,7 @@ mod tests {
                 { "from": "2015-08-01", "to": "2016-08-01", "template": "School_year_15_16" },
                 { "from": "2020-01-01", "to": null, "template": "{season}_{year}",
                   "parts": { "season": { "format": { "abbrev": false } } } },
-                { "from": "2015-01-01", "to": "2016-01-01", "template": "{year}.{month}",
+                { "from": "2015-01-01", "to": "2016-01-01", "template": "{year}/{month}",
                   "parts": { "month": { "format": { "numeric": false } } } },
                 { "from": "2000-01-01", "to": "2020-01-01", "template": "{year}" },
                 { "from": null, "to": "2000-01-01", "template": "{year}s",
@@ -728,7 +784,7 @@ mod tests {
             Some("Photos.Travel.Summer_2021")
         );
         assert_eq!(
-            c.resolve(None).map(|t| t.as_ltree().to_string()).as_deref(),
+            c.resolve(None).map(|s| s.tag.as_ltree().to_string()).as_deref(),
             Some("Photos.Travel.Undated")
         );
     }
@@ -828,7 +884,7 @@ mod tests {
     fn day_stride_resets_each_month() {
         let c = cfg(json!({
             "version": 1, "root_tag": "Y",
-            "bands": [{ "from": null, "to": null, "template": "{year}.{month}.D{day}",
+            "bands": [{ "from": null, "to": null, "template": "{year}/{month}/D{day}",
                         "parts": { "day": { "stride": 5 } } }]
         }));
         // Feb 27 → block starts at 26 (short last block).
@@ -846,7 +902,7 @@ mod tests {
     fn month_padding_and_names() {
         let c = cfg(json!({
             "version": 1, "root_tag": "Y",
-            "bands": [{ "from": null, "to": null, "template": "{year}.{month}",
+            "bands": [{ "from": null, "to": null, "template": "{year}/{month}",
                         "parts": { "month": { "format": { "pad": 2 } } } }]
         }));
         assert_eq!(
@@ -880,7 +936,7 @@ mod tests {
         // 4am day boundary: a 02:00 capture renders under the previous day.
         let c = cfg(json!({
             "version": 1, "root_tag": "Y",
-            "bands": [{ "from": null, "to": null, "template": "{year}.{month}.{day}",
+            "bands": [{ "from": null, "to": null, "template": "{year}/{month}/{day}",
                         "offset": { "hours": 4 } }]
         }));
         assert_eq!(
@@ -897,7 +953,7 @@ mod tests {
     fn daypart_and_weekday_names() {
         let c = cfg(json!({
             "version": 1, "root_tag": "Y",
-            "bands": [{ "from": null, "to": null, "template": "{weekday}.{daypart}" }]
+            "bands": [{ "from": null, "to": null, "template": "{weekday}/{daypart}" }]
         }));
         // 2024-08-15 is a Thursday, 20:00 = Evening.
         assert_eq!(
@@ -911,7 +967,7 @@ mod tests {
         // 2024-12-30 is ISO week 1 of ISO-year 2025.
         let c = cfg(json!({
             "version": 1, "root_tag": "Y",
-            "bands": [{ "from": null, "to": null, "template": "{iso_year}.W{week}",
+            "bands": [{ "from": null, "to": null, "template": "{iso_year}/W{week}",
                         "parts": { "week": { "format": { "pad": 2 } } } }]
         }));
         assert_eq!(
@@ -976,5 +1032,90 @@ mod tests {
             resolve(&c, "2024-08-01 00:00:00").as_deref(),
             Some("Y.Summer_2024")
         );
+    }
+
+    /// One open band with this template.
+    fn band(template: &str, parts: serde_json::Value) -> serde_json::Value {
+        json!({
+            "version": 1, "root_tag": "Y",
+            "bands": [{ "from": null, "to": null, "template": template, "parts": parts }]
+        })
+    }
+
+    /// Every level's path and name for a 2024-08-01 picture.
+    fn levels(template: &str, parts: serde_json::Value) -> Vec<(String, Option<String>)> {
+        let segment = cfg(band(template, parts)).resolve(Some(dt("2024-08-01 00:00:00")));
+        let levels = segment.unwrap().levels;
+        levels.into_iter().map(|l| (l.path, l.name)).collect()
+    }
+
+    fn error(template: &str, parts: serde_json::Value) -> String {
+        serde_json::from_value::<SegmentationConfig>(band(template, parts))
+            .unwrap()
+            .validate()
+            .unwrap_err()
+    }
+
+    #[test]
+    fn levels_keep_their_text_as_a_name() {
+        let named = |p: &str, n: &str| (p.to_string(), Some(n.to_string()));
+        let plain = |p: &str| (p.to_string(), None);
+        let month = json!({ "month": { "format": { "numeric": false } } });
+        assert_eq!(
+            levels("{year}/☀️ {month} – été", month.clone()),
+            [plain("Y.2024"), named("Y.2024.August_ete", "☀️ August – été")]
+        );
+        assert_eq!(
+            levels(" {year} / {month} ", month),
+            [plain("Y.2024"), plain("Y.2024.August")],
+            "outer spaces are no name"
+        );
+        assert_eq!(levels("Été/é", json!({})), [named("Y.Ete", "Été"), named("Y.Ete.e", "é")]);
+        assert_eq!(
+            levels("{year}.{month}-{day}", json!({})),
+            [named("Y.2024_8_1", "2024.8-1")],
+            "a dot is a literal"
+        );
+        let range = json!({ "year": { "stride": 5, "format": { "bound": "range", "range_sep": "–" } } });
+        assert_eq!(levels("{year}", range), [named("Y.2020_2025", "2020–2025")]);
+        let long = levels(&format!("{{year}} {}", "é".repeat(300)), json!({}));
+        assert_eq!(long[0].1.as_ref().unwrap().chars().count(), MAX_DISPLAY_NAME_LEN);
+    }
+
+    #[test]
+    fn the_catch_all_has_no_name() {
+        let c = cfg(json!({
+            "version": 1, "root_tag": "Y", "bind_dir_name": true, "bands": [],
+            "catch_all": { "name": "Undated", "include_undated": true }
+        }));
+        let level = LevelName {
+            path: "Y.Undated".into(),
+            name: None,
+            bind_dir: true,
+        };
+        assert_eq!(c.resolve(None).unwrap().levels, [level]);
+    }
+
+    #[test]
+    fn template_levels_are_validated() {
+        for bad in ["", "/{year}", "{year}/", "{year}//{month}", "{year}/ /{month}"] {
+            assert!(error(bad, json!({})).contains("empty level"), "{bad:?}");
+        }
+        for bad in ["{year}/☀️", "—", "{year}/桜"] {
+            assert!(error(bad, json!({})).contains("needs a placeholder"), "{bad:?}");
+        }
+        assert!(error("{year}\t", json!({})).contains("control"));
+        for sep in ["/", "\n"] {
+            let parts = json!({ "year": { "stride": 5, "format": { "bound": "range", "range_sep": sep } } });
+            assert!(error("{year}", parts).contains("range_sep"), "{sep:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_template_is_one_label() {
+        let t = NameTemplate::parse("{place}/{year}.{month}", &["place"]).unwrap();
+        let label = t.render(dt("2024-05-01 00:00:00"), |_| "Rome".into());
+        assert_eq!(label, "Rome_2024_05");
+        assert!(NameTemplate::parse("", &[]).is_err());
     }
 }

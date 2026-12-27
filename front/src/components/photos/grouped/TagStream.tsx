@@ -7,7 +7,7 @@ import {type ReactNode, useEffect, useMemo, useRef} from 'react'
 import {AlertCircle, ChevronRight, Hash, ImageOff, Loader2} from 'lucide-react'
 import {apiErrorMessage} from '@/api/client'
 import {usePictures} from '@/hooks/usePictures'
-import {useGalleryParams} from '@/hooks/useGalleryParams'
+import {type GalleryParamsPatch, useGalleryParams} from '@/hooks/useGalleryParams'
 import {useInView} from '@/hooks/useInView'
 import {useTagTree} from '@/hooks/useTags'
 import {
@@ -277,12 +277,10 @@ function Blocks({
     stickyTop: number
     ctx: StreamContext
 }) {
-    const {update} = useGalleryParams()
     const overrides = useTimelineExpansion((s) => s.overrides)
     const setExpanded = useTimelineExpansion((s) => s.setExpanded)
     const rowHeight = useUIStore((s) => s.rowHeight)
     const isExpanded = (p: string) => overrides[p] ?? autoExpand
-    const open = (path: string) => update({tag: path, hierarchy: null, hpath: ''})
 
     const collapsed = blocks.filter((c) => !isExpanded(c.path))
 
@@ -300,7 +298,7 @@ function Blocks({
                             rowHeight={rowHeight}
                             hideCount={ctx.hideCounts}
                             onToggle={() => setExpanded(child.path, true)}
-                            onOpen={() => open(child.path)}
+                            openPatch={openTag(child.path)}
                             onDrop={ctx.onDropOnTag}
                         />
                     ))}
@@ -316,7 +314,6 @@ function Blocks({
                         stickyTop={stickyTop}
                         ctx={ctx}
                         onCollapse={() => setExpanded(child.path, false)}
-                        onOpen={() => open(child.path)}
                     />
                 ) : null,
             )}
@@ -324,14 +321,16 @@ function Blocks({
     )
 }
 
+/** Makes a tag the view root, keeping the filters. */
+const openTag = (path: string): GalleryParamsPatch => ({tag: path, hierarchy: null, hpath: ''})
+
 /** The expanded block: the same card widened to full width, with its stream inside it (§5). */
-function ExpandedChild({child, order, stickyTop, ctx, onCollapse, onOpen}: {
+function ExpandedChild({child, order, stickyTop, ctx, onCollapse}: {
     child: TagNode
     order: number[]
     stickyTop: number
     ctx: StreamContext
     onCollapse: () => void
-    onOpen: () => void
 }) {
     const accent = child.meta?.color ?? undefined
     const range = formatRange(
@@ -375,7 +374,7 @@ function ExpandedChild({child, order, stickyTop, ctx, onCollapse, onOpen}: {
                     </span>
                     <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 rotate-90 text-muted-foreground"/>
                 </button>
-                <OpenTagButton onOpen={onOpen} name={child.name}/>
+                <OpenTagButton openPatch={openTag(child.path)} name={child.name}/>
             </div>
             <div className="p-grid-card [--stream-pad:var(--spacing-grid-card)]">
                 <TagStream path={child.path} node={child} order={order} gated

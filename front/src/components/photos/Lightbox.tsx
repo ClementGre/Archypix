@@ -3,7 +3,6 @@ import {createPortal} from 'react-dom'
 import {useSwipe} from '@/hooks/useSwipe'
 import {useSearchParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
-import {toast} from 'sonner'
 import {
     ArchiveRestore,
     ChevronLeft,
@@ -24,12 +23,15 @@ import {
     X,
 } from 'lucide-react'
 import type {PictureDetail, PictureListItem, PictureVariant} from '@/lib/types'
-import {apiErrorMessage} from '@/api/client'
-import {cn, formatBytes, isAudioMime, isPlayableMedia, isTrashShortcut, isVideoMime} from '@/lib/utils'
+import {cn, formatBytes, isAudioMime, isPlayableMedia, isVideoMime} from '@/lib/utils'
+import {MEDIA_KEY_SHORTCUTS} from '@/lib/shortcuts'
 import {usePictureSource} from './pictureSource'
 import {MediaPlayer} from './MediaPlayer'
 import {useCopyPicture, useTrashMutations} from '@/hooks/usePictureEdit'
 import {useExifDraft} from '@/hooks/useExifDraft'
+import {useDownload} from '@/hooks/useDownload'
+import {useShortcuts} from '@/hooks/useShortcuts'
+import {useStreamCover} from '@/hooks/useStreamCover'
 import {useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {bestLoaded, recordImage, useImageCache} from '@/stores/imageCache'
@@ -45,25 +47,9 @@ import {LightboxCarousel} from './LightboxCarousel'
 import {RevealToggle, SensitiveBadge, VeilFill} from './SensitiveVeil'
 import {useVeil} from '@/hooks/useSensitive'
 import {useFacesEnabled} from '@/hooks/useGrouping'
-import {useMoreLikeThis} from '@/hooks/useGalleryParams'
+import {GalleryLink} from '@/components/common/AppLink'
+import {moreLikeThis} from '@/hooks/useGalleryParams'
 import {FaceOverlay, FaceStatus} from '@/components/faces/FaceOverlay'
-
-// Keyboard shortcuts for the full-screen player (Vidstack `keyTarget="document"`, so they work
-// without focusing the player). ArrowLeft/Right are deliberately left unbound — the Lightbox uses
-// them to move between pictures; j/l seek instead.
-const MEDIA_KEY_SHORTCUTS = {
-    togglePaused: 'k Space',
-    toggleMuted: 'm',
-    toggleFullscreen: 'f',
-    togglePictureInPicture: 'i',
-    toggleCaptions: 'c',
-    seekBackward: 'j J',
-    seekForward: 'l L',
-    volumeUp: 'ArrowUp',
-    volumeDown: 'ArrowDown',
-    speedUp: '. >',
-    slowDown: ', <',
-} as const
 
 /** Still-image viewer: zoom/pan + rotate controls, and the face boxes in faces mode. Rotation
  *  auto-commits (see `useExifDraft`). */
@@ -78,6 +64,7 @@ function LightboxImageWithDraft({picture, url, variant, blurhash, placeholderSrc
     onError?: React.ReactEventHandler<HTMLImageElement>
 }) {
     const exif = useExifDraft(picture)
+    useShortcuts({rotateRight: () => exif.rotate('cw'), rotateLeft: () => exif.rotate('ccw')})
     const draftOrientation = exif.draft.orientation ? Number(exif.draft.orientation) : 1
 
     return (
@@ -307,12 +294,18 @@ const ICON_BTN = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-md t
 
 /** Its own component: the gallery hooks must not run on the public viewer. */
 function MoreLikeThisButton({id}: { id: string }) {
-    const moreLikeThis = useMoreLikeThis()
     return (
-        <button onClick={() => moreLikeThis(id)} aria-label="More like this" title="More like this" className={ICON_BTN}>
+        <GalleryLink patch={moreLikeThis(id)} aria-label="More like this" title="More like this" className={ICON_BTN}>
             <ScanSearch className="h-4 w-4"/>
-        </button>
+        </GalleryLink>
     )
+}
+
+/** Its own component, for the same reason. */
+function CoverShortcut({picture}: { picture: PictureDetail }) {
+    const cover = useStreamCover(picture)
+    useShortcuts({setCover: cover && cover.set})
+    return null
 }
 
 /** Compact icon toggle used by the top-bar controls; highlighted when `active`. */
@@ -380,6 +373,8 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
 
     const select = useSelectionStore((s) => s.select)
     const openMobileDrawer = useUIStore((s) => s.openMobileDrawer)
+    const setRightOpen = useUIStore((s) => s.setRightOpen)
+    const startTagging = useUIStore((s) => s.startTagging)
     const isMobile = useIsMobile()
 
     // Lightbox chrome state (§ feature request): top-bar / carousel visibility (per fullscreen mode),
@@ -461,30 +456,6 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
         trash.mutate(id)
     }, [current, nextItem, prevItem, setView, close, trash])
 
-    useEffect(() => {
-        if (!open || !current) return
-        const onKey = (e: KeyboardEvent) => {
-            // An open overlay (e.g. the trash confirm dialog) handles Escape/Enter first and
-            // prevents default — don't also act on the lightbox in that case.
-            if (e.defaultPrevented) return
-            const t = e.target as HTMLElement | null
-            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-            if (e.key === 'Escape') {
-                // In fullscreen the browser consumes Escape to exit; only close otherwise.
-                if (!document.fullscreenElement) close()
-            } else if (e.key === 'ArrowLeft') goPrev()
-            else if (e.key === 'ArrowRight') goNext()
-                // Delete / ⌘+Backspace trashes the picture currently in view, no confirmation —
-            // a deliberate keyboard shortcut doesn't need the mouse-click confirm gate.
-            else if (!source.readOnly && !current.deleted_at && isTrashShortcut(e)) {
-                e.preventDefault()
-                trashAndAdvance()
-            }
-        }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-    }, [open, current, close, goPrev, goNext, trashAndAdvance, source.readOnly])
-
     // Page in more items as the viewer approaches the end of what the grid has loaded.
     useEffect(() => {
         if (open && at >= 0 && at >= items.length - 5) loadMore?.()
@@ -534,33 +505,34 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
     }
 
     const showFaces = facesHere && facesMode && veil === 'visible'
-    useEffect(() => {
-        if (!open || !facesHere) return
-        const onKey = (e: KeyboardEvent) => {
-            if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 'f') return
-            const t = e.target as HTMLElement | null
-            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-            // While a video plays, Vidstack keeps F for full screen; the top-bar toggle still works.
-            const on = useLightboxStore.getState().facesMode
-            if (media && !on) return
-            setFacesMode(!on)
-        }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-    }, [open, facesHere, media, setFacesMode])
+    const {downloading, download: downloadVia} = useDownload(source.download)
+    const download = () => current && void downloadVia(current.id, current.filename)
 
-    const [downloading, setDownloading] = useState(false)
-    const download = async () => {
-        if (!current) return
-        setDownloading(true)
-        try {
-            await source.download(current.id, current.filename)
-        } catch (e) {
-            toast.error('Could not download', {description: apiErrorMessage(e)})
-        } finally {
-            setDownloading(false)
-        }
-    }
+    // The player keeps F and I while a video or a sound is open; faces mode replaces the player.
+    const player = media && !showFaces
+    const editable = open && !source.readOnly
+    useShortcuts({
+        previous: open && goPrev,
+        next: open && goNext,
+        // In full screen, Escape is the browser's way out of it.
+        closeViewer: open && (() => (document.fullscreenElement ? false : close())),
+        // No confirmation: a deliberate shortcut needs none.
+        trashPicture: editable && !current?.deleted_at && trashAndAdvance,
+        faces: open && facesHere && !player && (() => setFacesMode(!facesMode)),
+        showDetails: editable && !player && (() => {
+            close()
+            if (!isMobile) setRightOpen(true)
+        }),
+        tagPicture: editable && (() => {
+            close()
+            startTagging(isMobile)
+        }),
+        fullscreen: open && toggleFullscreen,
+        downloadPicture: open && source.canDownload && download,
+        originalQuality: open && source.canDownload && toggleOriginalQuality,
+        topBar: open && toggleTopBar,
+        carousel: open && toggleCarousel,
+    })
 
     if (!open || !current) return null
 
@@ -629,7 +601,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                     <ToggleButton active={barVisible} onClick={toggleTopBar} title={barVisible ? 'Hide top bar' : 'Pin top bar'}>
                         <PanelTop className="h-4 w-4"/>
                     </ToggleButton>
-                    <ToggleButton active={fullscreen} onClick={toggleFullscreen} title={fullscreen ? 'Exit full screen' : 'Full screen'}>
+                    <ToggleButton active={fullscreen} onClick={toggleFullscreen} title={fullscreen ? 'Exit full screen' : 'Full screen (Shift+F)'}>
                         {fullscreen ? <Minimize2 className="h-4 w-4"/> : <Maximize2 className="h-4 w-4"/>}
                     </ToggleButton>
                     {(source.canDownload || !source.readOnly) && <div className="mx-1 h-5 w-px bg-white/15"/>}
@@ -647,6 +619,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                     </button>
                 )}
                 {!source.readOnly && !trashed && <MoreLikeThisButton id={current.id}/>}
+                {!source.readOnly && detail && <CoverShortcut picture={detail}/>}
                 {/* Copy ("rescue") a received picture into your own library (feature 11). */}
                 {!source.readOnly && !current.owned && (
                     <button

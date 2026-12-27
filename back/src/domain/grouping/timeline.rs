@@ -1086,7 +1086,7 @@ mod tests {
         assert!(
             TimelineSettings::parse(&serde_json::json!({"names": {"event": "{nope}"}})).is_err()
         );
-        assert!(TimelineSettings::parse(&serde_json::json!({"names": {"zone": "a.b"}})).is_err());
+        assert!(TimelineSettings::parse(&serde_json::json!({"names": {"zone": "a.b/c"}})).is_ok());
         assert!(TimelineSettings::parse(&serde_json::json!({"bogus": 1})).is_err());
         let s = TimelineSettings::parse(&serde_json::json!({"not_zones": [[45.7, 4.8]]})).unwrap();
         assert_eq!(s.not_zones, [(45.7, 4.8)]);

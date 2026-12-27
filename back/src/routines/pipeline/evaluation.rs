@@ -3,8 +3,10 @@
 use crate::domain::pipeline::PipelineInput;
 use crate::domain::pipeline::prune::{GateHistory, Origin, PruneOptions, PrunePlan};
 use crate::domain::tag::{TagPath, TagSource};
-use crate::domain::tagging::ServiceConfig;
+use crate::domain::tag_metadata::LevelName;
+use crate::domain::tagging::{ServiceConfig, ServiceType};
 use crate::services::grouping::{BatchModels, RunModels};
+use crate::services::tag_metadata::name_levels;
 use crate::routines::pipeline::{PipelineRun, announcement, dedup};
 use crate::infra::settings::keys;
 use crate::repository::pipeline::{PipelineRepository, PipelineTagAssignment};
@@ -13,7 +15,7 @@ use crate::repository::tagging::TaggingServiceRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
 use chrono::NaiveDateTime;
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -97,6 +99,14 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         .unwrap_or_default();
     let global_domain = run.settings.get(keys::GLOBAL_DOMAIN);
 
+    // The calendars' generation, and the level names this run already settled (feature 34 §5.1).
+    let calendars_at = services
+        .iter()
+        .filter(|s| s.service_type == ServiceType::Segmentation)
+        .map(|s| s.last_invalidated_at)
+        .max();
+    let mut named: BTreeSet<LevelName> = BTreeSet::new();
+
     // ── Process in batches of 100 ─────────────────────────────────────────────
     for chunk in dirty.chunks(100) {
         let picture_ids: Vec<Uuid> = chunk.iter().map(|p| p.id).collect();
@@ -134,6 +144,7 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
 
         let mut success_ids: Vec<Uuid> = Vec::with_capacity(chunk.len());
         let mut seen = Vec::with_capacity(chunk.len());
+        let mut level_names: BTreeSet<LevelName> = BTreeSet::new();
 
         for picture in chunk {
             // Gating tags accumulate this run's pipeline output (in service order) on top of
@@ -235,7 +246,11 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
                     _ if models.blocked(service.id) => {
                         kept.remove(&(picture.id, service.id)).unwrap_or_default()
                     }
-                    _ => config.evaluate(&input, incoming_share_ids).tags_to_add,
+                    _ => {
+                        let result = config.evaluate(&input, incoming_share_ids);
+                        level_names.extend(result.level_names);
+                        result.tags_to_add
+                    }
                 };
                 let source = config.source().as_str();
 
@@ -271,6 +286,15 @@ pub async fn run_for_user(run: &PipelineRun<'_>, user_id: Uuid) -> Result<(), Ap
         // Handshake (feature 40 §3 inv. 8): models whose cache disagreed recompute it.
         for (model_id, pictures) in batch_models.into_wakes() {
             run.models.wake_pictures(model_id, &pictures);
+        }
+
+        // Decorative: a failure is logged, the next picture in the tag tries again.
+        level_names.retain(|l| !named.contains(l));
+        if let Some(at) = calendars_at.filter(|_| !level_names.is_empty()) {
+            match name_levels(db, user_id, &level_names, at).await {
+                Ok(()) => named.append(&mut level_names),
+                Err(e) => tracing::error!(error = ?e, "pipeline: failed to name calendar tags"),
+            }
         }
 
         // Mark successfully processed pictures so they aren't re-evaluated unnecessarily.

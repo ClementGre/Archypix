@@ -61,7 +61,7 @@ export function FaceSizeSelect({value, onChange, compact}: {
                 {control}
             </div>
             <p className="text-[11px] text-muted-foreground">
-                Smaller faces are ignored, unless you tagged the person yourself. The smart group still lists every picture.
+                Smaller faces are ignored, including the ones you named yourself. The smart group still lists every picture.
                 {value != null && value < FACE_SIZE_FLOOR && ' Faces this small are rarely recognised anyway.'}
             </p>
         </div>

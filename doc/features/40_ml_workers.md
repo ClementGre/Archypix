@@ -720,6 +720,10 @@ garbage-collects rejections shadowed this way.
 `GET /pictures/{id}/faces` returns:
 - boxes, eligibility, flags;
 - for the people model: each face's person and how (pin / manual / auto, confidence);
+- for the people model: each face's `suggestions`, the nearest *other* people by cosine to their nearest
+  prototype, best first, 5 at most. The floor is `MARGIN` under `SIM_PLAUSIBLE`, and `likely` marks those
+  at `SIM_PLAUSIBLE` or above. Hidden people and those rejected on the picture are left out; a drawn or
+  *not a person* face has none. Only shown, never applied;
 - the face-unknown people.
 
 `PUT /pictures/{id}/faces/{face_id}` takes `{ "person": <id> | {"new": "<label>"} | "not_a_person" |

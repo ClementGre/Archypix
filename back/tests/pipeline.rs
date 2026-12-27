@@ -4,11 +4,12 @@
 mod common;
 
 use archypix_back::domain::tag::TagSource;
-use archypix_back::domain::tagging::{NewService, ServicePatch, ServiceType};
+use archypix_back::domain::tagging::{NewService, ServiceConfig, ServicePatch, ServiceType};
 use archypix_back::routines::RoutineHandle;
 use archypix_back::routines::pipeline;
 use archypix_back::infra::settings::test_settings_with;
 use archypix_back::repository::tag::TagRepository;
+use archypix_back::repository::tag_metadata::TagMetadataRepository;
 use archypix_back::repository::tagging::TaggingServiceRepository;
 use archypix_back::services;
 use sqlx::PgPool;
@@ -428,7 +429,7 @@ async fn segmentation_assigns_single_band_tag(db: PgPool) {
         "version": 1,
         "root_tag": "Photos.Travel",
         "bands": [
-            { "from": "2024-01-01", "to": "2025-01-01", "template": "{year}.{month}",
+            { "from": "2024-01-01", "to": "2025-01-01", "template": "{year}/{month}",
               "parts": { "month": { "format": { "numeric": false } } } }
         ]
     });
@@ -454,6 +455,169 @@ async fn segmentation_assigns_single_band_tag(db: PgPool) {
         .collect();
     assert_eq!(seg.len(), 1, "exactly one segment tag");
     assert_eq!(seg[0].tag_path, "Photos.Travel.2024.June");
+}
+
+/// A calendar over everything, its config as given.
+async fn seed_calendar(db: &PgPool, user: Uuid, template: &str, bind: bool) -> Uuid {
+    let config = calendar(template, bind);
+    let fields = NewService::default();
+    TaggingServiceRepository::create(db, user, ServiceType::Segmentation, &fields, &config)
+        .await
+        .unwrap()
+        .id
+}
+
+fn calendar(template: &str, bind: bool) -> serde_json::Value {
+    let raw = serde_json::json!({
+        "version": 1, "root_tag": "Years", "bind_dir_name": bind,
+        "bands": [{ "from": null, "to": null, "template": template }]
+    });
+    ServiceConfig::parse(ServiceType::Segmentation, &raw)
+        .unwrap()
+        .to_value()
+}
+
+/// What `PUT /{id}/config` does, then a run.
+async fn replace_calendar(db: &PgPool, user: Uuid, svc: Uuid, template: &str, bind: bool) {
+    let config = calendar(template, bind);
+    TaggingServiceRepository::set_config(db, user, svc, ServiceType::Segmentation, &config)
+        .await
+        .unwrap();
+    TaggingServiceRepository::touch_invalidated(db, svc).await.unwrap();
+    run_pipeline(db, user).await;
+}
+
+/// A tag's `(display_name, webdav_dir_name)`.
+async fn tag_names(db: &PgPool, user: Uuid, path: &str) -> (Option<String>, Option<String>) {
+    let rows = TagMetadataRepository::find_many(db, user, &[path.to_string()]).await;
+    let row = rows.unwrap().pop();
+    row.map_or((None, None), |m| (m.display_name, m.webdav_dir_name))
+}
+
+fn both(display: &str, dir: Option<&str>) -> (Option<String>, Option<String>) {
+    (Some(display.to_string()), dir.map(str::to_string))
+}
+
+/// Feature 34 §5.1: a calendar names its tags, and the names follow its config.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn calendar_names_follow_the_config(db: PgPool) {
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let pic = seed_picture_2024(&db, user).await;
+    let svc = seed_calendar(&db, user, "🌲 {year}/{month} – trips", false).await;
+    run_pipeline(&db, user).await;
+    let (year, month) = ("Years.2024", "Years.2024.6_trips");
+    assert_eq!(rows(&db, user, pic).await, [(month.to_string(), TagSource::Segment)]);
+    assert_eq!(tag_names(&db, user, year).await, both("🌲 2024", None));
+    assert_eq!(tag_names(&db, user, month).await, both("6 – trips", None));
+
+    // Nothing changed: nothing is written.
+    let stamps = || async {
+        sqlx::query_scalar::<_, chrono::NaiveDateTime>(
+            "SELECT updated_at FROM tag_metadata WHERE user_id = $1 ORDER BY tag_path",
+        )
+        .bind(user)
+        .fetch_all(&db)
+        .await
+        .unwrap()
+    };
+    let before = stamps().await;
+    seed_picture_2024(&db, user).await;
+    run_pipeline(&db, user).await;
+    assert_eq!(stamps().await, before);
+
+    replace_calendar(&db, user, svc, "🌳 {year}/{month} – trips", true).await;
+    assert_eq!(tag_names(&db, user, year).await, both("🌳 2024", Some("🌳 2024")));
+    assert_eq!(tag_names(&db, user, month).await, both("6 – trips", Some("6 – trips")));
+
+    replace_calendar(&db, user, svc, "{year}/{month} – trips", false).await;
+    assert_eq!(tag_names(&db, user, year).await, (None, None), "the label says it");
+    assert_eq!(tag_names(&db, user, month).await, both("6 – trips", None), "unbound");
+}
+
+/// Feature 34 §5.1: names the user set stay through runs and config changes.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn calendar_names_leave_the_users_names(db: PgPool) {
+    let user = common::seed_user(&db, "alice", "pass").await;
+    seed_picture_2024(&db, user).await;
+    let (_, cache) = common::make_federation(&test_settings_with(&[]));
+    let edit = |json: serde_json::Value| {
+        let patch = vec![serde_json::from_value(json).unwrap()];
+        services::tag_metadata::upsert(&db, cache.as_ref(), user, patch)
+    };
+    let path = "Years.2024";
+    edit(serde_json::json!({ "tag_path": path, "webdav_dir_name": "Mine" }))
+        .await
+        .unwrap();
+    let svc = seed_calendar(&db, user, "🌲 {year}", true).await;
+    run_pipeline(&db, user).await;
+    assert_eq!(tag_names(&db, user, path).await, both("🌲 2024", Some("Mine")));
+
+    edit(serde_json::json!({ "tag_path": path, "display_name": "Best year", "color": "#ff0000" }))
+        .await
+        .unwrap();
+    replace_calendar(&db, user, svc, "🌳 {year}", true).await;
+    assert_eq!(tag_names(&db, user, path).await, both("Best year", Some("Mine")));
+    replace_calendar(&db, user, svc, "{year}", false).await;
+    assert_eq!(tag_names(&db, user, path).await, both("Best year", Some("Mine")));
+}
+
+/// Migration 0045: stored templates move from `.` to `/` and keep producing the same tags.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn calendar_templates_migrate_to_slashes(db: PgPool) {
+    MIGRATOR.undo(&db, 44).await.unwrap();
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let old = serde_json::json!({
+        "version": 1, "root_tag": "Photos.Years",
+        "bands": [
+            { "from": "2030-01-01", "to": null, "template": "Trip/{year}.{month}" },
+            { "from": null, "to": null, "template": "{year}.{month}",
+              "parts": { "year": { "stride": 5, "format": { "bound": "range", "range_sep": "/" } },
+                         "month": { "format": { "pad": 2 } } } }
+        ]
+    });
+    let plain = serde_json::json!({
+        "version": 1, "root_tag": "Y",
+        "bands": [{ "from": null, "to": null, "template": "{year}.{month}" }]
+    });
+    let rule = serde_json::json!({ "rules": [], "bands": [{ "template": "a.b" }] });
+    let mut ids = Vec::new();
+    for (kind, config) in [
+        ("segmentation", &old),
+        ("segmentation", &plain),
+        ("rule", &rule),
+    ] {
+        ids.push(
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO tagging_services (owner_id, name, service_type, config, position, last_invalidated_at)
+                 VALUES ($1, '', $2::service_type, $3, 0, '2020-01-01') RETURNING id",
+            )
+            .bind(user)
+            .bind(kind)
+            .bind(config)
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        );
+    }
+    MIGRATOR.run(&db).await.unwrap();
+
+    let stored = TaggingServiceRepository::list_by_owner(&db, user).await.unwrap();
+    let get = |i: usize| stored.iter().find(|s| s.id == ids[i]).unwrap();
+    let mut expected = old.clone();
+    expected["bands"][0]["template"] = "Trip-{year}/{month}".into();
+    expected["bands"][1]["template"] = "{year}/{month}".into();
+    expected["bands"][1]["parts"]["year"]["format"]["range_sep"] = "-".into();
+    assert_eq!(get(0).config, expected);
+    let config = get(0).segmentation_config().unwrap();
+    config.validate().unwrap();
+    let tag = |date: &str| config.resolve(Some(date.parse().unwrap())).unwrap().tag;
+    assert_eq!(tag("2031-02-01T00:00:00").as_ltree(), "Photos.Years.Trip_2031.2");
+    assert_eq!(tag("2024-02-01T00:00:00").as_ltree(), "Photos.Years.2020_2025.02");
+
+    assert_eq!(get(1).config["bands"][0]["template"], "{year}/{month}");
+    assert_eq!(get(2).config, rule, "other services are left alone");
+    let touched = |i: usize| get(i).last_invalidated_at.date() > "2020-01-01".parse().unwrap();
+    assert!(touched(0) && !touched(1), "only a calendar with names to give runs again");
 }
 
 // ─── feature 39: shadowed manual tag pruning ──────────────────────────────────────

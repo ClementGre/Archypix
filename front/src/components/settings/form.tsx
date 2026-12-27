@@ -1,5 +1,6 @@
 import type {ComponentType, ReactNode} from 'react'
 import {Loader2} from 'lucide-react'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
 import {RadioGroup, RadioGroupItem} from '@/components/ui/radio-group'
@@ -47,6 +48,7 @@ export function SaveBar({dirty, busy, onSave, onDiscard}: {
     onSave: () => void
     onDiscard: () => void
 }) {
+    useSaveShortcut(onSave, dirty && !busy)
     return (
         <div className="flex items-center gap-2">
             <Button onClick={onSave} disabled={!dirty || busy}>

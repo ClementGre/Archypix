@@ -1,13 +1,12 @@
-import {useNavigate} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {Network, RefreshCw} from 'lucide-react'
+import {AppLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
 import {AdminDashboard} from '@/components/admin/AdminDashboard'
 import {useAuthStore} from "@/stores/auth.ts";
 
 export default function AdminPage() {
     const queryClient = useQueryClient()
-    const navigate = useNavigate()
     const isResolver = useAuthStore((s) => s.isResolver)
 
     return (
@@ -17,14 +16,16 @@ export default function AdminPage() {
                     <h1 className="text-xl font-semibold">Admin</h1>
                     <div className="flex items-center gap-2">
                         {isResolver && <Button
+                            asChild
                             variant="outline"
                             size="sm"
                             className="gap-1.5"
-                            onClick={() => navigate('/admin/resolver')}
                             title="Fleet dashboard (resolver operator)"
                         >
-                            <Network className="h-4 w-4"/>
-                            Fleet
+                            <AppLink to="/admin/resolver">
+                                <Network className="h-4 w-4"/>
+                                Fleet
+                            </AppLink>
                         </Button>}
                         <Button
                             variant="ghost"
@@ -38,7 +39,7 @@ export default function AdminPage() {
                     </div>
                 </div>
                 {/* No provider needed — useAdminClient defaults to the user's apiClient (scope 'local'). */}
-                <AdminDashboard/>
+                <AdminDashboard urlTab/>
             </div>
         </div>
     )

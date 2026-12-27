@@ -1,8 +1,8 @@
 import {useEffect, useState} from 'react'
-import {useNavigate} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {ArrowUpRight, LogOut, Network, RefreshCw} from 'lucide-react'
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs'
+import {AppLink, TabLink} from '@/components/common/AppLink'
+import {Tabs, TabsContent, TabsList} from '@/components/ui/tabs'
 import {Button} from '@/components/ui/button'
 import {Switch} from '@/components/ui/switch'
 import {ResolverLogin} from '@/components/resolver/ResolverLogin'
@@ -15,10 +15,12 @@ import {ResolverInvitesTab} from '@/components/resolver/ResolverInvitesTab'
 import {OpenRegistrationNotice} from '@/components/admin/OpenRegistrationNotice'
 import {useResolverSession, useResolverSettings} from '@/hooks/useResolverAdmin'
 import {useResolverAuthStore} from '@/stores/resolverAuth'
+import {useUrlTab} from '@/hooks/useUrlTab'
 import {useAuthStore} from '@/stores/auth'
 import {refresh as refreshSession} from '@/api/resolverAdmin'
 import {GLOBAL_DOMAIN} from '@/lib/constants'
 
+const TABS = ['backends', 'users', 'matrix', 'settings', 'routines', 'invites']
 const AUTO_REFRESH_MS = 15_000
 const TAB_LIST = 'inline-flex h-auto flex-wrap items-center justify-start gap-1 rounded-md bg-muted p-1'
 
@@ -50,11 +52,10 @@ export default function ResolverAdminPage() {
     useSessionKeepAlive()
     const clear = useResolverAuthStore((s) => s.clear)
     const queryClient = useQueryClient()
-    const navigate = useNavigate()
     const user = useAuthStore((s) => s.user)
     const instance = useAuthStore((s) => s.instance)
     const resolverUrl = useResolverAuthStore((s) => s.resolverUrl)
-    const [tab, setTab] = useState('backends')
+    const tab = useUrlTab(TABS)
     const [autoRefresh, setAutoRefresh] = useState(true)
 
     // Show the connected resolver's host (feature 25 lets an operator target any resolver).
@@ -95,10 +96,12 @@ export default function ResolverAdminPage() {
                         <RefreshCw className="h-4 w-4"/>
                     </Button>
                     {user?.is_admin && (
-                        <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => navigate('/admin')}
+                        <Button asChild variant="outline" size="sm" className="h-8 gap-1.5"
                                 title={`Back to ${instance ?? 'your'} admin dashboard`}>
-                            <ArrowUpRight className="h-3.5 w-3.5"/>
-                            {instance ?? 'Admin'}
+                            <AppLink to="/admin">
+                                <ArrowUpRight className="h-3.5 w-3.5"/>
+                                {instance ?? 'Admin'}
+                            </AppLink>
                         </Button>
                     )}
                     <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-destructive" onClick={signOut}>
@@ -107,16 +110,16 @@ export default function ResolverAdminPage() {
                     </Button>
                 </div>
 
-                <FleetRegistrationNotice onShow={() => setTab('settings')}/>
+                <FleetRegistrationNotice onShow={() => tab.onValueChange('settings')}/>
 
-                <Tabs value={tab} onValueChange={setTab}>
+                <Tabs {...tab}>
                     <TabsList className={TAB_LIST}>
-                        <TabsTrigger value="backends">Backends</TabsTrigger>
-                        <TabsTrigger value="users">Users</TabsTrigger>
-                        <TabsTrigger value="matrix">Config matrix</TabsTrigger>
-                        <TabsTrigger value="settings">Settings</TabsTrigger>
-                        <TabsTrigger value="routines">Routines</TabsTrigger>
-                        <TabsTrigger value="invites">Invites</TabsTrigger>
+                        <TabLink value="backends">Backends</TabLink>
+                        <TabLink value="users">Users</TabLink>
+                        <TabLink value="matrix">Config matrix</TabLink>
+                        <TabLink value="settings">Settings</TabLink>
+                        <TabLink value="routines">Routines</TabLink>
+                        <TabLink value="invites">Invites</TabLink>
                     </TabsList>
                     <TabsContent value="backends" className="mt-6"><ResolverBackendsTab refetchInterval={interval}/></TabsContent>
                     <TabsContent value="users" className="mt-6"><ResolverUsersTab refetchInterval={interval}/></TabsContent>

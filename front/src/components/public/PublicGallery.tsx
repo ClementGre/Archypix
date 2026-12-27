@@ -5,6 +5,7 @@ import {Loader2} from 'lucide-react'
 import {listPublicPictures} from '@/api/publicShares'
 import {apiErrorMessage} from '@/api/client'
 import {variantForSize} from '@/lib/utils'
+import {useGridShortcuts} from '@/hooks/useGridShortcuts'
 import {isMemberSelected, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {useIsMobile} from '@/hooks/useMediaQuery'
@@ -72,21 +73,9 @@ export function PublicGallery() {
     const toggle = useSelectionStore((s) => s.toggle)
     const selectTo = useSelectionStore((s) => s.selectTo)
     const enterMultiSelect = useSelectionStore((s) => s.enterMultiSelect)
-    const setSelection = useSelectionStore((s) => s.setSelection)
     const clear = useSelectionStore((s) => s.clear)
 
-    // ⌘/Ctrl+A selects every loaded picture (explicit), unless focus is in a field.
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return
-            const t = e.target as HTMLElement | null
-            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-            e.preventDefault()
-            setSelection(orderedIds)
-        }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-    }, [orderedIds, setSelection])
+    useGridShortcuts(orderedIds)
 
     const handleSelect = (id: string) => (e: MouseEvent) => {
         e.stopPropagation()

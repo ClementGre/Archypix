@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod admin;
 pub mod app_settings;
 pub mod auth;

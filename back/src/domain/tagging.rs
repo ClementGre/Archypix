@@ -10,6 +10,7 @@ use crate::domain::pipeline::PipelineInput;
 use crate::domain::predicate::Predicate;
 use crate::domain::segmentation::SegmentationConfig;
 use crate::domain::tag::{TagPath, TagSource};
+use crate::domain::tag_metadata::LevelName;
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -399,6 +400,7 @@ impl ServiceConfig {
     /// Evaluate this service against one picture — pure, no I/O. `incoming_share_ids` are the
     /// picture's active incoming-share ids (only consulted by `shared_tag_mapping`).
     pub fn evaluate(&self, input: &PipelineInput, incoming_share_ids: &[Uuid]) -> ServiceResult {
+        let mut level_names = Vec::new();
         let tags_to_add = match self {
             ServiceConfig::SharedTagMapping(c) => {
                 // Brokenness is derived (§10.1): a revoked share has no `incoming_share` tag on the
@@ -423,10 +425,19 @@ impl ServiceConfig {
                 })
                 .collect(),
             // Calendar segmentation resolves to at most one tag (§7).
-            ServiceConfig::Segmentation(c) => c.resolve(input.captured_at).into_iter().collect(),
+            ServiceConfig::Segmentation(c) => match c.resolve(input.captured_at) {
+                Some(segment) => {
+                    level_names = segment.levels;
+                    vec![segment.tag]
+                }
+                None => Vec::new(),
+            },
             ServiceConfig::Grouping(_) => Vec::new(),
         };
-        ServiceResult { tags_to_add }
+        ServiceResult {
+            tags_to_add,
+            level_names,
+        }
     }
 }
 
@@ -439,6 +450,8 @@ fn parse_assign_tag(raw: &str) -> Result<String, String> {
 #[derive(Debug, Clone, Default)]
 pub struct ServiceResult {
     pub tags_to_add: Vec<TagPath>,
+    /// What a calendar calls each level of its tag (feature 20 §4.2).
+    pub level_names: Vec<LevelName>,
 }
 
 #[cfg(test)]

@@ -172,7 +172,7 @@ incoming-share tags, order-independent), not tags. Outside the people scope, wit
 (for the counts) before the picture is analysed, they read as missing. Person ids are not checked on
 save (an unknown id never matches).
 
-`min_face_size` (in (0, 1], absent = any size) ignores a person on a smaller face, unless the user
+`min_face_size` (in (0, 1], absent = any size) ignores a person on a smaller face, whoever
 placed them there (feature 44 §3).
 
 ### 2.6 Place fields (feature 40 §11)

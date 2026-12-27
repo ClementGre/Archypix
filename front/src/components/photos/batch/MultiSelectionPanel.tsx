@@ -15,6 +15,7 @@ import {batchEditTags} from '@/api/tags'
 import {useAggregate} from '@/hooks/useAggregate'
 import {useBatchMutations} from '@/hooks/useBatch'
 import {toApiSelection, useSelectionStore} from '@/stores/selection'
+import {useUIStore} from '@/stores/ui'
 import {usePersistentBool} from '@/hooks/usePersistentBool'
 import {cn, formatBytes, TagPath} from '@/lib/utils'
 import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
@@ -134,6 +135,7 @@ export function MultiSelectionPanel() {
     const unread = (agg?.exif_sync.extract_failed ?? 0) + (agg?.exif_sync.unsupported_file ?? 0)
     const hasReceived = (agg?.received_count ?? 0) > 0
 
+    const {tagging, setTagging} = useUIStore()
     const [pendingAdd, setPendingAdd] = useState<string | null>(null)
 
     return (
@@ -250,6 +252,8 @@ export function MultiSelectionPanel() {
                 onOpenChange={setTagsOpen}
                 action={
                     <TagPicker
+                        open={tagging}
+                        onOpenChange={setTagging}
                         onSelect={(wire) => setPendingAdd(wire)}
                         trigger={
                             <Button variant="ghost" size="icon" className="h-7 w-7" title="Add tag to all">

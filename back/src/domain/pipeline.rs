@@ -62,7 +62,7 @@ pub struct PipelineInput {
 pub struct PersonFact {
     pub id: Uuid,
     pub category: Option<String>,
-    /// Size of the face; `None` when the user placed them: they always count (feature 44 §3).
+    /// Size of the face; `None` when it is not known which: they always count (feature 44 §3).
     pub size: Option<f64>,
 }
 

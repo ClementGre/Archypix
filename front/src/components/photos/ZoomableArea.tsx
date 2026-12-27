@@ -1,4 +1,5 @@
 import {type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useRef, useState} from 'react'
+import {useShortcuts} from '@/hooks/useShortcuts'
 import {cn} from '@/lib/utils'
 
 const MIN_SCALE = 1
@@ -81,6 +82,12 @@ export function ZoomableArea({resetKey, children}: { resetKey: string; children:
             return {scale, ...clampPan(scale, cx - (cx - prev.x) * k, cy - (cy - prev.y) * k)}
         })
     }, [clampPan])
+
+    const zoomBy = (factor: number) => {
+        const r = ref.current!.getBoundingClientRect()
+        applyZoom(factor, r.left + r.width / 2, r.top + r.height / 2)
+    }
+    useShortcuts({zoomIn: () => zoomBy(1.5), zoomOut: () => zoomBy(1 / 1.5), zoomReset: () => setT({scale: 1, x: 0, y: 0})})
 
     // Native listeners (React's onWheel is passive, so preventDefault — needed to stop the browser's
     // own ctrl-wheel / gesture page zoom — would be ignored). Safari's gesture events give the true

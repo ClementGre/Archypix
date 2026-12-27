@@ -4,7 +4,7 @@ import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
-import {NumberInput} from '@/components/ui/number-input'
+import {NumberField} from '@/components/common/DraftInput'
 import {Switch} from '@/components/ui/switch'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {TagPicker} from '@/components/tags/TagPicker'
@@ -175,15 +175,7 @@ const DEEPER_OPTIONS: { value: DeeperMode; label: string }[] = [
 ]
 
 function DepthInput({value, min, onChange}: { value: number; min: number; onChange: (n: number) => void }) {
-    return (
-        <NumberInput
-            className="h-8"
-            min={min}
-            step={1}
-            value={value}
-            onChange={(e) => onChange(Math.max(min, Math.floor(Number(e.target.value) || 0)))}
-        />
-    )
+    return <NumberField className="h-8" min={min} integer empty={min} value={value} onChange={onChange}/>
 }
 
 function MirrorFields({node, onChange, inh}: { node: MirrorNode; onChange: (n: HierarchyNode) => void; inh: Inherited }) {

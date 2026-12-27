@@ -105,6 +105,8 @@ CREATE TABLE public.tag_metadata (
     children_collapsed  boolean        NOT NULL DEFAULT false,      -- §3.5
     children_shape      tag_tile_shape NOT NULL DEFAULT 'landscape',
     children_thumbnails boolean        NOT NULL DEFAULT false,
+    generated_name   varchar(128),                        -- §5.1, internal: never on the wire
+    generated_at     timestamp,                           -- both or neither
     created_at       timestamp     NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     updated_at       timestamp     NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     PRIMARY KEY (user_id, tag_path)
@@ -356,6 +358,25 @@ silent `_2` suffix is worse than asking.
 indistinguishable in a picker: when a collision exists, the ltree label is forced visible (not muted)
 on every colliding entry.
 
+### 5.1 Names given by a calendar
+
+A calendar names the tags it assigns (feature 20 §4.2): `display_name`, and `webdav_dir_name` with its
+`bind_dir_name`. `generated_name` records the text given, so a field equal to it is generated and any
+other value is the user's, never overwritten or cleared. Clearing a field hands it back to the calendar.
+
+`generated_at` is the latest `last_invalidated_at` of the user's enabled calendars when the run loaded
+them. Editing one re-evaluates every picture, so each name is met again:
+
+- a name of an older generation is replaced, or cleared when the text now equals the label or the
+  directory is no longer bound. The old name stays until then, so a mounted
+  folder does not go back to its label in between;
+- within a generation, two texts with the same label resolve to the smallest one, whatever the order of
+  the pictures or runs;
+- a run still on an older config changes nothing.
+
+The pipeline does it once per batch (`services::tag_metadata::name_levels`): one read of the distinct
+paths, no write when nothing changes, and the end-of-run cache bust.
+
 ## 6. Edit tag dialog
 
 One dialog from the tag tree's `…` menu, absorbing today's `RenameTagDialog`. Fields map 1:1 to §3:
@@ -443,7 +464,8 @@ scroll container is unreliable.
 
 The reason is sync stability: a mounted client sees a directory rename as delete + create, so
 deriving the folder name from a display name would churn every synced client whenever someone
-tidied a label. It is set only by `MKCOL` (§8.1) or deliberately in the edit dialog.
+tidied a label. It is set only by `MKCOL` (§8.1), deliberately in the edit
+dialog, or by a calendar that opted in (`bind_dir_name`, §5.1).
 
 **Resolution order is load-bearing.** 06_webdav.md §9 slugifies an unrecognised segment under a mirror
 into a *new* tag, so a near-miss on a custom folder name would silently mint `Vietnam_2024_` instead of
@@ -701,6 +723,7 @@ not imply the user wants their mounted folder renamed.
     fill on set-as-thumbnail) and the `GET /tags` `cover` resolution (§2, revisited).
 14. [x] Migration `0036`: the `count` order with unnamed people last (§7), and the §3.5 children
     display fields with their menus; a people tree seeds its root with them (feature 40 §19).
+15. [x] Migration `0045`: `generated_name` / `generated_at` and the names given by calendars (§5.1).
 
 ## 16. Deviations taken while implementing
 

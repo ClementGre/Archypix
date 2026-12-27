@@ -44,7 +44,7 @@ export function ServiceActions({service, onDeleted}: { service: ServiceBase; onD
     const pending = update.isPending || remove.isPending
 
     return (
-        <span onClick={(e) => e.stopPropagation()}>
+        <span className="relative z-[1]">
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label="Automation actions">

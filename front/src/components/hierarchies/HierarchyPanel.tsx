@@ -1,5 +1,6 @@
 import {ChevronLeft, FolderTree, HardDrive, Loader2, Pencil, Plus} from 'lucide-react'
 import {TERMS} from '@/lib/terms'
+import {GalleryLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
 import {useHierarchies} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
@@ -21,15 +22,14 @@ export function HierarchyPanel() {
         return (
             <div className="flex h-full flex-col">
                 <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0 text-muted-foreground"
-                        onClick={() => update({hierarchy: null, hpath: '', hedit: null})}
-                        aria-label={`Back to ${TERMS.hierarchies.toLowerCase()}`}
-                        title={`All ${TERMS.hierarchies.toLowerCase()}`}
-                    >
-                        <ChevronLeft className="h-4 w-4"/>
+                    <Button asChild variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground">
+                        <GalleryLink
+                            patch={{hierarchy: null, hpath: '', hedit: null}}
+                            aria-label={`Back to ${TERMS.hierarchies.toLowerCase()}`}
+                            title={`All ${TERMS.hierarchies.toLowerCase()}`}
+                        >
+                            <ChevronLeft className="h-4 w-4"/>
+                        </GalleryLink>
                     </Button>
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{active.name}</span>
                     <WebdavDialog
@@ -46,15 +46,10 @@ export function HierarchyPanel() {
                             </Button>
                         }
                     />
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0 text-muted-foreground"
-                        onClick={() => update({hedit: active.id})}
-                        aria-label="Edit hierarchy"
-                        title="Edit hierarchy"
-                    >
-                        <Pencil className="h-3.5 w-3.5"/>
+                    <Button asChild variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground">
+                        <GalleryLink patch={{hedit: active.id}} aria-label="Edit hierarchy" title="Edit hierarchy">
+                            <Pencil className="h-3.5 w-3.5"/>
+                        </GalleryLink>
                     </Button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
@@ -100,8 +95,8 @@ export function HierarchyPanel() {
                         key={h.id}
                         className="group flex items-center gap-1 rounded-md px-1 text-sm hover:bg-muted"
                     >
-                        <button
-                            onClick={() => update({hierarchy: h.id, hpath: '', hedit: null})}
+                        <GalleryLink
+                            patch={{hierarchy: h.id, hpath: '', hedit: null}}
                             className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-1.5"
                         >
                             <FolderTree className={cn('h-4 w-4 shrink-0', !h.enabled && 'opacity-40')}/>
@@ -111,16 +106,12 @@ export function HierarchyPanel() {
                                     off
                                 </span>
                             )}
-                        </button>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100"
-                            onClick={() => update({hedit: h.id, hierarchy: h.id})}
-                            aria-label={`Edit ${h.name}`}
-                            title="Edit"
-                        >
-                            <Pencil className="h-3.5 w-3.5"/>
+                        </GalleryLink>
+                        <Button asChild variant="ghost" size="icon"
+                                className="h-7 w-7 shrink-0 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
+                            <GalleryLink patch={{hedit: h.id, hierarchy: h.id}} aria-label={`Edit ${h.name}`} title="Edit">
+                                <Pencil className="h-3.5 w-3.5"/>
+                            </GalleryLink>
                         </Button>
                     </div>
                 ))}

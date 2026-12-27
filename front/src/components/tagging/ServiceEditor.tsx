@@ -1,5 +1,6 @@
 import {useCallback, useState} from 'react'
 import {TERMS} from '@/lib/terms'
+import {AppLink} from '@/components/common/AppLink'
 import {Advanced} from '@/components/common/Advanced'
 import {AlertTriangle, ArrowLeft, Loader2, Save, Undo2} from 'lucide-react'
 import axios from 'axios'
@@ -35,7 +36,6 @@ const settingsOf = (s: ServiceDetailResponse): Settings => ({
 
 interface ServiceEditorProps {
     service: ServiceDetailResponse
-    onBack: () => void
     onDeleted: () => void
 }
 
@@ -43,7 +43,7 @@ interface ServiceEditorProps {
  * Right-pane editor for the selected service. Every field is one draft with one Save / Reset in a
  * fixed header: service-level fields go through `PATCH`, the type config through `PUT …/config`.
  */
-export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) {
+export function ServiceEditor({service, onDeleted}: ServiceEditorProps) {
     const {update, replaceConfig} = useTaggingMutations()
     const server = settingsOf(service)
     const serverKey = JSON.stringify(server)
@@ -68,6 +68,10 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
     const gated = settings.requires.length + settings.excludes.length > 0
 
     const save = async (): Promise<boolean> => {
+        if (configDraft?.dirty && configDraft.error) {
+            toast.error(configDraft.error)
+            return false
+        }
         const patch = async () => {
             if (!settingsDirty) return
             const changed = Object.fromEntries(
@@ -110,9 +114,8 @@ export function ServiceEditor({service, onBack, onDeleted}: ServiceEditorProps) 
             {/* md+: outside the scrolling body. Below md the document scrolls, so it pins under the top bar. */}
             <div className="sticky top-topbar z-[5] border-b bg-background/95 backdrop-blur md:static md:shrink-0">
                 <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 px-5 py-3">
-                    <Button variant="ghost" size="icon" onClick={onBack} className="-ml-2 h-8 w-8 text-muted-foreground lg:hidden"
-                            aria-label="All automations">
-                        <ArrowLeft className="h-4 w-4"/>
+                    <Button asChild variant="ghost" size="icon" className="-ml-2 h-8 w-8 text-muted-foreground lg:hidden">
+                        <AppLink to="/tagging" aria-label="All automations"><ArrowLeft className="h-4 w-4"/></AppLink>
                     </Button>
                     <Badge variant="secondary" className={`border-0 font-medium ${SERVICE_TYPE_COLOR[service.service_type]}`}>
                         {typeLabel}

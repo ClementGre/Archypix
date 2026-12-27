@@ -153,7 +153,9 @@ SegmentationTaggingService:           // config = SegmentationConfig
 - The `template` renders the path under `root_tag` from placeholders (`{year}`, `{month}`,
   `{season}`, `{quarter}`, `{week}`, `{day}`, `{weekday}`, `{daypart}`, `{iso_year}`) with per-part
   `stride`/`format` and a band `offset`. A higher-precedence band overrides (literal template) or
-  subdivides (`{year}.{month}`) a broader one.
+  subdivides (`{year}/{month}`) a broader one.
+- `/` separates the levels. A level's text (emojis, dashes, spaces…) becomes the tag's display name, its
+  slug the label; `bind_dir_name` also names the WebDAV directory. Names the user set are never touched.
 - Data-derived boundaries (trip/event clustering by capture-time gaps or GPS) are **out of scope** —
   reserved for a future clustering service type.
 
@@ -214,8 +216,8 @@ one tag tree under its `root` (`Kinds.Document.Receipt`); it computes nothing. R
   API pins a face to a person (adding the manual tag), flags *not a person*, or unpins. Users may
   turn faces off (`faces_enabled`), which deletes the people model; manual tags stay.
 - **Minimum face size** (people views and people rules, never the primary): a face smaller than the
-  given share of the picture (√ of its area) is ignored, unless the user placed someone on it by a
-  tag or in faces mode. It filters what a view or a rule sees, not what the model recognizes.
+  given share of the picture (√ of its area) is ignored, even one the user named: a tag
+  under the primary or a pin says who it is, not that every view shows them. It filters what a view or a rule sees, not what the model recognizes.
 - **Membership** (timeline): the routine recomputes a partition of the dated in-scope pictures —
   **zones** (places photographed over many days and months: home, work), **events** (trips: the
   out-of-zone pictures between long gaps, GPS-less ones joining by time) and **series** (events whose

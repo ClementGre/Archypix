@@ -16,6 +16,7 @@ import {apiErrorMessage} from '@/api/client'
 import {cn} from '@/lib/utils'
 import {display, type TagNode, type TrashView} from '@/lib/tagTree'
 import type {PictureFilters} from '@/lib/types'
+import {GalleryLink} from '@/components/common/AppLink'
 import {TagFilterBar} from '@/components/tags/TagFilterBar'
 import {TagDropDialog, type TagDrop, undoAction} from '@/components/tags/TagDropDialog'
 import {GroupedGridProvider, useGroupedGrid} from './grouped/GroupedGridContext'
@@ -31,13 +32,13 @@ import {ViewMenu} from './ViewMenu'
 import {DateFilter} from './DateFilter'
 import {SearchFilter} from './SearchFilter'
 import {SelectionActionBar} from './batch/SelectionActionBar'
-import {TrashShortcut} from './batch/TrashShortcut'
+import {GalleryShortcuts} from '@/components/photos/GalleryShortcuts'
 import {ReferenceBar} from './fix/ReferenceBar'
 import {toast} from 'sonner'
 
 /** Breadcrumb for the active hierarchy directory; segments are clickable. */
 function HierarchyBreadcrumb() {
-    const {params, update} = useGalleryParams()
+    const {params} = useGalleryParams()
     const {data: hierarchies} = useHierarchies()
     const name = hierarchies?.find((h) => h.id === params.hierarchy)?.name ?? TERMS.hierarchy
     const segments = params.hpath ? params.hpath.split('/') : []
@@ -45,24 +46,24 @@ function HierarchyBreadcrumb() {
     return (
         <div className="flex flex-wrap items-center gap-1 text-sm">
             <FolderOpen className="mr-1 h-4 w-4 shrink-0 text-muted-foreground"/>
-            <button
-                onClick={() => update({hpath: ''})}
+            <GalleryLink
+                patch={{hpath: ''}}
                 className={cn('rounded px-1 hover:bg-muted', !params.hpath ? 'font-medium text-foreground' : 'text-muted-foreground')}
             >
                 {name}
-            </button>
+            </GalleryLink>
             {segments.map((seg, i) => {
                 const path = segments.slice(0, i + 1).join('/')
                 const isLast = i === segments.length - 1
                 return (
                     <Fragment key={path}>
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60"/>
-                        <button
-                            onClick={() => update({hpath: path})}
+                        <GalleryLink
+                            patch={{hpath: path}}
                             className={cn('rounded px-1 hover:bg-muted', isLast ? 'font-medium text-foreground' : 'text-muted-foreground')}
                         >
                             {seg}
-                        </button>
+                        </GalleryLink>
                     </Fragment>
                 )
             })}
@@ -121,7 +122,6 @@ function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
     const referenceActive = useFixReference((s) => s.active)
 
     const setSelection = useSelectionStore((s) => s.setSelection)
-    const selectAll = useSelectionStore((s) => s.selectAll)
     const queueLand = useSelectionStore((s) => s.queueLand)
     const pendingLand = useSelectionStore((s) => s.pendingLand)
     const clear = useSelectionStore((s) => s.clear)
@@ -129,22 +129,6 @@ function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
     // Publish the loaded, sorted grid so the fix panels can scan for grid-local anchors (30 §5.2).
     const setGridItems = useGridItems((s) => s.setItems)
     useEffect(() => setGridItems(items), [items, setGridItems])
-
-    // ⌘/Ctrl+A selects everything matching the current view, unless focus is in a field.
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return
-            const t = e.target as HTMLElement | null
-            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-            // In the reference-picking phase, ⌘A would hijack the reference set — ignore it.
-            if (useFixReference.getState().active) return
-            e.preventDefault()
-            selectAll(scope)
-        }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [scope])
 
     // Any view change clears the selection: a select-all's membership would no longer match. Toggling
     // `subtag` ↔ `all` shares a filter, so it correctly preserves the selection (§7).
@@ -185,6 +169,7 @@ function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
     return (
         <>
             <GridLightbox/>
+            <GalleryShortcuts scope={scope}/>
             {referenceActive
                 ? <ReferenceBar/>
                 : <SelectionActionBar scope={scope} collapsedGroups={collapsedGroups} partial={!!searchIds && hasMore}/>}
@@ -311,7 +296,6 @@ export function PhotoGrid() {
                 </div>
             </div>
             <TagDropDialog drop={drop} onClose={() => setDrop(null)}/>
-            <TrashShortcut/>
         </>
     )
 }

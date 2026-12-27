@@ -49,6 +49,9 @@ interface TagPickerProps {
   placeholder?: string
     /** Custom trigger element (rendered `asChild`); overrides the default button. */
     trigger?: ReactNode
+    /** Controlled open state, for a picker something else can open. */
+    open?: boolean
+    onOpenChange?: (open: boolean) => void
 }
 
 /** Autocomplete over the user's existing tags, with optional create-new. */
@@ -60,8 +63,12 @@ export function TagPicker({
                             triggerLabel = 'Add tag',
                             placeholder = 'Search or create tag…',
                               trigger,
+                              open: controlled,
+                              onOpenChange,
                           }: TagPickerProps) {
-  const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState(false)
+  const open = controlled ?? own
+  const setOpen = onOpenChange ?? setOwn
   const [query, setQuery] = useState('')
   // The cmdk-highlighted item value (a wire path, or a `__create__…` token).
   const [active, setActive] = useState('')

@@ -5,7 +5,7 @@ import {X} from 'lucide-react'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
 import {SettingInfo, SettingLabel} from './SettingLabel'
-import {NumberInput} from '@/components/ui/number-input'
+import {NumberField} from '@/components/common/DraftInput'
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select'
 import {groupAt, groupName} from '@/lib/models'
 import type {ModelGroup, TimelineSettings} from '@/lib/types'
@@ -53,8 +53,8 @@ export function TimelineSettingsFields({settings, groups, onChange}: {
                     <div key={k} className="space-y-1">
                         <SettingLabel help={k}>{label}</SettingLabel>
                         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <NumberInput min={1} value={settings[k] ?? ''} placeholder={String(def)} className="h-7 text-xs"
-                                         onChange={(e) => onChange({...settings, [k]: e.target.value === '' ? undefined : Number(e.target.value)})}/>
+                            <NumberField min={1} integer empty={undefined} value={settings[k]} placeholder={String(def)} className="h-7 text-xs"
+                                         onChange={(n) => onChange({...settings, [k]: n})}/>
                             {unit}
                         </div>
                     </div>

@@ -1,4 +1,5 @@
-import {type DragEvent, type MouseEvent, useEffect, useMemo, useRef, useState} from 'react'
+import {type DragEvent, useEffect, useMemo, useRef, useState} from 'react'
+import {Link} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {
     ArrowDown,
@@ -38,7 +39,9 @@ import {TagDropDialog, type TagDrop, undoAction} from '@/components/tags/TagDrop
 import {TagShareBadge, useTagShareIndex} from '@/components/tags/TagShareBadge'
 import {CreateShareDialog} from '@/components/shares/CreateShareDialog'
 import {PublicShareDialog} from '@/components/shares/PublicShareDialog'
-import {useGalleryParams} from '@/hooks/useGalleryParams'
+import {GalleryLink} from '@/components/common/AppLink'
+import {isPlainClick} from '@/hooks/useAppNavigate'
+import {type GalleryParamsPatch, useGalleryParams} from '@/hooks/useGalleryParams'
 import {apiErrorMessage} from '@/api/client'
 import {queryKeys} from '@/lib/constants'
 import {collidingNames, countsFor, display, initialOrderWrites, reorderWrites, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
@@ -79,6 +82,7 @@ function ancestorsOf(path: string | null): Set<string> {
 }
 
 interface TagActions {
+    hrefOf: (path: string) => string
     pick: (path: string) => void
     quickToggleInclude: (path: string) => void
     toggleInclude: (path: string) => void
@@ -147,10 +151,9 @@ function TagMenu({count, state, actions, node}: { count: number, state: TagState
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <button
-                    onClick={(e) => e.stopPropagation()}
                     // `min-w-5` so a wide count is not clipped by the icon's footprint; the group is
                     // what lets the two swap while the menu is open.
-                    className="group/menu flex h-5 min-w-5 shrink-0 items-center justify-center rounded px-0.5 text-muted-foreground/60 hover:bg-muted hover:text-foreground"
+                    className="group/menu relative z-[1] flex h-5 min-w-5 shrink-0 items-center justify-center rounded px-0.5 text-muted-foreground/60 hover:bg-muted hover:text-foreground"
                     aria-label="Tag options"
                 >
                     <span className="hidden text-[11px] tabular-nums text-muted-foreground md:inline md:group-hover:hidden group-data-[state=open]/menu:md:hidden">
@@ -160,9 +163,7 @@ function TagMenu({count, state, actions, node}: { count: number, state: TagState
                     <MoreHorizontal className="h-3.5 w-3.5 md:hidden md:group-hover:block group-data-[state=open]/menu:md:block"/>
                 </button>
             </DropdownMenuTrigger>
-            {/* The content is portaled but stays in the React tree under the row's onClick, so item
-                clicks would otherwise bubble to `pick` and reset the filter — stop them here. */}
-            <DropdownMenuContent align="start" className="w-56" onClick={(e) => e.stopPropagation()}>
+            <DropdownMenuContent align="start" className="w-56">
                 {/* The row shows only the display name, so this is where the ltree path stays
                     visible — the rule is that it is never hidden on a surface that writes it (§5). */}
                 <div className="border-b border-border px-2 pb-1.5">
@@ -285,12 +286,6 @@ function TreeRow({
             )}
             <div
                 ref={isActive ? activeRef : undefined}
-                onClick={(e: MouseEvent) => {
-                    if (reordering) return
-                    // ⌘/Ctrl-click quick-toggles this tag in the include set (build "X and Y" fast).
-                    if (e.metaKey || e.ctrlKey) actions.quickToggleInclude(node.path)
-                    else actions.pick(node.path)
-                }}
                 onDragOver={(e: DragEvent) => {
                     if (!dragging) return
                     e.preventDefault()
@@ -304,17 +299,8 @@ function TreeRow({
                     e.preventDefault()
                     actions.drop(node)
                 }}
-                role="button"
-                tabIndex={0}
-                title={TagPath.toDisplay(node.path)}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        actions.pick(node.path)
-                    }
-                }}
                 className={cn(
-                    'group relative flex cursor-pointer items-center gap-1 rounded-md py-1 pr-1 text-sm',
+                    'group relative flex items-center gap-1 rounded-md py-1 pr-1 text-sm',
                     st.excluded
                         ? 'text-destructive/80 line-through'
                         : tint
@@ -342,16 +328,29 @@ function TreeRow({
                 }}
             >
                 <button
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        if (hasChildren && !reordering) toggle(node.path)
+                    onClick={() => {
+                        if (!reordering) toggle(node.path)
                     }}
-                    className={cn('flex h-4 w-4 shrink-0 items-center justify-center', !hasChildren && 'invisible')}
+                    className={cn('relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center', !hasChildren && 'invisible')}
                     aria-label={isOpen ? 'Collapse' : 'Expand'}
                 >
                     <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', isOpen && 'rotate-90', reordering && 'opacity-20')}/>
                 </button>
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <Link
+                    to={actions.hrefOf(node.path)}
+                    draggable={false}
+                    title={TagPath.toDisplay(node.path)}
+                    onClick={(e) => {
+                        // Alt-click quick-toggles this tag in the include set (build "X and Y" fast).
+                        const toggles = e.altKey
+                        if (!toggles && !isPlainClick(e)) return
+                        e.preventDefault()
+                        if (reordering) return
+                        if (toggles) actions.quickToggleInclude(node.path)
+                        else actions.pick(node.path)
+                    }}
+                    className="stretched-link flex min-w-0 flex-1 items-center gap-1.5"
+                >
                     {thumb ? (
                         // `h-4` fits inside the text line, so a thumbnail never makes the row taller;
                         // an excluded row keeps the slot, so labels stay aligned.
@@ -372,7 +371,7 @@ function TreeRow({
                     )}
                     <span className={cn('truncate', empty && 'text-muted-foreground')}>{node.name}</span>
                     {holdsActive && (
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
+                        <span className="relative z-[1] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
                               style={activeColor ? {backgroundColor: activeColor} : undefined}
                               title="Contains the current tag"/>
                     )}
@@ -384,11 +383,13 @@ function TreeRow({
                     {collisions.has(node.name) && (
                         <span className="shrink-0 truncate text-[10px] text-muted-foreground/70">{node.label}</span>
                     )}
-                </div>
-                <TagShareBadge path={node.path} info={shareInfo(node.path)} onShare={actions.share}/>
+                </Link>
+                <span className="relative z-[1] flex shrink-0 empty:hidden">
+                    <TagShareBadge path={node.path} info={shareInfo(node.path)} onShare={actions.share}/>
+                </span>
 
                 {reordering ? (
-                    <span className="flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
+                    <span className="relative z-[1] flex shrink-0 items-center">
                         <button
                             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                             // Auto-named people sort last whatever the order (34 §7).
@@ -440,8 +441,11 @@ function TreeRow({
     )
 }
 
+/** Only this tag, whatever was filtered or browsed before. */
+const viewRoot = (tag: string | null): GalleryParamsPatch => ({tag, include: [], exclude: [], hierarchy: null, hpath: ''})
+
 export function TagTree() {
-    const {params, update} = useGalleryParams()
+    const {params, update, hrefFor} = useGalleryParams()
     // A tag whose pictures are all trashed disappears from the default view and comes back under
     // trash `include`/`only`, with its trashed counts and range (feature 34 §4, §13.9).
     const trash = params.trash as TrashView
@@ -519,10 +523,11 @@ export function TagTree() {
     })
 
     const actions: TagActions = {
+        hrefOf: (path) => hrefFor(viewRoot(path)),
         // Plain click makes this tag the view root (replaces any compound filter), exiting hierarchies.
         pick: (path) => {
             refreshTags()
-            update({tag: path, include: [], exclude: [], hierarchy: null, hpath: ''})
+            update(viewRoot(path))
         },
         quickToggleInclude: (path) => {
             const {included} = stateOf(path)
@@ -631,8 +636,8 @@ export function TagTree() {
 
     return (
         <div className="flex h-full flex-col">
-            <button
-                onClick={() => update({tag: null, include: [], exclude: [], hierarchy: null, hpath: ''})}
+            <GalleryLink
+                patch={viewRoot(null)}
                 className={cn(
                     'mx-2 mt-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium',
                     noFilter ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
@@ -640,7 +645,7 @@ export function TagTree() {
             >
                 <Images className="h-4 w-4"/>
                 All photos
-            </button>
+            </GalleryLink>
 
             <div className="mx-2 mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
                 <button className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-muted hover:text-foreground"

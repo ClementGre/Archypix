@@ -7,8 +7,10 @@ import {ArrowUpRight, ChevronRight, Hash} from 'lucide-react'
 import {countsFor, effectiveDate, type TagNode, type TrashView} from '@/lib/tagTree'
 import {cn, formatRange, TagPath} from '@/lib/utils'
 import {useTagDragStore} from '@/stores/tagDrag'
+import {GalleryLink} from '@/components/common/AppLink'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {ShapedCover} from '@/components/photos/CoverThumb'
+import type {GalleryParamsPatch} from '@/hooks/useGalleryParams'
 import type {TagTileShape} from '@/lib/types'
 
 
@@ -18,7 +20,7 @@ export function SubtagBlock({
                                 trash,
                                 rowHeight,
                                 onToggle,
-                                onOpen,
+                                openPatch,
                                 onDrop,
                                 /** Counts come from the unfiltered tag payload, so they would be wrong here (§5). */
                                 hideCount,
@@ -29,7 +31,7 @@ export function SubtagBlock({
     rowHeight: number
     onToggle: () => void
     /** Make this tag the view root — browsing *into* it rather than expanding it in place (the default). */
-    onOpen: () => void
+    openPatch: GalleryParamsPatch
     onDrop: (node: TagNode) => void
     hideCount: boolean
 }) {
@@ -75,8 +77,9 @@ export function SubtagBlock({
                     below it (stacked above) is the expand target. */}
                 <Tooltip delayDuration={400}>
                     <TooltipTrigger asChild>
-                        <button
-                            onClick={onOpen}
+                        <GalleryLink
+                            patch={openPatch}
+                            draggable={false}
                             aria-label={`Open ${node.name}`}
                             className={cn(round
                                 ? 'relative block aspect-square w-full shrink-0 overflow-hidden rounded-full border bg-muted/60 hover:border-primary/60'
@@ -85,7 +88,7 @@ export function SubtagBlock({
                         >
                             <ShapedCover node={node} shape={shape} className="absolute inset-0 h-full w-full"/>
                             {!round && <span className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"/>}
-                        </button>
+                        </GalleryLink>
                     </TooltipTrigger>
                     <TooltipContent className="text-xs">{TagPath.toDisplay(node.path)}</TooltipContent>
                 </Tooltip>
@@ -119,20 +122,17 @@ export function SubtagBlock({
 }
 
 /** The "open in its own view" affordance of the expanded header. */
-export function OpenTagButton({onOpen, name}: { onOpen: () => void; name: string }) {
+export function OpenTagButton({openPatch, name}: { openPatch: GalleryParamsPatch; name: string }) {
     return (
         <Tooltip delayDuration={400}>
             <TooltipTrigger asChild>
-                <button
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        onOpen()
-                    }}
+                <GalleryLink
+                    patch={openPatch}
                     aria-label={`Open ${name}`}
                     className="relative flex shrink-0 items-center justify-center rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-md:after:absolute max-md:after:-inset-x-1.5 max-md:after:-inset-y-[3px]"
                 >
                     <ArrowUpRight className="h-3.5 w-3.5"/>
-                </button>
+                </GalleryLink>
             </TooltipTrigger>
             <TooltipContent className="text-xs">Open in its own view</TooltipContent>
         </Tooltip>

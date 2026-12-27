@@ -14,6 +14,8 @@ use uuid::Uuid;
 pub const MAX_PROTOTYPES: usize = 4;
 /// HDBSCAN's `min_cluster_size` (§7.1).
 pub const MIN_CLUSTER_SIZE: usize = 3;
+/// People suggested for one face at most (§10.5).
+pub const MAX_FACE_SUGGESTIONS: usize = 5;
 /// Anchored faces sampled per person for k-medoids (O(n²)).
 const MEDOID_SAMPLE: usize = 256;
 
@@ -251,9 +253,14 @@ pub struct Face {
 impl Face {
     /// √(w · h): the share of the picture the face takes, as a length (feature 44 §2).
     pub fn size(&self) -> f64 {
-        let [_, _, w, h] = self.bbox.map(f64::from);
-        (w * h).max(0.0).sqrt()
+        bbox_size(self.bbox)
     }
+}
+
+/// [`Face::size`] of a box, detected or drawn.
+pub fn bbox_size(bbox: [f32; 4]) -> f64 {
+    let [_, _, w, h] = bbox.map(f64::from);
+    (w * h).max(0.0).sqrt()
 }
 
 /// A minimum face size as configs and rules take it; absent means any size (feature 44 §2.1).
@@ -321,8 +328,6 @@ pub enum Pin {
 pub struct SolvedFace {
     pub id: Uuid,
     pub size: f64,
-    /// Pinned to a person, or taken by a manual one.
-    pub by_user: bool,
     /// Nobody is placed on it.
     pub free: bool,
     pub held: bool,
@@ -333,6 +338,8 @@ pub struct SolvedFace {
 pub struct FaceSolution {
     pub members: Vec<Member>,
     pub faces: Vec<SolvedFace>,
+    /// Size of the face each member is on, drawn ones included; face-unknown members have none.
+    pub sizes: HashMap<Uuid, f64>,
 }
 
 impl FaceSolution {
@@ -353,15 +360,15 @@ impl FaceSolution {
             .filter(|f| f.free && !f.held)
             .map(|f| f.id)
     }
+}
 
-    /// The size a minimum tests `m` against; `None` when the user placed it: it always counts
-    /// (feature 44 §3).
-    pub fn tested_size(&self, m: &Member) -> Option<f64> {
-        (m.how == How::Auto)
-            .then(|| self.faces.iter().find(|f| Some(f.id) == m.face_id))
-            .flatten()
-            .map(|f| f.size)
-    }
+/// A person a face looks like (§10.5): offered in the picker, never applied.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FaceSuggestion {
+    pub person_id: Uuid,
+    pub score: f32,
+    /// At least `SIM_PLAUSIBLE`.
+    pub likely: bool,
 }
 
 /// The people model ready to solve: prototypes per live person, pins and flags.
@@ -373,8 +380,8 @@ pub struct PeopleModel {
     pub pins: HashMap<Uuid, Pin>,
     /// The user's *not a person* faces.
     pub flags: HashSet<Uuid>,
-    /// The persons on user-drawn faces, by picture (§10.5).
-    pub drawn: HashMap<Uuid, Vec<Uuid>>,
+    /// The persons on user-drawn faces with the face sizes, by picture (§10.5).
+    pub drawn: HashMap<Uuid, Vec<(Uuid, f64)>>,
     /// Merged-away person → the live person it ended in.
     pub aliases: HashMap<Uuid, Uuid>,
     /// Linked `@identity` → person: an identity-hinted face joins it at `SIM_PLAUSIBLE` (§14).
@@ -425,17 +432,37 @@ impl PeopleModel {
         self.persons.get(&person).is_some_and(|p| !p.is_empty())
     }
 
-    /// The nearest person with prototypes among those `allowed`.
-    fn nearest(&self, e: &[f32], allowed: impl Fn(Uuid) -> bool) -> Option<(Uuid, f32)> {
-        let mut ids: Vec<&Uuid> = self.persons.keys().collect();
-        ids.sort();
-        ids.into_iter()
+    /// People with prototypes among those `allowed`, nearest first.
+    fn ranked(&self, e: &[f32], allowed: impl Fn(Uuid) -> bool) -> Vec<(Uuid, f32)> {
+        let mut out: Vec<(Uuid, f32)> = self
+            .persons
+            .keys()
             .filter(|id| allowed(**id))
             .filter_map(|id| Some((*id, self.sim(*id, e)?)))
-            .fold(None, |best: Option<(Uuid, f32)>, c| match best {
-                Some(b) if b.1 >= c.1 => Some(b),
-                _ => Some(c),
+            .collect();
+        out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
+    }
+
+    /// The nearest person with prototypes among those `allowed`.
+    fn nearest(&self, e: &[f32], allowed: impl Fn(Uuid) -> bool) -> Option<(Uuid, f32)> {
+        self.ranked(e, allowed).into_iter().next()
+    }
+
+    /// The people `allowed` that a face looks like, nearest first, down to a [`MARGIN`] under
+    /// `SIM_PLAUSIBLE` (§10.5).
+    pub fn suggest(&self, e: &[f32], allowed: impl Fn(Uuid) -> bool) -> Vec<FaceSuggestion> {
+        let plausible = thresholds::get().sim_plausible;
+        self.ranked(e, allowed)
+            .into_iter()
+            .take(MAX_FACE_SUGGESTIONS)
+            .take_while(|(_, score)| *score >= plausible - MARGIN)
+            .map(|(person_id, score)| FaceSuggestion {
+                person_id,
+                score,
+                likely: score >= plausible,
             })
+            .collect()
     }
 
     /// §9.2: pins, then asserted people on free faces (plausible, forced or orphaned), then
@@ -473,9 +500,10 @@ impl PeopleModel {
             }
         }
         // A drawn face is a pin without an embedding: it places its person and frees no real face.
-        for p in &d.drawn {
+        for (p, size) in &d.drawn {
             if self.persons.contains_key(p) && placed.insert(*p) {
                 out.members.push(member(*p, How::Pin, None, None, false));
+                out.sizes.insert(*p, *size);
             }
         }
         let free = |taken: &HashSet<Uuid>| -> Vec<&Face> {
@@ -602,8 +630,6 @@ impl PeopleModel {
             }
         }
 
-        let by_user = taken.clone();
-
         // 3. Automatic people on the remaining free, eligible, unheld faces.
         let rest: Vec<&Face> = free(&taken)
             .into_iter()
@@ -651,13 +677,18 @@ impl PeopleModel {
             ));
         }
 
+        let size = |id| faces.iter().find(|f| f.id == id).map(|f| f.size());
+        out.sizes.extend(
+            out.members
+                .iter()
+                .filter_map(|m| Some((m.group_id, size(m.face_id?)?))),
+        );
         out.faces = faces
             .iter()
             .filter(|f| f.eligible)
             .map(|f| SolvedFace {
                 id: f.id,
                 size: f.size(),
-                by_user: by_user.contains(&f.id),
                 free: !taken.contains(&f.id),
                 held: held.contains(&f.id),
             })
@@ -1020,6 +1051,30 @@ mod tests {
     }
 
     #[test]
+    fn suggestions_are_ranked_floored_and_capped() {
+        let mut w = world();
+        // Cosines to alice, bob and carol: likely, only close, under the floor.
+        let e = mix(&[(0, 0.6), (2, SIM_PLAUSIBLE - MARGIN / 2.0), (4, 0.1), (9, 0.75)]);
+        let all = w.m.suggest(&e, |_| true);
+        let ids: Vec<Uuid> = all.iter().map(|s| s.person_id).collect();
+        assert_eq!(ids, [w.alice, w.bob], "best first, nothing for carol or dan");
+        assert_eq!(all.iter().map(|s| s.likely).collect::<Vec<_>>(), [true, false]);
+        assert!((all[0].score - w.m.sim(w.alice, &e).unwrap()).abs() < 1e-6);
+
+        let others = w.m.suggest(&e, |id| id != w.alice);
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0].person_id, w.bob);
+        assert!(w.m.suggest(&v(9, 0.0), |_| true).is_empty(), "a stranger");
+
+        for _ in 0..MAX_FACE_SUGGESTIONS {
+            w.m.persons.insert(Uuid::new_v4(), vec![v(0, 0.2)]);
+        }
+        let capped = w.m.suggest(&v(0, 0.0), |_| true);
+        assert_eq!(capped.len(), MAX_FACE_SUGGESTIONS);
+        assert_eq!(capped[0].person_id, w.alice, "the exact match stays first");
+    }
+
+    #[test]
     fn automatic_placement_and_the_pool() {
         let w = world();
         let (f1, f2) = (face(v(0, 0.1)), face(v(9, 0.0)));
@@ -1187,7 +1242,7 @@ mod tests {
 
         // A drawn face places its person on no face and leaves the detected ones free.
         let mut d = asserted(&[w.bob]);
-        d.drawn = vec![w.bob];
+        d.drawn = vec![(w.bob, 0.2)];
         let s = w.m.solve(&[f1.clone()], &d, &[]);
         let bob: Vec<_> = s.members.iter().filter(|m| m.group_id == w.bob).collect();
         assert_eq!(bob.len(), 1);
@@ -1247,21 +1302,25 @@ mod tests {
     }
 
     #[test]
-    fn only_automatic_members_have_a_tested_size() {
+    fn members_carry_the_size_of_their_face_however_placed() {
         let w = world();
         let (f1, f2) = (face(v(0, 0.1)), face(v(2, 0.1)));
         let mut m = w.m.clone();
         m.pins.insert(f1.id, Pin::Person(w.alice));
         let s = m.solve(&[f1.clone(), f2.clone()], &Decisions::default(), &[]);
-        let tested = |s: &FaceSolution, p: Uuid| {
-            s.tested_size(s.members.iter().find(|m| m.group_id == p).unwrap())
-        };
-        assert_eq!(tested(&s, w.alice), None, "pinned");
-        assert_eq!(tested(&s, w.bob), Some(f2.size()), "automatic");
-        assert_eq!(s.faces.iter().map(|f| f.by_user).collect::<Vec<_>>(), [true, false]);
+        let both = HashMap::from([(w.alice, f1.size()), (w.bob, f2.size())]);
+        assert_eq!(s.sizes, both, "pinned, automatic");
+        let mut faint = f1.clone();
+        faint.eligible = false;
+        let s = m.solve(&[faint, f2.clone()], &Decisions::default(), &[]);
+        assert_eq!(s.sizes, both, "pinned on an ineligible face");
         let s = w.m.solve(&[f1, f2], &asserted(&[w.alice]), &[]);
-        assert_eq!(tested(&s, w.alice), None, "manual");
-        assert_eq!(s.faces.iter().map(|f| f.by_user).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(s.sizes, both, "manual");
+        let mut d = asserted(&[w.alice]);
+        d.drawn = vec![(w.bob, 0.2)];
+        let s = w.m.solve(&[], &d, &[]);
+        assert_eq!(s.members.len(), 2);
+        assert_eq!(s.sizes, HashMap::from([(w.bob, 0.2)]), "drawn, face unknown");
     }
 
     #[test]

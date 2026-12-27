@@ -25,6 +25,7 @@ import {
     Unlink,
     X,
 } from 'lucide-react'
+import {Link} from 'react-router-dom'
 import {toast} from 'sonner'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -59,13 +60,14 @@ import {sortRanked} from '@/lib/tagTree'
 import {apiErrorMessage} from '@/api/client'
 import type {PlaceCorrection} from '@/api/grouping'
 import {
+    type BoardPick,
     buildGroupTree,
     categoryOf,
     descendantIds,
     groupName,
     type GroupTreeNode,
     kindCopy,
-    type ModelList,
+    pickSearch,
     peopleCategories,
     subtreeIds,
     timelineSections,
@@ -73,10 +75,6 @@ import {
 } from '@/lib/models'
 import {cn, TagPath} from '@/lib/utils'
 import type {GroupingModel, HintWho, ModelGroup, ModelKind, ModelSuggestion, TagCover} from '@/lib/types'
-
-/** What the members grid shows: a group's members (or, people, its face-unknown pictures), a
- *  model-wide list, or (null) every member. */
-export type BoardPick = { group: string; faceUnknown?: boolean } | ModelList | null
 
 type BoardDialog =
     | { kind: 'new'; parent: ModelGroup | null }
@@ -151,20 +149,16 @@ export function GroupBoard({model, groups, pick, onPick}: {
         return (
             <li key={g.id}>
                 <div
-                    onClick={() => onPick({group: g.id})}
                     className={cn(
-                        'group/row flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1 text-sm hover:bg-muted/60',
+                        'group/row relative flex items-center gap-2 rounded-md py-1 pr-1 text-sm hover:bg-muted/60',
                         picked === g.id && 'bg-primary/10',
                         g.hidden && 'opacity-60',
                     )}
                     style={{paddingLeft: depth * 16 + 4}}
                 >
                     <button
-                        onClick={(e) => {
-                            e.stopPropagation()
-                            setOpen((o) => ({...o, [g.id]: !expanded}))
-                        }}
-                        className={cn('shrink-0 text-muted-foreground', !node.children.length && 'invisible')}
+                        onClick={() => setOpen((o) => ({...o, [g.id]: !expanded}))}
+                        className={cn('relative z-[1] shrink-0 text-muted-foreground', !node.children.length && 'invisible')}
                         aria-label={expanded ? 'Collapse' : 'Expand'}
                     >
                         <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', expanded && 'rotate-90')}/>
@@ -178,7 +172,8 @@ export function GroupBoard({model, groups, pick, onPick}: {
                         </span>
                     )}
                     <span className="min-w-0 flex-1">
-                        <span className={cn('block truncate', g.data.unnamed && 'italic text-muted-foreground')}>{groupName(g)}</span>
+                        <Link to={pickSearch({group: g.id})} draggable={false}
+                              className={cn('stretched-link block truncate', g.data.unnamed && 'italic text-muted-foreground')}>{groupName(g)}</Link>
                         <span className={cn('block truncate text-[10px] text-muted-foreground', !timeline && 'font-mono')}>
                             {timeline ? timelineSummary(g) : g.path ? TagPath.toDisplay(g.path) : g.slug}
                         </span>
@@ -245,16 +240,16 @@ export function GroupBoard({model, groups, pick, onPick}: {
             )}
             {people && <Suggestions modelId={modelId} tree={tree} onDialog={setDialog}/>}
             {copy.lists.map(([list, label]) => (
-                <button
+                <Link
                     key={list}
-                    onClick={() => onPick(list)}
+                    to={pickSearch(list)}
                     className={cn(
                         'flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/60',
                         pick === list && 'bg-primary/10 text-foreground',
                     )}
                 >
                     <span className="ml-5 italic">{label}</span>
-                </button>
+                </Link>
             ))}
             {timeline && tree.length > 0 && <GeoNamesCredit/>}
             <BoardDialogs modelId={modelId} kind={kind} groups={groups} dialog={dialog} onClose={() => setDialog(null)}
@@ -351,7 +346,7 @@ function GroupActions({modelId, group, kind, onDialog}: {
     const corrections = placeCorrections(group)
 
     return (
-        <span onClick={(e) => e.stopPropagation()}>
+        <span className="relative z-[1]">
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label={`Actions for ${groupName(group)}`}

@@ -702,7 +702,10 @@ CREATE TABLE public.tag_metadata (
     children_collapsed boolean DEFAULT false NOT NULL,
     children_shape public.tag_tile_shape DEFAULT 'landscape'::public.tag_tile_shape NOT NULL,
     children_thumbnails boolean DEFAULT false NOT NULL,
-    CONSTRAINT tag_metadata_cover_focus_check CHECK (((cover_focus IS NULL) OR (cardinality(cover_focus) = 4)))
+    generated_name character varying(128),
+    generated_at timestamp without time zone,
+    CONSTRAINT tag_metadata_cover_focus_check CHECK (((cover_focus IS NULL) OR (cardinality(cover_focus) = 4))),
+    CONSTRAINT tag_metadata_generated_check CHECK (((generated_name IS NULL) = (generated_at IS NULL)))
 );
 
 CREATE TABLE public.tagging_services (
@@ -971,6 +974,8 @@ CREATE INDEX idx_pictures_exif ON public.pictures USING gin (exif_data);
 
 CREATE INDEX idx_pictures_exif_pending ON public.pictures USING btree (id) WHERE (exif_sync_status = 'pending'::public.picture_exif_sync_status);
 
+CREATE INDEX idx_pictures_exif_waiting ON public.pictures USING btree (local_user_id) WHERE (exif_sync_status = ANY (ARRAY['pending'::public.picture_exif_sync_status, 'pending_job_creation'::public.picture_exif_sync_status]));
+
 CREATE INDEX idx_pictures_gps ON public.pictures USING btree (gps_lat, gps_lng) WHERE (gps_lat IS NOT NULL);
 
 CREATE INDEX idx_pictures_local_user ON public.pictures USING btree (local_user_id);
@@ -1073,7 +1078,7 @@ CREATE TRIGGER update_model_groups_updated_at BEFORE UPDATE ON public.model_grou
 
 CREATE TRIGGER update_pictures_file_modified_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN ((new.file_hash IS DISTINCT FROM old.file_hash)) EXECUTE FUNCTION public.update_file_modified_at_column();
 
-CREATE TRIGGER update_pictures_updated_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN (((NOT (old.ml_status IS DISTINCT FROM new.ml_status)) AND (NOT (old.ml_status_key IS DISTINCT FROM new.ml_status_key)) AND (NOT (old.ml_pull_since IS DISTINCT FROM new.ml_pull_since)) AND (NOT (old.ml_retry_at IS DISTINCT FROM new.ml_retry_at)))) EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_pictures_updated_at BEFORE UPDATE ON public.pictures FOR EACH ROW WHEN (((NOT (old.ml_status IS DISTINCT FROM new.ml_status)) AND (NOT (old.ml_status_key IS DISTINCT FROM new.ml_status_key)) AND (NOT (old.ml_pull_since IS DISTINCT FROM new.ml_pull_since)) AND (NOT (old.ml_retry_at IS DISTINCT FROM new.ml_retry_at)) AND (NOT ((old.file_incomplete IS DISTINCT FROM new.file_incomplete) AND (NOT (old.file_hash IS DISTINCT FROM new.file_hash)))))) EXECUTE FUNCTION public.update_updated_at_column();
 
 CREATE TRIGGER update_refresh_tokens_updated_at BEFORE UPDATE ON public.refresh_tokens FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 

@@ -286,7 +286,7 @@ pub async fn respond_job(
 
     // Record the product. The job type picks the branch, so an extraction's EXIF can never be
     // mistaken for an edit's read-back — a distinction the old `(job_type, exif)` match had to make.
-    let mut reannounce_owner: Option<Uuid> = None;
+    let mut needs_pipeline = false;
     let mut needs_exif_drain = false;
     let mut needs_ml_drain = false;
     let mut ml_readers: Vec<Uuid> = Vec::new();
@@ -309,13 +309,15 @@ pub async fn respond_job(
                     if ShareAnnouncementRepository::is_picture_tracked(&mut *tx, pid).await? {
                         PipelineRepository::invalidate(&mut *tx, &[pid]).await?;
                     }
-                    reannounce_owner = Some(job.owner_id);
+                    needs_pipeline = true;
                     // Thumbnails may have landed: the drain can now enqueue the analysis.
                     needs_ml_drain = true;
                 }
             }
             (JobProduct::EditPicture(work), JobConfig::EditPicture(cfg)) => {
                 needs_exif_drain = record_edit(&mut tx, pid, work, cfg, dead).await?;
+                // The write-back leaves the picture dirty.
+                needs_pipeline = true;
                 needs_ml_drain = !dead;
             }
             (JobProduct::Ml { analysis }, JobConfig::MlAnalyze(cfg)) => {
@@ -337,14 +339,13 @@ pub async fn respond_job(
     tx.commit().await.map_err(map_sqlx_error)?;
 
     // Wake (post-commit) so the pipeline re-announces the freshly-hashed/thumbnailed picture.
-    // Debounced for the same reason — a batch upload's thumbnails complete in a burst.
-    if let Some(owner_id) = reannounce_owner {
-        state.routines.pipeline.trigger_debounced(owner_id);
+    // Debounced: the jobs of a batch complete in a burst.
+    if needs_pipeline {
+        state.routines.pipeline.trigger_debounced(job.owner_id);
     }
     // An edit landed while this job ran: let the drain create the follow-up reconcile.
     if needs_exif_drain {
         state.routines.exif_drain.trigger(());
-        state.routines.pipeline.trigger_debounced(job.owner_id);
     }
     services::ml::wake_readers(&state.db, &state.routines.pipeline, &state.routines.models, &ml_readers).await;
     if needs_ml_drain {

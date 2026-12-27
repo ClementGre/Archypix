@@ -1,21 +1,7 @@
 // "N pictures waiting to be processed" (feature 40 §17), from `/ml/status`.
 
-import {Link} from 'react-router-dom'
 import {ScanSearch} from 'lucide-react'
 import {useMlStatus} from '@/hooks/useGrouping'
-
-/** The status-bar chip: shown only while pictures wait for analysis. */
-export function MlStatusChip() {
-    const {data} = useMlStatus()
-    if (!data?.pending) return null
-    return (
-        <Link to="/models" className="hidden items-center gap-1 transition-colors hover:text-foreground sm:flex"
-              title={`${data.pending} pictures waiting to be processed`}>
-            <ScanSearch className="h-3 w-3"/>
-            <span className="tabular-nums">{data.pending}</span> processing
-        </Link>
-    )
-}
 
 /** The models page line: progress plus what will never be analysed. */
 export function MlProgress() {

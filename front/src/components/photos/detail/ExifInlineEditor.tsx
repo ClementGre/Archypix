@@ -1,5 +1,6 @@
 import {useRef, useState} from 'react'
 import {ChevronDown, Loader2, RotateCcw, Save, Send, UserRound} from 'lucide-react'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,} from '@/components/ui/dropdown-menu'
@@ -296,6 +297,8 @@ export function ExifInlineEditor({
     // A received picture whose incoming share authorises EXIF editing offers two save modes:
     // "Suggest to owner" (propose — propagates to everyone) vs "Just for me" (private local override).
     const canPropose = !owned && allowExifEdit
+    // With the two ways to save, the user has to choose one.
+    useSaveShortcut(isDirty && !canPropose ? () => save('local') : null, !isSaving)
     // The holder can always edit: owned pictures write through to the file; received pictures get a
     // recipient-local override.
     const canEdit = true

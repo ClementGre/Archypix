@@ -1,5 +1,5 @@
-import {useMemo, useState} from 'react'
-import {useNavigate, useSearchParams} from 'react-router-dom'
+import {useMemo} from 'react'
+import {useSearchParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
 import {toast} from 'sonner'
 import {
@@ -27,20 +27,20 @@ import {Button} from '@/components/ui/button'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,} from '@/components/ui/dropdown-menu'
 import {Badge} from '@/components/ui/badge'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
-import {downloadOriginal, getPicture, getPictureUrl} from '@/api/pictures'
+import {getPicture, getPictureUrl} from '@/api/pictures'
 import {listPictureTagsWithSources} from '@/api/tags'
 import {apiErrorMessage} from '@/api/client'
-import {useBatchEditTags, usePictureTags, useTagTree, useWriteTagMeta} from '@/hooks/useTags'
-import {display as tagDisplay, displayPath} from '@/lib/tagTree'
+import {useBatchEditTags, usePictureTags, useTagTree} from '@/hooks/useTags'
+import {displayPath} from '@/lib/tagTree'
 import {useCopyPicture, useTrashMutations} from '@/hooks/usePictureEdit'
 import {useIncomingShares, useOutgoingShares} from '@/hooks/useShares'
 import {useSettings} from '@/hooks/useSettings'
-import {NO_PRESENCE, useGalleryParams, useMoreLikeThis} from '@/hooks/useGalleryParams'
-import {useTimelineView} from '@/hooks/useTimelineView'
-import {streamTagFor} from '@/lib/timeline'
+import {type GalleryParamsPatch, type LeftPanelTab, moreLikeThis, NO_PRESENCE} from '@/hooks/useGalleryParams'
 import {useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {bestLoaded, recordImage, useImageCache, VARIANT_RANK} from '@/stores/imageCache'
+import {useDownload} from '@/hooks/useDownload'
+import {useStreamCover} from '@/hooks/useStreamCover'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {usePresignRefresh} from '@/hooks/usePresignRefresh'
 import {TagPicker} from '@/components/tags/TagPicker'
@@ -57,6 +57,7 @@ import {MediaPlayer} from '@/components/photos/MediaPlayer'
 import {RevealToggle, VeilFill} from '@/components/photos/SensitiveVeil'
 import {flaggedAncestors, useSensitiveTags, useVeil} from '@/hooks/useSensitive'
 import {ExifInlineEditor} from '@/components/photos/detail/ExifInlineEditor'
+import {AppLink, GalleryLink} from '@/components/common/AppLink'
 import {MultiSelectionPanel} from '@/components/photos/batch/MultiSelectionPanel'
 import {FixSection} from '@/components/photos/fix/FixSection'
 import {BatchReferencePanel} from '@/components/photos/fix/BatchReferencePanel'
@@ -67,7 +68,7 @@ import {queryKeys} from '@/lib/constants'
 import {cn, formatBytes, formatDateTime, isAudioMime, isVideoMime, TagPath, variantForSize} from '@/lib/utils'
 import {deadlineLabel, ownedPurgeAt} from '@/lib/trash'
 import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
-import type {IncomingShareResponse, PictureDetail, PictureTagsWithSources, TagSource} from '@/lib/types'
+import type {IncomingShareResponse, PictureDetail, PictureTagsWithSources} from '@/lib/types'
 import {TERMS} from '@/lib/terms'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -96,18 +97,21 @@ function incomingShareIdForTag(wire: string, shares: IncomingShareResponse[]): s
 
 // ── Tag components ────────────────────────────────────────────────────────────
 
+/** A tag's pictures, with the left panel on the tab that shows it. */
+const tagIn = (panel: LeftPanelTab, tag: string): GalleryParamsPatch => ({tag, include: [], exclude: [], panel})
+
 /** The **whole** path, display names substituted; the raw ltree path in the tooltip (feature 34 §5).
  *  This is a flat list with no tree around it, so a leaf on its own says nothing about which tag. */
-function TagChip({wire, onRemove, onTagClick}: { wire: string; onRemove?: () => void; onTagClick: () => void }) {
+function TagChip({wire, onRemove, onFollow}: { wire: string; onRemove?: () => void; onFollow: () => void }) {
     const {names} = useTagTree()
     const path = TagPath.toDisplay(wire)
     return (
         <Badge variant="secondary" className="min-w-0 max-w-full gap-1 font-normal">
             <Tooltip delayDuration={0}>
                 <TooltipTrigger asChild>
-                    <button onClick={onTagClick} className="truncate hover:text-primary">
+                    <GalleryLink patch={tagIn('tags', wire)} onFollow={onFollow} className="truncate hover:text-primary">
                         {displayPath(wire, names)}
-                    </button>
+                    </GalleryLink>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-[16rem] break-all text-xs">{path}</TooltipContent>
             </Tooltip>
@@ -120,26 +124,25 @@ function TagChip({wire, onRemove, onTagClick}: { wire: string; onRemove?: () => 
     )
 }
 
-function TagChips({tags, onRemove, onTagClick}: {
+function TagChips({tags, onRemove, onFollow}: {
     tags: string[]
     onRemove: (wire: string) => void
-    onTagClick: (wire: string) => void
+    onFollow: () => void
 }) {
     if (tags.length === 0) return <span className="text-xs text-muted-foreground">No tags.</span>
     return (
         <div className="flex flex-wrap gap-1.5">
             {tags.map((t) => (
-                <TagChip key={t} wire={t} onRemove={() => onRemove(t)} onTagClick={() => onTagClick(t)}/>
+                <TagChip key={t} wire={t} onRemove={() => onRemove(t)} onFollow={onFollow}/>
             ))}
         </div>
     )
 }
 
-function TagProvenanceTable({rows, onRemove, onTagClick, onSourceClick}: {
+function TagProvenanceTable({rows, onRemove, onFollow}: {
     rows: PictureTagsWithSources['tags']
     onRemove: (wire: string) => void
-    onTagClick: (wire: string) => void
-    onSourceClick: (source: TagSource, sourceId: string | null) => void
+    onFollow: () => void
 }) {
     if (rows.length === 0) return <span className="text-xs text-muted-foreground">No tags.</span>
     return (
@@ -151,26 +154,18 @@ function TagProvenanceTable({rows, onRemove, onTagClick, onSourceClick}: {
                         <TagChip
                             wire={row.path}
                             onRemove={removable ? () => onRemove(row.path) : undefined}
-                            onTagClick={() => onTagClick(row.path)}
+                            onFollow={onFollow}
                         />
                         <div className="flex flex-wrap items-center gap-1">
                             {row.sources.map((s, i) => {
-                                const clickable = !!s.source_id && s.source !== 'manual'
-                                return (
-                                    <button
-                                        key={`${s.source}-${s.source_id ?? i}`}
-                                        onClick={() => clickable && onSourceClick(s.source, s.source_id)}
-                                        disabled={!clickable}
-                                        className={cn(
-                                            'rounded px-1 text-[10px] font-medium leading-4',
-                                            SOURCE_COLOR[s.source],
-                                            clickable && 'hover:brightness-125',
-                                        )}
-                                        title={clickable ? 'View source' : undefined}
-                                    >
-                                        {SOURCE_LABEL[s.source]}
-                                    </button>
-                                )
+                                const key = `${s.source}-${s.source_id ?? i}`
+                                const className = cn('rounded px-1 text-[10px] font-medium leading-4', SOURCE_COLOR[s.source])
+                                const label = SOURCE_LABEL[s.source]
+                                if (!s.source_id || s.source === 'manual') return <span key={key} className={className}>{label}</span>
+                                const link = {className: cn(className, 'hover:brightness-125'), title: 'View source'}
+                                return s.source === 'incoming_share'
+                                    ? <GalleryLink key={key} patch={{panel: 'incoming', share: s.source_id}} onFollow={onFollow} {...link}>{label}</GalleryLink>
+                                    : <AppLink key={key} to={`/tagging/${s.source_id}`} {...link}>{label}</AppLink>
                             })}
                         </div>
                     </div>
@@ -197,14 +192,14 @@ function SinglePicture({id}: { id: string }) {
     return <PictureBody id={id} picture={picture}/>
 }
 
+/** A sort by proximity to the picture, over the whole library. */
+const NEARBY: GalleryParamsPatch = {
+    nearTime: null, nearLat: null, nearLng: null, ...NO_PRESENCE, tag: null, include: [], exclude: [], hierarchy: null, hpath: '',
+}
+
 function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
-    const navigate = useNavigate()
     const [, setSp] = useSearchParams()
-    const {update} = useGalleryParams()
-    const moreLikeThis = useMoreLikeThis()
-    const {metaByPath: allTagMeta, names} = useTagTree()
-    const writeTagMeta = useWriteTagMeta()
-    const view = useTimelineView()
+    const {names} = useTagTree()
 
     const isVideo = isVideoMime(picture.mime_type)
     const isAudio = isAudioMime(picture.mime_type)
@@ -242,24 +237,9 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
         staleTime: 10 * 60 * 1000,
     })
 
-    const [downloading, setDownloading] = useState(false)
-    const download = async () => {
-        setDownloading(true)
-        try {
-            await downloadOriginal(id, picture.filename)
-        } catch (e) {
-            toast.error('Could not download', {description: apiErrorMessage(e)})
-        } finally {
-            setDownloading(false)
-        }
-    }
+    const {downloading, download} = useDownload()
     const {data: plainTags} = usePictureTags(id)
-    // The tag whose stream shows the picture — a cover only makes sense for that one, and only for
-    // an owned picture (`cover_picture_id` is validated against the caller).
-    const coverTag = picture.owner_username == null && plainTags
-        ? streamTagFor(plainTags, view.root, view.mode, allTagMeta) || null
-        : null
-    const coverTagName = coverTag ? tagDisplay(coverTag, names) : ''
+    const cover = useStreamCover(picture)
     const {data: outgoing} = useOutgoingShares()
     const {data: incoming} = useIncomingShares()
 
@@ -283,6 +263,8 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
     const exif = useExifDraft(picture, {allowExifEdit: !!incomingShare?.allow_exif_edit})
 
     const tagProvenance = useUIStore((s) => s.tagProvenance)
+    const tagging = useUIStore((s) => s.tagging)
+    const setTagging = useUIStore((s) => s.setTagging)
     const toggleTagProvenance = useUIStore((s) => s.toggleTagProvenance)
     const setLeftOpen = useUIStore((s) => s.setLeftOpen)
     const toggleMobileDrawer = useUIStore((s) => s.toggleMobileDrawer)
@@ -290,6 +272,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
 
     // Surface the left panel for a cross-link: dock it open on desktop, or switch the
     // mobile overlay from this (right) drawer to the left one.
+    // A tag or a source opens in the left panel too, on its own tab.
     const revealLeftPanel = () => (isMobile ? toggleMobileDrawer('left') : setLeftOpen(true))
 
     const {data: provenance} = useQuery({
@@ -313,23 +296,6 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
             {picture_ids: [id], remove_tags: [wire]},
             {onError: (e) => toast.error('Could not remove tag', {description: apiErrorMessage(e)})},
         )
-
-    // Clicking a tag filters by it and reveals it in the Tags tree (opens the left panel + tab).
-    const onTagClick = (wire: string) => {
-        revealLeftPanel()
-        update({tag: wire, include: [], exclude: [], panel: 'tags'})
-    }
-    const onSourceClick = (source: TagSource, sourceId: string | null) => {
-        if (!sourceId) return
-        if (source === 'incoming_share') {
-            revealLeftPanel()
-            update({panel: 'incoming', share: sourceId})
-        } else if (source !== 'manual') navigate(`/tagging/${sourceId}`)
-    }
-    const onSharedTagClick = (wire: string) => {
-        revealLeftPanel()
-        update({tag: wire, include: [], exclude: [], panel: 'incoming', share: incomingShareIdForTag(wire, incoming ?? [])})
-    }
 
     const openLightbox = () =>
         setSp((prev) => {
@@ -551,24 +517,21 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="min-w-52 max-w-[min(22rem,90vw)]">
-                            <DropdownMenuItem onSelect={download} disabled={downloading} className="gap-2">
+                            <DropdownMenuItem onSelect={() => void download(id, picture.filename)} disabled={downloading} className="gap-2">
                                 <Download className="h-4 w-4"/>
                                 Download original
                             </DropdownMenuItem>
                             {/* Setting a tag's cover from the picture you are looking at, rather than
                                 from a second picture browser inside the tag dialog (34 §6). */}
-                            {coverTag && (
+                            {cover && (
                                 <>
                                     <DropdownMenuSeparator/>
                                     <DropdownMenuItem
                                         className="gap-2"
-                                        onSelect={() => {
-                                            writeTagMeta({tag_path: coverTag, cover_picture_id: id})
-                                            toast.success(`Thumbnail set for ${coverTagName}`)
-                                        }}
+                                        onSelect={cover.set}
                                     >
                                         <ImageIcon className="h-4 w-4"/>
-                                        <span className="min-w-0 truncate">Set as thumbnail for {coverTagName}</span>
+                                        <span className="min-w-0 truncate">Set as thumbnail for {cover.name}</span>
                                     </DropdownMenuItem>
                                 </>
                             )}
@@ -576,53 +539,27 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                                 <DropdownMenuSeparator/>
                             )}
                             {!isTrashed && (
-                                <DropdownMenuItem className="gap-2" onSelect={() => moreLikeThis(id)}>
-                                    <ScanSearch className="h-4 w-4"/>
-                                    More like this
+                                <DropdownMenuItem asChild className="gap-2">
+                                    <GalleryLink patch={moreLikeThis(id)}>
+                                        <ScanSearch className="h-4 w-4"/>
+                                        More like this
+                                    </GalleryLink>
                                 </DropdownMenuItem>
                             )}
                             {picture.captured_at && (
-                                <DropdownMenuItem
-                                    className="gap-2"
-                                    onSelect={() =>
-                                        update({
-                                            sort: 'time_near',
-                                            nearTime: picture.captured_at,
-                                            nearLat: null,
-                                            nearLng: null,
-                                            ...NO_PRESENCE,
-                                            tag: null,
-                                            include: [],
-                                            exclude: [],
-                                            hierarchy: null,
-                                            hpath: '',
-                                        })
-                                    }
-                                >
-                                    <Clock className="h-4 w-4"/>
-                                    Find nearby in time
+                                <DropdownMenuItem asChild className="gap-2">
+                                    <GalleryLink patch={{...NEARBY, sort: 'time_near', nearTime: picture.captured_at}}>
+                                        <Clock className="h-4 w-4"/>
+                                        Find nearby in time
+                                    </GalleryLink>
                                 </DropdownMenuItem>
                             )}
                             {picture.gps_lat != null && picture.gps_lng != null && (
-                                <DropdownMenuItem
-                                    className="gap-2"
-                                    onSelect={() =>
-                                        update({
-                                            sort: 'geo_near',
-                                            nearLat: picture.gps_lat,
-                                            nearLng: picture.gps_lng,
-                                            nearTime: null,
-                                            ...NO_PRESENCE,
-                                            tag: null,
-                                            include: [],
-                                            exclude: [],
-                                            hierarchy: null,
-                                            hpath: '',
-                                        })
-                                    }
-                                >
-                                    <MapPin className="h-4 w-4"/>
-                                    Find nearby in place
+                                <DropdownMenuItem asChild className="gap-2">
+                                    <GalleryLink patch={{...NEARBY, sort: 'geo_near', nearLat: picture.gps_lat, nearLng: picture.gps_lng}}>
+                                        <MapPin className="h-4 w-4"/>
+                                        Find nearby in place
+                                    </GalleryLink>
                                 </DropdownMenuItem>
                             )}
                         </DropdownMenuContent>
@@ -754,6 +691,8 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                     action={
                         <div className="flex items-center gap-0.5">
                             <TagPicker
+                                open={tagging}
+                                onOpenChange={setTagging}
                                 onSelect={addTag}
                                 excludePaths={regularTags}
                                 trigger={
@@ -778,11 +717,10 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                         <TagProvenanceTable
                             rows={provenanceRows}
                             onRemove={removeTag}
-                            onTagClick={onTagClick}
-                            onSourceClick={onSourceClick}
+                            onFollow={revealLeftPanel}
                         />
                     ) : (
-                        <TagChips tags={regularTags} onRemove={removeTag} onTagClick={onTagClick}/>
+                        <TagChips tags={regularTags} onRemove={removeTag} onFollow={revealLeftPanel}/>
                     )}
                 </Section>
 
@@ -794,14 +732,15 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                             {sharedToMeTags.map((t) => {
                                 const {handle, subpath} = parseSharedTag(t)
                                 return (
-                                    <button
+                                    <GalleryLink
                                         key={t}
-                                        onClick={() => onSharedTagClick(t)}
+                                        patch={{...tagIn('incoming', t), share: incomingShareIdForTag(t, incoming ?? [])}}
+                                        onFollow={revealLeftPanel}
                                         className="flex w-full flex-col gap-0.5 rounded-md border border-border px-2 py-1.5 text-left transition-colors hover:border-primary/50"
                                     >
                                         <span className="truncate text-xs font-medium" title={handle}>{handle}</span>
                                         <span className="truncate text-[11px] text-muted-foreground" title={subpath}>{subpath}</span>
-                                    </button>
+                                    </GalleryLink>
                                 )
                             })}
                         </div>
@@ -812,17 +751,15 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                     <Section id="shared-by-you" title="Shared by you" count={relatedShares.length} defaultOpen={false}>
                         <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
                             {relatedShares.map((s) => (
-                                <button
+                                <GalleryLink
                                     key={s.id}
-                                    onClick={() => {
-                                        revealLeftPanel()
-                                        update({tag: s.tag_path, include: [], exclude: [], panel: 'outgoing'})
-                                    }}
+                                    patch={tagIn('outgoing', s.tag_path)}
+                                    onFollow={revealLeftPanel}
                                     className="flex w-full items-center justify-between gap-2 text-xs hover:text-primary"
                                 >
                                     <span className="min-w-0 truncate">→ @{s.recipient_username}:{s.recipient_instance}</span>
                                     <ShareStatusBadge status={s.status}/>
-                                </button>
+                                </GalleryLink>
                             ))}
                         </div>
                     </Section>

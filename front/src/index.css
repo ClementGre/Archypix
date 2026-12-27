@@ -5,6 +5,16 @@
    theme, so `dark:` applies whenever <html> is not `.light`. */
 @custom-variant dark (&:where(html:not(.light) *));
 
+/* A link that covers its positioned parent, so a whole row is the link. Other controls of the row sit
+   above it with `relative z-[1]`. */
+@utility stretched-link {
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+    }
+}
+
 @theme {
     /* ── Neutrals: tinted toward the emerald hue (165). Surface ladder:
        background (photo area, popups) < sidebar (app chrome, list panes) < card < muted. ── */

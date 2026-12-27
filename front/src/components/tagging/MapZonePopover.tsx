@@ -6,7 +6,7 @@ import {useState} from 'react'
 import {MapPin} from 'lucide-react'
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Button} from '@/components/ui/button'
-import {Input} from '@/components/ui/input'
+import {NumberField} from '@/components/common/DraftInput'
 import {Label} from '@/components/ui/label'
 import {type Bbox, MapView} from '@/components/common/MapView'
 import type {GpsBbox, GpsRadius} from '@/lib/types'
@@ -115,13 +115,10 @@ export function MapZonePopover({zone, onChange}: MapZonePopoverProps) {
                         {(['lat_min', 'lat_max', 'lon_min', 'lon_max'] as const).map((k) => (
                             <div key={k} className="space-y-1">
                                 <Label className="text-xs text-muted-foreground">{k}</Label>
-                                <Input
-                                    type="number"
+                                <NumberField
                                     step="any"
                                     value={zone.box[k]}
-                                    onChange={(e) =>
-                                        onChange({kind: 'bbox', box: {...zone.box, [k]: Number(e.target.value)}})
-                                    }
+                                    onChange={(n) => onChange({kind: 'bbox', box: {...zone.box, [k]: n}})}
                                     className="h-8 text-xs"
                                 />
                             </div>
@@ -132,13 +129,10 @@ export function MapZonePopover({zone, onChange}: MapZonePopoverProps) {
                         {(['lat', 'lng', 'km'] as const).map((k) => (
                             <div key={k} className="space-y-1">
                                 <Label className="text-xs text-muted-foreground">{k}</Label>
-                                <Input
-                                    type="number"
+                                <NumberField
                                     step="any"
                                     value={zone.radius[k]}
-                                    onChange={(e) =>
-                                        onChange({kind: 'circle', radius: {...zone.radius, [k]: Number(e.target.value)}})
-                                    }
+                                    onChange={(n) => onChange({kind: 'circle', radius: {...zone.radius, [k]: n}})}
                                     className="h-8 text-xs"
                                 />
                             </div>

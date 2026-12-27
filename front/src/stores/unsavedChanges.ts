@@ -1,5 +1,6 @@
 import {useEffect, useRef} from 'react'
 import {create} from 'zustand'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 
 /**
  * Unsaved-changes guard shared by the editors (hierarchy, tagging service). An editor with
@@ -32,8 +33,9 @@ export const useUnsavedChanges = create<UnsavedChangesState>((set, get) => ({
     },
 }))
 
-/** Register an editor's unsaved changes while `dirty`; also warns before the tab is closed. */
+/** Register an editor's unsaved changes while `dirty`; also warns before the tab is closed, and binds ⌘/Ctrl+S. */
 export function useRegisterUnsaved(owner: string, dirty: boolean, save: () => Promise<boolean>) {
+    useSaveShortcut(save, dirty)
     const saveRef = useRef(save)
     useEffect(() => {
         saveRef.current = save

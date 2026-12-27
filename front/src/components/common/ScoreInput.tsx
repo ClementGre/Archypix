@@ -1,5 +1,5 @@
-import {useState} from 'react'
 import {NumberInput} from '@/components/ui/number-input'
+import {useDraftText} from '@/hooks/useDraftText'
 import {percentToScore, type ScoreScale, scoreToPercent} from '@/lib/models'
 import {cn} from '@/lib/utils'
 
@@ -15,25 +15,15 @@ export function ScoreInput({value, scale, onChange, placeholder, className}: {
     placeholder?: number
     className?: string
 }) {
-    // The typed text is kept while it is what we emitted, so "12." is not reformatted mid-typing.
-    const [text, setText] = useState(() => shown(value, scale))
-    const [synced, setSynced] = useState<[typeof value, ScoreScale]>([value, scale])
-    if (!Object.is(value, synced[0]) || scale !== synced[1]) {
-        setSynced([value, scale])
-        setText(shown(value, scale))
-    }
-    const edit = (t: string) => {
-        const pct = Math.min(100, Math.max(0, Number(t)))
-        const v = t === '' ? null : percentToScore(pct, scale)
-        setText(t === '' || pct === Number(t) ? t : String(pct))
-        setSynced([v, scale])
-        onChange(v)
-    }
+    const field = useDraftText<number | null>(value ?? null, {
+        format: (v) => shown(v, scale),
+        parse: (text) => (text === '' ? null : percentToScore(Math.min(100, Math.max(0, Number(text))), scale)),
+        onChange,
+    })
     return (
         <div className={cn('flex items-center gap-1', className)}>
-            <NumberInput step="1" min={0} max={100} value={text} className="h-7 text-xs"
-                         placeholder={placeholder == null ? undefined : shown(placeholder, scale)}
-                         onChange={(e) => edit(e.target.value)}/>
+            <NumberInput step="1" min={0} max={100} className="h-7 text-xs"
+                         placeholder={placeholder == null ? undefined : shown(placeholder, scale)} {...field}/>
             <span className="text-xs text-muted-foreground">%</span>
         </div>
     )

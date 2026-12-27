@@ -16,7 +16,7 @@ mod common;
 
 use archypix_back::domain::job::{FullExif, JobConfig, JobStatus, MlAnalyzeConfig};
 use archypix_back::domain::picture::ExifSyncStatus;
-use archypix_back::routines::RoutineHandle;
+use archypix_back::routines::{self, Routine, RoutineHandle};
 use archypix_back::infra::settings::{keys, test_settings_with};
 use archypix_back::repository::job::JobRepository;
 use archypix_back::repository::picture::PictureRepository;
@@ -312,6 +312,28 @@ async fn seed_exif_edit(db: &PgPool, user_id: Uuid) -> (Uuid, Uuid) {
     (pic_id, outcome.jobs[0])
 }
 
+/// Stands for the pipeline: reports whom it is woken for.
+struct RecordWakes(tokio::sync::mpsc::UnboundedSender<Uuid>);
+
+#[async_trait::async_trait]
+impl Routine for RecordWakes {
+    type Input = Uuid;
+    type Key = Uuid;
+
+    fn name(&self) -> &'static str {
+        "record_wakes"
+    }
+
+    fn key(input: &Uuid) -> Uuid {
+        *input
+    }
+
+    async fn run(&self, user_id: Uuid) -> anyhow::Result<()> {
+        self.0.send(user_id)?;
+        Ok(())
+    }
+}
+
 /// Claim the next `edit_picture` job, returning its `claim_token` and the config handed out.
 async fn claim_edit(app: &axum::Router, token: &str) -> (Uuid, Value) {
     let resp = app
@@ -371,8 +393,11 @@ async fn exif_completion_records_file_exif_and_syncs(db: PgPool) {
     let token = worker_token(&settings);
     let alice_id = common::seed_user(&db, "alice", "pass").await;
     let (pic_id, job_id) = seed_exif_edit(&db, alice_id).await;
-    let app = archypix_back::api::routes(settings.clone())
-        .with_state(common::test_app_state(db.clone(), &settings));
+    let mut state = common::test_app_state(db.clone(), &settings);
+    let (wake_tx, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+    state.routines.pipeline = routines::spawn(RecordWakes(wake_tx), shutdown_rx).0;
+    let app = archypix_back::api::routes(settings.clone()).with_state(state);
 
     let (claim_token, _config) = claim_edit(&app, &token).await;
 
@@ -408,6 +433,9 @@ async fn exif_completion_records_file_exif_and_syncs(db: PgPool) {
         Some(48.8566),
         "the DB keeps its own precise value"
     );
+
+    let woken = tokio::time::timeout(std::time::Duration::from_secs(5), wakes.recv()).await;
+    assert_eq!(woken, Ok(Some(alice_id)), "the write-back leaves the picture dirty");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

@@ -165,7 +165,7 @@ session exists.
 | `imageCache.ts`   | Per-picture registry of image URLs + which variants the browser has actually **loaded** (`record`/`recordImage`, `bestLoaded(entry, cap?)`). Lets the carousel/lightbox/sidebar reuse an already-loaded higher-or-equal variant with no new presign, and paint a lower-res one as a progressive placeholder.                                                                                                                                                                                                  | none (session only)                                                            |
 | `sensitive.ts`    | tab-scoped reveals of sensitive pictures (feature 38 §4): `revealed` (per-picture), `showAllUntil` (the timed show-all override) + `setRevealed`/`startShowAll`/`stopShowAll`. The base display mode is the user setting, provided by `AppShell` through `SensitiveModeProvider` (public pages get the `blurred` default); `hooks/useSensitive.ts` resolves the render precedence (`useVeil`) and the Hidden-mode list param. | none (never persisted — a reload re-veils) |
 
-| `unsavedChanges.ts` | the editors' unsaved-changes guard (feature 39 review): `owner` (`hierarchy:<id>` / `service:<id>`), `save`, `pending` + `register`/`guard`/`settle`. An editor registers through `useRegisterUnsaved(owner, dirty, save)` (which also warns on tab close); a navigation that would close it calls `guard(go)`, held until `UnsavedChangesDialog` (mounted in `AppShell`) gets Save / Discard / Cancel. | none (session only) |
+| `unsavedChanges.ts` | the editors' unsaved-changes guard (feature 39 review): `owner` (`hierarchy:<id>` / `service:<id>`), `save`, `pending` + `register`/`guard`/`settle`. An editor registers through `useRegisterUnsaved(owner, dirty, save)` (which also warns on tab close and binds ⌘/Ctrl+S); a navigation that would close it calls `guard(go)`, held until `UnsavedChangesDialog` (mounted in `AppShell`) gets Save / Discard / Cancel. | none (session only) |
 | `treeExpansion.ts` | open rows per sidebar tree (`tags`, `hierarchy:<id>`) + `toggle`/`expand`; `useExpanded(tree)`. Survives leaving the gallery and coming back. | `sessionStorage` `archypix_tree_expansion` |
 | `tour.ts` | the guided tour's `step` (feature 41 §3.2) + `start`/`go`/`stop`; `components/onboarding/Tour` renders it. | none (session only) |
 
@@ -205,8 +205,8 @@ selection queries alike.
 
 A `q` or `sim` param makes the gallery a semantic search (`searching`): `filters` carries `sort: 'semantic_near'` +
 `semantic`/`similarTo`, and a patch setting `sort`, `fix`, `hierarchy` or `hedit` ends it, dropping `q`/`sim` (search has
-one sort and no hierarchy or fix mode). `useMoreLikeThis()` sets `sim=<id>`, clearing the tag, presence and hierarchy
-filters like "Nearby".
+one sort and no hierarchy or fix mode). `moreLikeThis(id)` is the patch setting `sim=<id>`, clearing the tag, presence and hierarchy
+filters like "Nearby". `useGalleryNav()` gives `update(patch)` without reading the state, and `hrefFor(patch)`, the address it leads to, for a link (§10).
 
 ---
 
@@ -252,8 +252,9 @@ primary
 nav collapses into the user dropdown on mobile (`< md`); **Settings** lives in the user dropdown, not the nav. On mobile the **theme toggle** also
 moves into the user dropdown and the **right-panel (details) toggle is dropped** — a single tap opens the details drawer and multi-select uses the
 floating bar (§8/§9) — so the bar stays minimal), `StatusBar` (thin footer: placeholder
-storage gauge, tagging-services count, an *N analysing* chip while `/ml/status` has pending pictures, and — on the gallery — current view, selection count (desktop), and the thumbnail-size slider; floating bars clear it below md, `FloatingBar` + `--statusbar-height`), `SidePanel` (resizable
-workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `LeftPanel` (shadcn `Tabs`:
+storage gauge, tagging-services count, `ActivityStatus` (below), and — on the gallery — current view, selection count (desktop), and the thumbnail-size slider; floating bars clear it below md, `FloatingBar` + `--statusbar-height`), `SidePanel` (resizable
+workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `ActivityStatus` (the user's waiting background work from `GET /activity` through
+`useActivity`: *Updating tags · 1,240* with a popover listing each kind, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,
 `PagePlaceholder`.
@@ -310,7 +311,7 @@ overflow menu and the `Lightbox` top bar (not on trashed pictures or the public 
 `TagFilterBar` (`components/tags/`, the breadcrumb-style bar of the view root + the cross-cutting include / `⦸`-exclude tag
 chips, each tinted with the tag's own colour and removable, plus Clear; occupies the toolbar's left, the hierarchy
 breadcrumb replacing it when browsing), `Lightbox` (full-screen viewer driven by the `view` param;
-←/→/Esc, plus **Delete/⌘·Ctrl+Backspace trashes the picture in view immediately, no confirm dialog** — both that shortcut
+keyboard shortcuts in §9; **Delete/⌘·Ctrl+Backspace trashes the picture in view immediately, no confirm dialog** — both that shortcut
 and the header's trash button (via `ConfirmDialog`) then **advance to the next picture (or previous if it was last)
 instead of closing**, only closing when no picture remains;
 **portaled to `document.body`** so it paints above the mobile sidebar drawer while the trash confirm dialog still stacks
@@ -331,9 +332,10 @@ top-bar face toggle; session-only `facesMode` in `stores/lightbox.ts`, so it sta
 analysed frame (the `large` thumbnail) instead of the player, and F stays Vidstack's full screen while the player shows): `faces/FaceOverlay` draws the `GET /pictures/{id}/faces` boxes through `OrientedContainImage`'s `overlay` (so they
 zoom with the image), mapped from the raw frame by `lib/faces.ts:orientBox` (the draft orientation); placed faces carry the person's name
 (italic when automatic, a pin when pinned), pool faces are dashed amber. A box opens the face menu (`grouping/GroupPicker` with the picture's
-face-unknown people first, *New person “…”* (the typed name; the server derives the label), *Not a person*, *Unpin* / *Remove this face*, *Use as cover* with the box as `cover_focus`), each a `PUT …/faces/{id}`
+face-unknown people first (*tagged here*), then the closest people of the face's `suggestions` (*looks like*), *New person “…”* (the typed name; the server derives the label), *Not a person*, *Unpin* / *Remove this face*, *Use as cover* with the box as `cover_focus`), each a `PUT …/faces/{id}`
 whose response replaces the cached faces; on an auto-named person's face, picking someone else first asks *rename / merge it* or
-*only this face*. Bottom-left: *Draw a face* (`drawingFace` in the store: drag a box, `unorientBox` back to the raw frame, pick the
+*only this face*. An unknown face whose best suggestion is `likely` shows *Alice? ✓* in place of its `?` (`faces/AcceptPerson`, also in the panel's
+**Faces** section): one click puts that person on it, the box still opens the menu. Bottom-left: *Draw a face* (`drawingFace` in the store: drag a box, `unorientBox` back to the raw frame, pick the
 person, `POST …/faces`), *Rest not people* (`POST …/faces/not-a-person`), status and face-unknown chips. A picture an edit takes out
 of the list (a pool grid) stays in view, ←/→ going on from where it sat. `LightboxCarousel` is the optional bottom
 filmstrip: the current picture centres (half-width end spacers let the first/last thumb reach the centre), clicking or sliding/scrolling a thumbnail
@@ -376,7 +378,7 @@ distinct values with an **(i)** popover for the rest. Editable fields are click-
 local/suggest mode toggle re-running it when received pictures are present); the GPS aggregate renders its bbox on a
 read-only `MapView`. `BatchConfirmDialog` is the mandatory confirmation gate: runs the endpoint's `dry_run` on open
 (re-running when `dryRunKey` changes) before enabling Confirm; trigger-based or programmatically-controlled.
-`BatchTrashDialog` is its trash preset (the panel's Trash button and `TrashShortcut`, the gallery's Delete-key host, §9).
+`BatchTrashDialog` is its trash preset (the panel's Trash button and `GalleryShortcuts`, §9).
 **`photos/fix/`** (feature 30 photos-fix tools) — enabled from the grid-header **`IssuesFilter`** (a *Fix tools*
 Off/GPS/Date line under the presence filters), setting the `fix` URL param. `PhotoCard` highlights pictures missing the
 active field (amber ring + `MapPinOff`/`CalendarOff` badge, non-trashed only) and the GPS before/after anchors (sky
@@ -464,7 +466,7 @@ submenu (Custom order / Display name / Tag name / Start date / End date / Number
 `children_order_desc`, with *Reorder manually…* at its foot; the tree's own root trigger names the field beside an up/down arrow), a **Subtag
 display** submenu (`SubtagDisplayMenu`, also in the root trigger and the **View** menu: tile shape, *Collapsed by default*, *Thumbnails in
 sidebar* — feature 34 §3.5; a thumbnail replaces the row's `#` at the text line's height),
-**Share this tag…** (opens a pre-filled `CreateShareDialog`), **New public share link…** and **Edit tag…**; **⌘/Ctrl-click** quick-toggles a
+**Share this tag…** (opens a pre-filled `CreateShareDialog`), **New public share link…** and **Edit tag…**; **Alt/Option-click** quick-toggles a
 tag in the include set to build "X and Y" fast. There is no per-row exact toggle — *Direct only* in the grid's **View** dropdown replaced it
 (feature 35 §4). The tree only **highlights** rows by state — emerald (included) or struck-through red (excluded, `⦸` icon); a tag's colour
 is a left accent bar on the row plus a tint on its `#`, not a substitute icon, and a **coloured row keeps its own colour when included** —
@@ -522,7 +524,9 @@ minimum similarity defaulting to `SIMILAR_DEFAULT_MIN` 0.8, a plain percentage; 
 serialize/deserialize/describe + tree-move helpers live in `lib/predicate.ts`. **Every service (rule / segmentation /
 shared-mapping) is inline-renameable** via `ServiceNameEditor` (the card, the editor-page header, and the shared-mapping
 accordion all use it). `SegmentEditor` uses the `DateRangePicker` (datetime mode) emitting **NaiveDateTime** strings (no
-timezone, as the backend requires).
+timezone, as the backend requires); templates split levels on `/` and take any other text, the preview showing the display names (tag path on hover when it differs), and an
+Advanced checkbox sets `bind_dir_name`. `lib/segmentation.ts` mirrors the backend rendering; its `serializeBand` drops what a band does not use (block settings
+without a stride), and `configError` blocks Save.
 
 **`grouping/`** (feature 40) — the model page's parts. `GroupBoard` is **the board** (wording per kind in `lib/models.ts:KIND_COPY`): the concept tree (served parents first,
 `lib/models.ts:buildGroupTree`) with per-row cover (the tag payload's cover at the group's path, else the routine's derived one), display name,
@@ -540,7 +544,7 @@ default category, *hold a face once its person is removed*) sit with the scope g
 the picked concept as one draft: prompts, threshold (a `ScoreInput` percentage on the active scorer's scale, `conceptScale`; placeholder = the active scorer's default in force, `useConceptDefaults` from `GET /grouping-models`, with
 **Reset** and a warning when a zero-shot-tuned override outlived the switch to a probe), *exclusive* (when it has children) and the
 `learned` positives / negatives. `NewModelDialog` creates a concepts model with the instance's starter concepts (each its own prompt)
-and, optionally, its primary tree; while the faces are on and no people model exists, it also offers *People* (get-or-create, then renamed). `ModelPicker`, `MlProgress` / `MlStatusChip`. The page puts the board column (settings + scope gates,
+and, optionally, its primary tree; while the faces are on and no people model exists, it also offers *People* (get-or-create, then renamed). `ModelPicker`, `MlProgress`. The page puts the board column (settings + scope gates,
 trees linking to `/tagging/:id`, *New tree*) beside the members grid (`FlatStream` over `useModelPictures`, the shared `PhotoCards` +
 Lightbox); a selection opens the regular `SelectionPanel` in a right `SidePanel`, so tagging / untagging works in place.
 `useGalleryParams.update` off `/` opens the gallery with the patch, so the panel's tag links still lead somewhere.
@@ -557,7 +561,7 @@ scope gates) edits the thresholds, name templates, series-tag removal and the *P
 timeline's primary tree nests by year), `GroupingEditor` adds the timeline levels (ordered chips), *one tag per series* and the
 kinds / minimum days / abroad-only selection, and `PredicateBuilder` the *Country* / *Region* / *City* (`place_*`) Location fields.
 **`faces/`**: `FaceOverlay` + `FaceStatus` (above) and `FacesSection`, the details panel's **Faces**
-section (faces on; *Edit faces* also with no face detected, to draw one): face crops (`OrientedCoverImage` focused on the box) linking to the people model page (`?group=`), face-unknown chips,
+section (faces on; *Edit faces* also with no face detected, to draw one): face crops (`OrientedCoverImage` focused on the box) linking to the people model page (`?group=`), face-unknown chips, the likely people to accept in one click,
 the count of faces nobody is on, and *Edit faces* (opens the Lightbox in faces mode). The *faces* switch is the Settings page's **Faces**
 card (applied at once; off is confirmed, as it deletes the people model).
 
@@ -695,7 +699,7 @@ back-to-{instance}-admin button when a user session exists. `RotateOperatorToken
 without
 leaking into the shared dashboard.
 
-**`common/`** — `ConfirmDialog` (AlertDialog wrapper gating sensitive actions), `Notice` (a boxed message in a form or card), `CopyField` (a read-only value to copy, optionally masked), `InfoPopover` (the (i) button + popover,
+**`common/`** — `AppLink` / `AppNavLink` / `GalleryLink` / `TabLink` (in-app links, §10), `NumberField` / `TextField` (`DraftInput`, §10), `ConfirmDialog` (AlertDialog wrapper gating sensitive actions), `Notice` (a boxed message in a form or card), `CopyField` (a read-only value to copy, optionally masked), `InfoPopover` (the (i) button + popover,
 also behind the admin `FieldInfoPopover`), `ScoreInput` (an ML score threshold edited as a percentage on a `ScoreScale`, the raw
 score stored), `ContactInput` (feature 26 — a `@user:domain`
 contact autocomplete drawn from the user's incoming + outgoing share partners, with a best-effort existence check
@@ -871,6 +875,8 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
 - **Pipeline is async:** tagging-service mutations invalidate `['tagging']`/`['tags']`/`['pictures']` immediately **and again ~1.5 s later** (the
   backend re-evaluates tags in the background, so the converged tags/pictures show up without a manual refresh). Service *state* (enabled/gates) does
   update immediately on refetch; the pipeline list reads service objects fresh from props (keeps only drag order locally) to avoid stale toggles.
+  `useActivity` (mounted once, by the status bar) polls `/activity` every 5 s while tags, metadata or thumbnails wait, 30 s for analysis alone, 60 s otherwise, and
+  refreshes pictures and tags once when a kind of work ends; `invalidatePicturesAndTags` refetches it too, so the indicator follows an edit.
   Navigating the **`TagTree`** (picking a tag) also invalidates `['tags']` so the tree keeps up with background tag changes.
 - **Tag metadata writes are debounced (feature 34 §4.1):** every `tag_metadata` write goes through one queue (`lib/tagMetaQueue.ts`) that coalesces
   per tag (last value wins per field) and flushes as one `PUT /tags/meta` on a 60 s trailing debounce. Unflushed writes are **overlaid** on the served
@@ -949,11 +955,15 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   `OrientedContainImage` paints the checkerboard on the exact image box (so the lightbox keeps a black letterbox around it).
 - **Sensitive actions** (revoke / reject / delete) are gated by `ConfirmDialog`, which also accepts **Enter to confirm**
   regardless of which footer button has focus (Radix defaults focus to Cancel). The single exception is the keyboard
-  trash shortcut: **Delete/⌘·Ctrl+Backspace** on a single selected picture (`TrashShortcut`, mounted by `PhotoGrid`) or
+  trash shortcut: **Delete/⌘·Ctrl+Backspace** on a single selected picture (`GalleryShortcuts`, mounted by `PhotoGrid`) or
   the picture open in the `Lightbox` trashes it directly, skipping the dialog — a deliberate keystroke doesn't need the
   mouse-click confirm gate. Both ignore the keypress while focus is in a text input and no-op on an already-trashed
   picture. On a multi-selection the same shortcut opens the batch trash confirm (`BatchTrashDialog`, shared with the
   multi-selection panel's Trash button) — its dry run still gates the write.
+- **Keyboard shortcuts:** `lib/shortcuts.ts` is the one registry (id, scope, label, keys), read by `useShortcuts({id: handler})`, which binds them while a component is
+  mounted, and by `ShortcutsDialog`, which lists them. Keys match `event.key`, so letters follow the layout; `mod+a` is ⌘ or Ctrl, `g p` a sequence. One window listener
+  skips them while typing, composing, or under an open dialog, menu or popover, and rests the `gallery` scope while a `viewer` one is bound. A handler returning
+  `false` passes the key on. `useSaveShortcut(save, can)` is ⌘/Ctrl+S for a Save button. While the media player shows, F and I are Vidstack's (`MEDIA_KEY_SHORTCUTS`).
 - **Upload flow:** `UploadDialog` (rendered once in `AppShell`) is triggered via `useUploadStore`. The `TopBar` Upload button and the `GalleryPage`
   full-page drag zone both call `openDialog(files?)`. **Files and directories** can be dropped or picked — dropped dirs are walked recursively via the
   `webkitGetAsEntry` filesystem-entries API and the folder picker uses a `webkitdirectory` input; in both cases **hidden files/dirs (dotfiles) are
@@ -1002,11 +1012,17 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   `vite build`) must stay green.
 - shadcn primitives are editable project files under `components/ui/`; custom domain components live in their domain folder. The popup primitives keep themselves on screen: popovers, menus and tooltips get an 8 px collision padding and a viewport-width cap (popovers also cap their height to the space Radix reports), a `left`/`right` popover drops `bottom` on mobile (a side only flips, never shifts horizontally), and dialogs keep a margin and scroll.
 - Elements that browser extensions add to `<body>` (a password manager's save bar) stay usable over open modals (`lib/foreignElements.ts`); a `createPortal` to `<body>` of our own must carry `data-app-portal`, or it counts as one of them.
+- **In-app navigation is a link:** anything that only leads to an in-app address renders `AppLink` (guarded by the unsaved-changes dialog on a plain click), `GalleryLink`
+  (a gallery patch) or `TabLink` (a tab kept in the URL, `useUrlTab`), so ⌘/Ctrl+click, middle click and the context menu open a new tab. `useAppNavigate` is for navigation that
+  follows an action. No button inside a link: a clickable row uses `stretched-link` with its controls at `relative z-[1]`. Exception: ⌘/Ctrl+click selects in the photo grid.
+- **Fields with a fallback value** (a number or text that can't stay empty) use `NumberField` / `TextField` (`common/DraftInput`, over `useDraftText`): the text is free while
+  editing and settles on blur or Enter, so the last character can be deleted.
 - **Number inputs:** use `components/ui/number-input.tsx` (`NumberInput`) — native spin arrows are stripped in `index.css`; this component adds styled
   chevron steppers. Steppers auto-hide when `step="any"` (free-form decimals like GPS lat/lng).
 
 ## 11. Coding guidelines (agents)
 
+- Navigate with links, not `onClick` + `navigate`; add a keyboard shortcut only through `lib/shortcuts.ts` (§9, §10).
 - **Don't start or preview the frontend dev server yourself.** Only check that it builds (`npm run build`). The user can give feedback on frontend
   changes by running the app themselves.
 - Keep code comments short and sparse — see the shared rule in AGENTS.md.

@@ -1,12 +1,12 @@
 import {type ReactNode, useState} from 'react'
 import {TERMS} from '@/lib/terms'
-import {Link} from 'react-router-dom'
+import {AppLink} from '@/components/common/AppLink'
 import {ArrowUpRight, ChevronDown, Plus, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
-import {NumberInput} from '@/components/ui/number-input'
+import {NumberField} from '@/components/common/DraftInput'
 import {CommandGroup, CommandItem} from '@/components/ui/command'
 import {GroupPickerButton} from '@/components/grouping/GroupPicker'
 import {
@@ -218,8 +218,8 @@ function TimelineSelect({select, onChange}: { select: TreeSelect; onChange: (pat
             </div>
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 Events spanning at least
-                <NumberInput min={0} value={select.min_days ?? ''} placeholder="any" className="h-8 w-20 text-xs"
-                             onChange={(e) => onChange({min_days: e.target.value === '' ? undefined : Math.max(0, Math.round(Number(e.target.value)))})}/>
+                <NumberField min={0} integer empty={undefined} value={select.min_days} placeholder="any" className="h-8 w-20 text-xs"
+                             onChange={(min_days) => onChange({min_days})}/>
                 days
             </div>
             <label className="flex items-start gap-2">
@@ -271,7 +271,6 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
         if (next.max == null) delete next.max
         set({faces_per_picture: Object.keys(next).length ? next : undefined})
     }
-    const bound = (v: string) => (v === '' ? undefined : Math.max(0, Math.round(Number(v)) || 0))
     const primary = draft.primary ?? false
     // Becoming primary drops the filters (the server clears them, and the tree gates, too).
     const setBasics = (patch: Partial<GroupingConfig>) => set(patch.primary
@@ -287,7 +286,7 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                 <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">View</h3>
                 {draft.model_id && (
                     <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs">
-                        <Link to={`/models/${draft.model_id}`}>Open smart group <ArrowUpRight className="h-3.5 w-3.5"/></Link>
+                        <AppLink to={`/models/${draft.model_id}`}>Open smart group <ArrowUpRight className="h-3.5 w-3.5"/></AppLink>
                     </Button>
                 )}
             </div>
@@ -307,10 +306,12 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                 <PrimaryLocked locked={primary}>
                     <div className="space-y-1">
                         <Label className="text-xs text-muted-foreground">Minimum group size</Label>
-                        <NumberInput
+                        <NumberField
                             min={1}
+                            integer
+                            empty={1}
                             value={draft.min_group_size ?? 1}
-                            onChange={(e) => set({min_group_size: Math.max(1, Number(e.target.value) || 1)})}
+                            onChange={(min_group_size) => set({min_group_size})}
                             className="h-8 text-xs"
                         />
                         <p className="text-[11px] text-muted-foreground">Smaller groups produce no tag.</p>
@@ -332,11 +333,11 @@ export function GroupingEditor({service, onDraft}: { service: GroupingServiceDet
                         <div className="space-y-1">
                             <Label className="text-xs text-muted-foreground">Faces on the picture</Label>
                             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                <NumberInput min={0} value={faces.min ?? ''} placeholder="any" className="h-8 w-20 text-xs"
-                                             onChange={(e) => setFaces({min: bound(e.target.value)})}/>
+                                <NumberField min={0} integer empty={undefined} value={faces.min} placeholder="any" className="h-8 w-20 text-xs"
+                                             onChange={(min) => setFaces({min})}/>
                                 to
-                                <NumberInput min={0} value={faces.max ?? ''} placeholder="any" className="h-8 w-20 text-xs"
-                                             onChange={(e) => setFaces({max: bound(e.target.value)})}/>
+                                <NumberField min={0} integer empty={undefined} value={faces.max} placeholder="any" className="h-8 w-20 text-xs"
+                                             onChange={(max) => setFaces({max})}/>
                             </div>
                             <p className="text-[11px] text-muted-foreground">E.g. 1 to 1 for a view of portraits. Shows only people on a face.</p>
                         </div>

@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM pictures\n                        WHERE local_user_id = $1 AND last_pipeline_run_at IS NULL)\n                    + (SELECT count(*) FROM pictures\n                        WHERE local_user_id = $1\n                          AND last_pipeline_run_at < (SELECT max(last_invalidated_at) FROM tagging_services\n                                                       WHERE owner_id = $1 AND enabled)) AS \"tagging!\",\n                      (SELECT count(*) FROM pictures\n                        WHERE local_user_id = $1\n                          AND exif_sync_status IN ('pending', 'pending_job_creation')) AS \"metadata_writes!\",\n                      (SELECT count(*) FROM jobs\n                        WHERE owner_id = $1 AND job_type = 'gen_thumbnail'\n                          AND status IN ('pending', 'processing')) AS \"thumbnails!\",\n                      (SELECT count(*) FROM pictures\n                        WHERE local_user_id = $1 AND ml_status = 'pending'\n                          AND deleted_at IS NULL) AS \"analysis!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tagging!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "metadata_writes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "thumbnails!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "analysis!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "107aab4639e8a2523869504ad39c0f12eabe633de771fb4bfd339c435702f980"
+}

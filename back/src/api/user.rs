@@ -1,3 +1,4 @@
+mod activity;
 mod auth;
 mod grouping;
 mod hierarchies;
@@ -58,6 +59,7 @@ pub fn authenticated_routes() -> Router<AppState> {
         .route("/me/password", post(auth::change_password))
         .route("/me/storage", get(users::get_storage))
         .route("/me/starter", get(settings::get_starter).post(settings::edit_starter))
+        .route("/activity", get(activity::activity))
         .route("/ml/status", get(ml::status))
         .route("/grouping-models", get(grouping::list).post(grouping::create))
         .route("/grouping-models/people", get(grouping::people))

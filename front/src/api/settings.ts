@@ -1,5 +1,6 @@
 import {apiClient} from '@/api/client'
 import type {
+    Activity,
     Hemisphere,
     SensitiveDisplayMode,
     StarterPiece,
@@ -18,6 +19,12 @@ export async function getSettings(): Promise<UserSettings> {
 /** The caller's storage quota, usage, and breakdown (feature 22). */
 export async function getStorage(): Promise<StorageInfo> {
     const {data} = await apiClient.get<StorageInfo>('/api/authenticated/me/storage')
+    return data
+}
+
+/** The caller's background work still waiting. */
+export async function getActivity(): Promise<Activity> {
+    const {data} = await apiClient.get<Activity>('/api/authenticated/activity')
     return data
 }
 

@@ -16,7 +16,8 @@ import {Section} from '@/components/photos/detail/Section'
 import {useTaggingMutations, useTaggingServices} from '@/hooks/useTaggingServices'
 import {wakePipeline} from '@/api/pictures'
 import {apiErrorMessage} from '@/api/client'
-import {useUnsavedChanges} from '@/stores/unsavedChanges'
+import {emptyConfig} from '@/lib/segmentation'
+import {useAppNavigate} from '@/hooks/useAppNavigate'
 import type {ServiceType, SharedTagMappingServiceDetail} from '@/lib/types'
 
 export default function TaggingPage() {
@@ -27,9 +28,8 @@ export default function TaggingPage() {
     const [mappingDialogOpen, setMappingDialogOpen] = useState(false)
     const [groupingDialogOpen, setGroupingDialogOpen] = useState(false)
 
-    // Switching service goes through the open editor's unsaved-changes guard.
-    const select = (id: string | null) =>
-        useUnsavedChanges.getState().guard(() => navigate(id ? `/tagging/${id}` : '/tagging'))
+    const go = useAppNavigate()
+    const select = (id: string) => go(`/tagging/${id}`)
 
     const forceRun = useMutation({
         mutationFn: wakePipeline,
@@ -47,7 +47,7 @@ export default function TaggingPage() {
             return
         }
         create.mutate(
-            {service_type, prune_shadowed_manual_tags: true},
+            {service_type, prune_shadowed_manual_tags: true, config: service_type === 'segmentation' ? emptyConfig() : undefined},
             {onSuccess: (svc) => select(svc.id), onError: (err) => toast.error(apiErrorMessage(err))},
         )
     }
@@ -98,7 +98,7 @@ export default function TaggingPage() {
                                 count={pipelineServices.length}
                                 defaultOpen={true}
                             >
-                                <PipelineList services={pipelineServices} selectedId={selectedId ?? null} onSelect={select}/>
+                                <PipelineList services={pipelineServices} selectedId={selectedId ?? null}/>
                             </Section>
                             {mappingServices.length > 0 && (
                                 <Section
@@ -107,7 +107,7 @@ export default function TaggingPage() {
                                     count={mappingServices.length}
                                     defaultOpen={false}
                                 >
-                                    <SharedMappingSection services={mappingServices} selectedId={selectedId ?? null} onSelect={select}/>
+                                    <SharedMappingSection services={mappingServices} selectedId={selectedId ?? null}/>
                                 </Section>
                             )}
                             {all.length === 0 && (
@@ -126,7 +126,6 @@ export default function TaggingPage() {
                     <ServiceEditor
                         key={selected.id}
                         service={selected}
-                        onBack={() => select(null)}
                         onDeleted={() => navigate('/tagging')}
                     />
                 ) : (

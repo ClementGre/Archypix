@@ -448,6 +448,23 @@ breakdown, and the upload preflight.
 
 ---
 
+#### `GET /api/authenticated/activity`
+
+The caller's background work still waiting, for the status bar. Cheap enough to poll: it reads only the rows still waiting.
+
+**Response `200`:**
+
+```ts
+{
+    tagging: number;          // pictures the tagging pipeline has not (re-)evaluated yet
+    metadata_writes: number;  // pictures whose EXIF edit is not in their file yet
+    thumbnails: number;       // live thumbnail jobs
+    analysis: number;         // untrashed pictures awaiting ML analysis (`pending` below)
+}
+```
+
+---
+
 #### `GET /api/authenticated/ml/status`
 
 The caller's untrashed pictures per ML analysis status (feature 40 §5.1, §17) — the "N pictures
@@ -576,6 +593,8 @@ interface PictureFaces {
         person: { person_id: string; slug: string; path: string | null;
                   how: "pin" | "manual" | "auto"; score: number | null } | null;
         drawn: boolean;  // user-drawn (index -1, not eligible, always pinned, no embedding)
+        // the nearest other people, best first, at most 5; [] on a drawn or not-a-person face
+        suggestions: { person_id: string; score: number; likely: boolean }[];  // likely: score ≥ SIM_PLAUSIBLE
     }[];
     face_unknown: { person_id: string; slug: string; path: string | null }[];
 }
@@ -1648,6 +1667,9 @@ interface RuleTaggingRule {
 `SegmentationConfig` is the band-list config documented in
 `doc/features/20_calendar_segmentation.md §3` (an ordered, flat list of bands, each rendering a
 `captured_at`-derived tag under a single `root_tag`; first covering band wins).
+Template levels are separated by `/`; a level's text becomes the tag's `display_name` when it differs from
+the label, and its `webdav_dir_name` with `bind_dir_name: true` (default `false`, then omitted). Names the
+user set are kept (34 §5.1).
 
 The **`ServiceConfig`** accepted by create / `PUT …/config` is the type-specific payload, validated
 against the service's `service_type`:
@@ -1683,8 +1705,8 @@ interface GroupingConfig {
 }
 ```
 
-`min_face_size` ignores the faces whose size, √(w · h) of the normalised box, is below it, unless the
-user placed someone on them (tag or pin); members, `unmatched` and `faces_per_picture` read what is
+`min_face_size` ignores the faces whose size, √(w · h) of the normalised box, is below it, pinned
+and drawn ones included (a person tagged but on no known face counts); members, `unmatched` and `faces_per_picture` read what is
 left (feature 44). On a primary tree it is a `400`, not cleared: a view turned primary must drop it in
 the same save, and so must a model's first tree.
 

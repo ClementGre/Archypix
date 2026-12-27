@@ -1,6 +1,7 @@
 import {FolderTree, Inbox, Send, Tag} from 'lucide-react'
 import {TERMS} from '@/lib/terms'
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs'
+import {TabLink} from '@/components/common/AppLink'
+import {Tabs, TabsContent, TabsList} from '@/components/ui/tabs'
 import {TagTree} from '@/components/tags/TagTree'
 import {IncomingSharesList} from '@/components/shares/IncomingSharesList'
 import {OutgoingSharesList} from '@/components/shares/OutgoingSharesList'
@@ -15,7 +16,7 @@ const TABS: { value: LeftPanelTab; label: string; icon: typeof Tag }[] = [
 ]
 
 export function LeftPanel() {
-    const {params, update} = useGalleryParams()
+    const {params, update, hrefFor} = useGalleryParams()
 
     return (
         <Tabs
@@ -25,10 +26,10 @@ export function LeftPanel() {
         >
                 <TabsList className="grid w-full grid-cols-4 rounded-none border-b border-border bg-transparent px-1 pb-0 pt-1" data-tour="left-tabs">
                     {TABS.map(({value, label, icon: Icon}) => (
-                        <TabsTrigger key={value} value={value} title={label} aria-label={label}
-                                     className="relative h-full rounded-b-none px-0 data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-primary after:opacity-0 after:transition-opacity data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:after:opacity-100">
+                        <TabLink key={value} value={value} to={hrefFor({panel: value})} title={label} aria-label={label}
+                                 className="relative h-full rounded-b-none px-0 data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-primary after:opacity-0 after:transition-opacity data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:after:opacity-100">
                             <Icon className="h-4 w-4"/>
-                        </TabsTrigger>
+                        </TabLink>
                     ))}
                 </TabsList>
 

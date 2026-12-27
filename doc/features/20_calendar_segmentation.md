@@ -37,18 +37,18 @@ mechanism expresses both *subdivision* and *override*:
 - A band whose template is `{year}` produces one bucket per year.
 - A higher-precedence band over `[2015-08, 2016-08)` with a literal template `School_year_15_16`
   **replaces** the year tag for those pictures (it wins first).
-- A higher-precedence band over `[2015, 2016)` with template `{year}.{month}` **subdivides** 2015
+- A higher-precedence band over `[2015, 2016)` with template `{year}/{month}` **subdivides** 2015
   deeper (its full path is `{year}`-prefixed).
 
 There is **no recursive/child band structure** — bands are flat and each carries its *full* path
 template. The editor *displays* a band B indented under band A when B's range ⊆ A's range and B's
-template is a segment-prefix of A's (§12), but that is presentation only; the data model is a flat
+template is a level-prefix of A's (§12), but that is presentation only; the data model is a flat
 list.
 
 ### 2.1 Core invariant
 
 **A picture receives at most one segment tag from a given segmentation service** — the single leaf of
-the winning band's rendered path. A multi-level template (`{year}.{month}`) stores only the deepest
+the winning band's rendered path. A multi-level template (`{year}/{month}`) stores only the deepest
 label (`root.2024.August`); the `root.2024` ancestor is virtual (per the §1 tag model), not a second
 segment. Bands may overlap *in the authored config* (that is how overrides work), but resolution
 always collapses to one band, so the **effective** segmentation never overlaps.
@@ -63,6 +63,7 @@ interface SegmentationConfig {
   root_tag: string;            // ltree wire-form; every band's path hangs under this. Not under SharedToMe.
   hemisphere?: "north" | "south"; // default "north" — only affects {season} names
   catch_all: CatchAll | null;  // opt-in; null ⇒ a picture matching no band gets no segment tag
+  bind_dir_name?: boolean;     // default false (omitted) — the levels' text also names the WebDAV directories (§4.2)
   bands: Band[];               // ordered; array index 0 = highest precedence
 }
 
@@ -75,7 +76,7 @@ interface Band {
   from: string | null;         // "YYYY-MM-DD" (NaiveDate); null = −∞. Range is half-open [from, to).
   to:   string | null;         // null = +∞
   enabled?: boolean;           // default true; false ⇒ the band is skipped in resolution (kept for re-enabling)
-  template: string;            // placeholders + literals; "." separates subtag levels (§4)
+  template: string;            // placeholders + literals; "/" separates subtag levels (§4)
   parts?: Record<string, PartConfig>; // keyed by placeholder name present in `template` (§5)
   offset?: Offset;             // clock shift applied before projecting placeholders (§6); default none
 }
@@ -108,20 +109,22 @@ interface Offset {             // any subset; usually a single component. Subtra
 ## 4. Template grammar
 
 A template renders a picture's tag path **relative to `root_tag`**. It is a sequence of literal text
-and `{placeholder}` references, with `.` as the **subtag-level separator**:
+and `{placeholder}` references, with `/` as the **subtag-level separator**:
 
 - `{year}` → one level: `2024`
-- `{year}.{month}` → two levels: `2024.August`
+- `{year}/{month}` → two levels: `2024.August`
 - `Q{quarter}_{year}` → one level: `Q3_2024`
 - `School_year_15_16` (no placeholder) → one fixed level: a single bucket over the band's whole range
 
 Rules:
 
-- Each dot-separated segment of the template must contain **at least one placeholder or one
-  alphanumeric literal character** (no empty levels).
-- After substitution, each level is **sanitized to a valid ltree label** `[A-Za-z0-9_]`: every run of
+- Literals are free text: emojis, dashes, spaces, accents, dots. Only control characters are refused.
+- Each level must contain **at least one placeholder or one Latin letter or digit** (accented or not), so that
+  its label is not empty. An empty level (`//`, a leading or trailing `/`) is an error.
+- After substitution, each level is **sanitized to a valid ltree label** `[A-Za-z0-9_]`: accents are
+  folded (`Été` → `Ete`, `TagPath::slugify_name`, as for people names), every run of
   disallowed characters becomes a single `_`, and leading/trailing `_` are trimmed (`"Summer 2024"` →
-  `Summer_2024`). Literal `.` cannot appear inside a level — dots are always structural.
+  `Summer_2024`, `"🌲 2024"` → `2024`). The text itself becomes the tag's name (§4.2).
 - The full stored tag is `root_tag` + `.` + the rendered path. Only the deepest label is stored
   (§2.1).
 
@@ -149,7 +152,7 @@ band.
 - Numeric-only fields (`year`, `iso_year`, `quarter`, `month`, `week`, `day`) reject `numeric: false`
   / `abbrev` (validation, §9). Named fields still accept `numeric: true` to render the underlying number.
 - `week` is the ISO week; pair it with **`iso_year`**, not `year`, since ISO week 1 of a year can fall
-  in the previous calendar year (`{iso_year}.W{week}` → `2024.W52` correctly, where `{year}.{week}`
+  in the previous calendar year (`{iso_year}/W{week}` → `2024.W52` correctly, where `{year}/{week}`
   could read `2025.W52`). `{year}` remains the plain calendar year for every non-week template.
 - `mm / mmm / mmmm / YYYY`-style forms all come from `PartFormat`:
 
@@ -162,6 +165,17 @@ band.
 | `mmmm` August | month: `{ numeric: false }`                |
 | `august`      | month: `{ numeric: false, case: "lower" }` |
 
+### 4.2 Names
+
+A level is rendered once, as text; its label is the slug of that text. When the two differ (outer spaces
+aside), the text is the tag's `display_name`, and with `bind_dir_name` also its `webdav_dir_name`:
+`🌲 {year}/{month} – trips` gives `2024` named *🌲 2024* and `2024.6_trips` named *6 – trips*. Every level
+is named, not only the stored leaf; `catch_all` is a label and has no other name. A text over 128
+characters is cut.
+
+`resolve` stays pure: it returns the names with the tag, and the pipeline writes them after each batch.
+How they follow the config and leave the user's own names alone: 34 §5.1.
+
 ---
 
 ## 5. Placeholder configuration (`parts`)
@@ -172,7 +186,7 @@ Placeholders without an entry use defaults.
 ### 5.1 Grouping key
 
 The **set of placeholders present** is the partition key. `{month}` alone yields 12 buckets ever (all
-Augusts together, regardless of year); `{year}.{month}` yields month-within-year. There is no `unit`
+Augusts together, regardless of year); `{year}/{month}` yields month-within-year. There is no `unit`
 field — the template fully specifies granularity, depth, grouping, and names.
 
 ### 5.2 `stride`
@@ -246,7 +260,7 @@ For a picture with `captured_at = t` (a `NaiveDateTime`):
    whose `[from, to)` contains `t`. (Open ends are unbounded.)
 3. If none match: assign `root_tag.<catch_all.name>` iff `catch_all` is set; otherwise no tag.
 4. For the winning band, render its template: for each placeholder, project `t − offset`, apply
-   `stride`, format the value; join levels with `.`; sanitize each level (§4).
+   `stride`, format the value; join levels with `.`; sanitize each level (§4). The level texts go with it (§4.2).
 5. The stored tag is `root_tag` + `.` + the rendered path (a single `source = segment` leaf).
 
 This yields **at most one** tag per picture, structurally enforcing §2.1. It is a pure function of
@@ -266,7 +280,7 @@ exists only once a picture lands in it, so empty-bucket suppression needs no con
     { "from": "2015-08-01", "to": "2016-08-01", "template": "School_year_15_16" },
     { "from": "2020-01-01", "to": null, "template": "{season}_{year}",
       "parts": { "season": { "format": { "abbrev": false } } } },
-    { "from": "2015-01-01", "to": "2016-01-01", "template": "{year}.{month}",
+    { "from": "2015-01-01", "to": "2016-01-01", "template": "{year}/{month}",
       "parts": { "month": { "format": { "numeric": false } } } },
     { "from": "2000-01-01", "to": "2020-01-01", "template": "{year}" },
     { "from": null, "to": "2000-01-01", "template": "{year}s",
@@ -293,9 +307,10 @@ school-year override sits above the subdivision, so Aug 2015–Jul 2016 captures
 
 - `root_tag` and `catch_all.name` are valid ltree labels/paths, not under `SharedToMe`.
 - For every band: `from < to` when both are set; each `{placeholder}` is in the catalog (§4.1); every
-  `parts` key appears in `template`; each dot-segment of `template` is non-empty (§4).
+  `parts` key appears in `template`; each level of `template` has a label (§4).
 - `PartFormat`: `numeric: false` / `abbrev` only on named fields; `pad`/`stride ≥ 1`/`offset`
   components are non-negative; `range_sep`/`inclusive_end` only meaningful with a strided field.
+  `range_sep` holds no `/` nor control character (`2020–2025` is fine).
 - **Lint (warn, not reject)** — surfaced in the editor, not fatal:
     - two bands at the same precedence rank with overlapping ranges that aren't an override/subdivision
       relationship (ambiguous);
@@ -492,7 +507,7 @@ moment a boundary depends on the population, it belongs to the clustering servic
 
 That service is now the feature 40 **timeline** model (§7.3): zones, gap-segmented events and
 recurring series, projected by `grouping` trees. Its group names **reuse this template grammar**
-(`domain::segmentation::NameTemplate`): one label (no `.`), the §4.1 placeholders over the group's
+(`domain::segmentation::NameTemplate`): one label (`/` and `.` are literals there, slugged like any other, accents not folded), the §4.1 placeholders over the group's
 start (`month`, `week`, `day` zero-padded to two digits) plus the text placeholders `{place}`,
 `{country}`, `{region}` (`{place}_{year}_{month}` → `Rome_2024_05`).
 
@@ -508,3 +523,13 @@ start (`month`, `week`, `day` zero-padded to two digits) plus the text placehold
   mapping). Their **storage** moves into `tagging_services.config` and `shared_tag_mapping` becomes
   one-service-per-share (§10), but what they assign is unchanged.
 - The tag storage model (per-source rows, virtual ancestors, `source = segment`).
+
+---
+
+## 15. Work breakdown
+
+1. [x] The calendar model, the unified service config and its migration (§3 to §12).
+2. [x] `/` as the level separator, free-text literals and level names (§4, §4.2), `bind_dir_name`.
+   Migration `0045` rewrites the stored templates to the same tags (`.` → `/`, a literal `/` → `-`) and
+   re-runs the calendars that have names to give; an accented literal
+   gets its folded label then (`Ete_2024`, was `t_2024`).

@@ -996,3 +996,36 @@ async fn a_file_that_is_not_the_one_hashed_is_noticed(db: PgPool) {
     let regenerated = jobs::enqueue_thumbnail_job(&db, alice, pic, false, None).await.unwrap();
     assert!(!jobs::read_other_bytes(&regenerated, pic, "AA", "bb"));
 }
+
+/// `GET /activity`: the caller's waiting work only, each count leaving once its work is done.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn activity_counts_the_waiting_work_of_one_user(db: PgPool) {
+    use archypix_back::repository::activity::{Activity, ActivityRepository};
+    let user = common::seed_user_bare(&db).await;
+    let other = common::seed_user(&db, "other", "password").await;
+    let picture = common::seed_picture(&db, user).await;
+    common::seed_picture(&db, other).await;
+    let counts = || async { ActivityRepository::counts(&db, user).await.unwrap() };
+    let run = |sql: &'static str| {
+        let db = db.clone();
+        async move { sqlx::query(sql).bind(user).execute(&db).await.unwrap() }
+    };
+    let analysis = counts().await.analysis;
+    let of = |tagging, metadata_writes, thumbnails| Activity { tagging, metadata_writes, thumbnails, analysis };
+
+    assert_eq!(counts().await.tagging, 1, "never run");
+    common::run_pipeline(&db, user).await;
+    run("UPDATE pictures SET exif_sync_status = 'synced' WHERE local_user_id = $1").await;
+    assert_eq!(counts().await, of(0, 0, 0));
+
+    run("INSERT INTO tagging_services (owner_id, service_type) VALUES ($1, 'rule')").await;
+    assert_eq!(counts().await.tagging, 1, "a service changed since");
+    run("UPDATE tagging_services SET enabled = false WHERE owner_id = $1").await;
+    run("UPDATE pictures SET exif_sync_status = 'pending_job_creation' WHERE local_user_id = $1").await;
+    run("INSERT INTO jobs (owner_id, job_type) VALUES ($1, 'gen_thumbnail'), ($1, 'ml_analyze')").await;
+    assert_eq!(counts().await, of(0, 1, 1));
+    run("UPDATE jobs SET status = 'completed' WHERE owner_id = $1").await;
+    sqlx::query("UPDATE pictures SET ml_status = 'analyzed' WHERE id = $1").bind(picture).execute(&db).await.unwrap();
+    assert_eq!(counts().await.thumbnails, 0);
+    assert_eq!(counts().await.analysis, 0);
+}

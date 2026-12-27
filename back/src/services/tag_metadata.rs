@@ -6,16 +6,18 @@
 
 use crate::domain::tag::{TagPath, TagSource};
 use crate::domain::tag_metadata::{
-    SharedTagMeta, TagMetadata, TagMetadataPatch, validate_display_name, validate_metadata_path,
+    LevelName, SharedTagMeta, TagMetadata, TagMetadataPatch, validate_display_name,
+    validate_metadata_path,
 };
 use crate::infra::redis::{Cache, RedisKey, cache_get_json, cache_set_json_ex};
 use crate::repository::picture::{PictureDisplay, PictureRepository};
 use crate::repository::tag::{TagCounts, TagRepository};
 use crate::repository::tag_metadata::TagMetadataRepository;
 use archypix_common::error::{AppError, map_sqlx_error};
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 /// The tag tree is *already* eventually consistent — the pipeline is async, so users experience
@@ -397,16 +399,24 @@ pub async fn upsert(
                 crate::services::grouping::face_focus(&mut *tx, user_id, &tag, picture).await?;
         }
     }
-    let (writes, pruned): (Vec<_>, Vec<_>) = merged
-        .into_values()
-        .partition(|m| !m.is_all_default());
-    let prunes: Vec<String> = pruned.into_iter().map(|m| m.tag_path).collect();
-
-    TagMetadataRepository::delete_many(&mut *tx, user_id, &prunes).await?;
-    TagMetadataRepository::upsert_many(&mut *tx, user_id, &writes).await?;
+    let writes = store(&mut tx, user_id, merged.into_values()).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
 
     bust_cache(cache, user_id).await;
+    Ok(writes)
+}
+
+/// Write whole rows, deleting the all-default ones; the written ones are returned.
+async fn store(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    rows: impl IntoIterator<Item = TagMetadata>,
+) -> Result<Vec<TagMetadata>, AppError> {
+    let (writes, pruned): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(|m| !m.is_all_default());
+    let prunes: Vec<String> = pruned.into_iter().map(|m| m.tag_path).collect();
+    TagMetadataRepository::delete_many(&mut *conn, user_id, &prunes).await?;
+    TagMetadataRepository::upsert_many(&mut *conn, user_id, &writes).await?;
     Ok(writes)
 }
 
@@ -440,12 +450,49 @@ pub async fn modify(
         .pop()
         .unwrap_or_else(|| TagMetadata::new(path.to_string()));
     f(&mut row);
-    if row.is_all_default() {
-        TagMetadataRepository::delete_many(&mut *conn, user_id, &[row.tag_path]).await?;
-    } else {
-        TagMetadataRepository::upsert_many(&mut *conn, user_id, &[row]).await?;
-    }
+    row.forget_unused_name();
+    store(conn, user_id, [row]).await?;
     Ok(())
+}
+
+/// Name the tags calendars assign (§5.1); `at` as in [`TagMetadata::name_level`]. One read, and no
+/// write when nothing changes. The caller busts the cache.
+#[tracing::instrument(skip(db, levels), fields(user_id = %user_id, count = levels.len()))]
+pub async fn name_levels(
+    db: &PgPool,
+    user_id: Uuid,
+    levels: &BTreeSet<LevelName>,
+    at: NaiveDateTime,
+) -> Result<(), AppError> {
+    let changed = |stored: Vec<TagMetadata>| -> Vec<TagMetadata> {
+        let stored: HashMap<String, TagMetadata> =
+            stored.into_iter().map(|m| (m.tag_path.clone(), m)).collect();
+        let or_new = |path: &str| {
+            let row = stored.get(path).cloned();
+            row.unwrap_or_else(|| TagMetadata::new(path.to_string()))
+        };
+        let mut named: BTreeMap<&str, TagMetadata> = BTreeMap::new();
+        for level in levels {
+            named
+                .entry(&level.path)
+                .or_insert_with(|| or_new(&level.path))
+                .name_level(level, at);
+        }
+        named
+            .into_values()
+            .filter(|m| *m != or_new(&m.tag_path))
+            .collect()
+    };
+    let mut paths: Vec<String> = levels.iter().map(|l| l.path.clone()).collect();
+    paths.dedup();
+    if changed(TagMetadataRepository::find_many(db, user_id, &paths).await?).is_empty() {
+        return Ok(());
+    }
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    TagMetadataRepository::lock_paths(&mut *tx, user_id, &paths).await?;
+    let stored = TagMetadataRepository::find_many(&mut *tx, user_id, &paths).await?;
+    store(&mut tx, user_id, changed(stored)).await?;
+    tx.commit().await.map_err(map_sqlx_error)
 }
 
 /// Move a path's metadata (subtree) to `new`, which no tag owns yet: a row already there is stale

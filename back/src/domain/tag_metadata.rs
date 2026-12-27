@@ -168,6 +168,27 @@ pub struct TagMetadata {
     /// Children rows show a cover thumbnail in the tag sidebar.
     #[serde(default)]
     pub children_thumbnails: bool,
+    /// The name a calendar gave the tag (§5.1): a field equal to it is generated, any other is the
+    /// user's. Internal, never on the wire.
+    #[serde(skip)]
+    pub generated: Option<Generated>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Generated {
+    pub name: String,
+    /// The calendars' generation it comes from ([`TagMetadata::name_level`]).
+    pub at: NaiveDateTime,
+}
+
+/// What a calendar calls one level of a tag it assigns (feature 20 §4.2).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LevelName {
+    pub path: String,
+    /// `None` when the label already says it.
+    pub name: Option<String>,
+    /// Also name the WebDAV directory.
+    pub bind_dir: bool,
 }
 
 impl TagMetadata {
@@ -183,6 +204,39 @@ impl TagMetadata {
     pub fn is_all_default(&self) -> bool {
         let d = Self::new(self.tag_path.clone());
         *self == d
+    }
+
+    /// Give the tag its calendar name (§5.1), leaving the user's own names alone. `at` is when the
+    /// calendars last changed: a name of an older generation is replaced, within one the smallest
+    /// text wins whatever the order, and a run on an outdated config changes nothing.
+    pub fn name_level(&mut self, level: &LevelName, at: NaiveDateTime) {
+        if self.generated.as_ref().is_some_and(|g| g.at > at) {
+            return;
+        }
+        let old = self.generated.take();
+        let current = old.as_ref().filter(|g| g.at == at).map(|g| g.name.clone());
+        let ours = |field: &Option<String>| {
+            old.as_ref().is_some_and(|g| field.as_ref() == Some(&g.name))
+        };
+        let bind = level.bind_dir || (current.is_some() && ours(&self.webdav_dir_name));
+        let name = current.into_iter().chain(level.name.clone()).min();
+        if self.display_name.is_none() || ours(&self.display_name) {
+            self.display_name = name.clone();
+        }
+        if self.webdav_dir_name.is_none() || ours(&self.webdav_dir_name) {
+            self.webdav_dir_name = name
+                .clone()
+                .filter(|n| bind && validate_webdav_dir_name(n).is_ok());
+        }
+        self.generated = name.map(|name| Generated { name, at });
+        self.forget_unused_name();
+    }
+
+    /// A generated name no field carries any more is dropped.
+    pub fn forget_unused_name(&mut self) {
+        let (display, dir) = (&self.display_name, &self.webdav_dir_name);
+        self.generated
+            .take_if(|g| display.as_ref() != Some(&g.name) && dir.as_ref() != Some(&g.name));
     }
 
     /// A people tree level's view (feature 40 §19): each field set only while still at its default;
@@ -389,6 +443,7 @@ impl TagMetadataPatch {
                 return Err("date_from must not be after date_to".to_string());
             }
         }
+        base.forget_unused_name();
         Ok(base)
     }
 }
@@ -656,5 +711,73 @@ mod tests {
             serde_json::from_value::<Grouping>(serde_json::json!({"capturedAt": {"kind": "year"}}))
                 .is_err()
         );
+    }
+
+    // ── calendar names (§5.1) ─────────────────────────────────────────────────
+
+    fn level(name: Option<&str>, bind_dir: bool) -> LevelName {
+        LevelName {
+            path: "Y.2024".into(),
+            name: name.map(str::to_string),
+            bind_dir,
+        }
+    }
+
+    fn at(day: u32) -> NaiveDateTime {
+        format!("2026-01-{day:02}T00:00:00").parse().unwrap()
+    }
+
+    /// `(display_name, webdav_dir_name)` after these levels, in order.
+    fn names(m: &TagMetadata) -> (Option<&str>, Option<&str>) {
+        (m.display_name.as_deref(), m.webdav_dir_name.as_deref())
+    }
+
+    #[test]
+    fn calendar_names_follow_their_calendar() {
+        let mut m = TagMetadata::new("Y.2024".into());
+        m.name_level(&level(Some("🌲 2024"), true), at(1));
+        assert_eq!(names(&m), (Some("🌲 2024"), Some("🌲 2024")));
+        m.name_level(&level(Some("2024 !"), false), at(2));
+        assert_eq!(names(&m), (Some("2024 !"), None), "new text, unbound");
+        m.name_level(&level(Some("🌲 2024"), true), at(1));
+        assert_eq!(names(&m), (Some("2024 !"), None), "an outdated run");
+        m.name_level(&level(None, true), at(3));
+        assert!(m.is_all_default(), "the label says it");
+    }
+
+    #[test]
+    fn calendar_names_do_not_depend_on_the_order() {
+        let given = [
+            level(Some("2024!"), false),
+            level(Some("2024?"), true),
+            level(None, false),
+        ];
+        let end = |order: [usize; 5]| {
+            let mut m = TagMetadata::new("Y.2024".into());
+            m.name_level(&level(Some("0ld"), true), at(1));
+            order.iter().for_each(|i| m.name_level(&given[*i], at(2)));
+            m
+        };
+        let first = end([0, 1, 2, 0, 1]);
+        assert_eq!(names(&first), (Some("2024!"), Some("2024!")));
+        for order in [[1, 0, 2, 1, 1], [2, 1, 0, 2, 2], [1, 2, 0, 1, 0]] {
+            assert_eq!(end(order), first, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn calendar_names_leave_the_users_own() {
+        let mut m = TagMetadata {
+            display_name: Some("Best year".into()),
+            ..TagMetadata::new("Y.2024".into())
+        };
+        m.name_level(&level(Some("🌲 2024"), true), at(1));
+        assert_eq!(names(&m), (Some("Best year"), Some("🌲 2024")));
+        let mut m = patch(serde_json::json!({ "tag_path": "Y.2024", "webdav_dir_name": "Mine" }))
+            .apply(m)
+            .unwrap();
+        assert_eq!(m.generated, None);
+        m.name_level(&level(Some("🌳 2024"), false), at(2));
+        assert_eq!(names(&m), (Some("Best year"), Some("Mine")));
     }
 }

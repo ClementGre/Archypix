@@ -4,6 +4,7 @@
 import {useState} from 'react'
 import {AlertTriangle, Loader2, RotateCcw, Save, Sparkles} from 'lucide-react'
 import {toast} from 'sonner'
+import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
@@ -62,6 +63,8 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
                 onError: (e) => toast.error(apiErrorMessage(e)),
             },
         )
+
+    useSaveShortcut(save, dirty && !updateGroup.isPending)
 
     return (
         <div className="space-y-3 rounded-lg border p-3 text-sm">

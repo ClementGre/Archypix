@@ -24,7 +24,7 @@ mode, the model's board and federation see every face, as today.
 That is √(face area ÷ picture area): the share of the picture the face takes, as a length. A face of
 size 0.12 covers 0.12² ≈ 1.4 % of the picture.
 
-- **Everything needed is stored:** `ml_faces.bbox`. No migration, no ML re-run, no `width` / `height`
+- **Everything needed is stored:** `ml_faces.bbox`, `user_faces.bbox` for drawn faces. No migration, no ML re-run, no `width` / `height`
   (nullable on received rows, and not the analysed frame of a video).
 - **Rotation:** swapping `w` and `h` changes nothing, so the raw-pixel frame needs no orientation.
 - **Portrait / landscape:** a crop turned 90° gives the same value. A fraction of the picture's height
@@ -62,26 +62,24 @@ equals the stored one, else *Custom*.
 
 One rule, everywhere:
 
-> With a minimum `m`, a face **smaller than `m` on which the user placed nobody** is ignored, as if it
-> were not on the picture.
-
-"The user placed" means a person pin, or a person from a manual tag (`how = pin | manual`). `hold` is
-not a placement.
+> With a minimum `m`, a face **smaller than `m`** is ignored, as if it were not on the picture, whoever
+> placed the person on it.
 
 | Case | Result |
 |:-----|:-------|
-| automatic person, face ≥ `m` | counts |
-| automatic person, face < `m` | does not count |
-| manually tagged, pinned or confirmed person | **always counts**, whatever the size |
-| face unknown, or a drawn face | counts: both are user decisions (a drawn box's size is not read) |
+| person on a face ≥ `m` | counts |
+| person on a face < `m`, recognised, tagged under the main view or pinned | does not count |
+| drawn face | same rule, on the drawn box |
+| face unknown (tagged, on no known face) | counts: there is no size to test |
 | several faces | each is tested alone: a small Bob goes, a large Alice stays. The solver places a person at most once per picture, on one face; that face is the one tested, so a mirror reflection is not searched for a bigger one |
 | unnamed person (`Person_N`) | same rule |
 | `NOT` in a rule | `not (Alice ≥ m)` matches when Alice is absent **or only small**. As today, missing people data makes the leaf false, so its `not` is true |
 | received picture | same rule on the recipient's own model and threshold. An owner's identity hint gives an automatic placement, so it is filtered. Tags arriving by share are not |
 
-**Why a user decision wins.** The user already said this person matters on this picture. One rule in
-every view and rule gives one answer, and a way to keep an exception: tag the person under the main
-view, or name the face in faces mode.
+**Why a user decision is not an exception.** A tag under the main view or a pin says *who* is on the
+picture, not that they matter in every view. The first version exempted them: in a library whose faces
+were named by hand, the filter then kept most small faces. To keep an exception in one view, tag the
+picture under that view's root.
 
 ## 4. Grouping trees
 
@@ -94,7 +92,7 @@ view, or name the face in faces mode.
 
 - **Members, `unmatched` and `faces_per_picture` all read the reduced face list.** A picture with only
   tiny strangers does not get the view's bucket, and a portrait with a tiny passer-by still has one
-  face. A small automatic Alice next to a large unknown face gives the bucket.
+  face. A small Alice next to a large unknown face gives the bucket.
 - **Independent per tree.** A view reads the model, not another tree's tags. A service that should
   follow a view's minimum gates on that view's tag (`requires: [Portraits_of.Alice]`).
 - **Concepts and timeline trees** have no faces: the field is a `400`, as for the other people options
@@ -102,11 +100,11 @@ view, or name the face in faces mode.
 
 **No flapping.** The solver never reads the minimum, so `derived_members`, prototypes and the
 pipeline ↔ routine handshake are unaffected. Projection stays a pure function of the solution and the
-config. Tagging a small Alice under the primary (tag, WebDAV drag, faces mode) makes her appear in the
-views; removing that tag is a rejection, as today, and she leaves them.
+config. Tagging a small Alice under the primary (tag, WebDAV drag, faces mode) leaves the views as they
+are.
 
 **Unchanged:** `member_count`, the board grids, `min_group_size`, derived covers and suggestions
-describe the model. Raising a view's minimum removes automatic tags of that view only: its WebDAV
+describe the model. Raising a view's minimum removes grouping tags of that view only: its WebDAV
 folders and the shares on its tag follow, as with any projection change.
 
 ### 4.1 Primary trees
@@ -120,8 +118,8 @@ folders and the shares on its tag follow, as with any projection change.
   first people tree created with a minimum and no explicit `primary` is a `400` too.
 - **To filter what others see,** make a view with a minimum and share or gate on that one.
 
-**Later, if asked for:** the primary could take a minimum provided hand-placed people stay pinned in
-it, which §3 already guarantees. It is left out because automatic tags would then come and go beside
+**Later, if asked for:** the primary could take a minimum provided hand-placed people stay in it, an
+exception §3 does not make. It is left out because automatic tags would then come and go beside
 manual ones under the same root, which is hard to read.
 
 ## 5. Rules
@@ -143,12 +141,12 @@ not tags (13 §2.5). They take the same optional key:
 ## 6. Backend
 
 - **Size:** `Face::size(&self) -> f64` in `domain::grouping::people`.
-- **Solution:** `FaceSolution` keeps one entry per eligible, unflagged face (id, size, placed by the
-  user, free, held). `eligible`, `free_eligible` and `pool` become methods over it.
+- **Solution:** `FaceSolution` keeps one entry per eligible, unflagged face (id, size, free,
+  held), and `sizes`, the size of the face each member is on (drawn ones included). `eligible`, `free_eligible` and `pool` become methods over it.
 - **One filter:** `Solution::without_small_faces(min)` returns the solution with ignored faces and their
-  automatic members removed. `BatchModels::project` applies it first; the rest of `project` is
-  unchanged. An automatic member is always on an eligible face, so the entries hold every size needed.
-- **Rules:** `PeopleFacts.persons` entries gain `size: Option<f64>` (`None`: the user placed them, always
+  members removed. `BatchModels::project` applies it first; the rest of `project` is
+  unchanged. A pin may be on an ineligible face, so `sizes` does not come from the entries.
+- **Rules:** `PeopleFacts.persons` entries gain `size: Option<f64>` (`None`: on no known face, always
   counts). `Predicate::Person` becomes `{ id, min_face_size }`, and `PeopleCount` gains the field.
 - **Validation:** one shared `parse_min_face_size`: a finite number in (0, 1], else `400`. *Any size* is
   the absent key, never 0. The primary check (§4.1) sits in `validate_tree`, after `primary` resolves
@@ -169,7 +167,7 @@ One control, `components/grouping/FaceSizeSelect.tsx`, `{value?: number, onChang
 - a `Select` with *Any size*, the three presets and *Custom…*; *Custom* shows the existing `ScoreInput`
   (`scale="linear"`), starting from the last preset;
 - in the full layout, a small 3:2 frame with a square of the chosen size (pure CSS), and the hint:
-  *Smaller faces are ignored, unless you tagged the person yourself.* Below 4 %: *Faces this small are
+  *Smaller faces are ignored, including the ones you named yourself.* Below 4 %: *Faces this small are
   rarely recognised anyway.*
 - `FACE_SIZE_PRESETS` and `faceSizeLabel(value)` in `lib/faces.ts`.
 
@@ -227,6 +225,7 @@ Backend:
 4. [x] B4 — documentation (§11).
 5. [ ] B5 — check the presets on real pictures (the sizes of a real library's `ml_faces` against what
    the eye says); adjust the constants in `lib/faces.ts` and §2.1.
+6. [x] B6 — the minimum applies to every face with a known box, whoever placed the person (§3).
 
 Frontend (F2 needs B2 deployed, F3 needs B3: older backends refuse the key):
 

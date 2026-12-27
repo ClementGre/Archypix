@@ -8,6 +8,7 @@
 // here, so the menu only surfaces the active one with a one-click clear.
 
 import {ArrowUpDown, X} from 'lucide-react'
+import {NumberField} from '@/components/common/DraftInput'
 import {Button} from '@/components/ui/button'
 import {
     DropdownMenu,
@@ -129,17 +130,15 @@ export function SortMenu() {
                                     <label htmlFor="prefix-chars" className="text-[11px] text-muted-foreground">
                                         First
                                     </label>
-                                    <input
+                                    <NumberField
                                         id="prefix-chars"
-                                        type="number"
                                         min={1}
                                         max={16}
+                                        integer
+                                        empty={1}
                                         value={grouping.chars}
-                                        onChange={(e) => {
-                                            const n = Math.min(16, Math.max(1, Number(e.target.value) || 1))
-                                            setGrouping({kind: 'prefix', chars: n})
-                                        }}
-                                        className="h-6 w-14 rounded border bg-background px-1 text-xs"
+                                        onChange={(chars) => setGrouping({kind: 'prefix', chars})}
+                                        className="h-7 w-20"
                                     />
                                     <span className="text-[11px] text-muted-foreground">chars</span>
                                 </div>

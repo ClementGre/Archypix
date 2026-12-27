@@ -642,6 +642,8 @@ export interface SegmentationConfig {
     catch_all: CatchAll | null
     /** Ordered; index 0 = highest precedence. */
     bands: SegmentationBand[]
+    /** The rendered display names also name the WebDAV folders; absent = off. */
+    bind_dir_name?: boolean
 }
 
 // ---------- Service detail responses (tagged union on service_type) ----------
@@ -856,11 +858,21 @@ export interface FaceView {
     person: (PersonRef & { how: 'pin' | 'manual' | 'auto'; score: number | null }) | null
     /** Drawn by the user (feature 40 §10.5): always on a person, no embedding. */
     drawn: boolean
+    /** The closest people, best first; `likely` when one is close enough to offer in one click. */
+    suggestions?: { person_id: string; score: number; likely: boolean }[]
 }
 
 /** A face edit: a person id, a new person's name (free text), *not a person*, or `null` (unpin
  *  and unflag; removes a drawn face). */
 export type FaceChoice = string | { new: string } | 'not_a_person' | null
+
+/** Background work of the user still waiting. */
+export interface Activity {
+    tagging: number
+    metadata_writes: number
+    thumbnails: number
+    analysis: number
+}
 
 export interface MlStatusCounts {
     pending: number

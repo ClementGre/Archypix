@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {Link, useLocation, useNavigate} from 'react-router-dom'
+import {Link, useLocation} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {BookmarkPlus, Check, Copy, LogIn, LogOut, Moon, Network, PanelRight, Settings, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
 import {toast} from 'sonner'
@@ -14,6 +14,7 @@ import {useIncomingShares} from '@/hooks/useShares'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {cn} from '@/lib/utils'
 import {Button} from '@/components/ui/button'
+import {AppLink} from '@/components/common/AppLink'
 import {Logo} from '@/components/common/Logo'
 import {Avatar, AvatarFallback} from '@/components/ui/avatar'
 import {
@@ -47,7 +48,6 @@ export function PublicTopBar() {
     const toggleTheme = useThemeStore((s) => s.toggle)
     const {rightSidebarOpen, mobileDrawer, toggleRight, toggleMobileDrawer} = useUIStore()
     const isMobile = useIsMobile()
-    const navigate = useNavigate()
     const location = useLocation()
     const queryClient = useQueryClient()
     const uploadSource = usePublicUploadSource()
@@ -214,24 +214,32 @@ export function PublicTopBar() {
                                 </span>
                             </DropdownMenuLabel>
                             <DropdownMenuSeparator/>
-                            <DropdownMenuItem onClick={() => navigate('/')}>
-                                <UserIcon className="mr-2 h-4 w-4"/>
-                                Go to my gallery
+                            <DropdownMenuItem asChild>
+                                <AppLink to="/">
+                                    <UserIcon className="mr-2 h-4 w-4"/>
+                                    Go to my gallery
+                                </AppLink>
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => navigate('/settings')}>
-                                <Settings className="mr-2 h-4 w-4"/>
-                                Settings
+                            <DropdownMenuItem asChild>
+                                <AppLink to="/settings">
+                                    <Settings className="mr-2 h-4 w-4"/>
+                                    Settings
+                                </AppLink>
                             </DropdownMenuItem>
                             {user.is_admin && (
                                 <>
-                                    <DropdownMenuItem onClick={() => navigate('/admin')}>
-                                        <Shield className="mr-2 h-4 w-4"/>
-                                        Admin
+                                    <DropdownMenuItem asChild>
+                                        <AppLink to="/admin">
+                                            <Shield className="mr-2 h-4 w-4"/>
+                                            Admin
+                                        </AppLink>
                                     </DropdownMenuItem>
                                     {isResolver && (
-                                        <DropdownMenuItem onClick={() => navigate('/admin/resolver')}>
-                                            <Network className="mr-2 h-4 w-4"/>
-                                            Fleet dashboard
+                                        <DropdownMenuItem asChild>
+                                            <AppLink to="/admin/resolver">
+                                                <Network className="mr-2 h-4 w-4"/>
+                                                Fleet dashboard
+                                            </AppLink>
                                         </DropdownMenuItem>
                                     )}
                                 </>

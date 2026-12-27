@@ -13,7 +13,8 @@ export function OpenRegistrationNotice({fields, onShow}: {
     if (value('registration_mode') !== 'open' || value('use_resolver') === true) return null
     const show = () => {
         onShow?.()
-        setTimeout(() => document.getElementById(settingRowId('registration_mode'))?.scrollIntoView({block: 'center'}))
+        // The tab changes in a transition, so its settings are not there at once.
+        setTimeout(() => document.getElementById(settingRowId('registration_mode'))?.scrollIntoView({block: 'center'}), onShow ? 100 : 0)
     }
     return (
         <Notice tone="warning" icon={DoorOpen}>
