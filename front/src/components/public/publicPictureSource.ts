@@ -3,7 +3,7 @@ import type {PictureDetail} from '@/lib/types'
 import type {PictureSource} from '@/components/photos/pictureSource'
 import type {PublicPictureDetail} from '@/api/publicShares'
 import type {WithSession} from '@/components/public/useUnlockSession'
-import {downloadPublicOriginal, getPublicPictureDetail, getPublicPictureUrl,} from '@/api/publicShares'
+import {downloadPublicOriginal, getPublicPictureDetail, getPublicPictureUrl, publicDownload} from '@/api/publicShares'
 
 /** Map a token-gated public detail into the `PictureDetail` the (read-only) lightbox reads. */
 function toDetail(id: string, d: PublicPictureDetail): PictureDetail {
@@ -74,6 +74,8 @@ export function usePublicPictureSource(args: {
             canDownload,
             download: (id, filename) =>
                 withSession((session) => downloadPublicOriginal(backendUrl, token, id, filename, session)),
+            // A public selection is always explicit ids.
+            downloadMany: ({include_ids = []}) => publicDownload(backendUrl, token, withSession, include_ids),
             // No onCloseFocus: the shared Lightbox default selects the viewed picture in the global store,
             // which is exactly what the public page now uses.
         }),

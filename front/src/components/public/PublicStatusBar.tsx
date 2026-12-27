@@ -1,4 +1,5 @@
 import {Images} from 'lucide-react'
+import {Downloads} from '@/components/layout/Downloads'
 import {ThumbnailSizeSlider} from '@/components/photos/ThumbnailSizeSlider'
 import {useSelectionStore} from '@/stores/selection'
 import {usePublicShare} from '@/components/public/context'
@@ -26,6 +27,7 @@ export function PublicStatusBar() {
                 </span>
             </span>
             <div className="ml-auto flex items-center gap-3">
+                <Downloads/>
                 {selectedCount > 0 && <span className="hidden font-medium text-foreground tabular-nums md:inline">{selectedCount} selected</span>}
                 <ThumbnailSizeSlider/>
             </div>

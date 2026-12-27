@@ -254,7 +254,7 @@ moves into the user dropdown and the **right-panel (details) toggle is dropped**
 floating bar (§8/§9) — so the bar stays minimal), `StatusBar` (thin footer: placeholder
 storage gauge, tagging-services count, `ActivityStatus` (below), and — on the gallery — current view, selection count (desktop), and the thumbnail-size slider; floating bars clear it below md, `FloatingBar` + `--statusbar-height`), `SidePanel` (resizable
 workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `ActivityStatus` (the user's waiting background work from `GET /activity` through
-`useActivity`: one button with an icon and a count per kind, or just the first when the row has no room for all (`useFits`), opening a popover that names them, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
+`useActivity`: one button with an icon and a count per kind, or just the first when the row has no room for all (`useFits`), opening a popover that names them, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `Downloads` (batch download dialog and progress, §9; also in `PublicStatusBar`), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,
 `PagePlaceholder`.
@@ -360,7 +360,7 @@ source's `removable` / an aggregate's `removable_count` (manual or primary group
 more than one picture is selected; the full-width container is `pointer-events-none` so only the pill catches clicks:
 resolved count via `useSelectionCount`, **Select-all** over its `scope` (adopts the view's `PictureFilter`; on a search or a public album, the
 loaded ids, explicitly: a ranking is no set, and the button says "(N loaded)" while more pages exist; `⌘/Ctrl+A` does the same),
-**Invert** (`swap(include, exclude)` — adopts the view query when none was set), **Clear**, and **Batch actions** which
+**Invert** (`swap(include, exclude)` — adopts the view query when none was set), **Download** (a zip, through the `PictureSource`), **Clear**, and **Batch actions** which
 surfaces the right panel — hidden on desktop when the panel is already docked open), `MultiSelectionPanel` (the right
 panel for a multi-selection: header count + Clear, then a **Trash / Restore** button row (same line, wrapping; each
 disabled when it would change nothing) and foldable **Summary** / **Tags** / **Info** / **EXIF** sections fed by
@@ -615,7 +615,7 @@ allow_originals`, namespaced query keys). The page reuses the shared **`PhotoCar
 `LightboxCarousel`), **`SidePanel`** (resizable/mobile right panel), **`OrientedContainImage`**, and the
 factored **`ThumbnailSizeSlider`**. `PublicTopBar` (mirrors the app `TopBar` chrome — brand, theme toggle,
 details-panel toggle, user menu / Sign-in + Create-account — with the share info standing in for the
-breadcrumb; **Upload** + **Add to my account** menu (*Save selected copies* / *Convert to a share on your
+breadcrumb; **Download all** when originals are allowed; **Upload** + **Add to my account** menu (*Save selected copies* / *Convert to a share on your
 account*), all **hidden from the album's own owner**), `PublicGallery` (justified `PhotoCard` grid driving
 the shared `Lightbox` via the `view` param, and using the **global feature-14 `selection` store** + the
 shared **`SelectionActionBar`** — the same click / ⌘-toggle / shift-range / long-press semantics, the
@@ -866,8 +866,11 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   additionally `stores/imageCache.ts` tracks which variant URLs the browser has **loaded** so the carousel/lightbox/sidebar can reuse them instantly.
   `downloadOriginal(id, filename)` (and the public-share `downloadPublicOriginal`) go through `saveUrlAs` (`api/pictures.ts`): a `cache: 'no-store'`
   fetch (the cached presign may already sit in the HTTP cache from a non-CORS `<img>` load, which Firefox would reuse and fail the CORS check on),
-  then a blob + `download` attribute. Only if S3 refuses the CORS fetch does it open the presigned URL, which saves under the S3 key. Wired to the
+  then a blob + `download` attribute (`saveBlobAs`). Only if S3 refuses the CORS fetch does it open the presigned URL, which saves under the S3 key. Wired to the
   download buttons in the Lightbox header, the sidebar and the public detail panel.
+- **Batch download (feature 46):** callers `ask(name, source)` on `stores/download.ts`, a `DownloadSource` being `selectionDownload` or
+  `publicDownload`; the `Downloads` dialog confirms, then the store runs it: `lib/zipDownload.ts` fetches and zips, `lib/saveStream.ts`
+  writes to disk (file picker, else service worker, else memory).
 - **Protected tags:** `TagPicker` hides `SharedToMe.*` unless `allowProtected` is set. It is **off** for manual tagging (SelectionPanel) and
   share-mappings; **on** only for `CreateShareDialog` (sharing) and `RequiresExcludesEditor` (service gates). Protected tags can never be *created*.
 - **Tag removal is manual-only:** `batchEditTags` `remove_tags` only drops `manual` rows. In the provenance table the ✕ appears only on tags with a
@@ -998,6 +1001,7 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   presigned picture URLs expire and API responses are per-user, so the browser HTTP cache alone handles them and logout leaves no user data.
   A new worker takes over at once and the page offers *Reload* in a toast. It also receives the Web Share Target `POST share`: the files
   are parked in the `archypix-share-inbox` cache and the gallery takes them out by the `received` key (`takeSharedFiles`); entries never picked up are purged after 10 min on the next app load.
+  It also streams batch downloads (`download/<key>`, feature 46 §4).
 - **Lightbox swipes (feature 41 §5.6):** `hooks/useSwipe.ts` on the image area — touch only: left/right page, down closes. A zoomed
   `ZoomableArea` stops the pointer events itself, so a pan never swipes.
 

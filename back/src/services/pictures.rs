@@ -293,6 +293,7 @@ fn upload_marker_tags(label: &str) -> Result<(String, String, String), AppError>
 }
 
 mod copy;
+mod download;
 mod exif;
 mod lifecycle;
 mod listing;
@@ -300,6 +301,7 @@ mod presign;
 mod upload;
 
 pub use copy::*;
+pub use download::*;
 pub use exif::*;
 pub use lifecycle::*;
 pub use listing::*;

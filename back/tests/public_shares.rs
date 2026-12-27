@@ -228,6 +228,22 @@ async fn view_only_strips_captured_and_blocks_originals(db: PgPool) {
         .await,
         Err(AppError::Forbidden(_))
     ));
+    // Nor does the listing hand them out as "thumbnails".
+    assert!(matches!(
+        public::list_public_pictures(
+            &db,
+            state.cache.as_ref(),
+            state.storage.as_ref(),
+            &s,
+            &state.federation,
+            &share,
+            1,
+            50,
+            PictureVariant::Original,
+        )
+        .await,
+        Err(AppError::Forbidden(_))
+    ));
 }
 
 // ── Contribution ──────────────────────────────────────────────────────────────

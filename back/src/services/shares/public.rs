@@ -25,7 +25,8 @@ use crate::domain::routine::UnannounceInput;
 use crate::infra::s3::Storage;
 use crate::infra::settings::keys;
 use crate::repository::picture::{
-    PictureListFilter, PictureRepository, PictureSortField, ResolvedSelection, SortOrder,
+    PictureFile, PictureListFilter, PictureRepository, PictureSortField, ResolvedSelection,
+    SortOrder,
 };
 use crate::repository::public_share::PublicShareRepository;
 use crate::repository::share::{IncomingShareRepository, OutgoingShareRepository};
@@ -45,6 +46,7 @@ use chrono::{NaiveDateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -252,6 +254,7 @@ pub async fn list_public_pictures(
     page_size: u32,
     thumbnail: PictureVariant,
 ) -> Result<PictureListResult, AppError> {
+    require_variant(share, thumbnail)?;
     let page = page.max(1);
     let page_size = page_size.clamp(1, 200);
     let filter = coverage_filter(
@@ -282,6 +285,16 @@ pub async fn list_public_pictures(
     Ok(result)
 }
 
+/// A view-only share gives out thumbnail variants only.
+fn require_variant(share: &PublicShare, variant: PictureVariant) -> Result<(), AppError> {
+    if share.view_only() && !variant.is_thumbnail() {
+        return Err(AppError::Forbidden(
+            "this share does not allow downloading original files".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Coverage-checked presign (§6): the picture must be in the share's live coverage. A view-only share
 /// presigns thumbnail variants only. Received pictures in coverage proxy to the real owner (the
 /// owned/received branching in `presign_variant_for_picture`).
@@ -297,11 +310,7 @@ pub async fn presign_public_picture(
     picture_id: Uuid,
     variant: PictureVariant,
 ) -> Result<Option<String>, AppError> {
-    if share.view_only() && !variant.is_thumbnail() {
-        return Err(AppError::Forbidden(
-            "this share does not allow downloading original files".to_string(),
-        ));
-    }
+    require_variant(share, variant)?;
     let pic = PublicShareRepository::find_covered_picture(
         db,
         share.owner_id,
@@ -320,6 +329,52 @@ pub async fn presign_public_picture(
         variant,
     )
     .await
+}
+
+/// The files a visitor may download (feature 46 §3): the whole coverage, or the covered ones of
+/// `include_ids`.
+#[tracing::instrument(skip(db, share, include_ids))]
+pub async fn public_download_files(
+    db: &PgPool,
+    share: &PublicShare,
+    include_ids: Option<Vec<Uuid>>,
+) -> Result<Vec<PictureFile>, AppError> {
+    require_variant(share, PictureVariant::Original)?;
+    let selection = match include_ids {
+        Some(ids) => ResolvedSelection::explicit(
+            PublicShareRepository::filter_covered_ids(db, share.owner_id, &share.tag_path, &ids)
+                .await?,
+        ),
+        None => ResolvedSelection {
+            filter: Some(coverage_filter(
+                &share.tag_path,
+                1,
+                1,
+                PictureSortField::default(),
+                SortOrder::default(),
+            )),
+            include_ids: vec![],
+            exclude_ids: vec![],
+        },
+    };
+    PictureRepository::selection_files(db, share.owner_id, &selection).await
+}
+
+/// [`pictures::original_urls`] of the covered ones of `ids`.
+#[tracing::instrument(skip(db, cache, storage, settings, federation, share, ids))]
+pub async fn public_original_urls(
+    db: &PgPool,
+    cache: &dyn Cache,
+    storage: &dyn Storage,
+    settings: &Settings,
+    federation: &FederationClient,
+    share: &PublicShare,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, AppError> {
+    require_variant(share, PictureVariant::Original)?;
+    let covered =
+        PublicShareRepository::filter_covered_ids(db, share.owner_id, &share.tag_path, ids).await?;
+    pictures::original_urls(db, cache, storage, settings, federation, share.owner_id, &covered).await
 }
 
 /// A single covered picture's detail for the public info panel. A view-only share omits

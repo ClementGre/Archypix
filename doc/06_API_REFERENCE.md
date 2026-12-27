@@ -278,7 +278,7 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   `429` once too many failed for this share from the client address (`RATE_LIMIT_UNLOCK_MAX`) or from all
   addresses (`RATE_LIMIT_UNLOCK_SHARE_MAX`) within `RATE_LIMIT_LOGIN_WINDOW_SECS`, the right password included.
 - `GET /api/public/shares/{token}/pictures?page=&page_size=&thumbnail=` → the standard picture-list page
-  with presigned thumbnails. A **view-only** share omits `captured_at`. `sensitive` is derived from
+  with presigned thumbnails. A **view-only** share omits `captured_at` and refuses `thumbnail=original` (`403`). `sensitive` is derived from
   the **owner's** tags (feature 38 §7.1). `file_incomplete` is never sent, nor is there a filter on it.
 - `GET /api/public/shares/{token}/pictures/{id}` → coverage-checked detail (view-only strips
   captured/GPS/`exif_data`); includes the resolved `creator` and `sensitive`.
@@ -287,6 +287,9 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   coverage proxy to the real owner.
 - `POST /api/public/shares/{token}/aggregate` `{ include_ids, sections? }` → EXIF/summary aggregation over
   the coverage-intersected explicit selection (view-only drops the EXIF section).
+- `POST /api/public/shares/{token}/download` `{ include_ids? }` → the files of the share, or the covered ones of
+  `include_ids`, and `POST /api/public/shares/{token}/download/urls` `{ picture_ids }` → their presigned originals: same
+  replies as the authenticated [batch download](#batch-download). `403` on a view-only share.
 - `POST /api/public/shares/{token}/uploads` `{ files: [{ filename, file_hash?, size }] }`
   → per-file `{ picture_id|null, presigned_url|null, rejected }` (`rejected` = a dedup hit; not stored, and
   both others are `null`). `size` is required (`422`), and `complete` refuses a stored file of another
@@ -2422,6 +2425,35 @@ set, and `dry_run: true`): `PATCH /tags`, `PATCH /pictures/exif`, `PATCH /pictur
   added?: number; removed?: number;
 }
 ```
+
+<a id="batch-download"></a>
+
+#### `POST /api/authenticated/pictures/download`
+
+The files of a selection, by capture date (undated last), for the client to fetch and zip (feature 46).
+
+**Request:** `{ selection: PictureSelection }`
+
+**Response `200`:**
+
+```ts
+Array<{
+  id: string;
+  filename: string | null;
+  mime_type: string | null;
+  file_size: number | null;
+  captured_at: string | null;
+}>
+```
+
+#### `POST /api/authenticated/pictures/download/urls`
+
+Presigned originals. Ask for them as the download advances: they expire like those of `GET /pictures/{id}/url`.
+
+**Request:** `{ picture_ids: string[] }` (at most 200, else `400`)
+
+**Response `200`:** `Record<string, string>`, URL by picture id. A picture that cannot be fetched (not the caller's, grant
+withdrawn, owner's backend unreachable) is absent.
 
 #### `POST /api/authenticated/pictures/aggregate`
 

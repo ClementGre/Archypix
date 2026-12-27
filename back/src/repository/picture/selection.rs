@@ -99,6 +99,24 @@ impl PictureRepository {
             .map_err(map_sqlx_error)
     }
 
+    /// The files of the selection, by capture date (undated last).
+    #[tracing::instrument(skip(db, sel), fields(user_id = %local_user_id))]
+    pub async fn selection_files(
+        db: &PgPool,
+        local_user_id: Uuid,
+        sel: &ResolvedSelection,
+    ) -> Result<Vec<PictureFile>, AppError> {
+        if sel.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut q = sqlx::QueryBuilder::<Postgres>::new(
+            "SELECT p.id, p.filename, p.mime_type, p.file_size, p.captured_at FROM pictures p WHERE ",
+        );
+        Self::push_selection_where(&mut q, local_user_id, sel);
+        q.push(" ORDER BY p.captured_at NULLS LAST, p.id");
+        q.build_query_as().fetch_all(db).await.map_err(map_sqlx_error)
+    }
+
     /// Materialise the **received** picture ids in the selection (used by the suggest-mode EXIF path,
     /// which proposes/overrides per picture).
     #[tracing::instrument(skip(ex, sel), fields(user_id = %local_user_id))]

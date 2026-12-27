@@ -298,7 +298,7 @@ pub async fn list_with_filter(
 /// 3. Cross-instance cache misses: grouped by (owner_username, owner_instance) → one HTTP call
 ///    per remote owner backend instead of one call per picture.
 #[tracing::instrument(skip(db, cache, storage, settings, federation, pictures, _local_user_id), fields(user_id = %_local_user_id))]
-async fn presign_for_picture_list(
+pub(super) async fn presign_for_picture_list(
     db: &PgPool,
     cache: &dyn Cache,
     storage: &dyn Storage,
@@ -449,8 +449,8 @@ async fn presign_for_picture_list(
 
 /// Presigned URLs for a picture-list page, plus the ids of cross-instance pictures whose owner
 /// backend was unreachable (feature 28 §3.2).
-struct ListPresignResult {
-    urls: HashMap<Uuid, String>,
+pub(super) struct ListPresignResult {
+    pub(super) urls: HashMap<Uuid, String>,
     unreachable: std::collections::HashSet<Uuid>,
 }
 

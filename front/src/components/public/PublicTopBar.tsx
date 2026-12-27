@@ -1,10 +1,12 @@
 import {useMemo, useState} from 'react'
 import {Link, useLocation} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
-import {BookmarkPlus, Check, Copy, LogIn, LogOut, Moon, Network, PanelRight, Settings, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
+import {BookmarkPlus, Check, Copy, Download, LogIn, LogOut, Moon, Network, PanelRight, Settings, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
 import {toast} from 'sonner'
 import {logout} from '@/api/auth'
 import {apiErrorMessage} from '@/api/client'
+import {publicDownload} from '@/api/publicShares'
+import {useDownloadStore} from '@/stores/download'
 import {GLOBAL_DOMAIN} from '@/lib/constants'
 import {useAuthStore} from '@/stores/auth'
 import {useThemeStore} from '@/stores/theme'
@@ -39,7 +41,7 @@ import {TERMS} from '@/lib/terms'
  * info standing in for the breadcrumb. The visitor's Convert/Upload actions are hidden from the album owner.
  */
 export function PublicTopBar() {
-    const {meta, ownerUsername, globalDomain} = usePublicShare()
+    const {meta, ownerUsername, globalDomain, backendUrl, token, withSession} = usePublicShare()
     const selectedIds = useSelectionStore((s) => s.includeIds)
     const user = useAuthStore((s) => s.user)
     const instance = useAuthStore((s) => s.instance)
@@ -54,7 +56,9 @@ export function PublicTopBar() {
     const {subscribe, saveCopy} = usePublicConvert()
     const [uploadOpen, setUploadOpen] = useState(false)
     const [busy, setBusy] = useState(false)
+    const askDownload = useDownloadStore((s) => s.ask)
     const perms = meta.permissions
+    const title = meta.tag_meta?.display_name || meta.name
 
     // The album's own owner can't convert/save/upload their own pictures (the backend rejects it too).
     const isOwner = !!user && user.username === ownerUsername && (instance || GLOBAL_DOMAIN) === globalDomain
@@ -132,7 +136,7 @@ export function PublicTopBar() {
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full"
                               style={{backgroundColor: meta.tag_meta.color}} aria-hidden/>
                     )}
-                    <span className="truncate">{meta.tag_meta?.display_name || meta.name}</span>
+                    <span className="truncate">{title}</span>
                 </h1>
                 <p className="truncate text-xs leading-tight text-muted-foreground">
                     {meta.owner_display} · {meta.picture_count} photo{meta.picture_count === 1 ? '' : 's'}
@@ -146,6 +150,14 @@ export function PublicTopBar() {
                 {perms.allow_upload && !isOwner && (
                     <Button size="sm" variant="secondary" onClick={() => setUploadOpen(true)}>
                         <Upload className="mr-1.5 h-4 w-4"/> Upload
+                    </Button>
+                )}
+
+                {perms.allow_originals && meta.picture_count > 0 && (
+                    <Button size="sm" variant="secondary" title="Download every photo as a zip"
+                            onClick={() => askDownload(title, publicDownload(backendUrl, token, withSession))}>
+                        <Download className="h-4 w-4 sm:mr-1.5"/>
+                        <span className="max-sm:sr-only">Download all</span>
                     </Button>
                 )}
 

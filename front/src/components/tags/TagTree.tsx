@@ -10,6 +10,7 @@ import {
     ChevronDown,
     ChevronRight,
     ChevronUp,
+    Download,
     Hash,
     Images,
     Link2,
@@ -50,6 +51,9 @@ import {SubtagDisplayChoices, SubtagDisplaySubmenu} from '@/components/tags/Subt
 import {ShapedCover} from '@/components/photos/CoverThumb'
 import {flushTagMetaFor} from '@/lib/tagMetaQueue'
 import {areSiblings, useTagDragStore} from '@/stores/tagDrag'
+import {useDownloadStore} from '@/stores/download'
+import {selectionDownload} from '@/api/pictures'
+import {useSensitiveFilterOf} from '@/hooks/useSensitive'
 import {cn, TagPath} from '@/lib/utils'
 import {useExpanded, useTreeExpansion} from '@/stores/treeExpansion'
 import {toast} from 'sonner'
@@ -95,6 +99,7 @@ interface TagActions {
     setOrderDesc: (path: string | null, desc: boolean) => void
     share: (path: string) => void
     publicShare: (path: string) => void
+    download: (node: TagNode) => void
     drop: (target: TagNode) => void
     move: (siblings: TagNode[], index: number, delta: number) => void
 }
@@ -199,6 +204,12 @@ function TagMenu({count, state, actions, node}: { count: number, state: TagState
                     <Link2 className="mr-2 h-3.5 w-3.5"/>
                     New public share link…
                 </DropdownMenuItem>
+                {count > 0 && (
+                    <DropdownMenuItem onClick={() => actions.download(node)}>
+                        <Download className="mr-2 h-3.5 w-3.5"/>
+                        Download photos…
+                    </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={() => actions.edit(node.path)}>
                     <Pencil className="mr-2 h-3.5 w-3.5"/>
                     Edit tag…
@@ -522,6 +533,9 @@ export function TagTree() {
         excluded: params.exclude.includes(path),
     })
 
+    const askDownload = useDownloadStore((s) => s.ask)
+    const sensitiveFilterOf = useSensitiveFilterOf()
+
     const actions: TagActions = {
         hrefOf: (path) => hrefFor(viewRoot(path)),
         // Plain click makes this tag the view root (replaces any compound filter), exiting hierarchies.
@@ -560,6 +574,9 @@ export function TagTree() {
             })
         },
         edit: (path) => setEditTarget(path),
+        download: ({path, name}) => askDownload(name, selectionDownload({
+            query: {kind: 'flat', include_tags: [path], sensitive: sensitiveFilterOf(path)},
+        })),
         newChild: (path) => setNewTagParent(path),
         setOrder: (path, order) => {
             const key = path ?? ''

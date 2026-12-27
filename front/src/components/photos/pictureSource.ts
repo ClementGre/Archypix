@@ -1,6 +1,7 @@
 import {createContext, useContext} from 'react'
-import type {PictureDetail, PictureVariant} from '@/lib/types'
-import {downloadOriginal, getPicture, getPictureUrl} from '@/api/pictures'
+import type {PictureDetail, PictureSelection, PictureVariant} from '@/lib/types'
+import type {DownloadSource} from '@/lib/zipDownload'
+import {downloadOriginal, getPicture, getPictureUrl, selectionDownload} from '@/api/pictures'
 import {queryKeys} from '@/lib/constants'
 
 /**
@@ -24,6 +25,8 @@ export interface PictureSource {
     canDownload: boolean
     /** Download the original under its filename. */
     download: (id: string, filename: string | null) => Promise<void>
+    /** The originals of a selection, for a batch download (feature 46). */
+    downloadMany: (selection: PictureSelection) => DownloadSource
     /** What to focus when the lightbox closes on a picture (auth: select it; public: local select). */
     onCloseFocus?: (id: string) => void
 }
@@ -37,6 +40,7 @@ export const AUTH_PICTURE_SOURCE: PictureSource = {
     readOnly: false,
     canDownload: true,
     download: (id, filename) => downloadOriginal(id, filename),
+    downloadMany: selectionDownload,
 }
 
 const PictureSourceContext = createContext<PictureSource>(AUTH_PICTURE_SOURCE)
