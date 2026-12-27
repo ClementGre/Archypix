@@ -573,7 +573,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
     // Portal to <body> so the viewer paints above the mobile sidebar drawer (rendered inside the
     // app tree); the trash confirm dialog still stacks on top as a later body portal.
     return createPortal(
-        <div ref={containerRef} className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={close} onMouseMove={onMouseMove}>
+        <div ref={containerRef} data-app-portal className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={close} onMouseMove={onMouseMove}>
             {/* Top bar. Pinned → in flow (the image sits below it, never under it); hidden → an
                 overlay that slides in on a top-edge hover so revealing it doesn't shift the image. */}
             <div

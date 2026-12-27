@@ -143,7 +143,7 @@ export function Tour() {
 
     // A click outside the card moves on, like Next.
     return createPortal(
-        <div className="fixed inset-0 z-[60]" role="dialog" aria-label="Guided tour"
+        <div data-app-portal className="fixed inset-0 z-[60]" role="dialog" aria-label="Guided tour"
              onClick={(e) => e.target === e.currentTarget && next()}>
             {rect ? (
                 <div className="pointer-events-none fixed rounded-md ring-2 ring-primary transition-all"

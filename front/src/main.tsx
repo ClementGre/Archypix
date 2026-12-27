@@ -8,9 +8,11 @@ import '@vidstack/react/player/styles/default/layouts/audio.css'
 import App from './App.tsx'
 import {initTheme} from '@/stores/theme'
 import {initPwa} from '@/lib/pwa'
+import {initForeignElements} from '@/lib/foreignElements'
 
 initTheme()
 initPwa()
+initForeignElements()
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
