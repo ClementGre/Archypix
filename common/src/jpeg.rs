@@ -2,7 +2,7 @@
 //! (06_webdav.md §7).
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Result, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Result, Seek, SeekFrom, Write};
 use std::path::Path;
 
 const SOI: u8 = 0xD8;
@@ -18,8 +18,10 @@ enum Stop {
     /// At the first byte of a scan's entropy-coded data.
     Scan,
     Eoi,
-    /// The file ended first.
+    /// The file ended first, outside a scan.
     Cut,
+    /// The file ended in a scan's entropy-coded data.
+    ScanCut,
     /// Not a structure this module knows.
     Odd,
 }
@@ -46,53 +48,140 @@ pub fn ends_prove_complete(head: &[u8], tail: &[u8], tail_start: u64) -> bool {
     }
     let scan_start = (head.len() - rest.len()) as u64;
     let skipped = usize::try_from(scan_start.saturating_sub(tail_start)).unwrap_or(usize::MAX);
-    tail.get(skipped..).is_some_and(|t| {
-        t.windows(2).any(|w| w == [0xFF, EOI]) || ends_with_samsung_trailer(t)
-    })
+    tail.get(skipped..)
+        .is_some_and(|t| t.windows(2).any(|w| w == [0xFF, EOI]) || ends_with_samsung_trailer(t))
 }
 
 /// Whether a file with this end was written to its last byte by a Samsung camera, whose panoramas
-/// have no end marker. The trailer closes with its directory (`SEFH`…), that one's length and `SEFT`.
+/// have no end marker.
 pub fn ends_with_samsung_trailer(tail: &[u8]) -> bool {
-    let u32_at = |b: &[u8], at: usize| {
-        Some(u64::from(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?)))
+    samsung_directory(tail).is_some()
+}
+
+/// Give the JPEG at `path` the end marker that Samsung leaves out before its trailer, for tools that
+/// need one ([45 §6](../../doc/features/45_incomplete_photos.md)). Returns whether the file changed:
+/// not when the main image has its marker, nor unless the trailer accounts for all that follows it.
+///
+/// The file is replaced whole or not at all, in constant memory. Blocking.
+pub fn add_end_marker(path: &Path) -> Result<bool> {
+    let file = File::open(path)?;
+    let Some(trailer) = samsung_trailer_start(&file)? else {
+        return Ok(false);
     };
-    let directory = || {
-        let (rest, end) = tail.split_last_chunk::<8>()?;
-        let len = u32_at(end, 0).filter(|&len| end.ends_with(b"SEFT") && len + 8 <= SAMSUNG_MAX)?;
-        rest.get(rest.len().checked_sub(len as usize)?..)
+    (&file).seek(SeekFrom::Start(0))?;
+    let (_, stop) = walk(BufReader::with_capacity(64 * 1024, (&file).take(trailer)))?;
+    if stop != Stop::ScanCut {
+        return Ok(false);
+    }
+    splice(path, &file, trailer, 0, &[0xFF, EOI])?;
+    Ok(true)
+}
+
+/// Undo [`add_end_marker`] on a file whose metadata may have been rewritten since.
+pub fn remove_end_marker(path: &Path) -> Result<bool> {
+    let file = File::open(path)?;
+    let Some(at) = samsung_trailer_start(&file)?.and_then(|t| t.checked_sub(2)) else {
+        return Ok(false);
     };
-    // Header, version, number of entries, then 12 bytes for each.
-    directory().is_some_and(|d| {
-        d.starts_with(b"SEFH") && u32_at(d, 8).is_some_and(|n| 12 + 12 * n <= d.len() as u64)
-    })
+    if read_at::<2>(&file, at)? != [0xFF, EOI] {
+        return Ok(false);
+    }
+    splice(path, &file, at, 2, &[])?;
+    Ok(true)
+}
+
+/// Replace `path` by `file` with the `skip` bytes at `at` exchanged for `insert`.
+fn splice(path: &Path, mut file: &File, at: u64, skip: u64, insert: &[u8]) -> Result<()> {
+    let mut out = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    file.seek(SeekFrom::Start(0))?;
+    std::io::copy(&mut file.take(at), &mut out)?;
+    out.write_all(insert)?;
+    file.seek(SeekFrom::Start(at + skip))?;
+    std::io::copy(&mut file, &mut out)?;
+    out.persist(path)?;
+    Ok(())
+}
+
+/// The directory (`SEFH`, version, number of entries, then 12 bytes for each) closing a Samsung
+/// trailer, before its own length and `SEFT`.
+fn samsung_directory(tail: &[u8]) -> Option<&[u8]> {
+    let (rest, end) = tail.split_last_chunk::<8>()?;
+    let len = u32_at(end, 0).filter(|&len| end.ends_with(b"SEFT") && len + 8 <= SAMSUNG_MAX)?;
+    let dir = rest.get(rest.len().checked_sub(len as usize)?..)?;
+    let whole = dir.starts_with(b"SEFH") && 12 + 12 * u32_at(dir, 8)? <= len;
+    whole.then_some(dir)
+}
+
+/// Where the first block of a Samsung trailer starts, when all its blocks fit in the file. An entry
+/// is the block's first 4 bytes, its distance back from the directory, and its size.
+fn samsung_trailer_start(mut file: &File) -> Result<Option<u64>> {
+    let tail = read_tail(&mut file)?;
+    let Some(dir) = samsung_directory(&tail) else {
+        return Ok(None);
+    };
+    let dir_start = file.metadata()?.len().saturating_sub(8 + dir.len() as u64);
+    let count = u32_at(dir, 8).unwrap_or(0) as usize;
+    let mut first: Option<(u64, &[u8])> = None;
+    for entry in dir[12..].chunks_exact(12).take(count) {
+        let (Some(back), Some(size)) = (u32_at(entry, 4), u32_at(entry, 8)) else {
+            return Ok(None);
+        };
+        if size < 8 || size > back || back > dir_start {
+            return Ok(None);
+        }
+        if first.is_none_or(|(furthest, _)| back > furthest) {
+            first = Some((back, &entry[..4]));
+        }
+    }
+    let Some((back, head)) = first else {
+        return Ok(None);
+    };
+    let start = dir_start - back;
+    Ok((read_at::<4>(file, start)? == head).then_some(start))
+}
+
+fn read_tail(r: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
+    let size = r.seek(SeekFrom::End(0))?;
+    r.seek(SeekFrom::Start(size.saturating_sub(SAMSUNG_MAX)))?;
+    let mut tail = Vec::new();
+    r.take(SAMSUNG_MAX).read_to_end(&mut tail)?;
+    Ok(tail)
+}
+
+fn read_at<const N: usize>(mut file: &File, at: u64) -> Result<[u8; N]> {
+    let mut bytes = [0; N];
+    file.seek(SeekFrom::Start(at))?;
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u64> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?).into())
 }
 
 fn check(mut r: impl BufRead + Seek) -> Result<Option<bool>> {
-    let mut stop = open(&mut r)?;
+    let (has_image, stop) = walk(&mut r)?;
     if stop == Stop::Eoi {
-        return Ok(None); // tables without an image
-    }
-    let has_image = stop == Stop::Scan;
-    while stop == Stop::Scan {
-        let marker = scan_end(&mut r)?;
-        stop = segments(&mut r, marker)?;
+        return Ok(has_image.then_some(false)); // `None`: tables without an image
     }
     // The walk ends anywhere in a trailer that no end marker precedes.
-    if has_image && stop != Stop::Eoi {
-        let size = r.seek(SeekFrom::End(0))?;
-        r.seek(SeekFrom::Start(size.saturating_sub(SAMSUNG_MAX)))?;
-        let mut tail = Vec::new();
-        r.take(SAMSUNG_MAX).read_to_end(&mut tail)?;
-        if ends_with_samsung_trailer(&tail) {
-            return Ok(Some(false));
-        }
+    if has_image && ends_with_samsung_trailer(&read_tail(&mut r)?) {
+        return Ok(Some(false));
     }
-    Ok(match stop {
-        Stop::Eoi => Some(false),
-        Stop::Cut => Some(true),
-        Stop::Scan | Stop::Odd => None,
-    })
+    Ok((stop != Stop::Odd).then_some(true))
+}
+
+/// To the end of the main image. Returns whether it has a scan, and where the walk stopped.
+fn walk(mut r: impl BufRead) -> Result<(bool, Stop)> {
+    let mut stop = open(&mut r)?;
+    let has_image = stop == Stop::Scan;
+    while stop == Stop::Scan {
+        stop = match scan_end(&mut r)? {
+            None => Stop::ScanCut,
+            marker => segments(&mut r, marker)?,
+        };
+    }
+    Ok((has_image, stop))
 }
 
 /// From the start of the file to its first scan.
@@ -165,7 +254,6 @@ fn byte(r: &mut impl BufRead) -> Result<Option<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     fn seg(marker: u8, payload: &[u8]) -> Vec<u8> {
         let mut v = vec![0xFF, marker];
@@ -316,7 +404,12 @@ mod tests {
 
     #[test]
     fn a_samsung_panorama_has_no_end_marker() {
-        let eoi_less = |progressive| image(progressive).strip_suffix(&[0xFF, EOI]).unwrap().to_vec();
+        let eoi_less = |progressive| {
+            image(progressive)
+                .strip_suffix(&[0xFF, EOI])
+                .unwrap()
+                .to_vec()
+        };
         // What the walk meets in there: nothing, a marker it does not know, a segment past the end, an image.
         let contents: [&[u8]; 5] = [
             b"Image_UTC_Data1700000000000",
@@ -331,11 +424,18 @@ mod tests {
                 let file = [&img[..], &samsung(data)].concat();
                 assert_eq!(verdict(&file), Some(false), "case {i}");
                 let start = file.len() - 60;
-                assert!(ends_prove_complete(&file[..1200], &file[start..], start as u64));
+                assert!(ends_prove_complete(
+                    &file[..1200],
+                    &file[start..],
+                    start as u64
+                ));
                 for n in 3..file.len() {
                     // Inside the trailer, the walk may meet something unknown before the cut.
                     let seen = verdict(&file[..n]);
-                    assert!(seen == Some(true) || seen.is_none() && n > img.len(), "case {i} cut at {n}");
+                    assert!(
+                        seen == Some(true) || seen.is_none() && n > img.len(),
+                        "case {i} cut at {n}"
+                    );
                     assert!(!ends_with_samsung_trailer(&file[..n]));
                 }
             }
@@ -357,10 +457,122 @@ mod tests {
             bad[at] ^= 0xFF;
             assert!(!ends_with_samsung_trailer(&bad), "byte {at}");
         }
-        for tail in [&b""[..], b"SEFT", b"\0\0\0\0SEFT", b"SEFH\x04\0\0\0SEFT", &[0xFF; 12], &good[5..]] {
+        for tail in [
+            &b""[..],
+            b"SEFT",
+            b"\0\0\0\0SEFT",
+            b"SEFH\x04\0\0\0SEFT",
+            &[0xFF; 12],
+            &good[5..],
+        ] {
             assert!(!ends_with_samsung_trailer(tail));
         }
         assert!(!ends_with_samsung_trailer(&[&good[..], b"\0"].concat()));
+    }
+
+    /// A Samsung trailer of these blocks, with `gap` bytes no entry covers between them.
+    fn blocks(blocks: &[(u16, &[u8])], gap: usize) -> Vec<u8> {
+        let mut out = vec![];
+        let mut starts = vec![];
+        for (kind, value) in blocks {
+            starts.push((out.len(), 12 + value.len()));
+            out.extend([0, 0]);
+            out.extend(kind.to_le_bytes());
+            out.extend(4u32.to_le_bytes());
+            out.extend(b"Name");
+            out.extend(*value);
+            out.extend(vec![0xAB; gap]);
+        }
+        let data = out.clone();
+        out.extend(b"SEFH");
+        out.extend(101u32.to_le_bytes());
+        out.extend((blocks.len() as u32).to_le_bytes());
+        for (start, size) in &starts {
+            out.extend(&data[*start..start + 4]);
+            out.extend(((data.len() - start) as u32).to_le_bytes());
+            out.extend((*size as u32).to_le_bytes());
+        }
+        let len = (out.len() - data.len()) as u32;
+        out.extend(len.to_le_bytes());
+        out.extend(b"SEFT");
+        out
+    }
+
+    /// The bytes `edit` leaves of `bytes`, and what it returned.
+    fn on_file(bytes: &[u8], edit: impl Fn(&Path) -> Result<bool>) -> (bool, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original");
+        std::fs::write(&path, bytes).unwrap();
+        let changed = edit(&path).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        (changed, std::fs::read(&path).unwrap())
+    }
+
+    #[test]
+    fn the_end_marker_goes_right_before_the_samsung_trailer() {
+        let embedded = image(false);
+        let trailers = [
+            blocks(&[(0x0A01, b"1700000000000")], 0),
+            blocks(&[(0x0A01, b"\xFF\xD9"), (0x0C61, &embedded)], 0),
+            blocks(&[(0x0001, &embedded), (0x0A01, &[0xFF; 9])], 7),
+        ];
+        for img in [image(false), image(true)] {
+            let bare = img.strip_suffix(&[0xFF, EOI]).unwrap();
+            for t in &trailers {
+                let file = [bare, t].concat();
+                let marked = [&img[..], t].concat();
+                assert_eq!(on_file(&file, add_end_marker), (true, marked.clone()));
+                assert_eq!(on_file(&marked, remove_end_marker), (true, file.clone()));
+                assert_eq!(on_file(&marked, add_end_marker), (false, marked));
+                assert_eq!(on_file(&file, remove_end_marker), (false, file));
+            }
+        }
+    }
+
+    #[test]
+    fn no_end_marker_is_added_to_any_other_file() {
+        let img = image(true);
+        let bare = img.strip_suffix(&[0xFF, EOI]).unwrap();
+        let trailer = blocks(&[(0x0A01, b"1700000000000"), (0x0C61, b"value")], 0);
+        let file = [bare, &trailer].concat();
+        let same = |bytes: &[u8], what: &str| {
+            assert_eq!(
+                on_file(bytes, add_end_marker),
+                (false, bytes.to_vec()),
+                "{what}"
+            );
+        };
+        same(&img, "complete");
+        same(&[&img[..], &[0; 300]].concat(), "padded");
+        for n in (0..file.len())
+            .step_by(37)
+            .chain(file.len() - 60..file.len())
+        {
+            same(&file[..n], "cut");
+        }
+        same(&trailer, "no image");
+        same(&[&img[..100], &trailer].concat(), "cut in a header");
+        same(&[bare, &[0xFF, 0x42], &trailer].concat(), "unknown marker");
+        same(&[bare, &blocks(&[], 0)].concat(), "no block");
+        // Each entry's type, distance and size, as well as the first block's own type.
+        let entry = file.len() - 8 - 24;
+        for at in [
+            entry + 2,
+            entry + 5,
+            entry + 7,
+            entry + 9,
+            entry + 19,
+            bare.len() + 2,
+        ] {
+            let mut bad = file.clone();
+            bad[at] ^= 0x7F;
+            same(&bad, &format!("byte {at}"));
+        }
+        // An entry reaching back into a header.
+        let mut bad = file.clone();
+        let back = (file.len() - 8 - 36 - 50) as u32;
+        bad[entry + 4..entry + 8].copy_from_slice(&back.to_le_bytes());
+        same(&bad, "in a header");
     }
 
     #[test]

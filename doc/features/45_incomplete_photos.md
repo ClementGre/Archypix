@@ -60,11 +60,22 @@ An atomic save is checked while its bytes are staged, and the verdict kept with 
 **Replacing one:** a web upload of the complete original is a new photo, without the tags and edits of the other, so the
 user copies those over and moves the first to the trash. Written over the same path by WebDAV, it replaces the file in place.
 
-## 6. Limits
+## 6. Metadata edits of Samsung panoramas
 
-A **metadata edit of a Samsung panorama** without end marker is not written to the file (`write_failed`): ExifTool refuses
-it ("JPEG EOI marker not found"), unless the trailer happens to contain such a marker. The file stays as it was, and the
-edit stays in the library.
+Their image data runs into Samsung's trailer without an end marker (EOI), and ExifTool then refuses the file ("JPEG EOI
+marker not found"), or repeats part of the trailer when that happens to contain one. So around ExifTool's write, on the
+worker's own copy (`metadata::write_target`), the marker is put right before the trailer and taken out again afterwards.
+The uploaded file differs from the previous one in its metadata only, and its content hash (11 §4) stays.
+
+- **Where the trailer starts** is computed as ExifTool does: the directory's position minus its largest entry offset. The
+  marker is added only if every block fits in the file, the first one starts with the type its entry names, and the
+  point lies in the image data of a scan.
+- **Any other file is untouched**: one with its end marker, a cut one, or one whose trailer does not add up. ExifTool
+  answers for those as before.
+- Bytes before the first listed block, if any, stay with the image data, and gaps between blocks with the trailer.
+- Each step replaces the copy whole, and an error fails the job before the upload.
+
+An edit that failed so before this fix is `write_failed`: its owner retries it with *Retry* (31 §4).
 
 ## 7. Work breakdown
 
@@ -73,4 +84,5 @@ edit stays in the library.
 - [x] Admin scan.
 - [x] WebDAV guard.
 - [x] Samsung panoramas are complete; a new scan clears their marks.
+- [x] Metadata edits of Samsung panoramas.
 - [x] Web app (05): badge, filter, admin panel.

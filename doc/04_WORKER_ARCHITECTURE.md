@@ -251,6 +251,7 @@ The backend applies EXIF changes to `pictures` synchronously; an `edit_picture` 
   `unsupported_file` (the write engine could not open these bytes), anything else → `write_failed` (the file opened, the write did not land; the DB
   edit is kept and the user retries or reverts to the file). A watchdog-exhausted reconcile is marked `write_failed` by the watchdog, since no worker
   reports it.
+- **Samsung panoramas** have no JPEG end marker, which ExifTool requires: `write_target` lends them one for the write (feature 45 §6).
 - **Extraction race** (feature 33 §6.4): the completion skips both its status and its `file_exif`
   write when the row has moved to `extracting` — a re-extraction landed mid-flight and owns them.
 
@@ -262,6 +263,6 @@ Library crate shared between `back/` and `worker/` so wire shapes never drift:
 |------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `job.rs`         | `JobType` (+ `priority()`), `JobConfig`, `GenThumbnailConfig`, `EditPictureConfig`, `MlAnalyzeConfig`, `ExifEdit` (`target: FullExif`, bound at claim-time), `ExifField`, `CameraExif`, `FullExif` (promoted + `camera`), `ExtractedExif` (`width`/`height` + flattened `FullExif`) |
 | `transfer.rs`    | `ClaimQuery`, `ClaimJobResponse` (+ `claim_token`), `PresignedWrites`, `JobResponse` (`claim_token` + flattened `JobOutcome` + `JobProduct`), `JobOutcome`, `JobProduct`, `PictureWork` (`exif`, `thumbnails_generated`, `blurhash`, `file_size`, `file_hash`, `file_incomplete`, `content_hash`, decoded `width`/`height`), `ExifExtraction`, `MlAnalysis` / `MlFace` |
-| `jpeg.rs`        | `is_incomplete()`, `ends_prove_complete()` (the same from two ranges of the file, when they suffice) |
+| `jpeg.rs`        | `is_incomplete()`, `ends_prove_complete()` (the same from two ranges of the file, when they suffice), `add_end_marker()` / `remove_end_marker()` (Samsung panoramas) |
 | `mime.rs`        | `MIME_TYPES_EXIF`, `MIME_TYPES_IMAGE_THUMBNAIL`, `MIME_TYPES_VIDEO`, `supports_exif()`, `supports_image_thumbnail()` (image engine), `supports_video()`, `supports_thumbnail()` (image **or** video — "gets a thumbnail at all")                 |
 | `serde_utils.rs` | `csv` serde module for comma-separated `Vec<T>` query params                                                                                                                                                                                     |

@@ -7,6 +7,7 @@ mod stay_open;
 
 use crate::error::{Result, WorkerError};
 use archypix_common::job::{ExtractedExif, FullExif};
+use archypix_common::jpeg;
 use bmff::Heif;
 use std::path::Path;
 use tracing::{debug, instrument};
@@ -35,7 +36,13 @@ pub fn read(path: &Path) -> Result<ExtractedExif> {
 /// file then holds. `Ok` means the file was found to hold every value set and none removed.
 #[instrument(skip(path, target), fields(file = ?path.file_name()))]
 pub fn write_target(path: &Path, target: &FullExif) -> Result<ExtractedExif> {
+    // ExifTool wants the end marker that Samsung panoramas lack. The file gets back its own structure,
+    // so its content hash stays (feature 45 §6).
+    let marked = jpeg::add_end_marker(path)?;
     exiftool::write_target(path, target)?;
+    if marked {
+        jpeg::remove_end_marker(path)?;
+    }
     if let Some(heif) = Heif::open(path)? {
         heif.write_orientation(path, target.orientation)?;
     }
@@ -67,8 +74,10 @@ fn check_written(target: &FullExif, written: &FullExif) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::imaging::content_hash::content_hash;
     use archypix_common::job::CameraExif;
     use chrono::NaiveDateTime;
+    use magick_rust::MagickWand;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -302,6 +311,99 @@ mod tests {
 
     /// A date edit leaves no other copy of the old date: ImageIO prefers a stale IPTC date over
     /// EXIF once the IPTC digest mismatches (37 §3.3).
+    fn pixels(jpeg: &[u8]) -> Vec<u8> {
+        magick_rust::magick_wand_genesis();
+        let wand = MagickWand::new();
+        wand.read_image_blob(jpeg).unwrap();
+        let (w, h) = (wand.get_image_width(), wand.get_image_height());
+        wand.export_image_pixels(0, 0, w, h, "RGB").unwrap()
+    }
+
+    fn samsung_trailer(value: &[u8]) -> Vec<u8> {
+        let kind = [0, 0, 0x01, 0x0A];
+        let block = [&kind, &4u32.to_le_bytes()[..], b"Name", value].concat();
+        let size = (block.len() as u32).to_le_bytes();
+        let mut out = [&block[..], b"SEFH", &[101, 0, 0, 0, 1, 0, 0, 0]].concat();
+        out.extend([kind, size, size, 24u32.to_le_bytes()].concat());
+        out.extend(b"SEFT");
+        out
+    }
+
+    /// Feature 45 §6: Samsung's panoramas have no end marker before their trailer.
+    #[test]
+    fn a_samsung_panorama_takes_edits() {
+        if !exiftool_available() {
+            eprintln!("exiftool not found; skipping");
+            return;
+        }
+        let edit = |lat, model: &str| FullExif {
+            gps_lat: Some(lat),
+            gps_lng: Some(2.5),
+            orientation: Some(1),
+            camera: CameraExif {
+                camera_model: Some(model.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original");
+        // The second one is progressive, and too large for ExifTool to read it in one piece.
+        for (photo, complete) in [
+            &include_bytes!("../../tests/fixtures/sample.jpg")[..],
+            include_bytes!("../../tests/progressive.jpg"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bare = complete.strip_suffix(&[0xFF, 0xD9]).unwrap();
+            let shown = pixels(complete);
+            let trailers = [
+                &b"1700000000000"[..],
+                b"\xFF\xD9 inside",
+                TINY_JPEG,
+                complete,
+            ];
+            for (i, value) in trailers.into_iter().enumerate() {
+                let trailer = samsung_trailer(value);
+                std::fs::write(&path, [bare, &trailer].concat()).unwrap();
+                let content = content_hash(&path);
+                // The image data, to the end of the file: ExifTool only touches what precedes it.
+                let scan = bare.windows(2).position(|w| w == [0xFF, 0xDA]).unwrap();
+                let kept = [&bare[scan..], &trailer].concat();
+
+                for target in [
+                    edit(48.5, "SM-1"),
+                    edit(-10.25, "SM-22"),
+                    FullExif::default(),
+                ] {
+                    let what = format!("photo {photo}, trailer {i}, {target:?}");
+                    let written = write_target(&path, &target).unwrap();
+                    assert_same(&written.exif, &target, &what);
+                    let bytes = std::fs::read(&path).unwrap();
+                    assert!(bytes.ends_with(&kept), "{what}");
+                    assert!(!bytes[..bytes.len() - kept.len()].ends_with(&kept[..64]));
+                    // ImageMagick reads on into an image in the trailer, edited or not.
+                    let marked = dir.path().join("marked");
+                    std::fs::write(&marked, &bytes).unwrap();
+                    assert!(jpeg::add_end_marker(&marked).unwrap());
+                    assert!(pixels(&std::fs::read(&marked).unwrap()) == shown, "{what}");
+                    std::fs::remove_file(&marked).unwrap();
+                    assert!(i > 1 || pixels(&bytes) == shown, "{what}");
+                    assert_eq!(content_hash(&path), content, "{what}");
+                    assert_eq!(jpeg::is_incomplete(&path).unwrap(), Some(false));
+                    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+                }
+            }
+
+            // A file really cut gains no ending.
+            let cut = [&bare[..bare.len() - 20], &samsung_trailer(b"x")[..30]].concat();
+            std::fs::write(&path, &cut).unwrap();
+            let _ = write_target(&path, &edit(48.5, "SM-1"));
+            assert_eq!(jpeg::is_incomplete(&path).unwrap(), Some(true));
+        }
+    }
+
     #[test]
     fn a_date_edit_leaves_no_stale_copy() {
         if !exiftool_available() {
