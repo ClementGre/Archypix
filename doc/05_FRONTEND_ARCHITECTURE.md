@@ -187,6 +187,7 @@ The gallery view lives entirely in the URL so it is shareable and back/forward-f
 | `after` / `before`     | capture-date bounds (ISO)                                                                                                                                                       |
 | `gps` / `cdate`        | presence filters (feature 29 §4): `any` (default, omitted) \| `present` \| `missing` — GPS / capture-date completeness, set by the grid-header `IssuesFilter`                   |
 | `issue`                | `1` ⇒ the `missing_any` OR (any picture missing GPS **or** date); mutually exclusive with `gps`/`cdate`                                                                         |
+| `incomplete`           | possibly incomplete originals (feature 45): `any` (default, omitted) \| `present` \| `missing`, also set by `IssuesFilter`                                                      |
 | `nt` / `nlat` / `nlng` | proximity-sort references: `near_time` (ISO) for `time_near`, `near_lat`/`near_lng` for `geo_near` — set by `SelectionPanel`'s "Nearby in time/place"                           |
 | `panel`                | active left tab: `tags` \| `incoming` \| `outgoing` \| `hierarchies`                                                                                                            |
 | `share`                | incoming share id to highlight (cross-link target)                                                                                                                              |
@@ -293,7 +294,8 @@ proximity sort with a one-click clear), `ScopeToggle` (**Ownership** dropdown �
 `scope`), `DateFilter`
 (dropdown wrapping the shared `DateRangePicker`, `capturedAfter`/`capturedBefore`), `IssuesFilter` (feature 29 §8 — a dropdown where **GPS** and
 **capture date** are each an independent three-state **Any / Present / Missing** writing `gps`/`cdate`, plus an **Any issue** toggle for the
-`missing_any` OR; `present` isolates good anchors, `missing` surfaces problem pictures — the fix-tools entry point), and `TrashToggle` (a **Trash**
+`missing_any` OR; `present` isolates good anchors, `missing` surfaces problem pictures — the fix-tools entry point; plus **Possibly incomplete**,
+Any / Yes / No, feature 45, whose photos carry an amber corner mark on `PhotoCard` and an explanation in `SelectionPanel`), and `TrashToggle` (a **Trash**
 dropdown — Photos (default) / All / Trashed, `trash`; the trash is a **filter over the main view**, not a separate page). All five triggers share one
 look (`Button` outline `sm`, `text-xs font-normal`): **muted/grayed at their default** and showing the *filter's name* (Ownership · Trash · …) rather
 than a value, then **coloured** (primary, or destructive for Trashed) and showing the active value once a non-default is picked. Proximity sorts are
@@ -652,7 +654,7 @@ excludes; `drop` is a name + assign-tags inbox editor, created with `trashedDupl
 tagging-service gates and keep-list.
 
 **`admin/`** (backend `/admin` + shared) — `OverviewTab` (stats, health, consistency, **ML analysis** card from `/admin/ml`)/`UsersTab` (edit dialog: role, quota, set new password)/`JobsTab` (thumbnail regeneration + the **Re-read EXIF**
-recheck sweep, one `scope` select, feature 33 §8 / 36 §5, *Edits that never reached the photo file* — the pictures the recheck skips, paged, and one button to write them, feature 31 §3.5 — and **ML analysis** — *Retry failed* pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
+recheck sweep, one `scope` select, feature 33 §8 / 36 §5, *Edits that never reached the photo file* — the pictures the recheck skips, paged, and one button to write them, feature 31 §3.5 —, *Possibly incomplete photos* — `IncompleteScanPanel`: start / resume / stop, progress and counts per user, polled only while a scan runs, feature 45 §3 — and **ML analysis** — *Retry failed* pictures, *Re-analyse all* behind a confirm, feature 40 §5.3)/`SharesTab`, plus the feature-23/24 additions: **`SettingsPanel`** (the
 metadata-driven runtime-config editor — a filter box, then groups `FieldMeta[]` by `group`, renders a control per `kind` (bool→Switch, enum→Select,
 numbers→**`NumberInput` with per-kind min/max/step** — u16 0–65535 etc., list→comma-string), a `FieldInfoPopover` (i) with the copyable env name /
 type /

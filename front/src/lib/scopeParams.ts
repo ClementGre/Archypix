@@ -14,6 +14,7 @@ export function scopeParams(filters: PictureFilters): ScopeParams {
                 gps: filters.gps && filters.gps !== 'any' ? filters.gps : undefined,
                 capture_date: filters.captureDate && filters.captureDate !== 'any' ? filters.captureDate : undefined,
             }),
+        incomplete: filters.incomplete && filters.incomplete !== 'any' ? filters.incomplete : undefined,
         sensitive: filters.sensitive && filters.sensitive !== 'any' ? filters.sensitive : undefined,
     }
 }

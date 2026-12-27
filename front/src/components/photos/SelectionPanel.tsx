@@ -8,6 +8,7 @@ import {
     Clock,
     Copy,
     Download,
+    FileWarning,
     ImageIcon,
     List,
     Loader2,
@@ -34,7 +35,7 @@ import {display as tagDisplay, displayPath} from '@/lib/tagTree'
 import {useCopyPicture, useTrashMutations} from '@/hooks/usePictureEdit'
 import {useIncomingShares, useOutgoingShares} from '@/hooks/useShares'
 import {useSettings} from '@/hooks/useSettings'
-import {useGalleryParams, useMoreLikeThis} from '@/hooks/useGalleryParams'
+import {NO_PRESENCE, useGalleryParams, useMoreLikeThis} from '@/hooks/useGalleryParams'
 import {useTimelineView} from '@/hooks/useTimelineView'
 import {streamTagFor} from '@/lib/timeline'
 import {useSelectionStore} from '@/stores/selection'
@@ -517,6 +518,19 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                             </span>
                         </p>
                     )}
+                    {picture.file_incomplete && (
+                        <div className="mt-1 text-xs">
+                            <p className="flex items-center gap-1 text-amber-700 dark:text-amber-500">
+                                <FileWarning className="h-3 w-3 shrink-0"/>
+                                {TERMS.possiblyIncomplete}
+                            </p>
+                            <p className="text-muted-foreground">
+                                The end of the file is missing, so part of the image may be absent. To fix it, upload the
+                                complete original. It is added as a new photo, so copy over any tags or edits before you
+                                move this one to the trash.
+                            </p>
+                        </div>
+                    )}
                 </div>
                 <div className="flex shrink-0 items-center">
                     <RevealToggle id={id} sensitive={picture.sensitive}
@@ -576,9 +590,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                                             nearTime: picture.captured_at,
                                             nearLat: null,
                                             nearLng: null,
-                                            gps: 'any',
-                                            captureDate: 'any',
-                                            missingAny: false,
+                                            ...NO_PRESENCE,
                                             tag: null,
                                             include: [],
                                             exclude: [],
@@ -600,9 +612,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                                             nearLat: picture.gps_lat,
                                             nearLng: picture.gps_lng,
                                             nearTime: null,
-                                            gps: 'any',
-                                            captureDate: 'any',
-                                            missingAny: false,
+                                            ...NO_PRESENCE,
                                             tag: null,
                                             include: [],
                                             exclude: [],

@@ -11,6 +11,7 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/c
 import {Skeleton} from '@/components/ui/skeleton'
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {ConfirmDialog} from '@/components/common/ConfirmDialog'
+import {IncompleteScanPanel} from '@/components/admin/IncompleteScanPanel'
 import {useAdminJobMutations, useAdminJobs, useStaleJobs, useUnwrittenEdits} from '@/hooks/useAdmin'
 import {apiErrorMessage} from '@/api/client'
 import {queryKeys} from '@/lib/constants'
@@ -465,6 +466,7 @@ export function JobsTab() {
             <RegenPanel/>
             <RecheckExifPanel/>
             <UnwrittenEditsPanel/>
+            <IncompleteScanPanel/>
             <MlAnalysisPanel/>
             <Tabs defaultValue="all">
                 <TabsList>

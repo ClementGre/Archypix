@@ -169,6 +169,7 @@ export const queryKeys = {
     adminJobs: (params?: unknown) => ['admin', 'jobs', params] as const,
     adminStaleJobs: () => ['admin', 'jobs', 'stale'] as const,
     adminUnwrittenEdits: () => ['admin', 'pictures', 'unwritten-edits'] as const,
+    adminIncompleteScan: () => ['admin', 'pictures', 'incomplete-scan'] as const,
     adminErroredShares: () => ['admin', 'shares', 'errored'] as const,
     adminFederationInstances: () => ['admin', 'federation', 'instances'] as const,
     adminRateLimits: () => ['admin', 'rate-limits'] as const,

@@ -1,5 +1,5 @@
 import {memo, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState} from 'react'
-import {AlertTriangle, CalendarClock, CalendarOff, Check, Clock, CloudOff, Lock, MapPin, MapPinOff, RefreshCw, Sparkles, Trash2} from 'lucide-react'
+import {AlertTriangle, CalendarClock, CalendarOff, Check, Clock, CloudOff, FileWarning, Lock, MapPin, MapPinOff, RefreshCw, Sparkles, Trash2} from 'lucide-react'
 import {useQueryClient} from '@tanstack/react-query'
 import type {FixMode, PictureListItem} from '@/lib/types'
 import {getPictureUrl} from '@/api/pictures'
@@ -8,6 +8,7 @@ import {useIsMobile} from '@/hooks/useMediaQuery'
 import {recordImage} from '@/stores/imageCache'
 import {cn, isVideoMime, variantForSize} from '@/lib/utils'
 import {countdown, deadlineLabel, ownedPurgeAt} from '@/lib/trash'
+import {TERMS} from '@/lib/terms'
 import {formatScore, type ScoreScale} from '@/lib/models'
 import {Blurhash} from './Blurhash'
 import {FileTypeIcon} from './FileTypeIcon'
@@ -382,6 +383,12 @@ export const PhotoCard = memo(function PhotoCard({
                 <CornerLabel top={false} left title={`Permanently deleted ${deadlineLabel(purgeAt)}`} className="gap-1 bg-destructive/85 font-medium">
                     <Clock className="h-2.5 w-2.5 shrink-0"/>
                     <span className="truncate">{purgeCountdown}</span>
+                </CornerLabel>
+            )}
+
+            {item.file_incomplete && !purgeCountdown && (
+                <CornerLabel top={false} left title={TERMS.possiblyIncomplete} className="justify-center bg-amber-500/85 py-0.5">
+                    <FileWarning className="h-3 w-3" aria-label={TERMS.possiblyIncomplete}/>
                 </CornerLabel>
             )}
 

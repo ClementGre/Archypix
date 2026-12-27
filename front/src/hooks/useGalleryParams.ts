@@ -27,6 +27,8 @@ export interface GalleryParams {
     gps: PresenceFilter
     captureDate: PresenceFilter
     missingAny: boolean
+    /** Possibly incomplete originals (feature 45). */
+    incomplete: PresenceFilter
     /** Proximity-sort references (feature 29 §6): used when `sort` is `time_near`/`geo_near`. */
     nearTime: string | null
     nearLat: number | null
@@ -47,6 +49,9 @@ export interface GalleryParams {
     similarTo: string | null
 }
 
+/** Clears every presence filter at once. */
+export const NO_PRESENCE = {gps: 'any', captureDate: 'any', missingAny: false, incomplete: 'any'} as const
+
 /** Patch applied to the URL state; omitted keys are left unchanged. */
 export interface GalleryParamsPatch {
     tag?: string | null
@@ -61,6 +66,7 @@ export interface GalleryParamsPatch {
     gps?: PresenceFilter
     captureDate?: PresenceFilter
     missingAny?: boolean
+    incomplete?: PresenceFilter
     nearTime?: string | null
     nearLat?: number | null
     nearLng?: number | null
@@ -120,6 +126,7 @@ export function useGalleryParams() {
             gps: (sp.get('gps') as PresenceFilter) || 'any',
             captureDate: (sp.get('cdate') as PresenceFilter) || 'any',
             missingAny: sp.get('issue') === '1',
+            incomplete: (sp.get('incomplete') as PresenceFilter) || 'any',
             nearTime: sp.get('nt'),
             nearLat: sp.has('nlat') ? Number(sp.get('nlat')) : null,
             nearLng: sp.has('nlng') ? Number(sp.get('nlng')) : null,
@@ -163,6 +170,7 @@ export function useGalleryParams() {
                 if ('gps' in patch) setOrDelete('gps', patch.gps, patch.gps === 'any')
                 if ('captureDate' in patch) setOrDelete('cdate', patch.captureDate, patch.captureDate === 'any')
                 if ('missingAny' in patch) setOrDelete('issue', patch.missingAny ? '1' : null, false)
+                if ('incomplete' in patch) setOrDelete('incomplete', patch.incomplete, patch.incomplete === 'any')
                 if ('nearTime' in patch) setOrDelete('nt', patch.nearTime, false)
                 if ('nearLat' in patch) setOrDelete('nlat', patch.nearLat?.toString(), false)
                 if ('nearLng' in patch) setOrDelete('nlng', patch.nearLng?.toString(), false)
@@ -200,9 +208,7 @@ export function useGalleryParams() {
                 order: DEFAULT_ORDER,
                 capturedAfter: null,
                 capturedBefore: null,
-                gps: 'any',
-                captureDate: 'any',
-                missingAny: false,
+                ...NO_PRESENCE,
                 nearTime: null,
                 nearLat: null,
                 nearLng: null,
@@ -226,6 +232,7 @@ export function useGalleryParams() {
             gps: params.gps,
             captureDate: params.captureDate,
             missingAny: params.missingAny,
+            incomplete: params.incomplete,
             sensitive,
             ...(searching
                 ? {sort: 'semantic_near' as const, semantic: params.semantic, similarTo: params.similarTo}
@@ -252,7 +259,8 @@ export function useGalleryParams() {
         !!params.capturedBefore ||
         params.gps !== 'any' ||
         params.captureDate !== 'any' ||
-        params.missingAny
+        params.missingAny ||
+        params.incomplete !== 'any'
 
     /** The scope arm shared by both `PictureFilter` kinds. Proximity sorts don't apply to a
      *  selection (§7); only presence filters carry over. */
@@ -272,9 +280,7 @@ export function useMoreLikeThis() {
             tag: null,
             include: [],
             exclude: [],
-            gps: 'any',
-            captureDate: 'any',
-            missingAny: false,
+            ...NO_PRESENCE,
             hierarchy: null,
             hpath: '',
             fix: null,

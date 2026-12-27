@@ -74,6 +74,8 @@ export interface PictureListItem {
     /** Resolved creator credit (override → stored → owner default); parse by leading sigil (feature 26). */
     creator: string
     exif_sync_status: ExifSyncStatus
+    /** Owned only: the end of the original may be missing (feature 45); absent when unknown. */
+    file_incomplete?: boolean
     /** The holder's own local soft-delete (trash); null when not trashed. */
     deleted_at: string | null
     /** Received only: the owner's soft-delete — drives the grace-window badge. */
@@ -131,6 +133,8 @@ export interface PictureDetail {
     file_exif: Record<string, unknown> | null
     /** Fields on which `file_exif` disagrees, beyond the rounding of the tags; `exposure_time` is one field. */
     exif_fields_differing_from_file: string[]
+    /** Owned only: the end of the original may be missing (feature 45); null = unknown. */
+    file_incomplete: boolean | null
     owner_username: string | null
     owner_instance_domain: string | null
     /** Creator attribution (feature 26). Resolved display: override → stored → owner default. */
@@ -347,6 +351,8 @@ export interface PictureFilters {
     gps?: PresenceFilter
     captureDate?: PresenceFilter
     missingAny?: boolean
+    /** Possibly incomplete originals (feature 45); `missing` = all the others, unchecked ones included. */
+    incomplete?: PresenceFilter
     /** Sensitive presence (feature 38 §5.1) — derived from the effective display mode, never URL state. */
     sensitive?: PresenceFilter
     /** Proximity-sort references (feature 29 §6): required by `sort=time_near` / `geo_near`. */
@@ -1233,6 +1239,8 @@ export interface ScopeParams {
     capture_date?: PresenceFilter
     /** OR convenience; 400 if combined with a non-`any` `gps`/`capture_date`. */
     missing_any?: boolean
+    /** Possibly incomplete originals (feature 45). */
+    incomplete?: PresenceFilter
     /** Sensitive presence (feature 38 §5.1): a Hidden-mode client sends `missing`. */
     sensitive?: PresenceFilter
 }

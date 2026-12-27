@@ -2,7 +2,7 @@
 
 ## 0. Status
 
-Built (backend and worker). The web app does not show the flag yet.
+Built.
 
 ## 1. Motivation
 
@@ -47,10 +47,19 @@ before anything is snapshotted, stored or replaced, unless the current original 
 
 An atomic save is checked while its bytes are staged, and the verdict kept with the scratch marker.
 
-## 5. Work breakdown
+## 5. Web app
+
+- An amber corner mark on the grid tile, and in the details panel a sentence saying how to fix it.
+- *Metadata → Possibly incomplete* (Any / Yes / No) filters the gallery and the hierarchy browser (`incomplete` in the URL).
+- The scan is in *Admin → Jobs*.
+
+**Replacing one:** a web upload of the complete original is a new photo, without the tags and edits of the other, so the
+user copies those over and moves the first to the trash. Written over the same path by WebDAV, it replaces the file in place.
+
+## 6. Work breakdown
 
 - [x] Column, worker report, resets, copies (`tests/incomplete_photos.rs`).
 - [x] Field and `incomplete` filter.
 - [x] Admin scan.
 - [x] WebDAV guard.
-- [ ] Web app: badge, filter, admin panel.
+- [x] Web app (05): badge, filter, admin panel.

@@ -16,4 +16,5 @@ export const TERMS = {
     onlyWhenTagged: 'Only when tagged',
     notWhenTagged: 'Not when tagged',
     editable: 'Editable',
+    possiblyIncomplete: 'Possibly incomplete',
 } as const

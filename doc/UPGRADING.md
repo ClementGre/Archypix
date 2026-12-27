@@ -60,14 +60,11 @@ Do not go back to 0.3.0 on a single backend of a fleet: once upgraded, the resol
 Afterwards, open *Admin → Jobs → Edits that never reached the photo file*. Earlier versions could mark a metadata edit as written
 when it was not: the panel lists these pictures, and *Write to the files* writes the library's values into them.
 
-Then, on each backend, scan the photos you already have for JPEGs whose end is missing, for instance after an interrupted copy. New ones are
-checked as they arrive. The scan runs in the background, at about three photos per second, changes no photo, and resumes after a restart.
-With the token of an administrator:
-
-```bash
-curl -X POST -H "Authorization: Bearer $TOKEN" https://<backend>/api/admin/pictures/incomplete-scan/start
-curl -H "Authorization: Bearer $TOKEN" https://<backend>/api/admin/pictures/incomplete-scan   # progress and counts per user
-```
+Then, on each backend, open *Admin → Jobs → Possibly incomplete photos* and start the scan. It looks through the photos you already
+have for JPEGs whose end is missing, for instance after an interrupted copy; new ones are checked as they arrive. The scan runs in the
+background, at about three photos per second, only reads the files, and resumes after a restart. The panel shows its progress and the
+counts per user, and owners find their photos with *Metadata → Possibly incomplete* in the gallery. A script can start it with
+`POST /api/admin/pictures/incomplete-scan/start` instead.
 
 ## 4. What changes
 

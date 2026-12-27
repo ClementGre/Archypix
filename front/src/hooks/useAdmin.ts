@@ -23,6 +23,8 @@ import {
     listFederationInstances,
     type ListJobsParams,
     listUnwrittenEdits,
+    controlIncompleteScan,
+    getIncompleteScan,
     patchAdminSetting,
     resetAdminSetting,
     resetJob,
@@ -133,6 +135,27 @@ export function useUnwrittenEdits(params: Parameters<typeof listUnwrittenEdits>[
         queryKey: [...queryKeys.adminUnwrittenEdits(), scope, params],
         queryFn: () => listUnwrittenEdits(client, params),
         placeholderData: keepPreviousData,
+    })
+}
+
+export function useIncompleteScan() {
+    const {client, scope} = useAdminClient()
+    return useQuery({
+        queryKey: [...queryKeys.adminIncompleteScan(), scope],
+        queryFn: () => getIncompleteScan(client),
+        refetchInterval: (q) => q.state.data?.scan?.status === 'running' ? 3_000 : false,
+    })
+}
+
+export function useIncompleteScanControl() {
+    const {client, scope} = useAdminClient()
+    const queryClient = useQueryClient()
+    const queryKey = [...queryKeys.adminIncompleteScan(), scope]
+    return useMutation({
+        mutationFn: (action: 'start' | 'stop') => controlIncompleteScan(client, action),
+        // A poll already in flight would put the previous status back.
+        onMutate: () => queryClient.cancelQueries({queryKey}),
+        onSuccess: (data) => queryClient.setQueryData(queryKey, data),
     })
 }
 

@@ -7,6 +7,7 @@ import {Button} from '@/components/ui/button'
 import {Badge} from '@/components/ui/badge'
 import {Input} from '@/components/ui/input'
 import {TagPicker} from '@/components/tags/TagPicker'
+import {ProgressBar} from '@/components/common/ProgressBar'
 import {cn, TagPath} from '@/lib/utils'
 import {filesFromDataTransfer, isHiddenFile} from '@/lib/uploadFiles'
 import {apiErrorMessage, errorStatus} from '@/api/client'
@@ -154,17 +155,6 @@ function StatusIcon({status}: { status: UploadStatus }) {
 }
 
 /** A slim progress bar (0–100). */
-function ProgressBar({pct, className}: { pct: number; className?: string }) {
-    return (
-        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-            <div
-                className={cn('h-full rounded-full bg-primary transition-all duration-200', className)}
-                style={{width: `${Math.max(0, Math.min(100, pct))}%`}}
-            />
-        </div>
-    )
-}
-
 // ── Main component ───────────────────────────────────────────────────────────
 
 export interface UploadDialogProps {

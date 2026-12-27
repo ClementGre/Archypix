@@ -184,6 +184,32 @@ export async function writeUnwrittenEdits(client: AxiosInstance): Promise<{ queu
     return data
 }
 
+/** Scan for possibly incomplete originals (feature 45 §3); counts only, never which photos. */
+export interface IncompleteScan {
+    scan: {
+        status: 'running' | 'stopped' | 'finished'
+        checked: number
+        incomplete: number
+        /** Read, but the check cannot tell. */
+        undecided: number
+        /** Could not be read; a new scan tries them again. */
+        failed: number
+        started_at: string
+        finished_at: string | null
+    } | null
+    users: { user_id: string; username: string; incomplete: number; unchecked: number }[]
+}
+
+export async function getIncompleteScan(client: AxiosInstance): Promise<IncompleteScan> {
+    const {data} = await client.get('/api/admin/pictures/incomplete-scan')
+    return data
+}
+
+export async function controlIncompleteScan(client: AxiosInstance, action: 'start' | 'stop'): Promise<IncompleteScan> {
+    const {data} = await client.post(`/api/admin/pictures/incomplete-scan/${action}`)
+    return data
+}
+
 /** Set every `failed` picture back to pending ML analysis (feature 40 §5.3). */
 export async function retryMl(client: AxiosInstance): Promise<{ reset: number }> {
     const {data} = await client.post('/api/admin/pictures/retry-ml')
