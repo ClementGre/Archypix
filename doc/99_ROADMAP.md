@@ -115,10 +115,10 @@ One line per item. Details live in the matching `doc/features/NN_*.md`.
 -    **Password managers** — login, registration, password change and operator login are marked up for saving; share passwords and admin user forms are kept out of it; login accepts `name:instance` (05 §3).
 -    **Face size filter** — people views and the *Person* / *People count* rule conditions take a minimum face size (three presets or a custom percentage); it applies to every face, named by hand or not; refused on the main view. *Open:* check the presets on real pictures. See `features/44_face_size_filter.md`.
 -    **In-app links** — everything that navigates is a real link: ⌘/Ctrl+click and middle click open a new tab (tags included; Alt/Option+click adds a tag to the filter); settings, admin and fleet dashboard tabs are in the URL (05 §10).
--    **Keyboard shortcuts** — one registry for the gallery, the viewer, go-to sequences and ⌘/Ctrl+S, listed by `?`. *Open:* the dialog on public share pages, ⌘/Ctrl+S for batch EXIF.
+-    **Keyboard shortcuts** — one registry for the gallery (arrow keys move the selection), the viewer, go-to sequences and ⌘/Ctrl+S, listed by `?`. *Open:* the dialog on public share pages, ⌘/Ctrl+S for batch EXIF.
 -    **Closest people** — a face carries its nearest people; the picker lists them first, and a likely unknown face is named in one click (`features/40_ml_workers.md` §10.5).
 -    **Calendar names** — template levels are separated by `/` and take any text, which names the tag and, optionally, its WebDAV folder (`features/20_calendar_segmentation.md`).
--    **Activity in the status bar** — tagging, metadata writes, thumbnails and analysis still waiting (`GET /activity`); the page refreshes when they end.
+-    **Activity in the status bar** — tagging, metadata writes, thumbnails and analysis still waiting, one icon each where there is room (`GET /activity`); the page refreshes when they end.
 -    **Tags after a metadata write** — a finished write-back wakes the pipeline; its photos used to wait for the hourly sweep.
 -    **First setup and closed registration** — a backend without users prints a one-time link that creates its administrator (`ADMIN_SETUP`, `FRONT_URL`); `registration_mode` defaults to `admin_invite`, existing servers keep `open` explicitly. See `features/43_self_hosting_hardening.md` §5.
 -    **First setup page (frontend)** — `/setup` creates a new server's administrator from the link in its logs; login and register say when a server is not set up yet. See `features/43_self_hosting_hardening.md` §5.

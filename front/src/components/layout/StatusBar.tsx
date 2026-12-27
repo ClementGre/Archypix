@@ -72,7 +72,7 @@ export function StatusBar() {
 
                 <ActivityStatus/>
 
-                <DemoStatus className="hidden min-w-0 flex-1 md:flex"/>
+                <DemoStatus className="hidden shrink-0 md:flex"/>
 
                 <div className="ml-auto flex items-center gap-3">
                     {isGallery && (

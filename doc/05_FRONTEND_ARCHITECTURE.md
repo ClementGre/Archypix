@@ -254,7 +254,7 @@ moves into the user dropdown and the **right-panel (details) toggle is dropped**
 floating bar (§8/§9) — so the bar stays minimal), `StatusBar` (thin footer: placeholder
 storage gauge, tagging-services count, `ActivityStatus` (below), and — on the gallery — current view, selection count (desktop), and the thumbnail-size slider; floating bars clear it below md, `FloatingBar` + `--statusbar-height`), `SidePanel` (resizable
 workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `ActivityStatus` (the user's waiting background work from `GET /activity` through
-`useActivity`: *Updating tags · 1,240* with a popover listing each kind, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
+`useActivity`: one button with an icon and a count per kind, or just the first when the row has no room for all (`useFits`), opening a popover that names them, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,
 `PagePlaceholder`.
@@ -964,6 +964,8 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   mounted, and by `ShortcutsDialog`, which lists them. Keys match `event.key`, so letters follow the layout; `mod+a` is ⌘ or Ctrl, `g p` a sequence. One window listener
   skips them while typing, composing, or under an open dialog, menu or popover, and rests the `gallery` scope while a `viewer` one is bound. A handler returning
   `false` passes the key on. `useSaveShortcut(save, can)` is ⌘/Ctrl+S for a Save button. While the media player shows, F and I are Vidstack's (`MEDIA_KEY_SHORTCUTS`).
+  In a grid, ←/→ select the previous or next card in page order and ↑/↓ the closest one of the next row, Shift extending the range (`useGridShortcuts`, read off the
+  rendered `data-photo` cards, so it crosses sections).
 - **Upload flow:** `UploadDialog` (rendered once in `AppShell`) is triggered via `useUploadStore`. The `TopBar` Upload button and the `GalleryPage`
   full-page drag zone both call `openDialog(files?)`. **Files and directories** can be dropped or picked — dropped dirs are walked recursively via the
   `webkitGetAsEntry` filesystem-entries API and the folder picker uses a `webkitdirectory` input; in both cases **hidden files/dirs (dotfiles) are

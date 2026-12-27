@@ -42,6 +42,14 @@ export const SHORTCUTS = define({
     trashSelection: {scope: 'gallery', label: 'Move the selection to the trash', keys: TRASH_KEYS},
     leftPanel: {scope: 'gallery', label: 'Show or hide the left panel', keys: ['b']},
     detailsPanel: {scope: 'gallery', label: 'Show or hide the details panel', keys: ['i']},
+    movePhoto: {
+        scope: 'gallery', label: 'Select the next photo in that direction', repeat: true,
+        keys: ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'],
+    },
+    extendSelection: {
+        scope: 'gallery', label: 'Extend the selection', repeat: true,
+        keys: ['shift+ArrowLeft', 'shift+ArrowRight', 'shift+ArrowUp', 'shift+ArrowDown'],
+    },
     larger: {scope: 'gallery', label: 'Larger thumbnails', keys: ['+', '='], repeat: true},
     smaller: {scope: 'gallery', label: 'Smaller thumbnails', keys: ['-'], repeat: true},
     upload: {scope: 'gallery', label: 'Upload photos', keys: ['u']},

@@ -243,13 +243,15 @@ export const PhotoCard = memo(function PhotoCard({
 
     return (
         <li
+            data-photo={item.id}
             style={{
                 flexBasis: `${basis}px`,
                 flexGrow: basis,
                 aspectRatio: `${dispW ?? 1} / ${dispH ?? 1}`,
             }}
             className={cn(
-                'group relative cursor-pointer overflow-hidden rounded-[3px] bg-checkerboard',
+                // The margin keeps a card the arrow keys reach clear of the sticky headers.
+                'group relative scroll-mt-24 scroll-mb-4 cursor-pointer overflow-hidden rounded-[3px] bg-checkerboard',
                 selected && 'ring-2 ring-primary ring-offset-background md:ring-offset-2',
                 // Fix-mode rings compose under the selection ring (selection wins when both apply).
                 !selected && anchorRole && 'ring-2 ring-sky-400/80',

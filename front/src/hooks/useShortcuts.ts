@@ -2,7 +2,7 @@ import {useEffect, useRef} from 'react'
 import {matches, type Shortcut, type ShortcutId, SHORTCUTS} from '@/lib/shortcuts'
 
 /** Returns false when it had nothing to do: the key goes on to the next binding, or the browser. */
-type Handler = () => unknown
+type Handler = (e: KeyboardEvent) => unknown
 export type Bindings = Partial<Record<ShortcutId, Handler | false | null>>
 
 const mounted: { current: Bindings }[] = []
@@ -39,7 +39,7 @@ function onKeyDown(e: KeyboardEvent) {
         let done = false
         for (const m of [...mounted].reverse()) {
             const run = m.current[id]
-            if (!run || run() === false) continue
+            if (!run || run(e) === false) continue
             done = true
             if (!s.every) break
         }
