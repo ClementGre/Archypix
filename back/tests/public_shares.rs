@@ -780,15 +780,24 @@ async fn contributions_are_held_to_their_announced_size(db: PgPool) {
     let (_, slots) = begin(json!({ "filename": "a.jpg", "size": 5, "file_hash": "known" })).await;
     assert_eq!(slots[0], json!({ "picture_id": null, "presigned_url": null, "rejected": true }));
 
-    let (status, slots) = begin(json!({ "filename": "a.jpg", "size": 5 })).await;
-    assert_eq!(status, StatusCode::OK, "{slots}");
-    assert!(slots[0]["presigned_url"].as_str().unwrap().ends_with("size=5"));
-    let id: Uuid = slots[0]["picture_id"].as_str().unwrap().parse().unwrap();
-    let bucket = s.get(keys::S3_BUCKET_STAGING);
-    let key = format!("staging/{owner}/{id}");
-    state.storage.put_object(&bucket, &key, vec![0; 6], None).await.unwrap();
-    let body = json!({ "contributor_name": "Dan", "mime_type": "image/jpeg" });
-    let (status, _) = post_json(&app, &format!("{base}/{id}/complete"), None, body).await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(state.storage.object_size(&bucket, &key).await.is_err(), "the bytes are dropped");
+    for (stored, expected) in [
+        (6, StatusCode::PAYLOAD_TOO_LARGE),
+        (4, StatusCode::BAD_REQUEST),
+        (0, StatusCode::BAD_REQUEST),
+        (5, StatusCode::OK),
+    ] {
+        let (status, slots) = begin(json!({ "filename": "a.jpg", "size": 5 })).await;
+        assert_eq!(status, StatusCode::OK, "{slots}");
+        assert!(slots[0]["presigned_url"].as_str().unwrap().ends_with("size=5"));
+        let id: Uuid = slots[0]["picture_id"].as_str().unwrap().parse().unwrap();
+        let bucket = s.get(keys::S3_BUCKET_STAGING);
+        let key = format!("staging/{owner}/{id}");
+        state.storage.put_object(&bucket, &key, vec![0; stored], None).await.unwrap();
+        let body = json!({ "contributor_name": "Dan", "mime_type": "image/jpeg" });
+        let (status, _) = post_json(&app, &format!("{base}/{id}/complete"), None, body).await;
+        assert_eq!(status, expected, "{stored} bytes");
+        assert!(state.storage.object_size(&bucket, &key).await.is_err(), "the bytes leave staging");
+        let row = PictureRepository::find_by_id(&db, id).await.unwrap();
+        assert_eq!(row.is_some(), expected == StatusCode::OK);
+    }
 }

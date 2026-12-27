@@ -148,6 +148,19 @@ async fn files_find_their_place(state: &AppState, single: bool) {
     assert_eq!(audit().await, [1, 0, 0, 0, 0, 0]);
     storage::check_layout(db, state.storage.as_ref(), s).await.unwrap();
 
+    // Fewer bytes than announced, on a storage that let them in.
+    if mock_target(url).is_some() {
+        let slot = json!({ "filename": "short.jpg", "size": 5 });
+        let (_, slot) = api.call("POST", "/pictures/uploads".into(), Some(slot)).await;
+        let id = slot["picture_id"].as_str().unwrap().to_string();
+        put(state, slot["presigned_url"].as_str().unwrap(), b"phot").await;
+        let done = json!({ "mime_type": "image/jpeg" });
+        let (status, _) =
+            api.call("POST", format!("/pictures/uploads/{id}/complete"), Some(done)).await;
+        assert_eq!(status, 400);
+        assert_eq!(audit().await, [1, 0, 0, 0, 0, 0]);
+    }
+
     // The worker reads the original and writes the thumbnails, each read back as itself.
     let job = claim(state, "gen_thumbnail").await;
     assert_eq!(get(state, job["presigned_read"].as_str().unwrap()).await, b"photo");

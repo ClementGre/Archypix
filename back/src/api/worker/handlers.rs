@@ -293,6 +293,14 @@ pub async fn respond_job(
     if let Some(pid) = picture_id {
         match (&body.product, &config) {
             (JobProduct::GenThumbnail(work), JobConfig::GenThumbnail(cfg)) => {
+                if let Some(computed) = work.file_hash.as_deref() {
+                    let picture = PictureRepository::find_by_id(&mut *tx, pid).await?;
+                    if let Some(recorded) = picture.and_then(|p| p.file_hash)
+                        && services::jobs::read_other_bytes(&job, pid, &recorded, computed)
+                    {
+                        warn!(picture_id = %pid, %recorded, %computed, "the stored file is not the one its uploader hashed");
+                    }
+                }
                 record_extraction(&mut tx, pid, work, cfg.is_initial, dead).await?;
                 // A completion is where `file_hash`/`blurhash`/`content_hash` first land. Re-mark a
                 // tracked picture dirty so the pipeline delta re-announces the refreshed metadata,

@@ -2710,3 +2710,118 @@ async fn scratch_files_are_held_to_the_quota(db: PgPool) {
     assert_eq!(mount.status("DELETE", "Photos/b.jpg.tmp", b"").await, 204);
     assert_eq!(mount.status("PUT", "Photos/c.jpg.tmp", b"0123").await, 201);
 }
+
+const EXPECTED: &str = "X-Expected-Entity-Length";
+const TOTAL: &str = "OC-Total-Length";
+
+/// A PUT is stored only once all the bytes its client announced are there.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_incomplete_put_is_refused(db: PgPool) {
+    let (state, storage) = state_with_storage(db.clone());
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let h = make_hierarchy(&db, user, mirror_config("singleBranch")).await;
+    seed_full_picture(&state, user, "kept.jpg", "image/jpeg", b"kept", "Photos").await;
+    let mount = Mount::open(&state, user, h).await;
+    let staged = || storage.count(&state.settings.get(keys::S3_BUCKET_STAGING));
+    let put = async |path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        mount.send_with("PUT", path, headers, body.to_vec()).await.status().as_u16()
+    };
+
+    for path in ["Photos/a.jpg", "Photos/a.jpg.tmp", "Photos/._a.jpg", "Photos/New/a.jpg"] {
+        for headers in [
+            &[(EXPECTED, "10")][..],
+            &[(TOTAL, "10")],
+            &[(EXPECTED, "9"), (TOTAL, "10")],
+            &[("Content-Range", "bytes 0-8/10")],
+            &[("Content-Range", "bytes 0-8/9"), (EXPECTED, "9")],
+        ] {
+            assert_eq!(put(path, headers, b"123456789").await, 400, "{path} {headers:?}");
+        }
+        // A copy that stopped before its first byte.
+        assert_eq!(put(path, &[(EXPECTED, "10")], b"").await, 400, "{path}");
+    }
+    assert_eq!((count_pictures(&state, user).await, staged()), (1, 0));
+    for path in ["Photos/a.jpg.tmp", "Photos/._a.jpg"] {
+        assert_eq!(mount.status("GET", path, b"").await, 404, "{path}");
+    }
+    let refused = mount.send_with("PUT", "Photos/a.jpg", &[(TOTAL, "10")], b"123".to_vec()).await;
+    let text = String::from_utf8(bytes_of(refused.into_body()).await).unwrap();
+    assert!(text.contains("3 bytes received, 10 announced"), "{text}");
+
+    // Exact, longer (the announced length is a hint), unreadable or absent lengths.
+    let accepted: [&[(&str, &str)]; 7] = [
+        &[(EXPECTED, "9")],
+        &[(TOTAL, "9")],
+        &[(EXPECTED, "4")],
+        &[(EXPECTED, "ten")],
+        &[(TOTAL, "-1")],
+        &[(EXPECTED, "")],
+        &[],
+    ];
+    for (i, headers) in accepted.into_iter().enumerate() {
+        let body = format!("picture {i}");
+        for name in ["", "._"] {
+            let path = format!("Photos/{name}{i}.jpg");
+            assert_eq!(put(&path, headers, body.as_bytes()).await, 201, "{path} {headers:?}");
+        }
+        let sidecar = mount.send("GET", &format!("Photos/._{i}.jpg"), vec![]).await;
+        assert_eq!(bytes_of(sidecar.into_body()).await, body.as_bytes());
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM pictures WHERE filename = $1")
+            .bind(format!("{i}.jpg"))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let at = s3::picture(&state.settings, Kind::Original, user, id);
+        assert_eq!(storage.at(&at).unwrap(), body.as_bytes());
+    }
+    assert_eq!(count_pictures(&state, user).await, 8);
+}
+
+/// What a client leaves unfinished never takes the place of a picture.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_incomplete_put_leaves_the_picture_alone(db: PgPool) {
+    let (state, storage) = state_with_storage(db.clone());
+    let user = common::seed_user(&db, "alice", "pw").await;
+    let h = make_hierarchy(&db, user, mirror_config("singleBranch")).await;
+    let photo =
+        seed_full_picture(&state, user, "a.jpg", "image/jpeg", b"0123456789", "Photos").await;
+    let mount = Mount::open(&state, user, h).await;
+    let put = async |path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        mount.send_with("PUT", path, headers, body.to_vec()).await.status().as_u16()
+    };
+    let at = s3::picture(&state.settings, Kind::Original, user, photo);
+    let snapshot = async || {
+        let row: String = sqlx::query_scalar(
+            "SELECT jsonb_build_array(to_jsonb(p), (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.tag_path::text) FROM tags t
+                                                    WHERE t.picture_id = p.id), (SELECT COUNT(*) FROM jobs))::text
+             FROM pictures p WHERE p.id = $1",
+        )
+        .bind(photo)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        (row, storage.at(&at).unwrap())
+    };
+    let before = snapshot().await;
+
+    assert_eq!(put("Photos/a.jpg", &[(EXPECTED, "12")], b"ABCDEFGHIJ").await, 400);
+    assert_eq!(put("Photos/a.jpg", &[("Content-Range", "bytes 0-1/12")], b"AB").await, 400);
+    assert_eq!(put("Photos/a.jpg", &[(EXPECTED, "12")], b"").await, 400);
+    // Finder's placeholder announces nothing and is accepted, over a picture too.
+    assert_eq!(put("Photos/a.jpg", &[], b"").await, 201);
+    // The same bytes elsewhere, cut short of what was announced: not taken for a copy.
+    assert_eq!(put("Photos/Other/b.jpg", &[(EXPECTED, "12")], b"0123456789").await, 400);
+    // A safe-save: nothing was staged, so there is nothing to rename over the picture.
+    assert_eq!(put("Photos/a.jpg.tmp", &[], b"").await, 201);
+    assert_eq!(put("Photos/a.jpg.tmp", &[(EXPECTED, "12")], b"ABCDEFGHIJ").await, 400);
+    assert_eq!(mount.status("MOVE", "Photos/a.jpg.tmp", b"").await, 404);
+    assert_eq!(snapshot().await, before);
+
+    // The next attempt, as Finder makes it, and a complete safe-save.
+    assert_eq!(put("Photos/a.jpg", &[], b"").await, 201);
+    assert_eq!(put("Photos/a.jpg", &[(EXPECTED, "12")], b"ABCDEFGHIJKL").await, 204);
+    assert_eq!(storage.at(&at).unwrap(), b"ABCDEFGHIJKL");
+    assert_eq!(put("Photos/a.jpg.tmp", &[(EXPECTED, "5")], b"saved").await, 201);
+    assert_eq!(mount.status("MOVE", "Photos/a.jpg.tmp", b"").await, 204);
+    assert_eq!(storage.at(&at).unwrap(), b"saved");
+}

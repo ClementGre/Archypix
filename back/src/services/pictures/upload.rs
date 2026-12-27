@@ -265,16 +265,20 @@ pub async fn complete_upload(
     let staged = s3::staging(settings, session.s3_key_staging);
     let file_size = storage.object_size(&staged.bucket, &staged.key).await?;
     crate::services::storage::release(cache, user_id, picture_id).await;
-    let refused = if file_size > session.declared_size {
-        Some("the uploaded file is larger than announced")
+    let declared = session.declared_size;
+    let refused = if file_size < declared {
+        let sizes = format!("{file_size} bytes received, {declared} announced");
+        Some(AppError::BadRequest(format!("incomplete upload: {sizes}")))
+    } else if file_size > declared {
+        Some(AppError::PayloadTooLarge("the uploaded file is larger than announced".to_string()))
     } else if !crate::services::storage::fits(cache, db, user_id, file_size).await? {
-        Some("upload would exceed your storage quota")
+        Some(AppError::PayloadTooLarge("upload would exceed your storage quota".to_string()))
     } else {
         None
     };
-    if let Some(reason) = refused {
+    if let Some(refused) = refused {
         let _ = storage.delete_object(&staged.bucket, &staged.key).await;
-        return Err(AppError::PayloadTooLarge(reason.to_string()));
+        return Err(refused);
     }
 
     // Copy staging → pictures, then delete staging (S3 ops can't be in a DB tx).

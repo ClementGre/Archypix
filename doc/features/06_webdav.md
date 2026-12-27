@@ -223,6 +223,18 @@ so an overwrite with new bytes re-extracts EXIF — even while the previous extr
 already in flight. A key is live-scoped (`uq_jobs_idempotency_live`), so it dedupes only against a
 `pending`/`processing` job and never blocks a later re-upload of bytes seen before.
 
+**Only a complete body is written.** A connection that drops fails the request, but a client can also end its
+chunked body cleanly when a copy stops early. So a body shorter than the length announced in
+`X-Expected-Entity-Length` (macOS) or `OC-Total-Length` (ownCloud/Nextcloud, rclone) is a `400`, before anything is
+stored, replaced, staged or retagged; sidecars (§11) follow the same rule.
+
+- A **longer** body is accepted: macOS sends the length as a hint taken when the copy starts, and the source may grow.
+- An unreadable value counts as absent. Without either header, the end of the body is all there is to go by.
+- The **empty placeholder** that Finder sends first is a plain PUT without announced length (`network_create` in
+  Apple's webdavfs; the header is only set on the write of a non-empty file): accepted, and it ingests nothing, over an
+  existing picture too. An empty body that does announce bytes is an incomplete copy, refused like the others.
+- A PUT with `Content-Range` is a `400` (RFC 9110 §14.5): its part would be taken for the whole file.
+
 ### 7.1 Operation taxonomy
 
 | Method                    | Meaning                                    | Action                                                                                                                               |

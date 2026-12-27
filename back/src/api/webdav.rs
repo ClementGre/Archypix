@@ -69,6 +69,11 @@ async fn dispatch(state: AppState, req: Request<Body>) -> Result<Response, AppEr
     )
     .await?;
 
+    // A partial PUT would be stored as the whole file (RFC 9110 §14.5).
+    if method == Method::PUT && headers.contains_key(header::CONTENT_RANGE) {
+        return Err(AppError::BadRequest("a PUT with Content-Range is not supported".into()));
+    }
+
     // macOS AppleDouble (`._*`) and other OS sidecar/junk files are not in the tag-derived tree.
     // They are stored as transient Redis sidecars so they round-trip in listings, but never get
     // ingested as pictures (06_webdav.md §11).
@@ -197,6 +202,7 @@ async fn put(
     // crate's chunked hasher — we need the SHA-256 before deciding whether to upload to S3 or
     // just retag an existing picture (06_webdav.md §7–8).
     let (tmp, hash, size) = stream_to_temp(
+        headers,
         req.into_body(),
         state.settings.get(keys::WEBDAV_MAX_UPLOAD_BYTES),
     )
@@ -220,11 +226,27 @@ async fn put(
     }))
 }
 
+/// Refuse a body that ended before the length its client announced apart from the framing: a copy that stops
+/// can still end its chunked body cleanly. A longer one passes, the length being a hint (06_webdav.md §7).
+fn refuse_incomplete(headers: &HeaderMap, received: u64) -> Result<(), AppError> {
+    let announced = ["x-expected-entity-length", "oc-total-length"]
+        .iter()
+        .filter_map(|name| headers.get(*name)?.to_str().ok()?.trim().parse::<u64>().ok())
+        .max();
+    match announced {
+        Some(announced) if received < announced => Err(AppError::BadRequest(format!(
+            "incomplete upload: {received} bytes received, {announced} announced"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Stream a request body to a temporary file, enforcing `max_bytes`, and return the file handle
 /// (keep it alive to retain the file), its SHA-256 hex digest, and its byte length. Hashing reads
 /// the finished file in `spawn_blocking` so the async runtime is never blocked (06_webdav.md §7).
 #[tracing::instrument(skip_all, fields(bytes))]
 async fn stream_to_temp(
+    headers: &HeaderMap,
     body: Body,
     max_bytes: u64,
 ) -> Result<(tempfile::NamedTempFile, String, u64), AppError> {
@@ -234,6 +256,7 @@ async fn stream_to_temp(
         ))
     })
     .await?;
+    refuse_incomplete(headers, size)?;
     let path = tmp.path().to_path_buf();
 
     let hash = tokio::task::spawn_blocking(move || archypix_common::hash::hash_file(&path))
@@ -452,6 +475,7 @@ async fn staging(
                 basename_for_segments(segments),
             );
             let (tmp, hash, size) = stream_to_temp(
+                headers,
                 req.into_body(),
                 state.settings.get(keys::WEBDAV_MAX_UPLOAD_BYTES),
             )
@@ -576,14 +600,17 @@ async fn ignored(
             let mut body = req.into_body().into_data_stream();
             let mut bytes = Vec::new();
             let mut fits = true;
+            let mut size = 0;
             while let Some(chunk) = body.next().await {
                 let chunk = chunk
                     .map_err(|e| AppError::BadRequest(format!("failed to read body: {e}")))?;
-                fits &= bytes.len() + chunk.len() <= SIDECAR_MAX_BYTES;
+                size += chunk.len();
+                fits = size <= SIDECAR_MAX_BYTES;
                 if fits {
                     bytes.extend_from_slice(&chunk);
                 }
             }
+            refuse_incomplete(headers, size as u64)?;
             if fits {
                 vfs.put_sidecar(segments, &bytes, content_type.as_deref()).await?;
             } else {

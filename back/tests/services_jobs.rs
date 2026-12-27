@@ -982,3 +982,17 @@ async fn an_edit_and_a_reextraction_exclude_each_other(db: PgPool) {
     assert!(job.is_err());
     assert_eq!(status, ExifSyncStatus::Extracting);
 }
+
+/// Only a job queued for the bytes the picture still claims to have can say that they are others.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_file_that_is_not_the_one_hashed_is_noticed(db: PgPool) {
+    let alice = common::seed_user(&db, "alice", "pass").await;
+    let pic = common::seed_picture(&db, alice).await;
+    let job = jobs::enqueue_thumbnail_job(&db, alice, pic, true, Some("AA")).await.unwrap();
+    let other = |recorded: &str, computed: &str| jobs::read_other_bytes(&job, pic, recorded, computed);
+    assert!(other("AA", "bb"));
+    assert!(!other("AA", "aa"));
+    assert!(!other("cc", "aa"), "overwritten since");
+    let regenerated = jobs::enqueue_thumbnail_job(&db, alice, pic, false, None).await.unwrap();
+    assert!(!jobs::read_other_bytes(&regenerated, pic, "AA", "bb"));
+}

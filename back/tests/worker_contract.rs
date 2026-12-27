@@ -92,7 +92,9 @@ async fn worker_claim_complete_cycle(db: PgPool) {
     // Seed: user + picture + pending gen_thumbnail job
     let alice_id = common::seed_user(&db, "alice", "pass").await;
     let pic_id = common::seed_picture(&db, alice_id).await;
-    let job = enqueue_thumbnail_job(&db, alice_id, pic_id, true, None)
+    // The uploader declared another hash than the worker computes: logged, and no reason to fail.
+    PictureRepository::set_file_hash(&db, pic_id, "declared", None).await.unwrap();
+    let job = enqueue_thumbnail_job(&db, alice_id, pic_id, true, Some("declared"))
         .await
         .unwrap();
 
@@ -169,6 +171,8 @@ async fn worker_claim_complete_cycle(db: PgPool) {
         .unwrap()
         .unwrap();
     assert_eq!(completed.status, JobStatus::Completed);
+    let picture = PictureRepository::find_by_id(&db, pic_id).await.unwrap().unwrap();
+    assert_eq!(picture.file_hash.as_deref(), Some("abc123deadbeef"));
 
     // DB: decoded dimensions applied even without an `exif` payload.
     let (w, h): (Option<i32>, Option<i32>) =

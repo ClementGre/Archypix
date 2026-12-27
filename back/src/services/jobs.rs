@@ -44,7 +44,7 @@ where
         metadata_only: false,
     });
     let idempotency = match (is_initial, file_hash) {
-        (true, Some(hash)) => Some(format!("gen_thumbnail_extract:{picture_id}:{hash}")),
+        (true, Some(hash)) => Some(extraction_key(picture_id, hash)),
         (true, None) => Some(format!("gen_thumbnail_initial:{picture_id}")),
         (false, _) => None,
     };
@@ -56,6 +56,17 @@ where
         }
         None => JobRepository::create(ex, owner_id, Some(picture_id), &config).await,
     }
+}
+
+fn extraction_key(picture_id: Uuid, file_hash: &str) -> String {
+    format!("gen_thumbnail_extract:{picture_id}:{file_hash}")
+}
+
+/// Whether the worker read other bytes than those `recorded` on the picture when `job` was queued for them.
+/// `false` when the picture has been given another file since.
+pub fn read_other_bytes(job: &Job, picture_id: Uuid, recorded: &str, computed: &str) -> bool {
+    !recorded.eq_ignore_ascii_case(computed)
+        && job.idempotency_key.as_deref() == Some(&extraction_key(picture_id, recorded))
 }
 
 /// The status a freshly ingested row starts in (feature 33 §4.1). An extraction job follows, except

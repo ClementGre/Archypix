@@ -289,7 +289,8 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   the coverage-intersected explicit selection (view-only drops the EXIF section).
 - `POST /api/public/shares/{token}/uploads` `{ files: [{ filename, file_hash?, size }] }`
   → per-file `{ picture_id|null, presigned_url|null, rejected }` (`rejected` = a dedup hit; not stored, and
-  both others are `null`). `size` is required (`422`), and `complete` refuses a larger file (`413`).
+  both others are `null`). `size` is required (`422`), and `complete` refuses a stored file of another
+  size: `413` if larger, `400` if smaller.
   The contributor's name is carried by `complete`, not here.
   Gated by `allow_upload`; enforces the owner's quota, size/count caps, and a per-IP+share rate limit.
 - `POST /api/public/shares/{token}/uploads/{id}/complete` `{ contributor_name, mime_type, file_size?,
@@ -704,10 +705,14 @@ All fields are optional — the backend fills in EXIF fields from worker extract
 invalid path returns `400`. `file_size` is **advisory**: the backend reads the real size from S3
 (`HEAD`) and stores that, so a client cannot under-report it. `file_hash` should be the SHA-256
 (lowercase hex) of the uploaded bytes — the same digest the worker computes — and is stored as a
-provisional ETag/dedupe key until `gen_thumbnail` re-confirms it.
+provisional ETag/dedupe key until `gen_thumbnail` re-confirms it. A worker that finds another hash logs a
+warning on the backend, and its hash replaces the declared one.
+
+**Complete files only.** The stored object must have exactly the size declared at `begin`; otherwise the backend
+deletes it and returns `400` when it is smaller, `413` when it is larger. Start again from step 1.
 
 **Storage quota (feature 22).** The authoritative S3 size drives a hard check: if it would exceed the
-caller's quota, or the size declared at `begin`, the backend deletes the staged object, releases the reservation, and
+caller's quota, the backend deletes the staged object, releases the reservation, and
 returns `413`. On success the trigger commits the bytes and the reservation is released.
 
 The completion wakes the pipeline through the **debounced** path, so a batch upload's per-file
@@ -2304,7 +2309,8 @@ username is the `@user` and the password is the per-hierarchy **token** below. T
 stored encrypted at rest and shown here so the owner can paste it into a client. A `PUT` that ingests
 a new picture honours an `X-OC-CTime` request header (unix seconds — the file's creation time, sent by
 Nextcloud/ownCloud-style clients), stored as the picture's `original_file_created_at` source-file date
-(feature 30 §10). See `doc/features/06_webdav.md`.
+(feature 30 §10). A `PUT` returns `400` and stores nothing when it carries `Content-Range`, or when its body is
+shorter than the length announced in `X-Expected-Entity-Length` or `OC-Total-Length`. See `doc/features/06_webdav.md` §7.
 
 ```ts
 interface WebdavResponse {

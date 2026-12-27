@@ -497,8 +497,20 @@ impl Mount {
     }
 
     pub async fn send(&self, method: &str, path: &str, body: Vec<u8>) -> axum::response::Response {
+        self.send_with(method, path, &[], body).await
+    }
+
+    pub async fn send_with(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> axum::response::Response {
         use tower::ServiceExt;
-        let req = axum::http::Request::builder()
+        let req = headers
+            .iter()
+            .fold(axum::http::Request::builder(), |req, (name, value)| req.header(*name, *value))
             .method(method)
             .uri(format!("/webdav/photos/{path}"))
             .header("Authorization", &self.auth)
