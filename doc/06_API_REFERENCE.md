@@ -278,7 +278,7 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   `429` once too many failed for this share from the client address (`RATE_LIMIT_UNLOCK_MAX`) or from all
   addresses (`RATE_LIMIT_UNLOCK_SHARE_MAX`) within `RATE_LIMIT_LOGIN_WINDOW_SECS`, the right password included.
 - `GET /api/public/shares/{token}/pictures?page=&page_size=&thumbnail=` → the standard picture-list page
-  with presigned thumbnails. A **view-only** share omits `captured_at`. `sensitive` is derived from
+  with presigned thumbnails. A **view-only** share omits `captured_at` and refuses `thumbnail=original` (`403`). `sensitive` is derived from
   the **owner's** tags (feature 38 §7.1). `file_incomplete` is never sent, nor is there a filter on it.
 - `GET /api/public/shares/{token}/pictures/{id}` → coverage-checked detail (view-only strips
   captured/GPS/`exif_data`); includes the resolved `creator` and `sensitive`.

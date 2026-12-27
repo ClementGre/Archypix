@@ -128,3 +128,4 @@ One line per item. Details live in the matching `doc/features/NN_*.md`.
 -    **Cut originals detected (worker)** — each new JPEG original is checked for the end of its main image and the result reported with its hash (`file_incomplete`). See `features/06_webdav.md` §7.
 -    **Possibly incomplete photos** — the owner's photos carry the flag and can be filtered on it; an admin can scan older ones; over WebDAV, a cut JPEG no longer replaces a complete one. The web app marks them, filters on them and runs the scan from *Admin → Jobs*. See `features/45_incomplete_photos.md`.
 -    **Browser extension elements over dialogs** — a password manager's save bar stays clickable and typable while a dialog or menu is open, without closing it (05 §10).
+-    **View-only shares keep their originals** — the public listing refuses `thumbnail=original` on a view-only share; it used to presign the original files.

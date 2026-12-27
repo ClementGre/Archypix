@@ -252,6 +252,7 @@ pub async fn list_public_pictures(
     page_size: u32,
     thumbnail: PictureVariant,
 ) -> Result<PictureListResult, AppError> {
+    require_variant(share, thumbnail)?;
     let page = page.max(1);
     let page_size = page_size.clamp(1, 200);
     let filter = coverage_filter(
@@ -282,6 +283,16 @@ pub async fn list_public_pictures(
     Ok(result)
 }
 
+/// A view-only share gives out thumbnail variants only.
+fn require_variant(share: &PublicShare, variant: PictureVariant) -> Result<(), AppError> {
+    if share.view_only() && !variant.is_thumbnail() {
+        return Err(AppError::Forbidden(
+            "this share does not allow downloading original files".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Coverage-checked presign (§6): the picture must be in the share's live coverage. A view-only share
 /// presigns thumbnail variants only. Received pictures in coverage proxy to the real owner (the
 /// owned/received branching in `presign_variant_for_picture`).
@@ -297,11 +308,7 @@ pub async fn presign_public_picture(
     picture_id: Uuid,
     variant: PictureVariant,
 ) -> Result<Option<String>, AppError> {
-    if share.view_only() && !variant.is_thumbnail() {
-        return Err(AppError::Forbidden(
-            "this share does not allow downloading original files".to_string(),
-        ));
-    }
+    require_variant(share, variant)?;
     let pic = PublicShareRepository::find_covered_picture(
         db,
         share.owner_id,
