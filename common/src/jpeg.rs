@@ -161,9 +161,17 @@ mod tests {
     }
 
     fn image(progressive: bool) -> Vec<u8> {
-        let mut v = [&[0xFF, SOI][..], &exif_with_thumbnail(), &seg(0xDB, &[7; 65])].concat();
+        let mut v = [
+            &[0xFF, SOI][..],
+            &exif_with_thumbnail(),
+            &seg(0xDB, &[7; 65]),
+        ]
+        .concat();
         v.extend([0xFF, 0xFF, 0xFF]); // fill bytes before a marker
-        v.extend(seg(if progressive { 0xC2 } else { 0xC0 }, &[8, 0, 9, 0, 9, 1, 1, 0x11, 0]));
+        v.extend(seg(
+            if progressive { 0xC2 } else { 0xC0 },
+            &[8, 0, 9, 0, 9, 1, 1, 0x11, 0],
+        ));
         v.extend(seg(0xC4, &[0; 17]));
         v.extend(scan(2000));
         if progressive {
@@ -249,9 +257,17 @@ mod tests {
     fn two_ranges_prove_a_complete_image() {
         for img in [image(false), image(true)] {
             let start = img.len() - 200;
-            assert!(ends_prove_complete(&img[..1200], &img[start..], start as u64));
+            assert!(ends_prove_complete(
+                &img[..1200],
+                &img[start..],
+                start as u64
+            ));
             // Too short a head to reach the scan, or only the thumbnail's end marker in the tail.
-            assert!(!ends_prove_complete(&img[..100], &img[start..], start as u64));
+            assert!(!ends_prove_complete(
+                &img[..100],
+                &img[start..],
+                start as u64
+            ));
             assert!(!ends_prove_complete(&img[..1200], &img[..1200], 0));
         }
     }

@@ -235,6 +235,15 @@ stored, replaced, staged or retagged; sidecars (§11) follow the same rule.
   existing picture too. An empty body that does announce bytes is an incomplete copy, refused like the others.
 - A PUT with `Content-Range` is a `400` (RFC 9110 §14.5): its part would be taken for the whole file.
 
+**A file cut before its upload** arrives with a matching size, so only its content can tell. The worker checks
+each new JPEG original (`common::jpeg::is_incomplete`):
+
+- `true`: the file ends before the end marker (EOI) of its main image. The missing part may be as little as the
+  marker itself, so this is a warning, never a refusal.
+- `false`: the main image has its end marker. EXIF thumbnails do not count, and anything after it (padding,
+  Samsung trailers, motion photos, the other images of an MPF file) is ignored, cut or not.
+- Not known: another format, or an unusual structure. Damage inside the image data is not detected.
+
 ### 7.1 Operation taxonomy
 
 | Method                    | Meaning                                    | Action                                                                                                                               |

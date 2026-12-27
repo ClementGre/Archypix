@@ -23,7 +23,7 @@ tool.rs              — command() / run(): the child processes that open untrus
 
 jobs.rs              — run_job_loop(): shared semaphore → poll → spawn; dispatch(); `Ml` (loaded engines +
                        the ML slot semaphore) and claim_types()
-jobs/thumbnail.rs    — gen_thumbnail: download → metadata → file_size + hash → content_hash →
+jobs/thumbnail.rs    — gen_thumbnail: download → metadata → file_size + hash + incomplete check → content_hash →
                        thumbnails → complete. Metadata runs first so a retriable read failure costs
                        one download and nothing else (feature 33 §6.1). Branches on MIME: image (ExifTool metadata + ImageMagick
                        thumbnail), video (ffprobe metadata + ffmpeg frame-grab thumbnail), or neither.
@@ -227,6 +227,14 @@ row, feature 36 §5) is claimed with no thumbnail write URLs: the worker skips t
 BlurHash as it does for a non-thumbnailable format, and reports no dimensions, so the stored decoded
 ones stay.
 
+## Incomplete originals
+
+An extraction (`is_initial`: first ingest or an overwrite) reports `PictureWork.file_incomplete`, from
+`archypix_common::jpeg::is_incomplete`: whether a JPEG stops before the end marker of its main image. It is
+structural (marker segments, no decoding) and reads up to that marker in constant memory. The job never fails
+over it, and an edit does not report it: its output says nothing about what was uploaded. Rules and limits:
+`features/06_webdav.md` §7.
+
 ## EXIF edit write-through
 
 The backend applies EXIF changes to `pictures` synchronously; an `edit_picture` job reconciles the embedded EXIF in the S3 original.
@@ -253,6 +261,7 @@ Library crate shared between `back/` and `worker/` so wire shapes never drift:
 | Module           | Key types                                                                                                                                                                                                                                        |
 |------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `job.rs`         | `JobType` (+ `priority()`), `JobConfig`, `GenThumbnailConfig`, `EditPictureConfig`, `MlAnalyzeConfig`, `ExifEdit` (`target: FullExif`, bound at claim-time), `ExifField`, `CameraExif`, `FullExif` (promoted + `camera`), `ExtractedExif` (`width`/`height` + flattened `FullExif`) |
-| `transfer.rs`    | `ClaimQuery`, `ClaimJobResponse` (+ `claim_token`), `PresignedWrites`, `JobResponse` (`claim_token` + flattened `JobOutcome` + `JobProduct`), `JobOutcome`, `JobProduct`, `PictureWork` (`exif`, `thumbnails_generated`, `blurhash`, `file_size`, `file_hash`, `content_hash`, decoded `width`/`height`), `ExifExtraction`, `MlAnalysis` / `MlFace` |
+| `transfer.rs`    | `ClaimQuery`, `ClaimJobResponse` (+ `claim_token`), `PresignedWrites`, `JobResponse` (`claim_token` + flattened `JobOutcome` + `JobProduct`), `JobOutcome`, `JobProduct`, `PictureWork` (`exif`, `thumbnails_generated`, `blurhash`, `file_size`, `file_hash`, `file_incomplete`, `content_hash`, decoded `width`/`height`), `ExifExtraction`, `MlAnalysis` / `MlFace` |
+| `jpeg.rs`        | `is_incomplete()`, `ends_prove_complete()` (the same from two ranges of the file, when they suffice) |
 | `mime.rs`        | `MIME_TYPES_EXIF`, `MIME_TYPES_IMAGE_THUMBNAIL`, `MIME_TYPES_VIDEO`, `supports_exif()`, `supports_image_thumbnail()` (image engine), `supports_video()`, `supports_thumbnail()` (image **or** video — "gets a thumbnail at all")                 |
 | `serde_utils.rs` | `csv` serde module for comma-separated `Vec<T>` query params                                                                                                                                                                                     |

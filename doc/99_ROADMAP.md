@@ -119,4 +119,5 @@ One line per item. Details live in the matching `doc/features/NN_*.md`.
 -    **Fleet key actions (frontend)** — *Rotate operator token* in the fleet settings, the new token shown once; *Forget key* on a backend whose `JWT_SECRET` changed. See `features/43_self_hosting_hardening.md` §3.2.
 -    **Open registration notice** — the admin settings and the fleet dashboard say when registration is open to anyone (`features/43_self_hosting_hardening.md` §5.8).
 -    **Complete uploads only** — a WebDAV PUT shorter than its announced length, or with `Content-Range`, is refused before it changes anything; an upload's stored size must equal the declared one; a hash the worker does not confirm is logged. See `features/06_webdav.md` §7.
+-    **Cut originals detected (worker)** — each new JPEG original is checked for the end of its main image and the result reported with its hash (`file_incomplete`). See `features/06_webdav.md` §7.
 -    **Browser extension elements over dialogs** — a password manager's save bar stays clickable and typable while a dialog or menu is open, without closing it (05 §10).

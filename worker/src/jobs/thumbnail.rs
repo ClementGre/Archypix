@@ -1,9 +1,9 @@
 //! Handler for `gen_thumbnail` jobs.
 //!
-//! Sequence: download → file_size + file_hash → metadata extraction (initial only) → thumbnail
-//! generation (only when the MIME supports it) → upload → complete. Images use ExifTool metadata +
-//! ImageMagick thumbnails; videos use ffprobe metadata + an ffmpeg frame-grab fed to the same WebP
-//! thumbnail pipeline (`imaging::video`).
+//! Sequence: download → file_size + metadata extraction (initial only) → file_hash +
+//! file_incomplete (initial only) → content_hash → thumbnail generation (only when the MIME supports
+//! it) → upload → complete. Images use ExifTool metadata + ImageMagick thumbnails; videos use
+//! ffprobe metadata + an ffmpeg frame-grab fed to the same WebP thumbnail pipeline (`imaging::video`).
 //!
 //! `file_size`/`file_hash` are computed **before** the thumbnail-support decision so that a
 //! format we cannot thumbnail (e.g. a RAW/heic without a codec) still reports its size and hash
@@ -124,6 +124,24 @@ pub async fn handle(
         warn!("File hash failed; skipping");
     }
 
+    // ── Cut short before it was uploaded? (06_webdav.md §7) ──────────────────
+    // Only reported: whatever is left is still the user's picture.
+    if config.is_initial {
+        let path_for_check = original_path.clone();
+        work.file_incomplete = tokio::task::spawn_blocking(move || {
+            archypix_common::jpeg::is_incomplete(&path_for_check)
+        })
+        .await
+        .map_err(|e| WorkerError::Imaging(format!("spawn_blocking panicked: {e}")))?
+        .unwrap_or_else(|e| {
+            warn!(error = %e, "could not check whether the file is complete");
+            None
+        });
+        if work.file_incomplete == Some(true) {
+            warn!("the original stops before the end of its image");
+        }
+    }
+
     // ── Content hash (metadata-stripped, blocking) ───────────────────────────
     // Drives content dedup (feature 11). `None` for a format we can't strip — the backend then
     // groups by `file_hash` instead. The blocking task enters the current (job) span so its work is
@@ -179,4 +197,68 @@ pub async fn handle(
     work.height = decoded_dims.1.or(exif_dims.1);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{BackendConfig, Config};
+    use axum::{Router, routing::get};
+
+    async fn work_on(body: Vec<u8>, is_initial: bool) -> PictureWork {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/o", listener.local_addr().unwrap());
+        let app = Router::new().route("/o", get(move || async move { body }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let backend = BackendConfig {
+            back_url: url.clone(),
+            back_domain: "b.test".into(),
+        };
+        let config = Config {
+            backends: vec![],
+            global_domain: "t.test".into(),
+            worker_jwt_secret: "secret".into(),
+            worker_id: "w".into(),
+            poll_interval_ms: 1,
+            max_concurrent_jobs: 1,
+            job_types: vec![],
+            listen_addr: String::new(),
+            ml_enabled: false,
+            ml_models_dir: Default::default(),
+            max_concurrent_ml_jobs: 1,
+        };
+        let client = BackendClient::new(&config, &backend);
+        let mut work = PictureWork::default();
+        handle(
+            &client,
+            GenThumbnailConfig {
+                picture_id: uuid::Uuid::nil(),
+                is_initial,
+                metadata_only: true,
+            },
+            Some(ReadUrl { url, peer: None }),
+            PresignedWrites::default(),
+            // No metadata support: the job needs none of the external tools.
+            Some("image/x-unknown".into()),
+            &mut work,
+        )
+        .await
+        .unwrap();
+        work
+    }
+
+    #[tokio::test]
+    async fn a_cut_original_is_reported_without_failing_the_job() {
+        let jpeg = include_bytes!("../../tests/fixtures/sample.jpg");
+        let cut = jpeg[..jpeg.len() - 20].to_vec();
+
+        assert_eq!(work_on(jpeg.to_vec(), true).await.file_incomplete, Some(false));
+        let work = work_on(cut.clone(), true).await;
+        assert_eq!(work.file_incomplete, Some(true));
+        assert_eq!(work.file_size, Some(cut.len() as i64));
+        assert!(work.file_hash.is_some());
+        assert_eq!(work_on(b"GIF89a".to_vec(), true).await.file_incomplete, None);
+        assert_eq!(work_on(cut, false).await.file_incomplete, None);
+    }
 }
