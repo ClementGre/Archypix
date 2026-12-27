@@ -242,8 +242,11 @@ yet, which gives nothing without the token.
 `/setup`, public. It reads `server` and `token` from the fragment, shows the server's name, and has:
 
 - **Create the administrator:** the register page's fields, extracted into one shared `AccountFields`
-  (same password-manager attributes). Above the button it says where the password goes, and warns when the link's
-  server is not of this web app's default instance (its API, its domain or a subdomain): anyone can craft such a link;
+  (same password-manager attributes). Above the button it says where the password goes;
+- **a link for a foreign server**, that is not of this web app's default instance (its API, its domain or a subdomain;
+  its API is unknown while that instance loads or is down): anyone can craft such a link, so the page shows no form and
+  sends that server nothing until the person has typed its address, which the page does not show. Scheme, case and
+  trailing slash aside, it must match the link's;
 - **no token in the URL:** a field to paste the link or the token, and where to find it;
 - **`410`:** *This link no longer works, this server already has an account*, with a link to the login page.
 

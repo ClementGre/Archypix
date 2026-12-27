@@ -15,7 +15,7 @@ import {Notice} from '@/components/common/Notice'
 import {useInstanceInfo} from '@/hooks/useInstanceInfo'
 import {APP_BASE, GLOBAL_DOMAIN, NOT_A_LOGIN, originFor, setFormInstance} from '@/lib/constants'
 import {type AccountForm, accountFormSchema} from '@/lib/schemas'
-import {isOwnServer, parseSetupLink, type SetupLink} from '@/lib/setupLink'
+import {isOwnServer, parseSetupLink, sameServer, type SetupLink} from '@/lib/setupLink'
 import {login, setupServer} from '@/api/auth'
 import {apiErrorMessage, errorStatus, isDemoReadOnly} from '@/api/client'
 
@@ -25,10 +25,13 @@ export default function SetupPage() {
     const queryClient = useQueryClient()
     const {hash} = useLocation()
     const [link, setLink] = useState<SetupLink | null>(null)
+    /** The person typed the address of the link's server, which is not this app's own. */
+    const [confirmed, setConfirmed] = useState(false)
     const [problem, setProblem] = useState<'used' | 'rejected' | null>(null)
 
     const open = (next: SetupLink) => {
         setLink(next)
+        setConfirmed(false)
         setProblem(null)
     }
     const fromHash = parseSetupLink(hash)
@@ -40,7 +43,9 @@ export default function SetupPage() {
 
     // A bare token means this app's own server; behind a resolver only the full link names the backend.
     const own = useInstanceInfo(link ? originFor(GLOBAL_DOMAIN) : null)
-    const server = link?.server ?? (own.data?.is_resolver === false ? own.data.api_url : undefined)
+    // Anyone can craft a link: one for a foreign server shows no form and sends it nothing until confirmed (feature 43 §5.3).
+    const foreign = link?.server && !confirmed && !isOwnServer(link.server, own.data?.api_url) ? link.server : null
+    const server = foreign ? undefined : link?.server ?? (own.data?.is_resolver === false ? own.data.api_url : undefined)
     const serverName = server && <span className="break-words font-medium text-foreground">{server.replace(/^https?:\/\//, '')}</span>
 
     const {register, handleSubmit, formState: {errors, isSubmitting}} = useForm<AccountForm>({
@@ -101,20 +106,14 @@ export default function SetupPage() {
                                 <InstanceHealthWarning instance={server} origin={server}
                                                        corsHint={`If you run it, add ${APP_BASE.origin} to its CORS_ORIGINS setting.`}/>
                             </AccountFields>
-                            {own.isLoading || isOwnServer(server, own.data?.api_url) ? (
-                                <p className="text-xs text-muted-foreground">Your password is sent to {serverName}.</p>
-                            ) : (
-                                // The link names the server that gets the password, and anyone can craft one.
-                                <Notice tone="warning" icon={TriangleAlert}>
-                                    This will create an account on {serverName}, not on <span className="font-medium text-foreground">{GLOBAL_DOMAIN}</span>,
-                                    and send your password there. Continue only if you got this link from your own server's logs.
-                                </Notice>
-                            )}
-                            <Button type="submit" className="w-full" disabled={isSubmitting || own.isLoading}>
+                            <p className="text-xs text-muted-foreground">Your password is sent to {serverName}.</p>
+                            <Button type="submit" className="w-full" disabled={isSubmitting}>
                                 {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
                                 Create the administrator
                             </Button>
                         </form>
+                    ) : foreign ? (
+                        <ConfirmServer key={foreign} server={foreign} onConfirm={() => setConfirmed(true)}/>
                     ) : (
                         <>
                             {problem === 'rejected' && (
@@ -134,6 +133,36 @@ export default function SetupPage() {
                 </CardContent>
             </Card>
         </div>
+    )
+}
+
+/** Asks for the address of a foreign link's server, without showing it: the person has to know it. */
+function ConfirmServer({server, onConfirm}: { server: string; onConfirm: () => void }) {
+    const [typed, setTyped] = useState('')
+    const [mismatch, setMismatch] = useState(false)
+    return (
+        <form className="space-y-4" onSubmit={(e) => {
+            e.preventDefault()
+            if (sameServer(typed, server)) onConfirm()
+            else setMismatch(true)
+        }}>
+            <Notice tone="warning" icon={TriangleAlert}>
+                This link is for a server other than {GLOBAL_DOMAIN}, the one of this web app. To continue, type the address of
+                your own server.
+            </Notice>
+            <div className="space-y-1.5">
+                <Label htmlFor="server-address">Address of your server</Label>
+                <Input id="server-address" {...NOT_A_LOGIN} inputMode="url" autoCapitalize="none" spellCheck={false} value={typed}
+                       onChange={(e) => {
+                           setTyped(e.target.value)
+                           setMismatch(false)
+                       }}/>
+                {mismatch
+                    ? <p className="text-xs text-destructive">This link is not for that server. Do not use it if someone sent it to you.</p>
+                    : <p className="text-xs text-muted-foreground">The one of its backend: <code>BACK_DOMAIN</code> in its configuration.</p>}
+            </div>
+            <Button type="submit" className="w-full" disabled={!typed.trim() || mismatch}>Continue</Button>
+        </form>
     )
 }
 

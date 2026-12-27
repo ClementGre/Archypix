@@ -28,3 +28,14 @@ export function isOwnServer(server: string, ownApi?: string): boolean {
     const {host} = new URL(server)
     return server === ownApi || host === GLOBAL_DOMAIN || host.endsWith(`.${GLOBAL_DOMAIN}`)
 }
+
+/** Whether the address someone typed is `server`, whatever its scheme, case and trailing slash. */
+export function sameServer(typed: string, server: string): boolean {
+    const plain = (url: URL) => url.href.toLowerCase().replace(/\/+$/, '')
+    const link = new URL(server)
+    try {
+        return plain(new URL(`${link.protocol}//${typed.trim().replace(/^https?:\/\//i, '')}`)) === plain(link)
+    } catch {
+        return false
+    }
+}
