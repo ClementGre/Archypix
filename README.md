@@ -244,6 +244,18 @@ In `.env`, also check:
 Set `TAG` to a release (e.g. `1.0.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
 bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
 
+**Bucket CORS.** Browsers upload to the storage and download originals from it directly, so the buckets themselves must allow the web app's
+origin; `CORS_ORIGINS` only covers the API. MinIO allows any origin by default, many hosted providers none until you add a rule, in their
+console or with `aws s3api put-bucket-cors` (which replaces the existing rules). `S3_BUCKET` (`S3_BUCKET_PICTURES` on an older server with
+six buckets) needs `GET` and `HEAD`, `S3_BUCKET_STAGING` needs `PUT`, with all request headers allowed:
+
+```json
+{"CORSRules": [{"AllowedOrigins": ["*"], "AllowedMethods": ["GET", "PUT", "HEAD"], "AllowedHeaders": ["*"], "MaxAgeSeconds": 3600}]}
+```
+
+`"*"` is safe here, as every URL is signed and temporary, and people on other instances download what you share from their own web app's
+origin. Without the rule, uploads fail and originals open in a new tab, under an internal name, instead of being saved.
+
 **First administrator.** While it has no account, the backend prints a setup link in its logs at each start. Open it to create your administrator:
 
 ```bash

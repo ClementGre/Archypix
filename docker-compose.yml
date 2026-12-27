@@ -72,6 +72,8 @@ services:
   #      overridden below) at your provider in `.env`.
   #   3. Most providers require globally unique bucket names: choose your own S3_BUCKET and
   #      S3_BUCKET_STAGING in `.env`, before the first upload.
+  #   4. Browsers upload to and download from the buckets directly: if the provider sends no CORS
+  #      headers by default, add a CORS rule to both (see the README). CORS_ORIGINS does not cover them.
   minio:
     image: minio/minio:latest
     container_name: archypix-minio
