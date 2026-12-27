@@ -93,6 +93,15 @@ export interface PictureListItem {
 /** What a small reference thumbnail needs (fix panels, bulk preview) — veiled when sensitive. */
 export type ThumbRef = Pick<PictureListItem, 'id' | 'thumbnail_url' | 'orientation' | 'blurhash' | 'sensitive'>
 
+/** One original of a batch download (feature 46). */
+export interface DownloadFile {
+    id: string
+    filename: string | null
+    mime_type: string | null
+    file_size: number | null
+    captured_at: string | null
+}
+
 export interface PictureListResponse {
     total: number
     page: number

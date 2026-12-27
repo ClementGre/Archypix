@@ -368,7 +368,7 @@ Public pages are `noindex`; token lookup is constant-time-ish via the unique ind
 
 **Deferred (noted follow-ups):** cross-instance save-a-copy (needs a server-to-server fetch through the owner's public presign — §10, the deepest
 escalation); the Convert **+** share-back UI wiring (the backend carries `allow_share_back` on the derived share, so it's a `CreateShareDialog`
-reuse); download-as-zip (server-side zip streaming of presigned objects is non-trivial — per-picture download ships today).
+reuse). Download-as-zip is built, in the browser: `46_batch_download.md`.
 
 ## 19. Review pass (2026-07)
 

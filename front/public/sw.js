@@ -27,6 +27,7 @@ self.addEventListener('fetch', (event) => {
     if (/\/(api|archypix-resolver|webdav)\//.test(url.pathname)) return
     if (req.method === 'POST' && url.href === at('share')) return event.respondWith(receiveShare(req))
     if (req.method !== 'GET') return
+    if (url.href.startsWith(at('download/'))) return event.respondWith(sendDownload(url.pathname.split('/').pop()))
     if (req.mode === 'navigate') return event.respondWith(networkFirst(req, at('./')))
     if (url.href.startsWith(at('assets/'))) return event.respondWith(cacheFirst(req))
     if (/\.(js|webmanifest|svg|png)$/.test(url.pathname)) return event.respondWith(networkFirst(req, req))
@@ -71,4 +72,37 @@ async function receiveShare(req) {
         }}),
     )))
     return Response.redirect(at(`./?received=${key}`), 303)
+}
+
+// Streamed downloads (feature 46 §4): the page builds the file and hands it over a port, one chunk per
+// request. The pings it sends meanwhile only keep this worker alive.
+const downloads = new Map()
+
+self.addEventListener('message', (event) => {
+    if (event.data?.type !== 'download') return
+    const [port] = event.ports
+    downloads.set(event.data.key, {port, headers: event.data.headers})
+    port.postMessage('ready')
+})
+
+function sendDownload(key) {
+    const download = downloads.get(key)
+    // 204 leaves the page where it is.
+    if (!download) return new Response(null, {status: 204})
+    downloads.delete(key)
+    const {port, headers} = download
+    let deliver
+    port.onmessage = ({data}) => deliver(data)
+    return new Response(new ReadableStream({
+        pull: (controller) => new Promise((resolve) => {
+            deliver = ({chunk, error}) => {
+                if (chunk) controller.enqueue(chunk)
+                else if (error) controller.error(new Error(error))
+                else controller.close()
+                resolve()
+            }
+            port.postMessage('pull')
+        }),
+        cancel: () => port.postMessage('cancel'),
+    }, {highWaterMark: 0}), {headers})
 }

@@ -13,6 +13,7 @@ import {formatBytes} from '@/lib/utils'
 import {displayPath} from '@/lib/tagTree'
 import {ActivityStatus} from './ActivityStatus'
 import {DemoStatus} from './DemoStatus'
+import {Downloads} from './Downloads'
 
 /** Thin footer with user/storage stats, the current view, selection, and the thumbnail-size slider. */
 export function StatusBar() {
@@ -71,6 +72,7 @@ export function StatusBar() {
                 </AppLink>
 
                 <ActivityStatus/>
+                <Downloads/>
 
                 <DemoStatus className="hidden shrink-0 md:flex"/>
 

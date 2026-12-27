@@ -1,4 +1,6 @@
 import {apiClient} from './client'
+import {saveBlobAs} from '@/lib/saveStream'
+import type {DownloadSource} from '@/lib/zipDownload'
 import type {
     AggregateRequest,
     AggregateResponse,
@@ -6,6 +8,7 @@ import type {
     BatchExifMode,
     BatchExifResult,
     CreatorEditMode,
+    DownloadFile,
     EditPictureResponse,
     ExifEditMode,
     ExifField,
@@ -126,15 +129,7 @@ export async function saveUrlAs(url: string, filename: string | null | undefined
         window.open(url, '_blank', 'noopener')
         return
     }
-    const objectUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objectUrl
-    a.download = filename || 'photo'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    // Firefox drops the download if the blob URL is revoked synchronously.
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+    saveBlobAs(blob, filename || 'photo')
 }
 
 /** Download a picture's **original** file under its filename. */
@@ -142,6 +137,15 @@ export async function downloadOriginal(id: string, filename?: string | null): Pr
     const {url} = await getPictureUrl(id, 'original')
     if (!url) throw new Error('No download URL available')
     await saveUrlAs(url, filename)
+}
+
+/** The originals of a selection, for a batch download (feature 46). */
+export function selectionDownload(selection: PictureSelection): DownloadSource {
+    const base = '/api/authenticated/pictures/download'
+    return {
+        files: async () => (await apiClient.post<DownloadFile[]>(base, {selection})).data,
+        urls: async (ids) => (await apiClient.post<Record<string, string>>(`${base}/urls`, {picture_ids: ids})).data,
+    }
 }
 
 export async function editPicture(

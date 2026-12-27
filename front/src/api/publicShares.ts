@@ -3,7 +3,8 @@ import axios from 'axios'
 import {apiClient} from '@/api/client'
 import {resolveConnection} from '@/api/resolve'
 import {saveUrlAs} from '@/api/pictures'
-import type {PictureListResponse, PictureVariant} from '@/lib/types'
+import type {DownloadFile, PictureListResponse, PictureVariant} from '@/lib/types'
+import type {DownloadSource} from '@/lib/zipDownload'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -173,6 +174,23 @@ export async function downloadPublicOriginal(
     const url = await getPublicPictureUrl(backendUrl, token, pictureId, 'original', sessionJwt)
     if (!url) throw new Error('No download URL available')
     await saveUrlAs(url, filename)
+}
+
+/** The originals of a public share, for a batch download (feature 46): all of them, or the covered
+ *  ones of `includeIds`. */
+export function publicDownload(
+    backendUrl: string,
+    token: string,
+    withSession: <T>(call: (sessionJwt: string | null) => Promise<T>) => Promise<T>,
+    includeIds?: string[],
+): DownloadSource {
+    const url = `${base(backendUrl, token)}/download`
+    const post = <T>(to: string, body: object) =>
+        withSession(async (sessionJwt) => (await pub.post<T>(to, body, auth(sessionJwt))).data)
+    return {
+        files: () => post<DownloadFile[]>(url, {include_ids: includeIds}),
+        urls: (ids) => post<Record<string, string>>(`${url}/urls`, {picture_ids: ids}),
+    }
 }
 
 export async function getPublicPictureDetail(

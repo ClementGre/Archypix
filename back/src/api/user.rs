@@ -46,6 +46,8 @@ pub fn public_routes() -> Router<AppState> {
             get(public_view::picture_url),
         )
         .route("/shares/{token}/aggregate", post(public_view::aggregate))
+        .route("/shares/{token}/download", post(public_view::download))
+        .route("/shares/{token}/download/urls", post(public_view::download_urls))
         .route("/shares/{token}/uploads", post(public_view::uploads))
         .route(
             "/shares/{token}/uploads/{pid}/complete",
@@ -118,6 +120,8 @@ pub fn authenticated_routes() -> Router<AppState> {
         .route("/pictures/pipeline/wake", post(pictures::wake_pipeline))
         .route("/pictures", get(pictures::list))
         .route("/pictures/aggregate", post(pictures::aggregate))
+        .route("/pictures/download", post(pictures::download))
+        .route("/pictures/download/urls", post(pictures::download_urls))
         .route("/pictures/trash", post(pictures::batch_trash))
         .route("/pictures/restore", post(pictures::batch_restore))
         .route("/pictures/{id}", get(pictures::details))

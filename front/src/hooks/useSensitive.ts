@@ -46,10 +46,17 @@ export function useSensitiveTags(): string[] {
  * the show-all override, and outside a flagged tag scope (§3.2 — there they render Redacted).
  */
 export function useSensitiveListFilter(tag: string | null): PresenceFilter | undefined {
+    return useSensitiveFilterOf()(tag)
+}
+
+/** {@link useSensitiveListFilter} for tags only known later, at a click. */
+export function useSensitiveFilterOf(): (tag: string | null) => PresenceFilter | undefined {
     const mode = useSensitiveMode()
     const showAll = useShowAllActive()
     const flagged = useSensitiveTags()
-    if (mode !== 'hidden' || showAll) return undefined
-    if (tag && flaggedAncestors(tag, flagged).length) return undefined
-    return 'missing'
+    return (tag) => {
+        if (mode !== 'hidden' || showAll) return undefined
+        if (tag && flaggedAncestors(tag, flagged).length) return undefined
+        return 'missing'
+    }
 }

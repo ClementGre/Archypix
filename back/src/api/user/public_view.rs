@@ -3,6 +3,8 @@
 //! password-gated share + optional expiry), re-validated on every request. The owner's management
 //! surface lives in `api/user/public_shares.rs`.
 
+use crate::api::user::pictures::DownloadUrlsBody;
+use crate::repository::picture::PictureFile;
 use crate::services::pictures::{
     BatchUploadFile, BatchUploadOutcome, PictureVariant, UploadMetadata,
 };
@@ -15,6 +17,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use serde::Deserialize;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Parse an optional `Authorization: Bearer <jwt>` (the unlock session for a password-gated share).
@@ -197,6 +200,59 @@ pub async fn aggregate(
     )
     .await?;
     Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DownloadBody {
+    /// Absent: the whole share.
+    #[serde(default)]
+    pub include_ids: Option<Vec<Uuid>>,
+}
+
+#[tracing::instrument(skip(state, headers, body))]
+pub async fn download(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Json(body): Json<DownloadBody>,
+) -> Result<Json<Vec<PictureFile>>, AppError> {
+    let share = public::resolve_access(
+        &state.db,
+        &state.jwt,
+        &state.settings,
+        &token,
+        optional_bearer(&headers).as_deref(),
+    )
+    .await?;
+    Ok(Json(public::public_download_files(&state.db, &share, body.include_ids).await?))
+}
+
+#[tracing::instrument(skip(state, headers, body))]
+pub async fn download_urls(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Json(body): Json<DownloadUrlsBody>,
+) -> Result<Json<HashMap<Uuid, String>>, AppError> {
+    let share = public::resolve_access(
+        &state.db,
+        &state.jwt,
+        &state.settings,
+        &token,
+        optional_bearer(&headers).as_deref(),
+    )
+    .await?;
+    let urls = public::public_original_urls(
+        &state.db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &state.settings,
+        &state.federation,
+        &share,
+        &body.picture_ids,
+    )
+    .await?;
+    Ok(Json(urls))
 }
 
 // ── Contribution ────────────────────────────────────────────────────────────────

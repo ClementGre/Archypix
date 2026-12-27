@@ -1,5 +1,6 @@
 use crate::api::middleware::auth_user::AuthUser;
 use crate::domain::job::{ExifField, FullExif};
+use crate::repository::picture::{PictureFile, PictureRepository};
 use crate::services;
 use crate::services::aggregate::AggregateRequest;
 use crate::services::pictures::{
@@ -12,6 +13,7 @@ use archypix_common::error::AppError;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +310,47 @@ pub async fn aggregate(
     )
     .await?;
     Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DownloadBody {
+    pub selection: PictureSelection,
+}
+
+/// The files of a selection, for the client to fetch and zip (feature 46 §3).
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn download(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<DownloadBody>,
+) -> Result<Json<Vec<PictureFile>>, AppError> {
+    let user_id = auth.user_id()?;
+    let resolved = selection::resolve(&state.db, user_id, &body.selection).await?;
+    Ok(Json(PictureRepository::selection_files(&state.db, user_id, &resolved).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DownloadUrlsBody {
+    pub picture_ids: Vec<Uuid>,
+}
+
+#[tracing::instrument(skip(auth, state, body), fields(user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn download_urls(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<DownloadUrlsBody>,
+) -> Result<Json<HashMap<Uuid, String>>, AppError> {
+    let urls = services::pictures::original_urls(
+        &state.db,
+        state.cache.as_ref(),
+        state.storage.as_ref(),
+        &state.settings,
+        &state.federation,
+        auth.user_id()?,
+        &body.picture_ids,
+    )
+    .await?;
+    Ok(Json(urls))
 }
 
 /// `POST /api/authenticated/pictures/{id}/copy` — copy a received (or owned) picture into the

@@ -287,6 +287,16 @@ const SENSITIVE_EXISTS: &str = "EXISTS (SELECT 1 FROM tags t JOIN tag_metadata m
      ON m.user_id = p.local_user_id AND m.sensitive AND nlevel(m.tag_path) > 0 \
      AND t.tag_path <@ m.tag_path WHERE t.picture_id = p.id)";
 
+/// What naming a picture's original file needs.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow, serde::Serialize)]
+pub struct PictureFile {
+    pub id: Uuid,
+    pub filename: Option<String>,
+    pub mime_type: Option<String>,
+    pub file_size: Option<i64>,
+    pub captured_at: Option<NaiveDateTime>,
+}
+
 /// What drawing a picture's thumbnail needs, beyond its URL.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct PictureDisplay {

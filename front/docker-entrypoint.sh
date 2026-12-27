@@ -35,10 +35,10 @@ if [ "$BASE" != "/" ]; then
     }"
 fi
 # Security headers, rationale in doc/02. Backends, S3 and map tiles are only known at runtime, hence the
-# open connect/img/media; styles are injected inline by the UI libraries.
+# open connect/img/media; the frame is a streamed download (feature 46 §4); styles are injected inline by the UI libraries.
 CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
 CSP="$CSP; connect-src 'self' http: https:; img-src 'self' http: https: data: blob:; media-src 'self' http: https: blob:"
-CSP="$CSP; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+CSP="$CSP; worker-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 cat > /etc/nginx/conf.d/default.conf <<EOF
 server {
     listen 80;
