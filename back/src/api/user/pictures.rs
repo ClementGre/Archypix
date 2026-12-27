@@ -264,6 +264,8 @@ pub async fn details(
         "copy_source_owner_instance": d.picture.copy_source_owner_instance,
         "copy_source_picture_id": d.picture.copy_source_picture_id,
         "sensitive": d.sensitive,
+        // The original is a JPEG possibly cut short before its upload (feature 45); null when not checked.
+        "file_incomplete": d.picture.file_incomplete,
         "versions": d.versions,
     })))
 }

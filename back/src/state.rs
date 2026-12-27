@@ -32,6 +32,8 @@ pub struct Routines {
     pub exif_drain: RoutineHandle<()>,
     /// Admin EXIF recheck sweep (feature 33 §8). Trigger after an allowlist bump or a tool outage.
     pub exif_recheck: RoutineHandle<ExifRecheckInput>,
+    /// Scan for incomplete originals (feature 45 §3). Trigger once the scan's row says `running`.
+    pub incomplete_scan: RoutineHandle<()>,
     /// Tag-rename cascade (edge case §7).
     pub tag_rename: RoutineHandle<TagRenameInput>,
     /// Best-effort downstream unannounce (revocation cascade).

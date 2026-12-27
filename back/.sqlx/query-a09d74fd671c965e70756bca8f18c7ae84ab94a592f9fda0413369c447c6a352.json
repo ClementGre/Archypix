@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incomplete_scan SET status = 'stopped' WHERE status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "a09d74fd671c965e70756bca8f18c7ae84ab94a592f9fda0413369c447c6a352"
+}

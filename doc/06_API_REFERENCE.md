@@ -279,7 +279,7 @@ token is `404` (no oracle). The frontend reaches these after resolving the owner
   addresses (`RATE_LIMIT_UNLOCK_SHARE_MAX`) within `RATE_LIMIT_LOGIN_WINDOW_SECS`, the right password included.
 - `GET /api/public/shares/{token}/pictures?page=&page_size=&thumbnail=` → the standard picture-list page
   with presigned thumbnails. A **view-only** share omits `captured_at`. `sensitive` is derived from
-  the **owner's** tags (feature 38 §7.1).
+  the **owner's** tags (feature 38 §7.1). `file_incomplete` is never sent, nor is there a filter on it.
 - `GET /api/public/shares/{token}/pictures/{id}` → coverage-checked detail (view-only strips
   captured/GPS/`exif_data`); includes the resolved `creator` and `sensitive`.
 - `GET /api/public/shares/{token}/pictures/{id}/url?variant=` → coverage-checked presign (`{ url }`);
@@ -774,6 +774,8 @@ NULL. AND-composed |
 `capture_date` |
 | `sensitive` | `"any" \| "present" \| "missing"` | `"any"` | Presence filter over the derived `sensitive` flag (feature 38 §5). A Hidden-mode
 client sends `missing`; the server never infers it from the user's setting |
+| `incomplete` | `"any" \| "present" \| "missing"` | `"any"` | `present` = originals that are possibly incomplete (feature 45), `missing` = all the others,
+unchecked ones included |
 | `near_time` | `string` | — | **Naive** datetime (no offset, e.g. `2025-09-17T23:06:20`) reference for `sort=time_near`, compared against the naive
 `captured_at` — pass a picture's `captured_at` straight through (**400** if that sort is set without it) |
 | `near_lat` / `near_lng` | `number` | — | Reference point. Required for `sort=geo_near` (**400** if that sort is set without both); may also be given
@@ -809,6 +811,7 @@ interface PictureListItem {
     original_file_created_at: string | null; // source file creation time at ingest (feature 30 §10); suggestion-only
     has_gps: boolean;              // derived gps_lat & gps_lng presence (owned + received) — feature 29 §3
     sensitive: boolean;            // at or under one of the holder's sensitive tags — feature 38 §5
+    file_incomplete?: boolean;     // the original is a JPEG possibly cut short (feature 45); absent when unknown, and on received pictures
     distance_m?: number;           // great-circle metres from near_lat/near_lng; present whenever a
                                    // near_lat/near_lng reference is given (any sort), omitted otherwise
     score?: number;                // semantic_near only (feature 40 §13.2): the concept_score value of the
@@ -877,6 +880,7 @@ Full picture details including version history.
   file_exif: object | null;           // owned only: last EXIF snapshot read back from the file (feature 31)
   exif_fields_differing_from_file: string[]; // fields whose library value is not the file's, its rounding allowed for (names as
                                       // `fields` in unwritten-edits, whatever the sync status); empty without a `file_exif`
+  file_incomplete: boolean | null;    // owned only: the original is a JPEG possibly cut short (feature 45); null = unknown
     versions: PictureVersion[];
 }
 
@@ -2295,7 +2299,7 @@ node wins" predicate and reuses the picture list machinery — the client only e
 **Query params:** `path` (default root) plus the same pagination/filter params as
 `GET /pictures`: `page`, `page_size`, `sort`, `order`, `trash`, `owned_only`,
 `shared_with_me`, `captured_after`, `captured_before`, `gps`, `capture_date`, `missing_any`,
-`sensitive`, `near_time`, `near_lat`, `near_lng`, `thumbnail` (same presence/proximity semantics and
+`sensitive`, `incomplete`, `near_time`, `near_lat`, `near_lng`, `thumbnail` (same presence/proximity semantics and
 400s). Semantic search is not offered here (`sort=semantic_near` is a **400**).
 
 **Response `200`:** identical shape to `GET /pictures` (`{ total, page, page_size, items }`). A
@@ -2310,7 +2314,8 @@ stored encrypted at rest and shown here so the owner can paste it into a client.
 a new picture honours an `X-OC-CTime` request header (unix seconds — the file's creation time, sent by
 Nextcloud/ownCloud-style clients), stored as the picture's `original_file_created_at` source-file date
 (feature 30 §10). A `PUT` returns `400` and stores nothing when it carries `Content-Range`, or when its body is
-shorter than the length announced in `X-Expected-Entity-Length` or `OC-Total-Length`. See `doc/features/06_webdav.md` §7.
+shorter than the length announced in `X-Expected-Entity-Length` or `OC-Total-Length`. So is a possibly incomplete
+JPEG over an existing one that is not (`doc/features/45_incomplete_photos.md` §4). See `doc/features/06_webdav.md` §7.
 
 ```ts
 interface WebdavResponse {
@@ -2369,7 +2374,8 @@ type PictureFilter =
       captured_after?: string; captured_before?: string;
       gps?: "any" | "present" | "missing"; capture_date?: "any" | "present" | "missing";
       missing_any?: boolean;   // e.g. target "everything missing GPS" for a batch action
-      sensitive?: "any" | "present" | "missing" }  // Hidden mode: select-all skips veiled rows (feature 38)
+      sensitive?: "any" | "present" | "missing";   // Hidden mode: select-all skips veiled rows (feature 38)
+      incomplete?: "any" | "present" | "missing" } // possibly incomplete originals (feature 45)
   | { kind: "hierarchy"; hierarchy_id: string; path: string;
       /* + the same shared scope/date/presence params */ };
 ```
@@ -2977,6 +2983,43 @@ Queue the library's metadata of all of them to be written to their files, throug
 
 ---
 
+### `GET /api/admin/pictures/incomplete-scan`
+
+Scan for possibly incomplete originals (feature 45 §3). Counts only: nothing says which photos.
+
+**Response `200`:**
+
+```ts
+{
+    scan: {                      // null until a first scan is started
+        status: "running" | "stopped" | "finished";
+        checked: number;         // photos visited; the next three are part of it
+        incomplete: number;
+        undecided: number;       // read, but the check cannot tell
+        failed: number;          // could not be read; a new scan tries them again
+        started_at: string;      // naive UTC datetime
+        finished_at: string | null;
+    } | null;
+    users: {                     // those with at least one of the two, by name; trashed photos do not count
+        user_id: string;
+        username: string;
+        incomplete: number;
+        unchecked: number;       // JPEG originals without a verdict
+    }[];
+}
+```
+
+### `POST /api/admin/pictures/incomplete-scan/start`
+
+Start a scan, or resume a stopped one. It runs in the background, one photo every `incomplete_scan_pause_ms`, and
+survives a restart. No effect on a running one. No body. **Response `200`:** as the `GET`.
+
+### `POST /api/admin/pictures/incomplete-scan/stop`
+
+Stop it after the current photo. No body. **Response `200`:** as the `GET`.
+
+---
+
 ### `POST /api/admin/pictures/retry-ml`
 
 Retry ML analysis (feature 40 §5.3): every live picture whose `ml_status` is `failed` goes back to
@@ -3254,7 +3297,7 @@ All require a worker JWT (`WORKER_JWT_SECRET`, 300s TTL).
 { outcome: "failed", error: string }   // terminal; skips the retry budget
 
 // `job` — what it produced, per job type. An ML job has no picture fields at all.
-{ job: "gen_thumbnail", exif, thumbnails_generated, blurhash, file_size, file_hash, content_hash, width, height }
+{ job: "gen_thumbnail", exif, thumbnails_generated, blurhash, file_size, file_hash, file_incomplete?, content_hash, width, height }
 { job: "edit_picture",  ...same }
 { job: "ml", analysis: MlAnalysis | null }   // null when the job died before producing it
 ```

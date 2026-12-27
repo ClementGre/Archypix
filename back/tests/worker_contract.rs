@@ -14,16 +14,14 @@
 
 mod common;
 
-use archypix_back::domain::auth::TokenType;
 use archypix_back::domain::job::{FullExif, JobConfig, JobStatus, MlAnalyzeConfig};
 use archypix_back::domain::picture::ExifSyncStatus;
-use archypix_back::infra::crypto::JwtService;
 use archypix_back::routines::RoutineHandle;
 use archypix_back::infra::settings::{keys, test_settings_with};
 use archypix_back::repository::job::JobRepository;
 use archypix_back::repository::picture::PictureRepository;
 use archypix_back::services::jobs::enqueue_thumbnail_job;
-use archypix_common::settings::Settings;
+use common::worker_token;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::Value;
@@ -34,24 +32,6 @@ use uuid::Uuid;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-/// Issue a short-lived worker JWT for `worker_id`.
-fn worker_token(settings: &Settings) -> String {
-    let jwt = JwtService::new(
-        &settings.get(keys::WORKER_JWT_SECRET),
-        &settings.get(keys::BACK_DOMAIN),
-    );
-    jwt.issue(
-        "test-worker-01",
-        None,
-        &settings.get(keys::GLOBAL_DOMAIN),
-        TokenType::Worker,
-        false,
-        &settings.get(keys::BACK_DOMAIN),
-        3600,
-    )
-    .unwrap()
-}
 
 /// Build a GET request with an optional JSON body to `/api/worker/…`.
 fn get(uri: &str, bearer: &str) -> Request<Body> {

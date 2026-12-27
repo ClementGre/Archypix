@@ -77,7 +77,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete "#,
             id,
             local_user_id,
             filename,
@@ -118,6 +118,7 @@ impl PictureRepository {
         creator: Option<&str>,
         exif_sync_status: ExifSyncStatus,
         file_exif: Option<serde_json::Value>,
+        file_incomplete: Option<bool>,
     ) -> Result<Picture, AppError>
     where
         E: Executor<'e, Database = Postgres>,
@@ -129,8 +130,8 @@ impl PictureRepository {
             r#"INSERT INTO pictures (id, local_user_id, filename, mime_type, file_size, width, height,
                                      exif_data, metadata, captured_at, gps_lat, gps_lng, gps_alt, gps_accuracy_m,
                                      orientation, copy_source_owner_username, copy_source_owner_instance,
-                                     copy_source_picture_id, creator, exif_sync_status, file_exif)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}'::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb)
+                                     copy_source_picture_id, creator, exif_sync_status, file_exif, file_incomplete)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}'::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb, $21)
                RETURNING id, local_user_id, remote_picture_id, owner_username, owner_instance_domain,
                          filename, mime_type, file_size, width, height,
                          exif_data as "exif_data: _", metadata as "metadata: _",
@@ -143,7 +144,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete "#,
             id,
             local_user_id,
             filename,
@@ -164,6 +165,7 @@ impl PictureRepository {
             creator,
             exif_sync_status as ExifSyncStatus,
             file_exif,
+            file_incomplete,
         )
             .fetch_one(ex)
             .await
@@ -252,7 +254,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete "#,
             recipient_id,
             remote_picture_id,
             owner_username,
@@ -327,7 +329,7 @@ impl PictureRepository {
                       p.exif_sync_status as "exif_sync_status: _", p.file_exif as "file_exif: _",
                       p.content_hash, p.copy_source_owner_username,
                       p.copy_source_owner_instance, p.copy_source_picture_id,
-                      p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key AS "ml_key!"
+                      p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key AS "ml_key!", p.file_incomplete
                FROM pictures p
                JOIN tags t ON t.picture_id = p.id
                WHERE p.local_user_id = $1
@@ -366,7 +368,7 @@ impl PictureRepository {
                       file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                       content_hash, copy_source_owner_username,
                       copy_source_owner_instance, copy_source_picture_id,
-                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!"
+                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete
                FROM pictures WHERE id = ANY($1::uuid[])"#,
             ids as &[Uuid],
         )
@@ -394,7 +396,7 @@ impl PictureRepository {
                       file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                       content_hash, copy_source_owner_username,
                       copy_source_owner_instance, copy_source_picture_id,
-                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!"
+                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete
                FROM pictures WHERE id = $1"#,
             id
         )
@@ -431,7 +433,7 @@ impl PictureRepository {
                       file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                       content_hash, copy_source_owner_username,
                       copy_source_owner_instance, copy_source_picture_id,
-                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!"
+                      creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete
                FROM pictures
                WHERE local_user_id = $1 AND file_hash = $2
                  AND remote_picture_id IS NULL
@@ -450,7 +452,7 @@ impl PictureRepository {
     /// Set a picture's `file_hash` (and optionally `file_size`) inline after a WebDAV upload,
     /// before the thumbnail worker runs. This makes the ETag (`file_hash`) and dedupe
     /// (`find_owned_by_hash`) correct immediately, so a quick re-upload of the same bytes is
-    /// recognised as a relocate rather than a fresh picture (06_webdav.md §8).
+    /// recognised as a relocate rather than a fresh picture (06_webdav.md §8). The new bytes are unchecked.
     #[tracing::instrument(skip(ex), fields(picture_id = %id))]
     pub async fn set_file_hash<'e, E>(
         ex: E,
@@ -464,7 +466,8 @@ impl PictureRepository {
         sqlx::query!(
             r#"UPDATE pictures
                SET file_hash = $2,
-                   file_size = COALESCE($3, file_size)
+                   file_size = COALESCE($3, file_size),
+                   file_incomplete = NULL
                WHERE id = $1"#,
             id,
             file_hash,

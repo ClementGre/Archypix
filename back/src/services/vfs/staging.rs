@@ -101,6 +101,7 @@ impl<'a> Vfs<'a> {
                 "temporary files would exceed your storage quota".into(),
             ));
         }
+        let incomplete = incomplete::check_file(temp_path).await?;
         let staging_id = Uuid::new_v4();
         let staged = s3::staging(
             &self.state.settings,
@@ -127,6 +128,7 @@ impl<'a> Vfs<'a> {
                 hash: Some(hash.to_string()),
                 content_type: content_type.map(|s| s.to_string()),
                 staging_key: Some(staged.key),
+                incomplete,
                 picture_ref: None,
             },
         ) {
@@ -180,6 +182,7 @@ impl<'a> Vfs<'a> {
                 hash: entry.etag,
                 content_type: entry.mime_type,
                 staging_key: None,
+                incomplete: None,
                 picture_ref: Some(pid),
             },
         );
@@ -282,7 +285,7 @@ impl<'a> Vfs<'a> {
             .finalize_write(
                 to,
                 NewFile {
-                    source: ByteSource::Staging { key: key.clone() },
+                    source: ByteSource::Staging { key: key.clone(), incomplete: f.incomplete },
                     hash: &hash,
                     size: f.size,
                     content_type: f.content_type.as_deref(),

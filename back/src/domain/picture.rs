@@ -80,6 +80,9 @@ pub struct Picture {
     pub file_modified_at: NaiveDateTime,
     /// Generated content + orientation key of its ML analysis (feature 40 §5.1).
     pub ml_key: String,
+    /// The original is a JPEG possibly cut short before its upload (feature 45). `None` when not checked, and
+    /// always for a received row.
+    pub file_incomplete: Option<bool>,
 }
 
 /// Why a picture was soft-deleted (set with `deleted_at`). Feature 09 only produces `Manual`; the
@@ -449,6 +452,7 @@ mod tests {
             original_file_created_at: None,
             file_modified_at: now,
             ml_key: String::new(),
+            file_incomplete: None,
         }
     }
 

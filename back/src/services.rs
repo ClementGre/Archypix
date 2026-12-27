@@ -5,6 +5,7 @@ pub mod demo;
 pub mod federation;
 pub mod grouping;
 pub mod hierarchy;
+pub mod incomplete;
 pub mod jobs;
 pub mod ml;
 pub mod pictures;

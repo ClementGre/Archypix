@@ -155,6 +155,7 @@ pub async fn list_pictures(
         capture_date: params.capture_date,
         missing_any: params.missing_any,
         sensitive: params.sensitive,
+        incomplete: params.incomplete,
         near_time: params.near_time,
         near_lat: params.near_lat,
         near_lng: params.near_lng,
@@ -244,6 +245,7 @@ pub async fn list_with_filter(
         .into_iter()
         .map(|pic| PictureListItem {
             sensitive: sensitive.contains(&pic.id),
+            file_incomplete: pic.file_incomplete,
             id: pic.id,
             creator: pic.display_creator(&owner_username, &global_domain),
             filename: pic.filename,
@@ -490,6 +492,7 @@ mod tests {
             capture_date: Default::default(),
             missing_any: false,
             sensitive: Default::default(),
+            incomplete: Default::default(),
             near_time: None,
             near_lat: None,
             near_lng: None,

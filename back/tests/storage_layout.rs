@@ -346,3 +346,15 @@ async fn a_bucket_with_the_staging_rule_is_refused() {
     connect("photos").await.unwrap();
     connect("own-rule").await.unwrap();
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ranged_reads_give_the_asked_bytes(db: PgPool) {
+    let state = state(&db, true).await;
+    let at = s3::picture(&state.settings, Kind::Original, Uuid::nil(), Uuid::nil());
+    let bytes: Vec<u8> = (0..=255).collect();
+    state.storage.put_object(&at.bucket, &at.key, bytes.clone(), None).await.unwrap();
+    for (start, len, expected) in [(0, 10, 0..10), (200, 56, 200..256), (250, 100, 250..256)] {
+        let read = state.storage.get_range(&at.bucket, &at.key, start, len).await.unwrap();
+        assert_eq!(read, bytes[expected]);
+    }
+}

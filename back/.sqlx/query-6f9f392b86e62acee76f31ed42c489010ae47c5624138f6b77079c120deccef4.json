@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pictures SET file_incomplete = $3\n             WHERE id = $1 AND file_incomplete IS NULL AND file_hash IS NOT DISTINCT FROM $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6f9f392b86e62acee76f31ed42c489010ae47c5624138f6b77079c120deccef4"
+}

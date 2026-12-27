@@ -41,6 +41,7 @@ fn browse_params() -> BrowseParams {
         capture_date: PresenceFilter::default(),
         missing_any: false,
         sensitive: PresenceFilter::default(),
+        incomplete: PresenceFilter::default(),
         near_time: None,
         near_lat: None,
         near_lng: None,

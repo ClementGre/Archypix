@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incomplete_scan\n               SET cursor = $1, checked = checked + 1,\n                   incomplete = incomplete + $2::int,\n                   undecided = undecided + $3::int,\n                   failed = failed + $4::int\n               RETURNING status = 'running' AS \"running!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "running!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0bf2f36b2e465986cd29ab4c00c53968e0021aea0577031d228b6060f66fcf7c"
+}

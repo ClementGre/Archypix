@@ -447,6 +447,20 @@ CREATE TABLE public.incoming_shares (
     sender_tag_meta jsonb
 );
 
+CREATE TABLE public.incomplete_scan (
+    id boolean DEFAULT true NOT NULL,
+    status text NOT NULL,
+    cursor uuid,
+    checked bigint DEFAULT 0 NOT NULL,
+    incomplete bigint DEFAULT 0 NOT NULL,
+    undecided bigint DEFAULT 0 NOT NULL,
+    failed bigint DEFAULT 0 NOT NULL,
+    started_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    finished_at timestamp without time zone,
+    CONSTRAINT incomplete_scan_id_check CHECK (id),
+    CONSTRAINT incomplete_scan_status_check CHECK ((status = ANY (ARRAY['running'::text, 'stopped'::text, 'finished'::text])))
+);
+
 CREATE TABLE public.invites (
     code character varying(255) NOT NULL,
     max_uses bigint,
@@ -608,7 +622,8 @@ CREATE TABLE public.pictures (
     ml_status_key text,
     ml_pull_since timestamp without time zone,
     ml_retry_at timestamp without time zone,
-    pipeline_dirty_at timestamp without time zone
+    pipeline_dirty_at timestamp without time zone,
+    file_incomplete boolean
 );
 
 CREATE TABLE public.public_shares (
@@ -792,6 +807,9 @@ ALTER TABLE ONLY public.hierarchies
 
 ALTER TABLE ONLY public.incoming_shares
     ADD CONSTRAINT incoming_shares_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.incomplete_scan
+    ADD CONSTRAINT incomplete_scan_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.invites
     ADD CONSTRAINT invites_pkey PRIMARY KEY (code);

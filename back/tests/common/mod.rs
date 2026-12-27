@@ -15,7 +15,7 @@ use archypix_back::domain::tag::encode_sender_label;
 use archypix_back::domain::validation::MIN_PASSWORD_LEN;
 use archypix_back::infra::crypto::JwtService;
 use archypix_back::infra::redis::{Cache, RedisKey};
-use archypix_back::infra::s3::{Storage, StoredObject};
+use archypix_back::infra::s3::{self, Storage, StoredObject};
 use archypix_back::infra::settings::keys;
 use archypix_back::repository::share::{IncomingShareRepository, OutgoingShareRepository};
 use archypix_back::repository::share_announcement::ShareAnnouncementRepository;
@@ -130,6 +130,8 @@ pub struct MockStorage {
     objects: Mutex<HashMap<String, Vec<u8>>>,
     /// Listing fails, as on a storage that cannot be reached.
     pub down: std::sync::atomic::AtomicBool,
+    /// Whole reads so far.
+    pub gets: std::sync::atomic::AtomicUsize,
 }
 
 impl MockStorage {
@@ -199,10 +201,21 @@ impl Storage for MockStorage {
     }
 
     async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError> {
+        self.gets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let data = self.get(bucket, key).ok_or(AppError::NotFound)?;
         Ok(StoredObject { size: data.len() as u64, body: data.into() })
     }
 
+    async fn get_range(
+        &self,
+        bucket: &str,
+        key: &str,
+        start: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, AppError> {
+        let bytes = self.get(bucket, key).ok_or(AppError::NotFound)?;
+        Ok(bytes.into_iter().skip(start as usize).take(len as usize).collect())
+    }
     async fn object_size(&self, bucket: &str, key: &str) -> Result<i64, AppError> {
         self.objects
             .lock()
@@ -376,6 +389,7 @@ pub fn test_app_state_with_storage(
         pipeline,
         exif_drain: RoutineHandle::disconnected(),
         exif_recheck: RoutineHandle::disconnected(),
+        incomplete_scan: RoutineHandle::disconnected(),
         tag_rename: RoutineHandle::disconnected(),
         unannounce,
         ml_drain: RoutineHandle::disconnected(),
@@ -472,6 +486,52 @@ impl Api {
             .unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or_default())
     }
+}
+
+/// Build an `AppState` whose storage is an inspectable `MockStorage`.
+pub fn state_with_storage(db: PgPool) -> (AppState, Arc<MockStorage>) {
+    let cfg = archypix_back::infra::settings::test_settings_with(&[]);
+    let storage = Arc::new(MockStorage::new());
+    let cache: Arc<dyn Cache> = Arc::new(InMemoryCache::new());
+    let dyn_storage: Arc<dyn Storage> = storage.clone();
+    let state = test_app_state_with_storage(db, &cfg, cache, dyn_storage);
+    (state, storage)
+}
+
+/// Issue a short-lived worker JWT for `worker_id`.
+pub fn worker_token(settings: &Settings) -> String {
+    let jwt = JwtService::new(
+        &settings.get(keys::WORKER_JWT_SECRET),
+        &settings.get(keys::BACK_DOMAIN),
+    );
+    jwt.issue(
+        "test-worker-01",
+        None,
+        &settings.get(keys::GLOBAL_DOMAIN),
+        archypix_back::domain::auth::TokenType::Worker,
+        false,
+        &settings.get(keys::BACK_DOMAIN),
+        3600,
+    )
+    .unwrap()
+}
+
+/// A mirror of `Photos` (keepDir=true) plus a writable `query` node `Lower` used for the
+/// case-fold test. `safeDeleteMode` lets each test pick its delete semantics.
+pub fn mirror_config(safe_delete: &str) -> serde_json::Value {
+    serde_json::json!({
+        "safeDeleteMode": safe_delete,
+        "nodes": [
+            {"id": "n1", "kind": "mirror", "name": "Photos", "tagRoot": "Photos", "keepDir": true}
+        ]
+    })
+}
+
+pub async fn make_hierarchy(db: &PgPool, user: Uuid, cfg: serde_json::Value) -> Uuid {
+    archypix_back::services::hierarchy::create_hierarchy(db, user, "Photos", &cfg)
+        .await
+        .unwrap()
+        .id
 }
 
 /// A WebDAV client of one hierarchy named `Photos`.
@@ -577,6 +637,48 @@ pub async fn seed_picture(db: &PgPool, user_id: Uuid) -> Uuid {
     .execute(db)
     .await
     .unwrap();
+    id
+}
+
+/// Insert a fully-populated owned picture (filename, mime, size, hash) with `bytes` stored in the
+/// pictures bucket, assign `tag`, and return its id.
+pub async fn seed_full_picture(
+    state: &AppState,
+    user: Uuid,
+    filename: &str,
+    mime: &str,
+    bytes: &[u8],
+    tag: &str,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    let hash = archypix_common::hash::hash_bytes(&bytes.to_vec()).unwrap();
+    sqlx::query!(
+        "INSERT INTO pictures (id, local_user_id, filename, mime_type, file_size, file_hash, exif_sync_status) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'synced')",
+        id,
+        user,
+        filename,
+        mime,
+        bytes.len() as i64,
+        hash,
+    )
+    .execute(&state.db)
+    .await
+    .unwrap();
+    TagRepository::batch_assign(&state.db, user, &[id], &[tag.to_string()])
+        .await
+        .unwrap();
+    let at = s3::picture(&state.settings, s3::Kind::Original, user, id);
+    state
+        .storage
+        .put_object(
+            &at.bucket,
+            &at.key,
+            bytes.to_vec(),
+            Some(mime),
+        )
+        .await
+        .unwrap();
     id
 }
 

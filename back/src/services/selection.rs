@@ -44,6 +44,9 @@ pub struct ScopeParams {
     /// Sensitive presence (feature 38 §5.1): a Hidden-mode *select all* never reaches a veiled row.
     #[serde(default)]
     pub sensitive: PresenceFilter,
+    /// Possibly incomplete originals (feature 45).
+    #[serde(default)]
+    pub incomplete: PresenceFilter,
 }
 
 /// The flat gallery filter — the `GET /pictures` tag-set params. Tag lists are arrays here (JSON
@@ -183,6 +186,7 @@ fn filter_from(predicate: Option<TagPredicate>, scope: &ScopeParams) -> PictureL
         capture_date: scope.capture_date,
         missing_any: scope.missing_any,
         sensitive: scope.sensitive,
+        incomplete: scope.incomplete,
         ..Default::default()
     }
 }

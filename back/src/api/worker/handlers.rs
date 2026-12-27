@@ -387,6 +387,9 @@ async fn record_extraction(
         return Ok(());
     }
 
+    if is_initial {
+        PictureRepository::set_file_incomplete(&mut **tx, picture_id, work.file_incomplete).await?;
+    }
     match &work.exif {
         // The file's own metadata is authoritative for the row (feature 31 §5).
         ExifExtraction::Extracted(extracted) => {

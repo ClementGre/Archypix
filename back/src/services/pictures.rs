@@ -149,6 +149,9 @@ pub struct PictureListParams {
     /// `?sensitive=present|missing` (feature 38 §5.1) — a Hidden-mode client sends `missing`.
     #[serde(default)]
     pub sensitive: PresenceFilter,
+    /// `?incomplete=present|missing` (feature 45): possibly incomplete originals, or all the others.
+    #[serde(default)]
+    pub incomplete: PresenceFilter,
     /// Proximity-sort reference points (feature 29 §6): required by `sort=time_near` / `geo_near`.
     /// `near_time` is a **naive** instant (no offset), compared against the naive `captured_at`
     /// column — matches the `captured_at` string the client reads back from a picture detail.
@@ -186,6 +189,10 @@ pub struct PictureListItem {
     pub has_gps: bool,
     /// At or under one of the holder's sensitive tags (feature 38 §5) — the web viewer veils it.
     pub sensitive: bool,
+    /// The original is a JPEG possibly cut short before its upload (feature 45); `None` when not checked, and
+    /// for a received picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_incomplete: Option<bool>,
     /// Great-circle distance in metres from the `near_lat`/`near_lng` reference, populated **only**
     /// under a `geo_near` sort (feature 29 §6) so the client can show a "N km away" badge. `None`
     /// for other sorts and for ungeotagged rows. The list item never exposes raw coordinates, so

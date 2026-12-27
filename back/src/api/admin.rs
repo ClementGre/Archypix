@@ -53,6 +53,9 @@ pub fn routes() -> Router<AppState> {
             "/pictures/unwritten-edits/write",
             post(handlers::write_unwritten_edits),
         )
+        .route("/pictures/incomplete-scan", get(handlers::get_incomplete_scan))
+        .route("/pictures/incomplete-scan/start", post(handlers::start_incomplete_scan))
+        .route("/pictures/incomplete-scan/stop", post(handlers::stop_incomplete_scan))
         .route("/pictures/retry-ml", post(handlers::retry_ml))
         .route("/pictures/reanalyze-ml", post(handlers::reanalyze_ml))
         // ── Share management ──────────────────────────────────────────────────

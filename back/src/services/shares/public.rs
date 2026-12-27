@@ -272,8 +272,10 @@ pub async fn list_public_pictures(
         Some(thumbnail),
     )
     .await?;
-    if share.view_only() {
-        for item in &mut result.items {
+    for item in &mut result.items {
+        // For the owner only (feature 45 §2).
+        item.file_incomplete = None;
+        if share.view_only() {
             item.captured_at = None;
         }
     }

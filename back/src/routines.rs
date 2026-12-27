@@ -8,6 +8,7 @@
 pub mod demo;
 pub mod exif_drain;
 pub mod exif_recheck;
+pub mod incomplete_scan;
 pub mod job_watchdog;
 pub mod ml_drain;
 pub mod ml_gc;

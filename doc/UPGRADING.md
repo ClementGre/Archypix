@@ -60,6 +60,15 @@ Do not go back to 0.3.0 on a single backend of a fleet: once upgraded, the resol
 Afterwards, open *Admin → Jobs → Edits that never reached the photo file*. Earlier versions could mark a metadata edit as written
 when it was not: the panel lists these pictures, and *Write to the files* writes the library's values into them.
 
+Then, on each backend, scan the photos you already have for JPEGs whose end is missing, for instance after an interrupted copy. New ones are
+checked as they arrive. The scan runs in the background, at about three photos per second, changes no photo, and resumes after a restart.
+With the token of an administrator:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" https://<backend>/api/admin/pictures/incomplete-scan/start
+curl -H "Authorization: Bearer $TOKEN" https://<backend>/api/admin/pictures/incomplete-scan   # progress and counts per user
+```
+
 ## 4. What changes
 
 - **Login limits** count failures only: 10 per username and address (`RATE_LIMIT_LOGIN_MAX`) and 100 per username

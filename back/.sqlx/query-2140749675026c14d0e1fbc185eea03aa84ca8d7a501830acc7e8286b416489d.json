@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incomplete_scan SET status = 'finished', finished_at = now() AT TIME ZONE 'utc'\n             WHERE status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2140749675026c14d0e1fbc185eea03aa84ca8d7a501830acc7e8286b416489d"
+}

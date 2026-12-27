@@ -19,65 +19,13 @@ use archypix_back::services::hierarchy;
 use archypix_back::services::vfs::{ReadTarget, Vfs};
 use archypix_back::state::AppState;
 use archypix_common::error::AppError;
-use common::{MockStorage, Mount};
+use common::{MockStorage, Mount, make_hierarchy, mirror_config, seed_full_picture, state_with_storage};
 use sqlx::PgPool;
 use std::io::Write;
 use std::sync::Arc;
 use uuid::Uuid;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
-
-/// Build an `AppState` whose storage is an inspectable `MockStorage`.
-fn state_with_storage(db: PgPool) -> (AppState, Arc<MockStorage>) {
-    let cfg = archypix_back::infra::settings::test_settings_with(&[]);
-    let storage = Arc::new(MockStorage::new());
-    let cache: Arc<dyn archypix_back::infra::redis::Cache> = Arc::new(common::InMemoryCache::new());
-    let dyn_storage: Arc<dyn archypix_back::infra::s3::Storage> = storage.clone();
-    let state = common::test_app_state_with_storage(db, &cfg, cache, dyn_storage);
-    (state, storage)
-}
-
-/// Insert a fully-populated owned picture (filename, mime, size, hash) with `bytes` stored in the
-/// pictures bucket, assign `tag`, and return its id.
-async fn seed_full_picture(
-    state: &AppState,
-    user: Uuid,
-    filename: &str,
-    mime: &str,
-    bytes: &[u8],
-    tag: &str,
-) -> Uuid {
-    let id = Uuid::new_v4();
-    let hash = archypix_common::hash::hash_bytes(&bytes.to_vec()).unwrap();
-    sqlx::query!(
-        "INSERT INTO pictures (id, local_user_id, filename, mime_type, file_size, file_hash, exif_sync_status) \
-         VALUES ($1, $2, $3, $4, $5, $6, 'synced')",
-        id,
-        user,
-        filename,
-        mime,
-        bytes.len() as i64,
-        hash,
-    )
-    .execute(&state.db)
-    .await
-    .unwrap();
-    TagRepository::batch_assign(&state.db, user, &[id], &[tag.to_string()])
-        .await
-        .unwrap();
-    let at = s3::picture(&state.settings, Kind::Original, user, id);
-    state
-        .storage
-        .put_object(
-            &at.bucket,
-            &at.key,
-            bytes.to_vec(),
-            Some(mime),
-        )
-        .await
-        .unwrap();
-    id
-}
 
 fn seg(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
@@ -97,24 +45,6 @@ async fn put(
     let hash = archypix_common::hash::hash_file(&path).unwrap();
     vfs.put_file(&seg(segments), &path, &hash, bytes.len() as i64, ct, None)
         .await
-}
-
-/// A mirror of `Photos` (keepDir=true) plus a writable `query` node `Lower` used for the
-/// case-fold test. `safeDeleteMode` lets each test pick its delete semantics.
-fn mirror_config(safe_delete: &str) -> serde_json::Value {
-    serde_json::json!({
-        "safeDeleteMode": safe_delete,
-        "nodes": [
-            {"id": "n1", "kind": "mirror", "name": "Photos", "tagRoot": "Photos", "keepDir": true}
-        ]
-    })
-}
-
-async fn make_hierarchy(db: &PgPool, user: Uuid, cfg: serde_json::Value) -> Uuid {
-    hierarchy::create_hierarchy(db, user, "Photos", &cfg)
-        .await
-        .unwrap()
-        .id
 }
 
 async fn tags_of(db: &PgPool, user: Uuid, pic: Uuid) -> Vec<String> {

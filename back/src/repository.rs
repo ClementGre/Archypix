@@ -5,6 +5,7 @@ pub mod dedup;
 pub mod demo;
 pub mod grouping;
 pub mod hierarchy;
+pub mod incomplete_scan;
 pub mod invite;
 pub mod job;
 pub mod ml;

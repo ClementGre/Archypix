@@ -57,6 +57,9 @@ pub trait Storage: Send + Sync {
     async fn delete_object(&self, bucket: &str, key: &str) -> Result<(), AppError>;
     /// Stream an object's bytes (server-side, internal endpoint). Used by the WebDAV proxy reads.
     async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError>;
+    /// `len` bytes of an object from `start`, fewer at its end.
+    async fn get_range(&self, bucket: &str, key: &str, start: u64, len: u64)
+    -> Result<Vec<u8>, AppError>;
     /// Return an object's size in bytes (a `HEAD`). Used to read the authoritative `file_size`
     async fn object_size(&self, bucket: &str, key: &str) -> Result<i64, AppError>;
     /// Upload bytes to a key (server-side, internal endpoint).
@@ -269,6 +272,33 @@ impl StorageClient {
         Ok(StoredObject { size, body: Body::from_stream(chunks) })
     }
 
+    #[tracing::instrument(skip(self), fields(otel.kind = "client", peer.service = "s3"))]
+    pub async fn get_range(
+        &self,
+        bucket: &str,
+        key: &str,
+        start: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, AppError> {
+        let out = self
+            .client
+            .get_object()
+            .bucket(bucket)
+            .key(key)
+            .range(format!("bytes={start}-{}", start + len - 1))
+            .send()
+            .await
+            .map_err(|e| AppError::InternalServerError(e.to_string()))?;
+        // A store that ignores the range sends the whole object.
+        if out.content_range().is_none() {
+            return Err(AppError::InternalServerError(format!(
+                "S3 GET {bucket}/{key} ignored the requested range"
+            )));
+        }
+        let data = out.body.collect().await.map_err(|e| AppError::InternalServerError(e.to_string()))?;
+        Ok(data.to_vec())
+    }
+
     /// `HEAD` an object and return its size in bytes. Errors if the object is missing or the
     /// store does not report a content length.
 
@@ -444,6 +474,15 @@ impl Storage for StorageClient {
     }
     async fn get_object(&self, bucket: &str, key: &str) -> Result<StoredObject, AppError> {
         self.get_object(bucket, key).await
+    }
+    async fn get_range(
+        &self,
+        bucket: &str,
+        key: &str,
+        start: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, AppError> {
+        self.get_range(bucket, key, start, len).await
     }
     async fn object_size(&self, bucket: &str, key: &str) -> Result<i64, AppError> {
         self.object_size(bucket, key).await

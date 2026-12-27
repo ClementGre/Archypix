@@ -11,6 +11,7 @@ use crate::domain::tag_metadata::{
 };
 use crate::infra::s3::{self, Location, StoredObject};
 use crate::services::hierarchy::{MirrorBase, ResolvedDir};
+use crate::services::incomplete;
 use crate::state::AppState;
 use archypix_common::error::AppError;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -66,7 +67,7 @@ impl PathResolution<'_> {
 /// already in the staging bucket (an atomic-save promotion, 08_webdav_issues.md §1.6).
 enum ByteSource<'p> {
     LocalTemp(&'p Path),
-    Staging { key: String },
+    Staging { key: String, incomplete: Option<bool> },
 }
 
 /// The bytes of a write and what was measured while streaming them (06_webdav.md §7).
@@ -80,6 +81,15 @@ struct NewFile<'p> {
 }
 
 impl ByteSource<'_> {
+    /// Whether the bytes are a JPEG cut short (feature 45 §4).
+    async fn is_incomplete(&self) -> Result<bool, AppError> {
+        let verdict = match self {
+            ByteSource::LocalTemp(path) => incomplete::check_file(path).await?,
+            ByteSource::Staging { incomplete, .. } => *incomplete,
+        };
+        Ok(verdict == Some(true))
+    }
+
     /// Move the bytes to `dst`: upload the temp file, or a server-side
     /// S3 copy from the staging bucket (no re-stream — the hash is already known).
     async fn copy_to(
@@ -95,7 +105,7 @@ impl ByteSource<'_> {
                     .put_object_file(&dst.bucket, &dst.key, path, content_type)
                     .await
             }
-            ByteSource::Staging { key } => {
+            ByteSource::Staging { key, .. } => {
                 let src = s3::staging(&state.settings, key.clone());
                 state.storage.copy_object(&src.bucket, &src.key, &dst.bucket, &dst.key).await
             }
@@ -125,6 +135,9 @@ struct StagedFile {
     content_type: Option<String>,
     /// Key of the staged object in the staging bucket; `None` for a backup reference.
     staging_key: Option<String>,
+    /// The staged bytes are a JPEG cut short.
+    #[serde(default)]
+    incomplete: Option<bool>,
     /// Set when this entry references an existing picture instead of staged bytes.
     picture_ref: Option<Uuid>,
 }

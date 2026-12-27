@@ -46,7 +46,7 @@ impl PictureRepository {
                           p.exif_sync_status, p.file_exif,
                           p.content_hash, p.copy_source_owner_username,
                           p.copy_source_owner_instance, p.copy_source_picture_id,
-                          p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key
+                          p.creator, p.creator_override, p.original_file_created_at, p.file_modified_at, p.ml_key, p.file_incomplete
                    FROM pictures p"#,
             );
             if matches!(filter.sort, PictureSortField::SemanticNear) {
@@ -280,6 +280,15 @@ impl PictureRepository {
             }
             PresenceFilter::Missing => {
                 q.push(" AND NOT ").push(SENSITIVE_EXISTS);
+            }
+        }
+        match filter.incomplete {
+            PresenceFilter::Any => {}
+            PresenceFilter::Present => {
+                q.push(" AND p.file_incomplete IS TRUE");
+            }
+            PresenceFilter::Missing => {
+                q.push(" AND p.file_incomplete IS NOT TRUE");
             }
         }
         // A proximity sort is meaningless for rows missing its field — exclude them entirely

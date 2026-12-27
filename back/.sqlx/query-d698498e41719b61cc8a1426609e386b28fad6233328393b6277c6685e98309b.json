@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pictures\n               SET file_hash = $2,\n                   file_size = COALESCE($3, file_size),\n                   file_incomplete = NULL\n               WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d698498e41719b61cc8a1426609e386b28fad6233328393b6277c6685e98309b"
+}

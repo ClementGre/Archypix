@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM incomplete_scan WHERE status = 'finished'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c8c5bd5de14409c7be8b9490a88fe815cea016753155c684c8a63813b4f1b98f"
+}

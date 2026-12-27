@@ -45,7 +45,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete "#,
             id,
             mime_type,
             file_size,
@@ -123,7 +123,7 @@ impl PictureRepository {
                          file_hash, exif_sync_status as "exif_sync_status: _", file_exif as "file_exif: _",
                          content_hash, copy_source_owner_username,
                          copy_source_owner_instance, copy_source_picture_id,
-                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!" "#,
+                         creator, creator_override, original_file_created_at, file_modified_at, ml_key AS "ml_key!", file_incomplete "#,
             id,
             width,
             height,
@@ -145,6 +145,27 @@ impl PictureRepository {
             .fetch_one(ex)
             .await
             .map_err(map_sqlx_error)
+    }
+
+    /// Store what the reading of an upload said of it (feature 45 §2); `None` = cannot tell.
+    #[tracing::instrument(skip(ex), fields(picture_id = %id))]
+    pub async fn set_file_incomplete<'e, E>(
+        ex: E,
+        id: Uuid,
+        verdict: Option<bool>,
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            "UPDATE pictures SET file_incomplete = $2 WHERE id = $1",
+            id,
+            verdict,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
     }
 
     /// Update picture metadata set by the worker after any job completes, for cases

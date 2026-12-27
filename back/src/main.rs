@@ -8,6 +8,7 @@ use archypix_back::routines;
 use archypix_back::routines::demo::DemoSeedRoutine;
 use archypix_back::routines::exif_drain::ExifDrainRoutine;
 use archypix_back::routines::exif_recheck::ExifRecheckRoutine;
+use archypix_back::routines::incomplete_scan::IncompleteScanRoutine;
 use archypix_back::routines::job_watchdog::{JobCleanupRoutine, JobWatchdogRoutine, RefreshTokenCleanupRoutine};
 use archypix_back::routines::ml_drain::MlDrainRoutine;
 use archypix_back::routines::ml_gc::MlGcRoutine;
@@ -392,6 +393,25 @@ fn start_routines(
         trigger: Arc::new(exif_recheck_handle.clone()),
     });
 
+    // Scan for incomplete originals (feature 45 §3).
+    let (incomplete_scan_handle, incomplete_scan_status, incomplete_scan_join) =
+        routines::spawn_with_status(
+            IncompleteScanRoutine::new(
+                db.clone(),
+                storage.clone(),
+                settings.clone(),
+                shutdown_rx.clone(),
+            ),
+            RoutineStatus::default(),
+            shutdown_rx.clone(),
+        );
+    routine_joins.push(incomplete_scan_join);
+    routine_entries.push(RoutineEntry {
+        name: "incomplete_scan",
+        status: incomplete_scan_status,
+        trigger: Arc::new(incomplete_scan_handle.clone()),
+    });
+
     // Tag-rename cascade (trigger-only) — wakes the pipeline to re-tag + re-announce.
     let (tag_rename_handle, tag_rename_status, tag_rename_join) = routines::spawn_with_status(
         TagRenameRoutine::new(
@@ -512,6 +532,7 @@ fn start_routines(
         pipeline: pipeline_handle,
         exif_drain: exif_drain_handle,
         exif_recheck: exif_recheck_handle,
+        incomplete_scan: incomplete_scan_handle,
         tag_rename: tag_rename_handle,
         unannounce: unannounce_handle,
         ml_drain: ml_drain_handle,

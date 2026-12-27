@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO incomplete_scan (status) VALUES ('running')\n             ON CONFLICT (id) DO UPDATE SET status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b5994b43e258db70d4881c16f7819081af562f2974a0e5b57593ed974d136ce9"
+}

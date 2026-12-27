@@ -640,12 +640,13 @@ bounds distinct keys in flight (per-key is always serial). The periodic/startup 
 the inputs needing a run (default: `trigger(Default)`, right for `()`-keyed routines; the pipeline
 overrides it to enumerate dirty/dedup-needing users).
 
-`AppState.routines: Routines` holds the trigger handles (`pipeline`, `exif_drain`, `exif_recheck`,
+`AppState.routines: Routines` holds the trigger handles (`pipeline`, `exif_drain`, `exif_recheck`, `incomplete_scan`,
 `tag_rename`, `unannounce`, `ml_drain`) and `models` (feature 40: the `grouping_models` routine,
 keyed per model, with a user / all fan-out that triggers itself); the sweep-only routines (job watchdog/cleanup, purge sweep, `ml_gc`) expose
 no handle. `exif_recheck` (feature 33 §8) is trigger-only: the admin recheck endpoint hands it a scope
 and it drains that stale-verdict worklist in bounded batches, so an allowlist bump cannot enqueue a
-million jobs at once.
+million jobs at once. `incomplete_scan` (feature 45 §3) keeps its state in a table: an admin starts it, and
+its sweep resumes it.
 `routine::spawn` spawns each runtime onto the Tokio runtime and returns its handle plus a
 `JoinHandle`; `main` collects the handles into `Routines` and keeps the join handles. On SIGINT/SIGTERM
 `main` drives `axum`'s `with_graceful_shutdown`, then flips the shared `shutdown` watch and awaits each

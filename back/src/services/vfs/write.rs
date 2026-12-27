@@ -1,5 +1,6 @@
 
 use crate::domain::hierarchy::TagOp;
+use crate::domain::picture::Picture;
 use crate::domain::tag::TagPath;
 use crate::infra::s3::{self, Kind};
 use crate::repository::picture::PictureRepository;
@@ -10,7 +11,7 @@ use crate::services::pictures::{self};
 use archypix_common::error::{AppError, map_sqlx_error};
 use chrono::NaiveDateTime;
 use std::path::Path;
-use tracing::trace;
+use tracing::{trace, warn};
 use uuid::Uuid;
 use super::*;
 
@@ -93,6 +94,8 @@ impl<'a> Vfs<'a> {
                     trace!("vfs put: identical bytes (hash match) — no-op overwrite");
                     return Ok(false);
                 }
+
+                self.refuse_cut_over_complete(&pic, &file.source).await?;
 
                 trace!("vfs put: overwrite existing picture");
 
@@ -187,6 +190,38 @@ impl<'a> Vfs<'a> {
         self.bust_tag_tree().await;
         self.state.routines.pipeline.trigger_debounced(self.user_id);
         Ok(created)
+    }
+
+    /// Refuse to replace a JPEG with a cut one, unless it is known to be cut itself (feature 45 §4).
+    async fn refuse_cut_over_complete(
+        &self,
+        current: &Picture,
+        new: &ByteSource<'_>,
+    ) -> Result<(), AppError> {
+        if current.mime_type.as_deref() != Some("image/jpeg") || !new.is_incomplete().await? {
+            return Ok(());
+        }
+        let current_is_cut = match current.file_incomplete {
+            None => {
+                incomplete::check_original(
+                    &self.state.db,
+                    self.state.storage.as_ref(),
+                    &self.state.settings,
+                    current.local_user_id,
+                    current.id,
+                    current.file_hash.as_deref(),
+                )
+                .await?
+            }
+            known => known,
+        };
+        if current_is_cut == Some(true) {
+            return Ok(());
+        }
+        warn!(picture_id = %current.id, "refused a possibly incomplete JPEG over a stored original");
+        Err(AppError::BadRequest(
+            "this photo is possibly incomplete: the end of the JPEG is missing. The stored one was kept.".into(),
+        ))
     }
 
     /// Land a new file: retag a live duplicate, apply `trashedDuplicate` to a trashed one, or ingest

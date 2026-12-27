@@ -107,6 +107,8 @@ pub struct PictureListFilter {
     pub missing_any: bool,
     /// Sensitive-presence filter (feature 38 §5): `missing` is how a Hidden-mode client drops them.
     pub sensitive: PresenceFilter,
+    /// Pictures whose original is possibly incomplete (feature 45), or all the others.
+    pub incomplete: PresenceFilter,
     /// Reference instant for `PictureSortField::TimeNear`.
     pub near_time: Option<NaiveDateTime>,
     /// Reference point for `PictureSortField::GeoNear`.

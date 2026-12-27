@@ -296,6 +296,8 @@ pub struct BrowseQuery {
     pub missing_any: bool,
     #[serde(default)]
     pub sensitive: PresenceFilter,
+    #[serde(default)]
+    pub incomplete: PresenceFilter,
     pub near_time: Option<NaiveDateTime>,
     pub near_lat: Option<f64>,
     pub near_lng: Option<f64>,
@@ -323,6 +325,7 @@ pub async fn browse(
         capture_date: query.capture_date,
         missing_any: query.missing_any,
         sensitive: query.sensitive,
+        incomplete: query.incomplete,
         near_time: query.near_time,
         near_lat: query.near_lat,
         near_lng: query.near_lng,

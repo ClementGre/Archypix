@@ -8,6 +8,7 @@ use crate::infra::redis::{cache_get_json, cache_set_json_ex, RedisKey};
 use crate::infra::s3::{self, Kind};
 use crate::infra::settings::keys;
 use crate::repository::admin::AdminRepository;
+use crate::repository::incomplete_scan::IncompleteScanRepository;
 use crate::repository::share::{IncomingShareRepository, OutgoingShareRepository};
 use crate::repository::user::UserRepository;
 use crate::services::{self, users::NewUser};
@@ -391,6 +392,38 @@ pub async fn recheck_exif(
             mime_types,
         });
     Ok(Json(serde_json::json!({ "started": true })))
+}
+
+// ── Scan for incomplete originals (feature 45 §3) ─────────────────────────────
+
+/// `GET /api/admin/pictures/incomplete-scan`
+#[tracing::instrument(skip(_auth, state), fields(user = %_auth.claims.sub))]
+pub async fn get_incomplete_scan(
+    _auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<services::incomplete::ScanReport>, AppError> {
+    Ok(Json(services::incomplete::report(&state.db).await?))
+}
+
+/// `POST /api/admin/pictures/incomplete-scan/start` — resumes a stopped scan.
+#[tracing::instrument(skip(auth, state), fields(user = %auth.claims.sub))]
+pub async fn start_incomplete_scan(
+    auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<services::incomplete::ScanReport>, AppError> {
+    IncompleteScanRepository::start(&state.db).await?;
+    state.routines.incomplete_scan.trigger(());
+    get_incomplete_scan(auth, State(state)).await
+}
+
+/// `POST /api/admin/pictures/incomplete-scan/stop`
+#[tracing::instrument(skip(auth, state), fields(user = %auth.claims.sub))]
+pub async fn stop_incomplete_scan(
+    auth: AuthAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<services::incomplete::ScanReport>, AppError> {
+    IncompleteScanRepository::stop(&state.db).await?;
+    get_incomplete_scan(auth, State(state)).await
 }
 
 // ── Edits taken for written (feature 31 §3.5) ─────────────────────────────────

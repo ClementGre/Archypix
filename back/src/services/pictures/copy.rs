@@ -233,6 +233,7 @@ async fn copy_source_into_library(
             .file_exif
             .as_ref()
             .and_then(|f| serde_json::to_value(&f.0).ok()),
+        source.file_incomplete,
     )
     .await?;
     // `is_initial = false`: keep the seeded effective EXIF (don't re-extract the owner's embedded

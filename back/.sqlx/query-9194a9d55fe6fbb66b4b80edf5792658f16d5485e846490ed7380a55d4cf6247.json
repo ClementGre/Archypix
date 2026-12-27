@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id AS user_id, u.username,\n                      COUNT(*) FILTER (WHERE p.file_incomplete) AS \"incomplete!\",\n                      COUNT(*) FILTER (WHERE p.file_incomplete IS NULL) AS \"unchecked!\"\n               FROM pictures p JOIN users u ON u.id = p.local_user_id\n               WHERE p.remote_picture_id IS NULL AND p.deleted_at IS NULL\n                 AND (p.file_incomplete OR (p.file_incomplete IS NULL AND p.mime_type = 'image/jpeg'))\n               GROUP BY u.id, u.username\n               ORDER BY u.username",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "username",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "incomplete!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "unchecked!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "9194a9d55fe6fbb66b4b80edf5792658f16d5485e846490ed7380a55d4cf6247"
+}

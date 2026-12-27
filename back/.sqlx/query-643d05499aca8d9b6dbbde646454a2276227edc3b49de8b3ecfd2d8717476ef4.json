@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT status, cursor, checked, incomplete, undecided, failed, started_at, finished_at\n             FROM incomplete_scan",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "cursor",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "cursor"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "checked",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "checked"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "incomplete",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "incomplete"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "undecided",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "undecided"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "failed",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "failed"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "started_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "finished_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "incomplete_scan",
+            "name": "finished_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "643d05499aca8d9b6dbbde646454a2276227edc3b49de8b3ecfd2d8717476ef4"
+}
