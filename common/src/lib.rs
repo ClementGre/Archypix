@@ -1,5 +1,6 @@
 pub mod hash;
 pub mod job;
+pub mod jpeg;
 pub mod mime;
 pub mod secrets;
 pub mod serde_utils;

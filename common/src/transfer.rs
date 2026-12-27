@@ -265,6 +265,10 @@ pub struct PictureWork {
     /// ETag and for content-addressed deduplication.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_hash: Option<String>,
+    /// The file is a JPEG whose main image ends too early (`jpeg::is_incomplete`). Absent when that
+    /// is not known, and from an edit, whose output says nothing about the upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_incomplete: Option<bool>,
     /// SHA-256 over the image's **metadata-stripped** bytes (feature 11 §4) — stable across EXIF
     /// edits, changes on a visual re-encode. `None` for a format the worker cannot strip (the
     /// backend then groups by `file_hash`). Drives content deduplication.
