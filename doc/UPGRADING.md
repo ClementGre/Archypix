@@ -57,6 +57,9 @@ Otherwise, in this order:
 
 Do not go back to 0.3.0 on a single backend of a fleet: once upgraded, the resolver only accepts its signed requests.
 
+Afterwards, open *Admin → Jobs → Edits that never reached the photo file*. Earlier versions could mark a metadata edit as written
+when it was not: the panel lists these pictures, and *Write to the files* writes the library's values into them.
+
 ## 4. What changes
 
 - **Login limits** count failures only: 10 per username and address (`RATE_LIMIT_LOGIN_MAX`) and 100 per username
