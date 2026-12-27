@@ -63,6 +63,7 @@ x-workspace-volumes: &workspace-volumes
   - resolver_target:/workspace/resolver/target
   - worker_target:/workspace/worker/target
   - common_target:/workspace/common/target
+  - cargo_registry:/usr/local/cargo/registry
 
 # ── Extra hosts injected into every backend/worker container ─────────────────
 # Maps all fake hostnames to Traefik's static IP so that inter-service requests
@@ -221,6 +222,51 @@ services:
       resolver:
         condition: service_healthy
 
+
+  backend4:
+    build:
+      context: ..
+      dockerfile: back/Dockerfile
+      target: dev
+    image: archypix-back:dev
+    container_name: archypix-back4
+    env_file:
+      - .env.back.common
+    environment:
+      BACK_DOMAIN: exp.archypix.test
+      BACK_INTERNAL_URL: http://backend4
+      GLOBAL_DOMAIN: exp.archypix.test
+      USE_RESOLVER: "false"
+      JWT_SECRET: dev-only-user-jwt-secret-1
+      DB_HOST: postgres
+      DB_USER: archypix
+      DB_PASSWORD: archypix
+      DB_NAME: archypix_back4
+      REDIS_HOST: redis
+      REDIS_PASSWORD: archypix
+      REDIS_DB: "4"
+      S3_BUCKET_STAGING: b4-archypix-staging
+      S3_BUCKET: b4-archypix
+      CORS_ORIGINS: "http://localhost:5173,*"
+    volumes: *workspace-volumes
+    extra_hosts: *backend-extra-hosts
+    networks:
+      - archypix
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.backend4.rule=Host(`exp.archypix.test`)"
+      - "traefik.http.routers.backend4.entrypoints=web"
+      - "traefik.http.services.backend4.loadbalancer.server.port=80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      resolver:
+        condition: service_healthy
+
   backend3:
     image: archypix-back:dev
     container_name: archypix-back3
@@ -351,6 +397,7 @@ services:
       - resolver_target:/workspace/resolver/target
       - worker_target:/workspace/worker/target
       - common_target:/workspace/common/target
+      - cargo_registry:/usr/local/cargo/registry
       - ../demo/fixture:/demo-fixture:ro
     extra_hosts: *backend-extra-hosts
     networks:
@@ -502,6 +549,7 @@ volumes:
   worker_target:
   common_target:
   workspace_target:
+  cargo_registry:
   # Infrastructure data
   postgres_data:
   redis_data:
