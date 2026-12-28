@@ -13,6 +13,7 @@ import {ResolverSettingsTab} from '@/components/resolver/ResolverSettingsTab'
 import {ResolverRoutinesTab} from '@/components/resolver/ResolverRoutinesTab'
 import {ResolverInvitesTab} from '@/components/resolver/ResolverInvitesTab'
 import {OpenRegistrationNotice} from '@/components/admin/OpenRegistrationNotice'
+import {StatusMessage} from '@/components/layout/StatusMessage'
 import {useResolverSession, useResolverSettings} from '@/hooks/useResolverAdmin'
 import {useResolverAuthStore} from '@/stores/resolverAuth'
 import {useUrlTab} from '@/hooks/useUrlTab'
@@ -129,6 +130,8 @@ export default function ResolverAdminPage() {
                     <TabsContent value="invites" className="mt-6"><ResolverInvitesTab/></TabsContent>
                 </Tabs>
             </div>
+            {/* No status bar here. */}
+            <StatusMessage className="fixed bottom-4 left-1/2 z-40 max-w-[90%] -translate-x-1/2 py-1.5 text-xs shadow-lg"/>
         </div>
     )
 }

@@ -23,15 +23,16 @@ import {
 } from '@/components/tags/TagMetaFields'
 import {
     useAllTagsWithSources,
+    useEditTagMeta,
     useRenameTag,
     useResetTagMeta,
     useTagTree,
-    useWriteTagMeta,
 } from '@/hooks/useTags'
 import {display, displayPath} from '@/lib/tagTree'
 import {flaggedAncestors, useSensitiveTags} from '@/hooks/useSensitive'
 import {apiErrorMessage} from '@/api/client'
 import {TagPath} from '@/lib/utils'
+import {notify} from '@/stores/history'
 import type {TagListItem} from '@/lib/types'
 
 /**
@@ -50,7 +51,7 @@ export function EditTagDialog({
     onOpenChange: (open: boolean) => void
 }) {
     const {items, metaByPath, names} = useTagTree()
-    const write = useWriteTagMeta()
+    const editMeta = useEditTagMeta()
     const reset = useResetTagMeta()
     const rename = useRenameTag()
     const {data: sourced} = useAllTagsWithSources(open)
@@ -83,7 +84,7 @@ export function EditTagDialog({
     const isEmptyTag = (item?.count ?? 0) === 0 && !!meta?.show_when_empty
 
     const save = () => {
-        write(draftToPatch(tagPath, draft), {now: draft.sensitive !== (meta?.sensitive ?? false)})
+        editMeta(`${display(tagPath, names)} edited`, [draftToPatch(tagPath, draft)], {now: draft.sensitive !== (meta?.sensitive ?? false)})
         onOpenChange(false)
     }
 
@@ -96,7 +97,7 @@ export function EditTagDialog({
             {oldTag: tagPath, newTag},
             {
                 onSuccess: () => {
-                    toast.success(`Renaming ${TagPath.toDisplay(tagPath)} → ${TagPath.toDisplay(newTag)}…`)
+                    notify(`Renaming ${TagPath.toDisplay(tagPath)} → ${TagPath.toDisplay(newTag)}…`)
                     onOpenChange(false)
                 },
                 onError: (e) => toast.error(apiErrorMessage(e)),
@@ -107,7 +108,7 @@ export function EditTagDialog({
     const doReset = () => {
         reset.mutate([tagPath], {
             onSuccess: () => {
-                toast.success(isEmptyTag ? 'Tag deleted' : 'Tag metadata reset')
+                notify(isEmptyTag ? 'Tag deleted' : 'Tag metadata reset')
                 onOpenChange(false)
             },
             onError: (e) => toast.error(apiErrorMessage(e)),

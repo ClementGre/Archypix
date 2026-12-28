@@ -10,7 +10,7 @@ import {Button} from '@/components/ui/button'
 import {AcceptPerson} from './AcceptPerson'
 import {GroupPicker} from '@/components/grouping/GroupPicker'
 import {useDrawFace, useEditFace, useFlagUnknownFaces, useGroupingMutations, usePeopleGroups, usePictureFaces} from '@/hooks/useGrouping'
-import {useWriteTagMetaNow} from '@/hooks/useTags'
+import {useEditTagMeta} from '@/hooks/useTags'
 import {useLightboxStore} from '@/stores/lightbox'
 import {apiErrorMessage} from '@/api/client'
 import {isRestFace, isUnknownFace, likelyPerson, orientBox, personName, personNames, unorientBox} from '@/lib/faces'
@@ -75,7 +75,7 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
     const edit = useEditFace()
     const draw = useDrawFace()
     const {updateGroup, mergeGroup} = useGroupingMutations()
-    const setCover = useWriteTagMetaNow()
+    const editMeta = useEditTagMeta()
     const [pending, setPending] = useState<Person | null>(null)
     const onError = (e: unknown) => toast.error(apiErrorMessage(e))
     const current = face?.person ?? null
@@ -146,16 +146,11 @@ function FaceMenu({pictureId, faces, face, bbox, names, onDone}: {
                                 </CommandItem>
                             )}
                             {current?.path && (
-                                <CommandItem value="__cover" onSelect={() => setCover.mutate(
-                                    {tag_path: current.path!, cover_picture_id: pictureId, cover_focus: face.bbox},
-                                    {
-                                        onSuccess: () => {
-                                            toast.success(`Cover set for ${personName(names, current)}`)
-                                            onDone()
-                                        },
-                                        onError: (e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}),
-                                    },
-                                )}>
+                                <CommandItem value="__cover" onSelect={() => {
+                                    editMeta(`Cover set for ${personName(names, current)}`,
+                                        [{tag_path: current.path!, cover_picture_id: pictureId, cover_focus: face.bbox}], {now: true})
+                                    onDone()
+                                }}>
                                     <ImageIcon className="mr-2 h-4 w-4"/> Use as cover
                                 </CommandItem>
                             )}

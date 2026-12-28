@@ -244,6 +244,38 @@ async fn restore_lifts_rejection_and_re_enables_rescue(db: PgPool) {
     );
 }
 
+/// Undoing a trash restores the very photo trashed, though another copy became the trash's one.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn restoring_the_trashed_copy_sticks(db: PgPool) {
+    use archypix_back::repository::picture::ResolvedSelection;
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let received = seed_received(&db, user, "hashA", None).await;
+    let owned = seed_owned(&db, user, "hashA", Some("content_dedupe")).await;
+    let waker = RoutineHandle::<Uuid>::disconnected();
+    let cache = common::InMemoryCache::new();
+    let sel = ResolvedSelection::explicit(vec![received]);
+
+    for batch in [false, true] {
+        if batch {
+            pictures::batch_set_trashed_selection(&db, &cache, &waker, user, &sel, true, false).await.map(|_| ())
+        } else {
+            pictures::trash_picture(&db, &cache, &waker, user, received).await.map(|_| ())
+        }
+        .unwrap();
+        run_pipeline(&db, user).await;
+        assert_eq!(reason(&db, owned).await.as_deref(), Some("manual"));
+        if batch {
+            pictures::batch_set_trashed_selection(&db, &cache, &waker, user, &sel, false, false).await.map(|_| ())
+        } else {
+            pictures::restore_picture(&db, &cache, &waker, user, received).await.map(|_| ())
+        }
+        .unwrap();
+        run_pipeline(&db, user).await;
+        assert!(is_live(&db, received).await, "batch: {batch}");
+        assert_eq!(reason(&db, owned).await.as_deref(), Some("content_dedupe"));
+    }
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn chosen_survivor_is_stable_across_reconciles(db: PgPool) {
     use archypix_back::repository::dedup::DedupRepository;

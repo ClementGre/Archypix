@@ -51,7 +51,9 @@ import {AboutDialog} from './AboutDialog'
 import {ShortcutsDialog} from './ShortcutsDialog'
 import {MenuLinkItems} from '@/components/common/MenuLinks'
 import {ShowAllChip} from '@/components/photos/SensitiveVeil'
-import {cn} from '@/lib/utils'
+import {notify} from '@/stores/history'
+import {cn, listText} from '@/lib/utils'
+import {toast} from 'sonner'
 import {install, useInstallMode} from '@/lib/pwa'
 import {useTourStore} from '@/stores/tour'
 import {useAdvancedUi} from '@/hooks/useSettings'
@@ -71,6 +73,12 @@ const NAV: NavItem[] = [
     {to: '/tagging', label: TERMS.automations, icon: Wand2, tour: 'nav-automations'},
     {to: '/models', label: TERMS.smartGroups, icon: Boxes, tour: 'nav-smart-groups'},
 ]
+
+/** What Refresh reloads: query key → its name in the message. */
+const REFRESHED: Record<string, string> = {
+    pictures: 'photos', tags: 'tags', hierarchies: 'folders', shares: 'shares',
+    tagging: TERMS.automations.toLowerCase(), storage: 'storage', activity: 'activity',
+}
 
 function initials(name: string): string {
     return name
@@ -98,10 +106,15 @@ export function TopBar() {
 
     // Manual catch-all refresh — for the residual cases proper invalidation can't cover
     // (asynchronous pipeline re-tagging / federated share delivery that lands after the settle pass).
-    const refreshAll = () =>
-        ['pictures', 'tags', 'tagging', 'shares', 'hierarchies', 'storage', 'activity'].forEach((key) =>
-            queryClient.invalidateQueries({queryKey: [key]}),
-        )
+    const refreshAll = async () => {
+        const shown = (key: string) => queryClient.getQueryCache().findAll({queryKey: [key], type: 'active'})
+        const kinds = Object.keys(REFRESHED).filter((key) => shown(key).length)
+        await Promise.all(Object.keys(REFRESHED).map((key) => queryClient.invalidateQueries({queryKey: [key]})))
+        const failed = kinds.filter((key) => shown(key).some((q) => q.state.status === 'error'))
+        const names = (keys: string[]) => listText(keys.map((key) => REFRESHED[key]))
+        if (failed.length) toast.error(`Could not refresh ${names(failed)}`)
+        else notify(`Refreshed ${names(kinds)}`)
+    }
 
     const items = NAV.filter((n) => !n.adminOnly || user?.is_admin)
     const [advanced, setAdvanced] = useAdvancedUi()

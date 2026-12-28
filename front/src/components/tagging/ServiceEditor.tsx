@@ -5,6 +5,7 @@ import {Advanced} from '@/components/common/Advanced'
 import {AlertTriangle, ArrowLeft, Loader2, Save, Undo2} from 'lucide-react'
 import axios from 'axios'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -92,7 +93,7 @@ export function ServiceEditor({service, onDeleted}: ServiceEditorProps) {
                 await put()
                 await patch()
             }
-            toast.success('Automation saved')
+            notify('Automation saved')
             return true
         } catch (err) {
             // A new `concept_score` prompt is embedded on save (feature 40 §11).

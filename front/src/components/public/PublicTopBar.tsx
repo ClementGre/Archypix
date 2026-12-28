@@ -3,6 +3,7 @@ import {Link, useLocation} from 'react-router-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {BookmarkPlus, Check, Copy, Download, LogIn, LogOut, Moon, Network, PanelRight, Settings, Shield, Sun, Upload, User as UserIcon, UserPlus} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {logout} from '@/api/auth'
 import {apiErrorMessage} from '@/api/client'
 import {publicDownload} from '@/api/publicShares'
@@ -86,7 +87,7 @@ export function PublicTopBar() {
         setBusy(true)
         try {
             await subscribe()
-            toast.success(`Added to your account, under ${TERMS.sharedWithMe}.`)
+            notify(`Added to your account, under ${TERMS.sharedWithMe}`)
         } catch (e) {
             toast.error(apiErrorMessage(e))
         } finally {
@@ -97,7 +98,7 @@ export function PublicTopBar() {
     const saveSelected = async () => {
         const ids = [...selectedIds]
         if (ids.length === 0) {
-            toast.info('Select some photos first.')
+            notify('Select some photos first')
             return
         }
         setBusy(true)
@@ -111,7 +112,7 @@ export function PublicTopBar() {
             }
         }
         setBusy(false)
-        toast.success(`Saved ${ok} of ${ids.length} to your library.`)
+        notify(`Saved ${ok} of ${ids.length} to your library`)
     }
 
     const handleLogout = async () => {

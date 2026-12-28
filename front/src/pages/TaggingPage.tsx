@@ -4,6 +4,7 @@ import {useNavigate, useParams} from 'react-router-dom'
 import {useMutation} from '@tanstack/react-query'
 import {Play} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Button} from '@/components/ui/button'
 import {Skeleton} from '@/components/ui/skeleton'
 import {NewServiceMenu} from '@/components/tagging/NewServiceMenu'
@@ -33,7 +34,7 @@ export default function TaggingPage() {
 
     const forceRun = useMutation({
         mutationFn: wakePipeline,
-        onSuccess: () => toast.success('Automations re-run'),
+        onSuccess: () => notify('Automations re-run'),
         onError: (err) => toast.error(apiErrorMessage(err)),
     })
 

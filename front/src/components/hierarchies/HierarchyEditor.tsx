@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {TERMS} from '@/lib/terms'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Braces, Loader2, Save, Settings2, Trash2, Undo2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -64,7 +65,7 @@ export function HierarchyEditor({id}: { id: string }) {
         if (!draft) return false
         try {
             await update.mutateAsync({id, body: {name: draft.name.trim(), enabled: draft.enabled, config: draft.config}})
-            toast.success(`${TERMS.hierarchy} saved`)
+            notify(`${TERMS.hierarchy} saved`)
             return true
         } catch (e) {
             toast.error(apiErrorMessage(e))
@@ -76,7 +77,7 @@ export function HierarchyEditor({id}: { id: string }) {
     const del = () =>
         remove.mutate(id, {
             onSuccess: () => {
-                toast.success(`${TERMS.hierarchy} deleted`)
+                notify(`${TERMS.hierarchy} deleted`)
                 useUnsavedChanges.getState().register(null, null)
                 updateParams({hedit: null, hierarchy: null, hpath: ''})
             },

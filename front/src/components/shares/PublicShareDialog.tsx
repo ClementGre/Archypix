@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react'
 import {CalendarClock, Link2} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {apiErrorMessage} from '@/api/client'
 import {NOT_A_LOGIN} from '@/lib/constants'
 import {passwordSchema} from '@/lib/schemas'
@@ -119,7 +120,7 @@ export function PublicShareDialog({
         try {
             if (editing) {
                 await update.mutateAsync({id: share!.id, body})
-                toast.success('Public share link updated.')
+                notify('Public share link updated')
             } else {
                 const url = shareUrl((await create.mutateAsync(body)).token)
                 reset()
@@ -133,10 +134,10 @@ export function PublicShareDialog({
 
     // The clipboard can refuse once the request outlives the click's user activation: offer a Copy action then.
     const announceCreated = async (url: string) => {
-        const copied = await copyText(url)
-        toast.success(copied ? 'Public share link created and copied.' : 'Public share link created.', {
+        if (await copyText(url)) return notify('Public share link created and copied')
+        toast.success('Public share link created.', {
             description: url,
-            action: copied ? undefined : {label: 'Copy', onClick: () => void copyText(url)},
+            action: {label: 'Copy', onClick: () => void copyText(url)},
         })
     }
 

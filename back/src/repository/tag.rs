@@ -452,6 +452,41 @@ impl TagRepository {
         Ok(())
     }
 
+    /// Remove the `manual` rows of exactly this tag: subtags stay, unlike with
+    /// [`batch_remove`](Self::batch_remove).
+    #[tracing::instrument(skip(ex, picture_ids), fields(user_id = %local_user_id))]
+    pub async fn remove_manual_exact<'e, E>(
+        ex: E,
+        local_user_id: Uuid,
+        picture_ids: &[Uuid],
+        tag: &str,
+    ) -> Result<(), AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        sqlx::query!(
+            r#"WITH del AS (
+                 DELETE FROM tags
+                 WHERE picture_id = ANY($1::uuid[])
+                   AND tag_path = $2::text::ltree
+                   AND source = 'manual'::tag_source
+                   AND picture_id IN (
+                     SELECT id FROM pictures WHERE local_user_id = $3 AND deleted_at IS NULL
+                   )
+                 RETURNING picture_id
+               )
+               UPDATE pictures SET last_pipeline_run_at = NULL
+               WHERE id IN (SELECT picture_id FROM del)"#,
+            picture_ids as &[Uuid],
+            tag,
+            local_user_id,
+        )
+        .execute(ex)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     /// Swap one picture's `remove` manual rows for `assign` in one statement and re-dirty it; returns
     /// its `pipeline_dirty_at` before and after. No ancestor rule runs (unlike `batch_assign`): the
     /// caller keeps the rows an antichain (39 §12.7).
@@ -916,6 +951,33 @@ impl TagRepository {
         q.push_bind(paths.to_vec()).push("::ltree[]) AND ");
         push_removable(&mut q, removable);
         q.push(") AND ");
+        PictureRepository::push_selection_where(&mut q, local_user_id, sel);
+        q.build_query_scalar()
+            .fetch_one(db)
+            .await
+            .map_err(map_sqlx_error)
+    }
+
+    /// Count pictures in the selection that adding `paths` would give a tag to: live ones without a
+    /// `manual` row at or under one of them.
+    #[tracing::instrument(skip(db, sel, paths), fields(user_id = %local_user_id))]
+    pub async fn count_selection_gaining(
+        db: &PgPool,
+        local_user_id: Uuid,
+        sel: &ResolvedSelection,
+        paths: &[String],
+    ) -> Result<i64, AppError> {
+        if sel.is_empty() || paths.is_empty() {
+            return Ok(0);
+        }
+        let mut q = sqlx::QueryBuilder::<Postgres>::new(
+            "SELECT COUNT(*)::bigint FROM pictures p WHERE p.deleted_at IS NULL \
+             AND EXISTS (SELECT 1 FROM unnest(",
+        );
+        q.push_bind(paths.to_vec()).push(
+            "::ltree[]) AS a(path) WHERE NOT EXISTS (SELECT 1 FROM tags tg \
+             WHERE tg.picture_id = p.id AND tg.source = 'manual' AND tg.tag_path <@ a.path)) AND ",
+        );
         PictureRepository::push_selection_where(&mut q, local_user_id, sel);
         q.build_query_scalar()
             .fetch_one(db)

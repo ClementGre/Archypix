@@ -22,6 +22,9 @@ const define = <K extends string>(shortcuts: Record<K, Shortcut>) => shortcuts
 
 export const SHORTCUTS = define({
     help: {scope: 'app', label: 'Show the keyboard shortcuts', keys: ['?']},
+    undo: {scope: 'app', label: 'Undo', keys: ['mod+z']},
+    redo: {scope: 'app', label: 'Redo', keys: ['mod+shift+z', 'mod+y']},
+    history: {scope: 'app', label: 'Show or hide the history', keys: ['h']},
     save: {scope: 'app', label: 'Save the open editor', keys: ['mod+s'], typing: true, every: true},
     goGallery: {scope: 'app', label: 'Go to the gallery', keys: ['g p']},
     goTags: {scope: 'app', label: 'Go to the tags', keys: ['g t']},
@@ -99,6 +102,12 @@ const scoped = (scope: Scope) => Object.values<Shortcut>(SHORTCUTS).filter((s) =
 /** The help dialog's content. */
 export const SHORTCUT_GROUPS: { title: string; rows: { label: string; keys: string[] }[] }[] = [
     {title: 'Everywhere', rows: scoped('app')},
+    {
+        title: 'History', rows: [
+            row('Previous or next message', 'ArrowUp', 'ArrowDown'), row('First or last message', 'Home', 'End'),
+            row('Undo back to it, or redo up to it', 'Enter'),
+        ],
+    },
     {title: 'Gallery', rows: scoped('gallery')},
     {title: 'Viewer', rows: scoped('viewer')},
     {

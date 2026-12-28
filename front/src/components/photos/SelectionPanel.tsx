@@ -1,7 +1,6 @@
 import {useMemo} from 'react'
 import {useSearchParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
-import {toast} from 'sonner'
 import {
     AlertTriangle,
     ArchiveRestore,
@@ -29,8 +28,7 @@ import {Badge} from '@/components/ui/badge'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {getPicture, getPictureUrl} from '@/api/pictures'
 import {listPictureTagsWithSources} from '@/api/tags'
-import {apiErrorMessage} from '@/api/client'
-import {useBatchEditTags, usePictureTags, useTagTree} from '@/hooks/useTags'
+import {useEditTags, usePictureTags, useTagTree} from '@/hooks/useTags'
 import {displayPath} from '@/lib/tagTree'
 import {useCopyPicture, useTrashMutations} from '@/hooks/usePictureEdit'
 import {useIncomingShares, useOutgoingShares} from '@/hooks/useShares'
@@ -49,7 +47,6 @@ import {CreatorField} from '@/components/photos/detail/CreatorField'
 import {CopiesSection} from '@/components/photos/detail/CopiesSection'
 import {FacesSection} from '@/components/faces/FacesSection'
 import {OverwrittenBadge} from '@/components/photos/detail/OverwrittenBadge'
-import {ConfirmDialog} from '@/components/common/ConfirmDialog'
 import {displayDimensions, OrientedContainImage} from '@/components/photos/OrientedImage'
 import {FileTypeIcon} from '@/components/photos/FileTypeIcon'
 import {PlayBadge} from '@/components/photos/PlayBadge'
@@ -285,17 +282,9 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
     const copy = useCopyPicture()
     const {data: settings} = useSettings()
 
-    const batch = useBatchEditTags()
-    const addTag = (wire: string) =>
-        batch.mutate(
-            {picture_ids: [id], add_tags: [wire]},
-            {onError: (e) => toast.error('Could not add tag', {description: apiErrorMessage(e)})},
-        )
-    const removeTag = (wire: string) =>
-        batch.mutate(
-            {picture_ids: [id], remove_tags: [wire]},
-            {onError: (e) => toast.error('Could not remove tag', {description: apiErrorMessage(e)})},
-        )
+    const editTags = useEditTags()
+    const addTag = (wire: string) => editTags.mutate({picture_ids: [id], add_tags: [wire]})
+    const removeTag = (wire: string) => editTags.mutate({picture_ids: [id], remove_tags: [wire]})
 
     const openLightbox = () =>
         setSp((prev) => {
@@ -578,27 +567,16 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                         </Button>
                     )}
                     {!isTrashed && (
-                        <ConfirmDialog
-                            trigger={
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                                    title="Move to trash"
-                                >
-                                    <Trash2 className="h-4 w-4"/>
-                                </Button>
-                            }
-                            title="Move to trash?"
-                            description={
-                                owned
-                                    ? 'This photo will be hidden and permanently deleted after your retention window. Shared recipients see a deletion warning until then.'
-                                    : 'This removes the photo from your library locally. The owner\'s copy is unaffected.'
-                            }
-                            confirmLabel="Move to trash"
-                            destructive
-                            onConfirm={() => trash.mutate(id)}
-                        />
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                            title="Move to trash"
+                            disabled={trash.isPending}
+                            onClick={() => trash.mutate({include_ids: [id]})}
+                        >
+                            <Trash2 className="h-4 w-4"/>
+                        </Button>
                     )}
                 </div>
             </div>
@@ -671,7 +649,7 @@ function PictureBody({id, picture}: { id: string; picture: PictureDetail }) {
                         size="sm"
                         className="w-full justify-start gap-2"
                         disabled={restore.isPending}
-                        onClick={() => restore.mutate(id)}
+                        onClick={() => restore.mutate({include_ids: [id]})}
                     >
                         <ArchiveRestore className="h-4 w-4"/> Restore
                     </Button>

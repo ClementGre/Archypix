@@ -1,4 +1,4 @@
-use crate::domain::tag::TagPath;
+use crate::domain::tag::{TagPath, TagSource};
 use crate::domain::tagging::ServiceType;
 use crate::infra::redis::Cache;
 use archypix_common::routine::RoutineHandle;
@@ -13,14 +13,90 @@ use crate::repository::tagging::TaggingServiceRepository;
 use crate::services::aggregate::DryRun;
 use crate::services::grouping;
 use archypix_common::error::{AppError, map_sqlx_error};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 /// Result of a batch tag edit: either the dry-run breakdown or the applied count.
 pub enum TagBatchOutcome {
     DryRun(DryRun),
-    Applied { affected: i64 },
+    Applied { affected: i64, changes: TagChanges },
+}
+
+/// One tag and the pictures that gained or lost it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TagPictures {
+    pub tag: String,
+    pub picture_ids: Vec<Uuid>,
+}
+
+/// The rows a tag edit added and removed: what undoing it takes (feature 47 §5).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagChanges {
+    #[serde(default)]
+    pub added: Vec<TagPictures>,
+    #[serde(default)]
+    pub removed: Vec<TagPictures>,
+}
+
+type TagRow = (String, Uuid);
+
+/// The pictures' manual rows, and their smart group rows at or under `removing`.
+async fn editable_rows(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    removing: &[String],
+) -> Result<(HashSet<TagRow>, HashSet<TagRow>), AppError> {
+    let removing: Vec<TagPath> = removing.iter().map(TagPath::from_ltree).collect();
+    let (mut manual, mut grouping) = (HashSet::new(), HashSet::new());
+    for tag in TagRepository::list_for_pictures(conn, ids).await? {
+        match tag.source {
+            TagSource::Manual => {
+                manual.insert((tag.tag_path, tag.picture_id));
+            }
+            TagSource::Grouping => {
+                let path = TagPath::from_ltree(tag.tag_path.as_str());
+                if removing.iter().any(|r| r.is_ancestor_or_self(&path)) {
+                    grouping.insert((tag.tag_path, tag.picture_id));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((manual, grouping))
+}
+
+fn by_tag(rows: impl IntoIterator<Item = TagRow>) -> Vec<TagPictures> {
+    let mut map: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+    for (tag, id) in rows {
+        map.entry(tag).or_default().push(id);
+    }
+    map.into_iter()
+        .map(|(tag, picture_ids)| TagPictures { tag, picture_ids })
+        .collect()
+}
+
+/// Run `edit` in the transaction and report the rows it changed on `ids`.
+async fn tracking_changes<F>(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    removing: &[String],
+    edit: F,
+) -> Result<TagChanges, AppError>
+where
+    F: AsyncFnOnce(&mut PgConnection) -> Result<(), AppError>,
+{
+    let (manual, grouping) = editable_rows(&mut *conn, ids, removing).await?;
+    edit(&mut *conn).await?;
+    let (manual_after, grouping_after) = editable_rows(&mut *conn, ids, removing).await?;
+    let mut removed: HashSet<TagRow> = manual.difference(&manual_after).cloned().collect();
+    removed.extend(grouping.difference(&grouping_after).cloned());
+    Ok(TagChanges {
+        added: by_tag(manual_after.difference(&manual).cloned()),
+        removed: by_tag(removed),
+    })
 }
 
 /// Add/remove tags across a [`ResolvedSelection`] (feature 14 §6.4). Removal affects `manual` rows
@@ -69,9 +145,14 @@ pub async fn batch_edit_tags(
                 .await?,
             )
         };
+        let added = if add_tags.is_empty() {
+            None
+        } else {
+            Some(TagRepository::count_selection_gaining(db, user_id, sel, add_tags).await?)
+        };
         return Ok(TagBatchOutcome::DryRun(DryRun {
             affected,
-            added: (!add_tags.is_empty()).then_some(affected),
+            added,
             removed,
             ..Default::default()
         }));
@@ -81,18 +162,58 @@ pub async fn batch_edit_tags(
     let ids = PictureRepository::resolve_selection_ids(&mut *tx, user_id, sel).await?;
     if ids.is_empty() {
         tx.commit().await.map_err(map_sqlx_error)?;
-        return Ok(TagBatchOutcome::Applied { affected: 0 });
+        return Ok(TagBatchOutcome::Applied {
+            affected: 0,
+            changes: TagChanges::default(),
+        });
     }
-    // batch_remove/batch_assign re-dirty the affected pictures intrinsically
-    grouping::corrections::reject_under(&mut tx, user_id, &ids, remove_tags).await?;
-    TagRepository::batch_remove(&mut *tx, user_id, &ids, remove_tags).await?;
-    TagRepository::batch_assign(&mut *tx, user_id, &ids, add_tags).await?;
+    let changes = tracking_changes(&mut tx, &ids, remove_tags, async |conn| {
+        // batch_remove/batch_assign re-dirty the affected pictures intrinsically
+        grouping::corrections::reject_under(&mut *conn, user_id, &ids, remove_tags).await?;
+        TagRepository::batch_remove(&mut *conn, user_id, &ids, remove_tags).await?;
+        TagRepository::batch_assign(&mut *conn, user_id, &ids, add_tags).await?;
+        Ok(())
+    })
+    .await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     crate::services::tag_metadata::bust_cache(cache, user_id).await;
     waker.trigger(user_id);
     Ok(TagBatchOutcome::Applied {
         affected: ids.len() as i64,
+        changes,
     })
+}
+
+/// Apply exactly `wanted` as manual rows and return what it changed (feature 47 §5): the undo of an
+/// earlier edit, or its redo. Removing a tag leaves its subtags and records no rejection.
+#[tracing::instrument(skip(db, cache, waker, wanted), fields(user_id = %user_id))]
+pub async fn apply_changes(
+    db: &PgPool,
+    cache: &dyn Cache,
+    waker: &RoutineHandle<Uuid>,
+    user_id: Uuid,
+    wanted: &TagChanges,
+) -> Result<TagChanges, AppError> {
+    let asked = wanted.added.iter().chain(&wanted.removed);
+    let ids: HashSet<Uuid> = asked.flat_map(|t| t.picture_ids.iter().copied()).collect();
+    let sel = ResolvedSelection::explicit(ids.into_iter().collect());
+    let mut tx = db.begin().await.map_err(map_sqlx_error)?;
+    let ids = PictureRepository::resolve_selection_ids(&mut *tx, user_id, &sel).await?;
+    let changes = tracking_changes(&mut tx, &ids, &[], async |conn| {
+        for t in &wanted.removed {
+            TagRepository::remove_manual_exact(&mut *conn, user_id, &t.picture_ids, &t.tag).await?;
+        }
+        for t in &wanted.added {
+            let tag = std::slice::from_ref(&t.tag);
+            TagRepository::batch_assign(&mut *conn, user_id, &t.picture_ids, tag).await?;
+        }
+        Ok(())
+    })
+    .await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    crate::services::tag_metadata::bust_cache(cache, user_id).await;
+    waker.trigger(user_id);
+    Ok(changes)
 }
 
 /// What a tag-rename cascade touched. `needs_pipeline_wake` gates the pipeline trigger.

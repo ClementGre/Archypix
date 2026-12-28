@@ -35,7 +35,7 @@ export function DateFixPanel({target, allowExifEdit}: { target: PictureDetail; a
     const owned = target.owner_username == null
     const refActive = useFixReference((s) => s.active && s.field === 'date')
     const {begin, exit} = useReferencePhase()
-    const {applyOne, invalidate} = useFixApply()
+    const {applyTo} = useFixApply()
     const queueLand = useSelectionStore((s) => s.queueLand)
     const refDeriv = useReferenceDerivation('date', null)
 
@@ -84,9 +84,7 @@ export function DateFixPanel({target, allowExifEdit}: { target: PictureDetail; a
         if (!draft) return
         setSaving(true)
         try {
-            await applyOne(target.id, owned, {captured_at: draft}, receivedMode)
-            invalidate()
-            toast.success('Date applied')
+            await applyTo(target, {captured_at: draft}, receivedMode)
             finish(advance)
         } catch (e) {
             toast.error('Could not apply date', {description: apiErrorMessage(e)})

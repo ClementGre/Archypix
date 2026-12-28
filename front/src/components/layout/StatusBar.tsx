@@ -14,6 +14,8 @@ import {displayPath} from '@/lib/tagTree'
 import {ActivityStatus} from './ActivityStatus'
 import {DemoStatus} from './DemoStatus'
 import {Downloads} from './Downloads'
+import {HistoryMenu} from './HistoryMenu'
+import {StatusMessage} from './StatusMessage'
 
 /** Thin footer with user/storage stats, the current view, selection, and the thumbnail-size slider. */
 export function StatusBar() {
@@ -40,7 +42,7 @@ export function StatusBar() {
         <footer
             className="sticky bottom-0 z-10 shrink-0 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] text-[11px] text-muted-foreground">
             <DemoStatus className="demo-row flex h-6 border-b border-border px-3 md:hidden"/>
-            <div className="flex h-7 items-center gap-3 px-3 whitespace-nowrap">
+            <div className="relative flex h-7 items-center gap-3 px-3 whitespace-nowrap">
                 {/* Storage usage (feature 22): segmented bar (originals/versions/trashed). Quota total only shown when set. */}
                 <AppLink
                     to="/settings?tab=storage"
@@ -71,12 +73,15 @@ export function StatusBar() {
                     <span className="tabular-nums">{services?.length ?? 0}</span> {TERMS.automations.toLowerCase()}
                 </AppLink>
 
-                <ActivityStatus/>
-                <Downloads/>
+                <div className="flex h-full min-w-0 flex-1 items-center gap-3">
+                    <ActivityStatus/>
+                    <Downloads/>
+                    <DemoStatus className="hidden shrink-0 md:flex"/>
+                    <StatusMessage/>
+                </div>
 
-                <DemoStatus className="hidden shrink-0 md:flex"/>
-
-                <div className="ml-auto flex items-center gap-3">
+                <div className="flex items-center gap-3">
+                    <HistoryMenu/>
                     {isGallery && (
                         <span className="hidden items-center gap-1 sm:flex" title="Current view">
                             <Images className="h-3 w-3"/>

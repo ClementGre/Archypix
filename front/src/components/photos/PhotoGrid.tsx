@@ -1,4 +1,4 @@
-import {Fragment, useCallback, useEffect, useMemo, useState} from 'react'
+import {Fragment, useEffect, useMemo} from 'react'
 import {TERMS} from '@/lib/terms'
 import axios from 'axios'
 import {ChevronRight, FolderOpen} from 'lucide-react'
@@ -6,19 +6,19 @@ import {useHierarchies, useHierarchyBrowse} from '@/hooks/useHierarchies'
 import {useGalleryParams} from '@/hooks/useGalleryParams'
 import {usePictures} from '@/hooks/usePictures'
 import {useTimelineView} from '@/hooks/useTimelineView'
-import {useBatchEditTags, useTagTree} from '@/hooks/useTags'
+import {useTagTree} from '@/hooks/useTags'
 import {type SelectionScope, useSelectionStore} from '@/stores/selection'
-import {areSiblings, useTagDragStore} from '@/stores/tagDrag'
 import {useFixReference} from '@/stores/fixReference'
 import {useGridItems} from '@/stores/gridItems'
 import {useTimelineExpansion} from '@/stores/timelineExpansion'
 import {apiErrorMessage} from '@/api/client'
 import {cn} from '@/lib/utils'
-import {display, type TagNode, type TrashView} from '@/lib/tagTree'
+import {type TagNode, type TrashView} from '@/lib/tagTree'
 import type {PictureFilters} from '@/lib/types'
 import {GalleryLink} from '@/components/common/AppLink'
 import {TagFilterBar} from '@/components/tags/TagFilterBar'
-import {TagDropDialog, type TagDrop, undoAction} from '@/components/tags/TagDropDialog'
+import {TagDropDialog} from '@/components/tags/TagDropDialog'
+import {useTagDrop} from '@/hooks/useTagDrop'
 import {GroupedGridProvider, useGroupedGrid} from './grouped/GroupedGridContext'
 import {FlatStream, GridLightbox} from './grouped/FlatStream'
 import {useGridVariant} from './grouped/PhotoCards'
@@ -34,7 +34,7 @@ import {SearchFilter} from './SearchFilter'
 import {SelectionActionBar} from './batch/SelectionActionBar'
 import {GalleryShortcuts} from '@/components/photos/GalleryShortcuts'
 import {ReferenceBar} from './fix/ReferenceBar'
-import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 
 /** Breadcrumb for the active hierarchy directory; segments are clickable. */
 function HierarchyBreadcrumb() {
@@ -158,7 +158,7 @@ function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
             const idx = items.findIndex((i) => i.id === anchorId)
             const rest = idx === -1 ? items : items.slice(idx + 1)
             const next = rest.find((i) => !i.deleted_at && (params.fix === 'gps' ? !i.has_gps : !i.captured_at))
-            if (!next) toast.info('No more pictures to land on.')
+            if (!next) notify('No more photos to fix here')
             setSelection([next ? next.id : anchorId])
         } else {
             setSelection([anchorId])
@@ -180,12 +180,9 @@ function GridPlumbing({collapsedGroups}: { collapsedGroups: number }) {
 export function PhotoGrid() {
     const {filters, params, searching} = useGalleryParams()
     const view = useTimelineView()
-    const {tree, names} = useTagTree(params.trash as TrashView)
+    const {tree} = useTagTree(params.trash as TrashView)
     const isBrowsing = !!params.hierarchy
     const clear = useSelectionStore((s) => s.clear)
-    const drag = useTagDragStore()
-    const edit = useBatchEditTags()
-    const [drop, setDrop] = useState<TagDrop | null>(null)
 
     // Counts come from the unfiltered tag payload, so a cross-cutting filter makes them wrong (§5).
     const hideCounts = params.include.length > 0 || params.exclude.length > 0
@@ -206,32 +203,7 @@ export function PhotoGrid() {
     // Dropping photos on a subtag block is the same action as dropping on a tree row (34 §9) — but
     // here the drag started *inside* a tag, so "sibling" is defined and the dialog can offer to
     // remove the source tag.
-    const onDropOnTag = useCallback(
-        (target: TagNode) => {
-            if (!drag.selection) return
-            const payload: TagDrop = {
-                selection: drag.selection,
-                count: drag.count,
-                sourceTag: drag.sourceTag,
-                targetTag: target.path,
-                targetName: target.name,
-                sourceName: drag.sourceTag ? display(drag.sourceTag, names) : null,
-            }
-            drag.end()
-            const silent =
-                payload.count === 1 &&
-                !(payload.sourceTag && areSiblings(payload.sourceTag, payload.targetTag))
-            if (!silent) return setDrop(payload)
-            edit.mutate(
-                {selection: payload.selection, add_tags: [payload.targetTag]},
-                {
-                    onSuccess: () => toast.success(`Added to ${payload.targetName}`, undoAction(payload, null, edit)),
-                    onError: (e) => toast.error(apiErrorMessage(e)),
-                },
-            )
-        },
-        [drag, edit, names],
-    )
+    const {drop, closeDrop, onDrop} = useTagDrop()
 
     // The padding is *inside* the scroll container, not on it: a sticky header offset from the top of a
     // padded scrollport leaves a strip of scrolling photos above it. Here the padding scrolls away
@@ -257,7 +229,7 @@ export function PhotoGrid() {
                         bucketCtx={view.bucketCtx}
                         base={filters}
                         hideCounts={hideCounts}
-                        onDropOnTag={onDropOnTag}
+                        onDropOnTag={onDrop}
                         // The view root reads its mode and grouping from `useTimelineView`, which is
                         // where fix mode's pin is resolved — `direct` survives it, only `subtag` does not (§9).
                         modeOverride={view.mode}
@@ -295,7 +267,7 @@ export function PhotoGrid() {
                     <GroupedGridProvider>{body}</GroupedGridProvider>
                 </div>
             </div>
-            <TagDropDialog drop={drop} onClose={() => setDrop(null)}/>
+            <TagDropDialog drop={drop} onClose={closeDrop}/>
         </>
     )
 }

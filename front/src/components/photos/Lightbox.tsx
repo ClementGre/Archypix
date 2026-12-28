@@ -38,8 +38,7 @@ import {bestLoaded, recordImage, useImageCache} from '@/stores/imageCache'
 import {carouselVisible, topBarVisible, useLightboxStore} from '@/stores/lightbox'
 import {useIsMobile} from '@/hooks/useMediaQuery'
 import {usePresignRefresh} from '@/hooks/usePresignRefresh'
-import {ConfirmDialog} from '@/components/common/ConfirmDialog'
-import {Button} from '@/components/ui/button'
+import {StatusMessage} from '@/components/layout/StatusMessage'
 import {FileTypeIcon} from './FileTypeIcon'
 import {OrientedContainImage} from './OrientedImage'
 import {ZoomableArea} from './ZoomableArea'
@@ -453,7 +452,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
         const nextId = (nextItem ?? prevItem)?.id
         if (nextId) setView(nextId)
         else close()
-        trash.mutate(id)
+        trash.mutate({include_ids: [id]})
     }, [current, nextItem, prevItem, setView, close, trash])
 
     // Page in more items as the viewer approaches the end of what the grid has loaded.
@@ -516,7 +515,6 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
         next: open && goNext,
         // In full screen, Escape is the browser's way out of it.
         closeViewer: open && (() => (document.fullscreenElement ? false : close())),
-        // No confirmation: a deliberate shortcut needs none.
         trashPicture: editable && !current?.deleted_at && trashAndAdvance,
         faces: open && facesHere && !player && (() => setFacesMode(!facesMode)),
         showDetails: editable && !player && (() => {
@@ -634,7 +632,7 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                 )}
                 {!source.readOnly && (trashed ? (
                     <button
-                        onClick={() => restore.mutate(current.id)}
+                        onClick={() => restore.mutate({include_ids: [current.id]})}
                         disabled={restore.isPending}
                         aria-label="Restore"
                         title="Restore"
@@ -644,28 +642,9 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                         <span className="hidden sm:inline">Restore</span>
                     </button>
                 ) : (
-                    <ConfirmDialog
-                        trigger={
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Move to trash"
-                                title="Move to trash"
-                                className={cn(ICON_BTN, 'hover:text-white')}
-                            >
-                                <Trash2 className="h-4 w-4"/>
-                            </Button>
-                        }
-                        title="Move to trash?"
-                        description={
-                            current.owned
-                                ? 'This photo will be hidden and permanently deleted after your retention window. Shared recipients see a deletion warning until then.'
-                                : 'This removes the photo from your library locally. The owner\'s copy is unaffected.'
-                        }
-                        confirmLabel="Move to trash"
-                        destructive
-                        onConfirm={trashAndAdvance}
-                    />
+                    <button onClick={trashAndAdvance} aria-label="Move to trash" title="Move to trash" className={ICON_BTN}>
+                        <Trash2 className="h-4 w-4"/>
+                    </button>
                 ))}
                 <button onClick={close} aria-label="Close" className={ICON_BTN}>
                     <X className="h-4 w-4"/>
@@ -719,6 +698,8 @@ export function Lightbox({items, gridVariant = 'medium', loadMore}: {
                     <ChevronRight className="h-6 w-6"/>
                 </button>
                 {showFaces && <FaceStatus pictureId={current.id}/>}
+                {/* The viewer covers the status bar. */}
+                <StatusMessage className="absolute left-1/2 top-3 z-30 max-w-[90%] -translate-x-1/2 py-1.5 text-xs"/>
             </div>
 
             {/* Carousel below the image (in flow, so it never covers it). */}

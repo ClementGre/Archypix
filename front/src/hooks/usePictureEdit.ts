@@ -1,22 +1,43 @@
 import {useState} from 'react'
-import {useMutation, useQueryClient} from '@tanstack/react-query'
+import {type QueryClient, useMutation, useQueryClient} from '@tanstack/react-query'
 import {toast} from 'sonner'
 import {
+    batchRestore,
+    batchTrash,
     copyPicture,
     editPicture,
     editReceivedExif,
     getJob,
     reextractExif,
     resyncExif,
-    restorePicture,
     revertExifToFile,
     setCreator,
-    trashPicture,
 } from '@/api/pictures'
 import {apiErrorMessage, errorStatus} from '@/api/client'
-import {invalidatePictures, invalidatePicturesAndTags, invalidateStorageDebounced, invalidateTags, removePicturesFromLists,} from '@/lib/invalidation'
+import {describeExifEdit, type ExifEdit, inverseExifEdits} from '@/lib/exifUndo'
+import {invalidatePictures, invalidatePicturesAndTags, invalidateStorageDebounced, removePicturesFromLists} from '@/lib/invalidation'
 import {queryKeys} from '@/lib/constants'
-import type {CreatorEditMode, EditPictureResponse, ExifEditMode, ExifField, ExifOverrides, PictureDetail, SetCreatorResponse} from '@/lib/types'
+import {photoCount} from '@/lib/utils'
+import {notify} from '@/stores/history'
+import type {EditPictureResponse, PictureDetail, PictureSelection, SetCreatorResponse} from '@/lib/types'
+
+/** A one-photo edit, to the file it owns or as the recipient's own values. */
+export const sendExifEdit = (id: string, owned: boolean, {set, clear, ...received}: ExifEdit) =>
+    owned ? editPicture(id, {set, clear}) : editReceivedExif(id, {...received, set, clear})
+
+/** Report an applied edit, with its undo; `picture` is what it was before. */
+export function recordExifEdit(qc: QueryClient, picture: PictureDetail, edit: ExifEdit): void {
+    if (edit.mode === 'propose') return notify('Suggested to the owner, who will apply it shortly')
+    const send = async (edits: ExifEdit[]) => {
+        for (const e of edits) await sendExifEdit(picture.id, picture.owner_username == null, e)
+        invalidatePicturesAndTags(qc)
+    }
+    const what = describeExifEdit(edit)
+    notify(picture.filename ? `${what}: ${picture.filename}` : what, {
+        undo: () => send(inverseExifEdits(picture, edit)),
+        redo: () => send([edit]),
+    })
+}
 
 const POLL_DELAYS_MS = [1000, 2000, 4000, 8000, 15000]
 
@@ -33,13 +54,16 @@ async function pollUntilDone(jobId: string): Promise<void> {
     // Timed out (~30 s total), give up silently; file may reconcile later
 }
 
-export function useEditExif(pictureId: string) {
+export function useEditExif(picture: PictureDetail) {
     const queryClient = useQueryClient()
     const [syncing, setSyncing] = useState(false)
 
     const mutation = useMutation({
-        mutationFn: (body: { set?: Partial<ExifOverrides>; clear?: ExifField[] }) =>
-            editPicture(pictureId, body),
+        mutationFn: async (body: ExifEdit) => {
+            const res = await editPicture(picture.id, body)
+            recordExifEdit(queryClient, picture, body)
+            return res
+        },
 
         onSuccess: async (res: EditPictureResponse) => {
             // A metadata (EXIF) edit is a pipeline event: rules/segments can (re)assign tag
@@ -134,36 +158,26 @@ export function useRevertExifToFile(pictureId: string) {
     })
 }
 
-/** Body of a received-picture EXIF edit: a `set`/`empty`/`clear` delta plus the edit mode. */
-type ReceivedExifBody = { mode?: ExifEditMode; set?: Partial<ExifOverrides>; empty?: ExifField[]; clear?: ExifField[] }
-
 /**
  * EXIF edit for a **received** picture (feature 10). Supports both modes of
  * `POST /pictures/{id}/exif`:
  *
- * - `local` — a recipient-local override (DB-only, no file reconcile / job poll), returns `200`.
- * - `propose` — propose to the owner; lands asynchronously, returns `202`. On a `202` we surface a
- *   "sent to owner" toast since the authoritative value only arrives later via re-announce.
+ * - `local` — a recipient-local override (DB-only, no file reconcile / job poll).
+ * - `propose` — propose to the owner; the authoritative value arrives later via re-announce.
  *
  * Mirrors {@link useEditExif}'s `{mutation, syncing}` interface (`syncing` always false) so
  * {@link useExifDraft} can treat owned edits and received edits uniformly.
  */
-export function useOverrideExif(pictureId: string) {
+export function useOverrideExif(picture: PictureDetail) {
     const queryClient = useQueryClient()
 
     const mutation = useMutation({
-        mutationFn: (body: ReceivedExifBody) => editReceivedExif(pictureId, body),
-        onSuccess: (res) => {
-            // A local override changes captured_at/GPS/… which can re-fire pipeline on the recipient's pictures
-            invalidatePicturesAndTags(queryClient)
-            // 202 Accepted: the proposal was accepted but the owner applies + re-announces
-            // asynchronously, so the authoritative value lands a moment later.
-            if (res.status === 202) {
-                toast.success('Suggested to owner', {
-                    description: 'The owner will apply it and it will sync back to everyone shortly.',
-                })
-            }
+        mutationFn: async (body: ExifEdit) => {
+            await editReceivedExif(picture.id, body)
+            recordExifEdit(queryClient, picture, body)
         },
+        // A local override changes captured_at/GPS/… which can re-fire pipeline on the recipient's pictures
+        onSuccess: () => invalidatePicturesAndTags(queryClient),
         onError: (error: unknown) => {
             toast.error('Could not save EXIF', {description: apiErrorMessage(error)})
         },
@@ -178,57 +192,72 @@ export function useOverrideExif(pictureId: string) {
  * success we patch the detail cache for instant feedback and invalidate `['pictures']` so the list
  * `creator` projection reconciles.
  */
-export function useSetCreator(pictureId: string) {
+export function useSetCreator(picture: PictureDetail) {
     const queryClient = useQueryClient()
+    const owned = picture.owner_username == null
+    const send = async (value: string | null) => {
+        const res: SetCreatorResponse = await setCreator(picture.id, owned ? {value} : {value, mode: 'local'})
+        queryClient.setQueryData<PictureDetail>(queryKeys.picture(picture.id), (old) =>
+            old
+                ? {
+                    ...old,
+                    creator: res.creator,
+                    creator_origin: res.creator_origin,
+                    creator_value: res.creator_value,
+                    creator_override: res.creator_override,
+                    updated_at: res.updated_at,
+                }
+                : old,
+        )
+        invalidatePictures(queryClient)
+    }
     return useMutation({
-        mutationFn: (body: { value: string | null; mode?: CreatorEditMode }) => setCreator(pictureId, body),
-        onSuccess: (res: SetCreatorResponse) => {
-            queryClient.setQueryData<PictureDetail>(queryKeys.picture(pictureId), (old) =>
-                old
-                    ? {
-                        ...old,
-                        creator: res.creator,
-                        creator_origin: res.creator_origin,
-                        creator_value: res.creator_value,
-                        creator_override: res.creator_override,
-                        updated_at: res.updated_at,
-                    }
-                    : old,
-            )
-            invalidatePictures(queryClient)
+        mutationFn: async (value: string | null) => {
+            const before = owned ? picture.creator_value : picture.creator_override
+            await send(value)
+            const text = picture.filename ? `Creator changed: ${picture.filename}` : 'Creator changed'
+            // `#` credits are system-owned: the backend refuses to write one back (feature 27).
+            notify(text, before?.startsWith('#') ? undefined : {undo: () => send(before), redo: () => send(value)})
         },
         onError: (error: unknown) => toast.error('Could not update creator', {description: apiErrorMessage(error)}),
     })
 }
 
-/** Soft-delete / restore mutations for pictures the user holds. */
+/** Trash and restore a selection; each undoes the other, on the photos that really changed state. */
 export function useTrashMutations() {
     const queryClient = useQueryClient()
-    const invalidate = () => {
-        invalidatePictures(queryClient)
-        invalidateTags(queryClient)
+
+    const send = async (toTrash: boolean, selection: PictureSelection) => {
+        const {picture_ids} = await (toTrash ? batchTrash : batchRestore)(selection)
+        // Drop them from the grid immediately (page/offset-agnostic), then reconcile via refetch.
+        if (toTrash) removePicturesFromLists(queryClient, picture_ids)
+        invalidatePicturesAndTags(queryClient)
+        void queryClient.invalidateQueries({queryKey: ['hierarchies']})
+        invalidateStorageDebounced(queryClient)
+        return picture_ids
+    }
+    const run = (toTrash: boolean) => async (selection: PictureSelection) => {
+        const ids = await send(toTrash, selection)
+        const where = toTrash ? 'in the trash' : 'out of the trash'
+        if (!ids.length) return notify(`Already ${where}`)
+        const flip = async (to: boolean) => {
+            const changed = await send(to, {include_ids: ids})
+            if (!changed.length) throw new Error('These photos have changed since.')
+        }
+        notify(`${photoCount(ids.length)} ${toTrash ? 'moved to trash' : 'restored'}`, {
+            undo: () => flip(!toTrash),
+            redo: () => flip(toTrash),
+        })
     }
 
     const trash = useMutation({
-        mutationFn: trashPicture,
-        onSuccess: (_res, id) => {
-            // Drop it from the grid immediately (page/offset-agnostic), then reconcile via refetch.
-            removePicturesFromLists(queryClient, [id])
-            invalidate()
-            invalidateStorageDebounced(queryClient)
-        },
+        mutationFn: run(true),
         onError: (error: unknown) => toast.error('Could not move to trash', {description: apiErrorMessage(error)}),
     })
-
     const restore = useMutation({
-        mutationFn: restorePicture,
-        onSuccess: () => {
-            invalidate()
-            invalidateStorageDebounced(queryClient)
-        },
+        mutationFn: run(false),
         onError: (error: unknown) => toast.error('Could not restore', {description: apiErrorMessage(error)}),
     })
-
     return {trash, restore}
 }
 
@@ -244,9 +273,7 @@ export function useCopyPicture() {
         onSuccess: () => {
             invalidatePicturesAndTags(queryClient)
             setTimeout(() => invalidatePicturesAndTags(queryClient), 1500)
-            toast.success('Copied to your library', {
-                description: 'A thumbnail will appear once processing finishes.',
-            })
+            notify('Copied to your library; its thumbnail appears once processed')
         },
         onError: (error: unknown) => toast.error('Could not copy', {description: apiErrorMessage(error)}),
     })

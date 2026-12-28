@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Check, Copy, Loader2, Trash2} from 'lucide-react'
 import {getPictureCopies, keepCopy, type PictureCopy} from '@/api/pictures'
 import {apiErrorMessage} from '@/api/client'
@@ -73,7 +74,7 @@ export function CopiesSection({pictureId}: { pictureId: string }) {
         onSuccess: () => {
             invalidatePicturesAndTags(queryClient)
             queryClient.invalidateQueries({queryKey: ['pictures', 'copies']})
-            toast.success('Kept this version')
+            notify('Kept this version')
         },
         onError: (e: unknown) => toast.error('Could not change version', {description: apiErrorMessage(e)}),
     })

@@ -32,7 +32,7 @@ export function CreatorField({picture}: { picture: PictureDetail }) {
     const hasOwnedValue = owned && picture.creator_value != null
     const rawEditable = owned ? picture.creator_value : picture.creator_override
 
-    const setCreator = useSetCreator(picture.id)
+    const setCreator = useSetCreator(picture)
     const [editing, setEditing] = useState(false)
     const [value, setValue] = useState('')
     const [valid, setValid] = useState(true)
@@ -46,12 +46,9 @@ export function CreatorField({picture}: { picture: PictureDetail }) {
     const save = () => {
         if (!valid) return
         const trimmed = value.trim()
-        setCreator.mutate(
-            {value: trimmed === '' ? null : trimmed, ...(owned ? {} : {mode: 'local' as const})},
-            {onSuccess: () => setEditing(false)},
-        )
+        setCreator.mutate(trimmed || null, {onSuccess: () => setEditing(false)})
     }
-    const reset = () => setCreator.mutate({value: null, ...(owned ? {} : {mode: 'local' as const})})
+    const reset = () => setCreator.mutate(null)
 
     if (editing) {
         return (

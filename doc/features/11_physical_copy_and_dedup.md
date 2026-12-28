@@ -147,9 +147,9 @@ base rules above, the implementation maintains:
   which picks the same `best()`, never replaces it. When the representative later disappears
   (purge/unannounce/permanent-delete) the best `boomerang` is promoted to `manual` so the rejected
   content still shows one recoverable trash entry.
-- **Restore lifts the rejection:** restoring the manual representative flips its `boomerang` siblings
-  back to `content_dedupe`, so a later disappearance of the restored row rescue-promotes a copy
-  instead of leaving only boomerangs.
+- **Restore lifts the rejection:** restoring any row of the group flips its other rejected rows
+  (`manual`, `boomerang`) back to `content_dedupe`; otherwise the reconciler would trash it again. A
+  later disappearance of the restored row then rescue-promotes a copy instead of leaving only boomerangs.
 - **A stable survivor.** The reconciler never reshuffles a correct single-live group — survivor
   selection only *collapses* a transient multi-live group or *promotes* when none is live. So whichever
   copy is live stays live, and a user can pick one without a "pinned" column.

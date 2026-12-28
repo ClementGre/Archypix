@@ -1,5 +1,6 @@
 import {Images} from 'lucide-react'
 import {Downloads} from '@/components/layout/Downloads'
+import {StatusMessage} from '@/components/layout/StatusMessage'
 import {ThumbnailSizeSlider} from '@/components/photos/ThumbnailSizeSlider'
 import {useSelectionStore} from '@/stores/selection'
 import {usePublicShare} from '@/components/public/context'
@@ -19,14 +20,15 @@ export function PublicStatusBar() {
     return (
         <footer
             className="sticky bottom-0 z-10 flex h-[calc(1.75rem+env(safe-area-inset-bottom))] shrink-0 items-center gap-3 border-t border-border bg-sidebar px-3 pb-[env(safe-area-inset-bottom)] whitespace-nowrap text-[11px] text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-1.5" title={meta.name}>
+            <span className="flex min-w-0 flex-auto items-center gap-1.5" title={meta.name}>
                 <Images className="h-3 w-3 shrink-0"/>
                 <span className="truncate">
                     {meta.picture_count} photo{meta.picture_count === 1 ? '' : 's'}
                     {spec && ` · ${spec}`}
                 </span>
             </span>
-            <div className="ml-auto flex items-center gap-3">
+            <StatusMessage/>
+            <div className="flex items-center gap-3">
                 <Downloads/>
                 {selectedCount > 0 && <span className="hidden font-medium text-foreground tabular-nums md:inline">{selectedCount} selected</span>}
                 <ThumbnailSizeSlider/>

@@ -8,6 +8,7 @@ import {TERMS} from '@/lib/terms'
 import {Link, Navigate, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom'
 import {ArrowLeft, ArrowUpRight, Loader2, Plus, Save, Trash2} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
@@ -120,7 +121,7 @@ function ModelSettings({model, groups}: { model: GroupingModel; groups: ModelGro
             {
                 onSuccess: () => {
                     setCategory('')
-                    toast.success('Smart group saved')
+                    notify('Smart group saved')
                 },
                 onError: (e) => toast.error(apiErrorMessage(e)),
             },

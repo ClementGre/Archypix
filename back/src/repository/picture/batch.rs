@@ -4,22 +4,26 @@ use sqlx::{Executor, Postgres};
 use uuid::Uuid;
 use super::*;
 
+fn push_trashed(q: &mut sqlx::QueryBuilder<Postgres>, trashed: bool) {
+    q.push(if trashed { " AND p.deleted_at IS NOT NULL" } else { " AND p.deleted_at IS NULL" });
+}
+
 impl PictureRepository {
     /// Batch soft-delete / restore over a selection (feature 14 §6). One set-based UPDATE; resets
     /// `last_pipeline_run_at` so an owned picture re-announces its owner-deletion lifecycle. Returns
-    /// the number of rows changed.
+    /// the rows changed: those already in the asked state are left alone.
     #[tracing::instrument(skip(ex, sel), fields(user_id = %local_user_id, deleted))]
     pub async fn batch_set_trashed_selection<'e, E>(
         ex: E,
         local_user_id: Uuid,
         sel: &ResolvedSelection,
         deleted: bool,
-    ) -> Result<u64, AppError>
+    ) -> Result<Vec<Uuid>, AppError>
     where
         E: Executor<'e, Database = Postgres>,
     {
         if sel.is_empty() {
-            return Ok(0);
+            return Ok(vec![]);
         }
         let mut q = sqlx::QueryBuilder::<Postgres>::new("UPDATE pictures AS p SET deleted_at = ");
         if deleted {
@@ -29,8 +33,32 @@ impl PictureRepository {
         }
         q.push(", last_pipeline_run_at = NULL WHERE ");
         Self::push_selection_where(&mut q, local_user_id, sel);
-        let res = q.build().execute(ex).await.map_err(map_sqlx_error)?;
-        Ok(res.rows_affected())
+        push_trashed(&mut q, !deleted);
+        q.push(" RETURNING p.id");
+        q.build_query_scalar()
+            .fetch_all(ex)
+            .await
+            .map_err(map_sqlx_error)
+    }
+
+    /// How many pictures of the selection are in the trash, or out of it.
+    #[tracing::instrument(skip(ex, sel), fields(user_id = %local_user_id, trashed))]
+    pub async fn count_trashed_in_selection<'e, E>(
+        ex: E,
+        local_user_id: Uuid,
+        sel: &ResolvedSelection,
+        trashed: bool,
+    ) -> Result<i64, AppError>
+    where
+        E: Executor<'e, Database = Postgres>,
+    {
+        if sel.is_empty() {
+            return Ok(0);
+        }
+        let mut q = sqlx::QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM pictures p WHERE ");
+        Self::push_selection_where(&mut q, local_user_id, sel);
+        push_trashed(&mut q, trashed);
+        q.build_query_scalar().fetch_one(ex).await.map_err(map_sqlx_error)
     }
 
     /// Apply a `set`/`clear` EXIF delta to the **owned** pictures in a selection set-based (feature

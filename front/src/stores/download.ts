@@ -1,5 +1,6 @@
 import {create} from 'zustand'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {apiErrorMessage} from '@/api/client'
 import type {Sink} from '@/lib/saveStream'
 import type {DownloadFile} from '@/lib/types'
@@ -41,7 +42,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     job: null,
 
     ask: (name, source) => {
-        if (get().job) toast.info('A download is already running.')
+        if (get().job) notify('A download is already running')
         else set({request: {name, source}})
     },
     dismiss: () => set({request: null}),
@@ -99,7 +100,7 @@ export const totalBytes = (files: DownloadFile[]) => files.reduce((sum, f) => su
 
 function announce(name: string, total: number, failures: Failure[]) {
     if (!failures.length) {
-        toast.success(`${name} is downloaded`)
+        notify(`${name} is downloaded`)
         return
     }
     toast.warning(`${failures.length} of ${total} files are missing from ${name}`, {

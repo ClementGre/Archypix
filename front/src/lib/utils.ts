@@ -91,6 +91,11 @@ export function formatDuration(seconds: number | null | undefined): string {
     return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
 }
 
+export const photoCount = (n: number): string => `${n} photo${n === 1 ? '' : 's'}`
+
+/** `a, b, and c`. */
+export const listText = (items: string[]): string => new Intl.ListFormat('en').format(items)
+
 /** Human-readable byte size (e.g. `4.2 GB`). */
 export function formatBytes(bytes: number | null | undefined): string {
     if (!bytes) return '—'

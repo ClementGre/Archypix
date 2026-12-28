@@ -476,8 +476,8 @@ async fn batch_set_trashed(
         TrashBatchOutcome::DryRun(dry) => {
             serde_json::to_value(dry).map_err(|e| AppError::InternalServerError(e.to_string()))?
         }
-        TrashBatchOutcome::Applied { affected } => {
-            serde_json::json!({ "affected": affected })
+        TrashBatchOutcome::Applied { picture_ids } => {
+            serde_json::json!({ "affected": picture_ids.len(), "picture_ids": picture_ids })
         }
     }))
 }

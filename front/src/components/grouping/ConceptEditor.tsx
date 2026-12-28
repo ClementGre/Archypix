@@ -4,6 +4,7 @@
 import {useState} from 'react'
 import {AlertTriangle, Loader2, RotateCcw, Save, Sparkles} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
@@ -57,7 +58,7 @@ export function ConceptEditor({group, hasChildren}: { group: ModelGroup; hasChil
             {
                 onSuccess: () => {
                     setPrompt('')
-                    toast.success('Concept saved')
+                    notify('Concept saved')
                 },
                 // A new prompt is embedded on save: 503 while the text encoder is unavailable.
                 onError: (e) => toast.error(apiErrorMessage(e)),

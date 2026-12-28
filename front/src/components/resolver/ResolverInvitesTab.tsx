@@ -1,4 +1,5 @@
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {InvitesManager} from '@/components/admin/InvitesManager'
 import {useResolverBackends, useResolverInvites, useResolverInviteMutations, useResolverSettings} from '@/hooks/useResolverAdmin'
 import {apiErrorMessage} from '@/api/client'
@@ -35,7 +36,7 @@ export function ResolverInvitesTab() {
                 onRevoke={async (code) => {
                     try {
                         await revoke.mutateAsync(code)
-                        toast.success('Invite revoked')
+                        notify('Invite revoked')
                     } catch (e) {
                         toast.error('Could not revoke invite', {description: apiErrorMessage(e)})
                     }

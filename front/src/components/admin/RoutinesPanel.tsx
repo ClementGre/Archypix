@@ -1,5 +1,6 @@
 import {AlertTriangle, Loader2, Play, Timer} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card'
 import {Button} from '@/components/ui/button'
 import {Badge} from '@/components/ui/badge'
@@ -34,7 +35,7 @@ function RoutineCard({routine, handlers}: { routine: RoutineInfo; handlers: Rout
     const trigger = async () => {
         try {
             await handlers.onTrigger(routine.name)
-            toast.success(`Triggered ${routine.name}`)
+            notify(`Triggered ${routine.name}`)
         } catch (e) {
             toast.error('Could not trigger routine', {description: apiErrorMessage(e)})
         }

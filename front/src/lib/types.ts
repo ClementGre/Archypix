@@ -1371,6 +1371,18 @@ export interface BatchDryRun {
     removed?: number
 }
 
+export interface TrashBatchResult {
+    affected: number
+    /** The photos that changed state. */
+    picture_ids: string[]
+}
+
+/** The tag rows an edit added and removed (feature 47 §5); undo sends them back swapped. */
+export interface TagChanges {
+    added: { tag: string; picture_ids: string[] }[]
+    removed: { tag: string; picture_ids: string[] }[]
+}
+
 /** Applied result of a batch EXIF edit. */
 export interface BatchExifResult {
     affected: number

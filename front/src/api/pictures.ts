@@ -21,6 +21,7 @@ import type {
     PictureVariant,
     ScopeParams,
     SetCreatorResponse,
+    TrashBatchResult,
     TrashResponse,
 } from '@/lib/types'
 
@@ -233,15 +234,21 @@ export async function batchEditExif(body: BatchExifBody): Promise<BatchExifResul
     return data
 }
 
-/** Batch soft-delete over a selection (§6). With `dry_run` returns `{ affected }` only. */
-export async function batchTrash(selection: PictureSelection, dryRun = false): Promise<BatchDryRun> {
-    const {data} = await apiClient.post<BatchDryRun>('/api/authenticated/pictures/trash', {selection, dry_run: dryRun})
+/** How many photos of a selection a trash (or a restore) would change. */
+export async function dryRunTrash(action: 'trash' | 'restore', selection: PictureSelection): Promise<BatchDryRun> {
+    const {data} = await apiClient.post<BatchDryRun>(`/api/authenticated/pictures/${action}`, {selection, dry_run: true})
     return data
 }
 
-/** Batch restore over a selection (§6). The selection must include the trashed rows. */
-export async function batchRestore(selection: PictureSelection, dryRun = false): Promise<BatchDryRun> {
-    const {data} = await apiClient.post<BatchDryRun>('/api/authenticated/pictures/restore', {selection, dry_run: dryRun})
+/** Batch soft-delete over a selection (§6); returns the photos that were not in the trash yet. */
+export async function batchTrash(selection: PictureSelection): Promise<TrashBatchResult> {
+    const {data} = await apiClient.post<TrashBatchResult>('/api/authenticated/pictures/trash', {selection})
+    return data
+}
+
+/** Batch restore over a selection (§6); a query must include the trashed rows. */
+export async function batchRestore(selection: PictureSelection): Promise<TrashBatchResult> {
+    const {data} = await apiClient.post<TrashBatchResult>('/api/authenticated/pictures/restore', {selection})
     return data
 }
 
@@ -260,12 +267,6 @@ export async function batchSetCreator(body: BatchCreatorBody & { dry_run: true }
 export async function batchSetCreator(body: BatchCreatorBody): Promise<BatchDryRun>
 export async function batchSetCreator(body: BatchCreatorBody): Promise<BatchDryRun> {
     const {data} = await apiClient.patch<BatchDryRun>('/api/authenticated/pictures/creator', body)
-    return data
-}
-
-/** Soft-delete a picture the user holds (owned or received). */
-export async function trashPicture(id: string): Promise<TrashResponse> {
-    const {data} = await apiClient.post<TrashResponse>(`/api/authenticated/pictures/${id}/trash`)
     return data
 }
 

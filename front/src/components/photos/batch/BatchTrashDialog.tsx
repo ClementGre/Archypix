@@ -1,31 +1,43 @@
-import type {ReactNode} from 'react'
-import {batchTrash} from '@/api/pictures'
-import {useBatchMutations} from '@/hooks/useBatch'
+import {dryRunTrash} from '@/api/pictures'
+import {useTrashMutations} from '@/hooks/usePictureEdit'
 import {useSelectionStore} from '@/stores/selection'
 import type {PictureSelection} from '@/lib/types'
 import {BatchConfirmDialog} from './BatchConfirmDialog'
 
-/** The batch move-to-trash confirm, shared by the multi-selection panel and the Delete shortcut. */
-export function BatchTrashDialog({selection, trigger, open, onOpenChange}: {
+export type TrashAction = 'trash' | 'restore'
+
+const WORDING = {
+    trash: {
+        title: 'Move selection to trash?',
+        description: 'Owned photos are purged after your retention window; received photos are only hidden locally.',
+        confirmLabel: 'Move to trash',
+        destructive: true,
+    },
+    restore: {
+        title: 'Restore selection?',
+        description: 'Takes every selected photo that is in the trash out of it.',
+        confirmLabel: 'Restore',
+        destructive: false,
+    },
+}
+
+/** The confirmation of a trash or a restore of everything selected; picked photos need none (feature 47 §6). */
+export function BatchTrashDialog({selection, action, onClose}: {
     selection: PictureSelection
-    trigger?: ReactNode
-    open?: boolean
-    onOpenChange?: (open: boolean) => void
+    action: TrashAction | null
+    onClose: () => void
 }) {
     const clear = useSelectionStore((s) => s.clear)
-    const {trash} = useBatchMutations()
+    const mutations = useTrashMutations()
+    if (!action) return null
 
     return (
         <BatchConfirmDialog
-            trigger={trigger}
-            open={open}
-            onOpenChange={onOpenChange}
-            title="Move selection to trash?"
-            description="Owned photos are purged after your retention window; received photos are only hidden locally."
-            confirmLabel="Move to trash"
-            destructive
-            dryRun={() => batchTrash(selection, true)}
-            onConfirm={() => trash.mutate(selection, {onSuccess: clear})}
+            open
+            onOpenChange={(o) => !o && onClose()}
+            {...WORDING[action]}
+            dryRun={() => dryRunTrash(action, selection)}
+            onConfirm={() => mutations[action].mutateAsync(selection).then(clear, () => undefined)}
         />
     )
 }

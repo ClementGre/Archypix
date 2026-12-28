@@ -1,5 +1,6 @@
 import {useMemo, useState} from 'react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {apiErrorMessage} from '@/api/client'
 import {useSettings, useUpdateSettings} from '@/hooks/useSettings'
 import type {UserSettings} from '@/lib/types'
@@ -38,7 +39,7 @@ export function useSettingsDraft<K extends DraftKey>(keys: readonly K[], validat
         const error = validate?.(draft)
         if (error) return void toast.error(error)
         update.mutate(draft, {
-            onSuccess: () => toast.success('Changes saved'),
+            onSuccess: () => notify('Changes saved'),
             onError: (e) => toast.error('Could not save changes', {description: apiErrorMessage(e)}),
         })
     }

@@ -525,15 +525,14 @@ Dragging photos onto a tag assigns it. Backend cost is zero — it is
 | | Non-sibling target | Sibling target |
 |---|---|---|
 | **Single photo** | assign silently | dialog: also remove the source tag? |
-| **Batch** | confirm dialog | primary *"Add and remove Vietnam"* · secondary *"Add only"* |
+| **Batch** | assign silently; confirm a select-all | primary *"Add and remove Vietnam"* · secondary *"Add only"* |
 
 "Sibling" is defined only when the drag starts inside a subtag block in Subtag view; from the flat
 grid there is no source tag, so it is always the left column. The batch dialog shows real figures from
 `batchEditTags({dry_run: true})` rather than a raw count.
 
-Every drop toasts with **Undo**. The undo is scoped to the dry run's `added` set — the pictures that
-actually gained the tag — not to the whole selection, which would strip the tag from pictures that
-already carried it.
+Every drop can be **undone** (feature 47): only the pictures that actually gained the tag lose it, not
+the whole selection, which would strip the tag from pictures that already carried it.
 
 **Desktop only.** HTML5 `draggable` does not fire on touch, so it cannot collide with the
 `onLongPress` multi-select in `PhotoGrid` — and the batch panel already covers mobile.
@@ -711,8 +710,7 @@ not imply the user wants their mounted folder renamed.
    optimistic local state.
 8. [x] `EditTagDialog` absorbing `RenameTagDialog`; the **New tag** action; consequence-worded reset.
 9. [x] Tag tree: share badges + popover, reorder mode, empty-tag rendering, colour.
-10. [x] Drag-and-drop with the §9 dialogs and the undo (offered only when every selected picture
-    gained the tag — see §16).
+10. [x] Drag-and-drop with the §9 dialogs and the undo.
 11. [x] Share metadata propagation (§10.1) — announce payload, seed-on-first-accept, cover resolution
     via `remote_picture_id`, `name` prefill in the create-share dialog, public landing page.
 12. [x] Tests: prune-if-default, rename collision, root-row exclusion from the swap, reserved-prefix
@@ -727,10 +725,6 @@ not imply the user wants their mounted folder renamed.
 
 ## 16. Deviations taken while implementing
 
-- **Undo after a drop is offered only when every selected picture gained the tag.** §9 scopes the
-  undo to the dry run's `added` *set*, but the dry run reports a **count**, not ids, and no endpoint
-  returns "the selection minus the pictures already carrying this tag". When some pictures already
-  had it, the toast says so instead of offering a removal that would over-strip.
 - **The announced decoration is parked on `incoming_shares.sender_tag_meta` (one JSONB column).**
   §10.1 wants the seed at *accept*, but the decoration arrives at *announce*. Seeding
   `tag_metadata` straight from the announce would re-seed a recipient who had reset their metadata,

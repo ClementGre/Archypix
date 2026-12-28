@@ -1,5 +1,6 @@
 import {RefreshCw} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table'
 import {Button} from '@/components/ui/button'
 import {Badge} from '@/components/ui/badge'
@@ -35,7 +36,7 @@ function ErroredShareRow({share}: { share: ErroredShareResponse }) {
     const handleReconcile = async () => {
         try {
             await forceReconcile.mutateAsync(share.id)
-            toast.success('Reconcile triggered')
+            notify('Reconcile triggered')
         } catch (e) {
             toast.error('Failed to trigger reconcile', {description: apiErrorMessage(e)})
         }

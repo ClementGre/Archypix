@@ -1,6 +1,7 @@
 import {useMemo} from 'react'
 import {Copy, Link2, Share2, Users, X} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover'
 import {Button} from '@/components/ui/button'
 import {RevokePublicLinkButton, RevokeShareButton} from '@/components/shares/RevokeControls'
@@ -143,7 +144,7 @@ export function TagShareBadge({
                             className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
                             title="Copy link"
                             onClick={async () => {
-                                if (await copyText(shareUrl(l.token))) toast.success('Link copied')
+                                if (await copyText(shareUrl(l.token))) notify('Link copied')
                                 else toast.error('Could not copy the link.')
                             }}
                         >

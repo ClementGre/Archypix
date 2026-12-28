@@ -1,6 +1,6 @@
 import {apiClient, freshAccessToken} from './client'
 import {useAuthStore} from '@/stores/auth'
-import type {BatchDryRun, PictureSelection, PictureTagsWithSources, TagListItem, TagMetaPatch} from '@/lib/types'
+import type {BatchDryRun, PictureSelection, PictureTagsWithSources, TagChanges, TagListItem, TagMetaPatch} from '@/lib/types'
 
 /**
  * The whole browse read path (feature 34 §4): every tag path ancestor-expanded, with live and
@@ -69,7 +69,7 @@ export async function listPictureTagsWithSources(pictureId: string): Promise<Pic
 /**
  * Add/remove tags across a **selection** (§6.4). Accepts the selection descriptor or a legacy
  * explicit `picture_ids` list. Removal only affects `manual` rows. With `dry_run` returns the
- * §6.1 breakdown (`added`/`removed`); otherwise `{ ok, affected }`.
+ * §6.1 breakdown (`added`/`removed`); otherwise what the edit changed.
  */
 export interface BatchEditTagsBody {
     selection?: PictureSelection
@@ -80,12 +80,22 @@ export interface BatchEditTagsBody {
 }
 
 export async function batchEditTags(body: BatchEditTagsBody & { dry_run: true }): Promise<BatchDryRun>
-export async function batchEditTags(body: BatchEditTagsBody): Promise<{ ok: true; affected: number }>
-export async function batchEditTags(
-    body: BatchEditTagsBody,
-): Promise<{ ok: true; affected: number } | BatchDryRun> {
-    const {data} = await apiClient.patch<{ ok: true; affected: number } | BatchDryRun>('/api/authenticated/tags', body)
+export async function batchEditTags(body: BatchEditTagsBody): Promise<TagEditResult>
+export async function batchEditTags(body: BatchEditTagsBody): Promise<TagEditResult | BatchDryRun> {
+    const {data} = await apiClient.patch<TagEditResult | BatchDryRun>('/api/authenticated/tags', body)
     return data
+}
+
+interface TagEditResult {
+    ok: true
+    affected: number
+    changes: TagChanges
+}
+
+/** Add and remove exactly these tag rows; returns the ones that really changed. */
+export async function applyTagChanges(changes: TagChanges): Promise<TagChanges> {
+    const {data} = await apiClient.post<{ changes: TagChanges }>('/api/authenticated/tags/changes', changes)
+    return data.changes
 }
 
 /**

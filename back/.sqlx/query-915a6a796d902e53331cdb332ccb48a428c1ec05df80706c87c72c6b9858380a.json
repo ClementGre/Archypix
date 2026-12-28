@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pictures p\n               SET deleted_reason = 'content_dedupe'::picture_deleted_reason,\n                   last_pipeline_run_at = NULL\n               FROM pictures src\n               WHERE src.id = ANY($2::uuid[])\n                 AND src.local_user_id = $1\n                 AND p.local_user_id = $1\n                 AND p.id <> ALL($2::uuid[])\n                 AND p.deleted_reason IN ('manual'::picture_deleted_reason,\n                                          'boomerang'::picture_deleted_reason)\n                 AND COALESCE(p.content_hash, 'fh:' || p.file_hash)\n                     = COALESCE(src.content_hash, 'fh:' || src.file_hash)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "915a6a796d902e53331cdb332ccb48a428c1ec05df80706c87c72c6b9858380a"
+}

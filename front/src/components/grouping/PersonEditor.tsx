@@ -4,6 +4,7 @@
 import {useState} from 'react'
 import {Loader2, Save} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
@@ -48,7 +49,7 @@ export function PersonEditor({model, group}: { model: GroupingModel; group: Mode
                     share_name: draft.share_name,
                 },
             },
-            {onSuccess: () => toast.success('Person saved'), onError: (e) => toast.error(apiErrorMessage(e))},
+            {onSuccess: () => notify('Person saved'), onError: (e) => toast.error(apiErrorMessage(e))},
         )
 
     const canSave = dirty && valid && (!identity || !!parsed) && !updateGroup.isPending

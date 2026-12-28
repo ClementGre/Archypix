@@ -2,6 +2,7 @@ import {APP_BASE} from '@/lib/constants'
 import {useState} from 'react'
 import {Check, Copy, Link2, Loader2, Plus, Ticket, Trash2, UserRound} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
 import {Badge} from '@/components/ui/badge'
@@ -171,7 +172,7 @@ export function InvitesManager({invites, isLoading, mode, canMint, onMint, onRev
             const instance_pin = pinOptions && pin !== '__any__' ? pin : null
             const inv = await onMint({max_uses, expires_in_days, instance_pin})
             await copyText(inviteLink(inv.code))
-            toast.success(open ? 'Referral link ready — copied' : 'Invite created — link copied')
+            notify(open ? 'Referral link ready and copied' : 'Invite created, its link is copied')
         } catch (e) {
             toast.error('Could not create', {description: apiErrorMessage(e)})
         } finally {

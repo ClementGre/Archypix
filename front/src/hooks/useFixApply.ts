@@ -1,9 +1,10 @@
 import {useCallback} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
-import {editPicture, editReceivedExif} from '@/api/pictures'
+import {recordExifEdit, sendExifEdit} from '@/hooks/usePictureEdit'
+import type {ExifEdit} from '@/lib/exifUndo'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
 import type {GpsResult} from '@/lib/gpsInterpolation'
-import type {ExifEditMode, ExifField, ExifOverrides} from '@/lib/types'
+import type {ExifEditMode, ExifField, ExifOverrides, PictureDetail} from '@/lib/types'
 
 /**
  * A GPS or capture-date value to write onto a target (feature 30 §11). A `null` accuracy removes the
@@ -25,7 +26,7 @@ export function gpsFixValue(g: GpsResult): FixValue {
     return {gps_lat: g.lat, gps_lng: g.lng, gps_alt: g.alt, gps_accuracy_m: g.accuracyM}
 }
 
-function toDelta(value: FixValue): { set: Partial<ExifOverrides>; unset: ExifField[] } {
+function toEdit(value: FixValue, owned: boolean, receivedMode: FixReceivedMode): ExifEdit | null {
     const set: Partial<ExifOverrides> = {}
     const unset: ExifField[] = []
     if (value.captured_at != null) set.captured_at = value.captured_at
@@ -37,7 +38,8 @@ function toDelta(value: FixValue): { set: Partial<ExifOverrides>; unset: ExifFie
         if (value.gps_accuracy_m != null) set.gps_accuracy_m = value.gps_accuracy_m
         else unset.push('gps_accuracy_m')
     }
-    return {set, unset}
+    if (Object.keys(set).length === 0) return null
+    return owned ? {set, clear: unset} : {mode: receivedMode, set, empty: unset}
 }
 
 /**
@@ -51,18 +53,26 @@ export function useFixApply() {
 
     const applyOne = useCallback(
         async (id: string, owned: boolean, value: FixValue, receivedMode: FixReceivedMode) => {
-            const {set, unset} = toDelta(value)
-            if (Object.keys(set).length === 0) return
-            if (owned) {
-                await editPicture(id, {set, clear: unset})
-            } else {
-                await editReceivedExif(id, {mode: receivedMode, set, empty: unset})
-            }
+            const edit = toEdit(value, owned, receivedMode)
+            if (edit) await sendExifEdit(id, owned, edit)
         },
         [],
     )
 
     const invalidate = useCallback(() => invalidatePicturesAndTags(queryClient), [queryClient])
 
-    return {applyOne, invalidate}
+    /** The single-photo panels: reported in the status bar, and undoable. */
+    const applyTo = useCallback(
+        async (picture: PictureDetail, value: FixValue, receivedMode: FixReceivedMode) => {
+            const owned = picture.owner_username == null
+            const edit = toEdit(value, owned, receivedMode)
+            if (!edit) return
+            await sendExifEdit(picture.id, owned, edit)
+            invalidate()
+            recordExifEdit(queryClient, picture, edit)
+        },
+        [invalidate, queryClient],
+    )
+
+    return {applyOne, applyTo, invalidate}
 }

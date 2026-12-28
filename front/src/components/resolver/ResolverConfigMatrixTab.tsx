@@ -1,6 +1,7 @@
 import {Fragment, useMemo, useState} from 'react'
 import {AlertTriangle, Check, Loader2} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Skeleton} from '@/components/ui/skeleton'
@@ -52,7 +53,7 @@ function SetAllControl({row}: { row: Row }) {
             const results = await patch.mutateAsync({key: row.meta.key, value: textToValue(row.meta.kind, draft)})
             const failures = Object.entries(results).filter(([, r]) => !r.ok)
             if (failures.length === 0) {
-                toast.success(`${row.meta.key} set on all backends`)
+                notify(`${row.meta.key} set on all backends`)
                 setDraft('')
             } else {
                 toast.warning(`${row.meta.key}: ${failures.length} backend(s) rejected it`, {

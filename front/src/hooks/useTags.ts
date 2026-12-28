@@ -1,7 +1,9 @@
 import {useCallback, useEffect, useMemo, useState} from 'react'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {toast} from 'sonner'
+import {apiErrorMessage} from '@/api/client'
 import {
+    applyTagChanges,
     batchEditTags,
     type BatchEditTagsBody,
     deleteTagMeta,
@@ -9,7 +11,6 @@ import {
     listAllTagsWithSources,
     listPictureTags,
     renameTag,
-    upsertTagMeta,
 } from '@/api/tags'
 import {queryKeys} from '@/lib/constants'
 import {invalidatePicturesAndTags} from '@/lib/invalidation'
@@ -21,8 +22,10 @@ import {
     onTagMetaQueueChange,
     queueTagMeta,
 } from '@/lib/tagMetaQueue'
-import {buildTagTree, type TagNames, tagNames, type TagNode, type TrashView} from '@/lib/tagTree'
-import type {TagListItem, TagMeta, TagMetaPatch} from '@/lib/types'
+import {buildTagTree, display, type TagNames, tagNames, type TagNode, type TrashView} from '@/lib/tagTree'
+import type {TagChanges, TagListItem, TagMeta, TagMetaPatch} from '@/lib/types'
+import {listText, photoCount} from '@/lib/utils'
+import {notify} from '@/stores/history'
 
 /** The tag tree is eventually consistent (the pipeline is async), so a periodic refetch is enough
  *  — local mutations invalidate immediately (feature 34 §4). */
@@ -117,39 +120,62 @@ export function useWriteTagMeta() {
         // The sensitive flag is derived server-side on every listing (feature 38 §5): a veil
         // cannot wait out the debounce.
         void flushTagMeta().then(() => {
+            // The server gives a cover the face placed on it (feature 40 §12).
+            void queryClient.invalidateQueries({queryKey: ['tags']})
             void queryClient.invalidateQueries({queryKey: ['pictures']})
             void queryClient.invalidateQueries({queryKey: ['hierarchies']})
         })
     }
 }
 
+/** Queue an edit of how tags look or sort, reported in the status bar and undoable (feature 47 §4). */
+export function useEditTagMeta() {
+    const queryClient = useQueryClient()
+    const write = useWriteTagMeta()
+    return (text: string, patches: TagMetaPatch[], opts?: { now?: boolean }) => {
+        const items = allPendingTagMeta().reduce(applyPatch, queryClient.getQueryData<TagListItem[]>(queryKeys.tags()) ?? [])
+        const before = patches.map((patch) => {
+            const meta = items.find((i) => i.path === patch.tag_path)?.meta ?? NO_META
+            const keys = Object.keys(patch) as (keyof TagMeta)[]
+            // A cover sent without its focus would get the one of a face.
+            if ('cover_picture_id' in patch) keys.push('cover_focus')
+            return {...Object.fromEntries(keys.map((k) => [k, meta[k]])), tag_path: patch.tag_path} as TagMetaPatch
+        })
+        const send = async (all: TagMetaPatch[]) => all.forEach((patch, i) => write(patch, i === all.length - 1 ? opts : undefined))
+        void send(patches)
+        const changed = patches.some((patch, i) => Object.entries(patch).some(([k, v]) => v !== before[i][k as keyof TagMetaPatch]))
+        notify(text, changed ? {undo: () => send(before), redo: () => send(patches)} : undefined)
+    }
+}
+
+const NO_META: Omit<TagMeta, 'tag_path'> & { tag_path: string } = {
+    tag_path: '',
+    display_name: null,
+    description: null,
+    cover_picture_id: null,
+    cover_focus: null,
+    color: null,
+    date_from: null,
+    date_to: null,
+    show_when_empty: false,
+    sort_index: null,
+    children_order: 'manual',
+    children_order_desc: false,
+    view_mode: 'subtag',
+    subtag_placement: null,
+    grouping: {},
+    webdav_dir_name: null,
+    sensitive: false,
+    children_collapsed: false,
+    children_shape: 'landscape',
+    children_thumbnails: false,
+}
+
 /** Merge one queued patch onto the served payload. */
 function applyPatch(items: TagListItem[], patch: TagMetaPatch): TagListItem[] {
     const {tag_path, ...fields} = patch
-    const base: TagMeta = {
-        tag_path,
-        display_name: null,
-        description: null,
-        cover_picture_id: null,
-        cover_focus: null,
-        color: null,
-        date_from: null,
-        date_to: null,
-        show_when_empty: false,
-        sort_index: null,
-        children_order: 'manual',
-        children_order_desc: false,
-        view_mode: 'subtag',
-        subtag_placement: null,
-        grouping: {},
-        webdav_dir_name: null,
-        sensitive: false,
-        children_collapsed: false,
-        children_shape: 'landscape',
-        children_thumbnails: false,
-    }
     const found = items.find((i) => i.path === tag_path)
-    const merged: TagMeta = {...(found?.meta ?? base), ...fields, tag_path}
+    const merged: TagMeta = {...(found?.meta ?? NO_META), ...fields, tag_path}
     // A new cover without a focus drops the old one (the server may fill a face box on refetch).
     if ('cover_picture_id' in fields && !('cover_focus' in fields)) merged.cover_focus = null
     // An explicit cover wins at once; clearing it leaves the derived fallback to the next refetch.
@@ -180,19 +206,6 @@ export function useResetTagMeta() {
     })
 }
 
-/** One tag-metadata write sent directly rather than queued, so the outcome is reported; pending
- *  queued writes go first. A cover without `cover_focus` takes the face placed there (feature 40 §12). */
-export function useWriteTagMetaNow() {
-    const queryClient = useQueryClient()
-    return useMutation({
-        mutationFn: async (v: TagMetaPatch) => {
-            await flushTagMeta()
-            await upsertTagMeta([v])
-        },
-        onSuccess: () => void queryClient.invalidateQueries({queryKey: ['tags']}),
-    })
-}
-
 /** Install the queue's handlers and the unload/visibility flush triggers once, at app level. */
 export function useTagMetaQueue(): void {
     const queryClient = useQueryClient()
@@ -218,11 +231,40 @@ export function usePictureTags(pictureId: string | null) {
     })
 }
 
-export function useBatchEditTags() {
+/** What an edit did, from the rows it changed. */
+function describeTagEdit(body: BatchEditTagsBody, {added, removed}: TagChanges, names: TagNames): string {
+    const text = (tags: string[]) => listText(tags.map((t) => display(t, names)))
+    const photos = (rows: TagChanges['added']) => photoCount(new Set(rows.flatMap((r) => r.picture_ids)).size)
+    const tags = (rows: TagChanges['added']) => text(rows.map((r) => r.tag))
+    if (added.length && removed.length) return `${photos([...added, ...removed])} moved from ${tags(removed)} to ${tags(added)}`
+    if (added.length) return `${tags(added)} added to ${photos(added)}`
+    if (removed.length) return `${tags(removed)} removed from ${photos(removed)}`
+    return body.add_tags?.length ? `Already tagged ${text(body.add_tags)}` : `No tag to remove`
+}
+
+/** Add and remove tags on photos; undo touches only the ones this edit changed. */
+export function useEditTags() {
     const queryClient = useQueryClient()
+    const names = useTagNames()
+    const refresh = () => {
+        invalidatePicturesAndTags(queryClient)
+        void queryClient.invalidateQueries({queryKey: ['hierarchies']})
+    }
     return useMutation({
-        mutationFn: (body: BatchEditTagsBody) => batchEditTags(body),
-        onSuccess: () => invalidatePicturesAndTags(queryClient),
+        mutationFn: async (body: BatchEditTagsBody) => {
+            const {changes} = await batchEditTags(body)
+            refresh()
+            let last = changes
+            const flip = async () => {
+                const back = await applyTagChanges({added: last.removed, removed: last.added})
+                refresh()
+                if (!back.added.length && !back.removed.length) throw new Error('The tags of these photos have changed since.')
+                last = back
+            }
+            const changed = changes.added.length + changes.removed.length > 0
+            notify(describeTagEdit(body, changes, names), changed ? {undo: flip, redo: flip} : undefined)
+        },
+        onError: (e) => toast.error('Could not change the tags', {description: apiErrorMessage(e)}),
     })
 }
 

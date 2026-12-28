@@ -167,8 +167,8 @@ export function useExifDraft(picture: PictureDetail, opts?: { allowExifEdit?: bo
     // Owned pictures edit their own EXIF (write-through + file reconcile); received pictures
     // get a recipient-local override (DB-only, no file reconcile). Both expose the same shape.
     const owned = picture.owner_username == null
-    const ownedEdit = useEditExif(picture.id)
-    const receivedOverride = useOverrideExif(picture.id)
+    const ownedEdit = useEditExif(picture)
+    const receivedOverride = useOverrideExif(picture)
     const retrySync = useRetryExifSync(picture.id)
     const revertToFile = useRevertExifToFile(picture.id)
     const reextract = useReextractExif(picture.id)

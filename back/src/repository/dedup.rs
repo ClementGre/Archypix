@@ -393,15 +393,14 @@ impl DedupRepository {
         Ok(res.rows_affected())
     }
 
-    /// Inverse of [`boomerang_dedupe_siblings`](Self::boomerang_dedupe_siblings): on **restore** of a
-    /// manual representative, flip its `boomerang` siblings back to `content_dedupe` so the rejection
-    /// is lifted — otherwise, if the restored row later disappears, only boomerangs would remain and
-    /// nothing would be promoted to live. Returns the number of siblings converted.
-    #[tracing::instrument(skip(ex), fields(user_id = %user_id, picture_id = %picture_id))]
-    pub async fn dedupe_boomerang_siblings<'e, E>(
+    /// On **restore**, lift the rejection from the whole content group of each row: its other
+    /// `manual`/`boomerang` rows become `content_dedupe`. The restored row need not be the group's
+    /// trash representative, and one rejected row left would make the reconciler trash it again.
+    #[tracing::instrument(skip(ex, restored), fields(user_id = %user_id))]
+    pub async fn lift_rejection<'e, E>(
         ex: E,
         user_id: Uuid,
-        picture_id: Uuid,
+        restored: &[Uuid],
     ) -> Result<u64, AppError>
     where
         E: Executor<'e, Database = Postgres>,
@@ -411,48 +410,16 @@ impl DedupRepository {
                SET deleted_reason = 'content_dedupe'::picture_deleted_reason,
                    last_pipeline_run_at = NULL
                FROM pictures src
-               WHERE src.id = $2
+               WHERE src.id = ANY($2::uuid[])
+                 AND src.local_user_id = $1
                  AND p.local_user_id = $1
-                 AND p.id <> src.id
-                 AND p.deleted_reason = 'boomerang'::picture_deleted_reason
+                 AND p.id <> ALL($2::uuid[])
+                 AND p.deleted_reason IN ('manual'::picture_deleted_reason,
+                                          'boomerang'::picture_deleted_reason)
                  AND COALESCE(p.content_hash, 'fh:' || p.file_hash)
                      = COALESCE(src.content_hash, 'fh:' || src.file_hash)"#,
             user_id,
-            picture_id,
-        )
-        .execute(ex)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(res.rows_affected())
-    }
-
-    /// Set-based restore invariant: convert every `boomerang` row whose content group contains a
-    /// **live** row back to `content_dedupe` (a boomerang can't coexist with a live survivor — the
-    /// group is no longer rejected). Run after a batch restore, before the reconciler, so it doesn't
-    /// see a stale "rejected" group and re-boomerang the restored row. Returns rows converted.
-    #[tracing::instrument(skip(ex), fields(user_id = %user_id))]
-    pub async fn dedupe_boomerang_in_live_groups<'e, E>(
-        ex: E,
-        user_id: Uuid,
-    ) -> Result<u64, AppError>
-    where
-        E: Executor<'e, Database = Postgres>,
-    {
-        let res = sqlx::query!(
-            r#"UPDATE pictures p
-               SET deleted_reason = 'content_dedupe'::picture_deleted_reason,
-                   last_pipeline_run_at = NULL
-               WHERE p.local_user_id = $1
-                 AND p.deleted_reason = 'boomerang'::picture_deleted_reason
-                 AND EXISTS (
-                   SELECT 1 FROM pictures m
-                   WHERE m.local_user_id = $1
-                     AND m.deleted_at IS NULL
-                     AND m.id <> p.id
-                     AND COALESCE(m.content_hash, 'fh:' || m.file_hash)
-                         = COALESCE(p.content_hash, 'fh:' || p.file_hash)
-                 )"#,
-            user_id,
+            restored,
         )
         .execute(ex)
         .await

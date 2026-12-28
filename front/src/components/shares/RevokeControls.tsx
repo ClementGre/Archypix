@@ -5,6 +5,7 @@
 import {type ReactNode, useState} from 'react'
 import {Ban, Trash2} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {apiErrorMessage} from '@/api/client'
 import {useShareMutations} from '@/hooks/useShares'
 import {usePublicShareMutations} from '@/hooks/usePublicShares'
@@ -38,7 +39,7 @@ export function RevokeShareButton({share, disabled, trigger}: {
             destructive
             onConfirm={() =>
                 revoke.mutate(share.id, {
-                    onSuccess: () => toast.success('Share revoked'),
+                    onSuccess: () => notify('Share revoked'),
                     onError: (e) => toast.error(apiErrorMessage(e)),
                 })
             }
@@ -75,7 +76,7 @@ export function RevokePublicLinkDialog({share, open, onOpenChange}: {
     const submit = async () => {
         try {
             await revoke.mutateAsync({id: share.id, cascade, trash})
-            toast.success('Public share link revoked.')
+            notify('Public share link revoked')
             onOpenChange(false)
         } catch (e) {
             toast.error(apiErrorMessage(e))

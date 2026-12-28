@@ -66,7 +66,7 @@ Storage must answer CORS for `GET`, `Range` included, as for a single download.
 
 ## 6. Web app
 
-**Download** on the selection bar, *Download photos…* in a tag's menu, **Download all** on a public share. A dialog gives
+A download icon in the selection's side panel, *Download photos…* in a tag's menu, **Download all** on a public share. A dialog gives
 the number of files and their size before anything starts. The status bar then shows the progress and a cancel button.
 One download runs at a time, in the tab that started it: closing the tab asks first, and stops it.
 

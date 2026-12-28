@@ -7,6 +7,7 @@
 import {useMemo, useRef, useState} from 'react'
 import {AlertTriangle, Check, Loader2, X} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog'
 import {Button} from '@/components/ui/button'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
@@ -18,7 +19,7 @@ import {type FixReceivedMode, type FixValue, useFixApply} from '@/hooks/useFixAp
 import {formatAccuracy, formatLatLng} from '@/lib/gpsInterpolation'
 import {type BulkRow, type Provenance, PROVENANCE_LABEL} from '@/lib/fixBulk'
 import {apiErrorMessage} from '@/api/client'
-import {cn} from '@/lib/utils'
+import {cn, photoCount} from '@/lib/utils'
 import type {FixMode, ThumbRef} from '@/lib/types'
 import {RefThumb} from './fixShared'
 
@@ -105,7 +106,7 @@ export function FixBulkDialog({open, onOpenChange, field, title, initialRows, ha
         setRunning(false)
         const ok = Object.values(next).filter((s) => s === 'done').length
         const failed = Object.values(next).filter((s) => s === 'error' || s === 'grant_missing').length
-        if (ok) toast.success(`Updated ${ok} photo${ok > 1 ? 's' : ''}`)
+        if (ok) notify(`Updated ${photoCount(ok)}`)
         if (!failed) {
             onApplied()
             onOpenChange(false)

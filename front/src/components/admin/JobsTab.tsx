@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {AlertTriangle, FilePen, FileSearch, Loader2, RefreshCw, RotateCcw, Sparkles, XCircle} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {reanalyzeMl, type RecheckScope, recheckExif, regenerateThumbnails, retryMl, writeUnwrittenEdits} from '@/api/admin'
 import {useAdminClient} from '@/api/adminClient'
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table'
@@ -51,7 +52,7 @@ function JobActionsCell({job}: { job: AdminJobResponse }) {
     const handleReset = async () => {
         try {
             await reset.mutateAsync(job.id)
-            toast.success('Job reset to pending')
+            notify('Job reset to pending')
         } catch (e) {
             toast.error('Failed to reset job', {description: apiErrorMessage(e)})
         }
@@ -60,7 +61,7 @@ function JobActionsCell({job}: { job: AdminJobResponse }) {
     const handleCancel = async () => {
         try {
             await cancel.mutateAsync(job.id)
-            toast.success('Job cancelled')
+            notify('Job cancelled')
         } catch (e) {
             toast.error('Failed to cancel job', {description: apiErrorMessage(e)})
         }
@@ -220,7 +221,7 @@ function RegenPanel() {
     const {client} = useAdminClient()
     const regen = useMutation({
         mutationFn: (body: { scope: 'missing' | 'all'; reextract_exif?: boolean }) => regenerateThumbnails(client, body),
-        onSuccess: (r) => toast.success(`Enqueued ${r.enqueued} thumbnail job${r.enqueued !== 1 ? 's' : ''}`),
+        onSuccess: (r) => notify(`Enqueued ${r.enqueued} thumbnail job${r.enqueued !== 1 ? 's' : ''}`),
         onError: (e: unknown) => toast.error('Could not enqueue', {description: apiErrorMessage(e)}),
     })
     return (
@@ -281,7 +282,7 @@ function RecheckExifPanel() {
     const {client} = useAdminClient()
     const recheck = useMutation({
         mutationFn: () => recheckExif(client, scope),
-        onSuccess: () => toast.success('EXIF recheck started', {description: 'It runs in the background, in batches.'}),
+        onSuccess: () => notify('EXIF recheck started; it runs in the background, in batches'),
         onError: (e: unknown) => toast.error('Could not start the recheck', {description: apiErrorMessage(e)}),
     })
     return (
@@ -332,7 +333,7 @@ function UnwrittenEditsPanel() {
     const write = useMutation({
         mutationFn: () => writeUnwrittenEdits(client),
         onSuccess: (r) => {
-            toast.success(`${countPictures(r.queued)} queued`, {description: 'The files are written in the background.'})
+            notify(`${countPictures(r.queued)} queued; the files are written in the background`)
             setOffset(0)
             void queryClient.invalidateQueries({queryKey: queryKeys.adminUnwrittenEdits()})
         },
@@ -417,12 +418,12 @@ function MlAnalysisPanel() {
     const {client} = useAdminClient()
     const retry = useMutation({
         mutationFn: () => retryMl(client),
-        onSuccess: (r) => toast.success(`${r.reset} picture${r.reset !== 1 ? 's' : ''} queued for analysis`),
+        onSuccess: (r) => notify(`${r.reset} picture${r.reset !== 1 ? 's' : ''} queued for analysis`),
         onError: (e: unknown) => toast.error('Could not retry the analyses', {description: apiErrorMessage(e)}),
     })
     const all = useMutation({
         mutationFn: () => reanalyzeMl(client),
-        onSuccess: (r) => toast.success(`${r.flagged} analys${r.flagged !== 1 ? 'es' : 'is'} queued for re-analysis`),
+        onSuccess: (r) => notify(`${r.flagged} analys${r.flagged !== 1 ? 'es' : 'is'} queued for re-analysis`),
         onError: (e: unknown) => toast.error('Could not start the re-analysis', {description: apiErrorMessage(e)}),
     })
     const busy = retry.isPending || all.isPending

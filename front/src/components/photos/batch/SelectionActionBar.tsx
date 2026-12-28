@@ -1,9 +1,7 @@
-import {CheckCheck, Download, FlipHorizontal2, Loader2, SlidersHorizontal, X} from 'lucide-react'
+import {CheckCheck, FlipHorizontal2, Loader2, SlidersHorizontal, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {FloatingBar} from '@/components/photos/FloatingBar'
-import {usePictureSource} from '@/components/photos/pictureSource'
-import {type SelectionScope, toApiSelection, useSelectionStore} from '@/stores/selection'
-import {useDownloadStore} from '@/stores/download'
+import {type SelectionScope, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {useSelectionCount} from '@/hooks/useAggregate'
 import {useIsMobile} from '@/hooks/useMediaQuery'
@@ -35,8 +33,6 @@ export function SelectionActionBar({scope, collapsedGroups = 0, partial = false}
     const isMobile = useIsMobile()
 
     const {count, loading} = useSelectionCount()
-    const {canDownload, downloadMany} = usePictureSource()
-    const askDownload = useDownloadStore((s) => s.ask)
 
     const doSelectAll = () => selectAll(scope)
     const doInvert = () => invert(scope)
@@ -82,13 +78,6 @@ export function SelectionActionBar({scope, collapsedGroups = 0, partial = false}
                         <span className="hidden sm:inline">Invert</span>
                     </Button>
                 }
-                {canDownload && (
-                    <Button variant="ghost" size="sm" className="gap-1.5 rounded-full" title="Download the selection as a zip"
-                            onClick={() => askDownload('Photos', downloadMany(toApiSelection({query, includeIds, excludeIds})))}>
-                        <Download className="h-4 w-4"/>
-                        <span className="hidden sm:inline">Download</span>
-                    </Button>
-                )}
                 {showBatchButton && (
                     <Button size="sm" className="gap-1.5 rounded-full" onClick={openBatch}>
                         <SlidersHorizontal className="h-4 w-4"/>

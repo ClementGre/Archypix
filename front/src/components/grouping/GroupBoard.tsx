@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import {Link} from 'react-router-dom'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
@@ -53,7 +54,7 @@ import {OrientedCoverImage} from '@/components/photos/CoverThumb'
 import {GeoNamesCredit} from '@/components/grouping/TimelineGroupInfo'
 import {GroupPicker} from '@/components/grouping/GroupPicker'
 import {useDismissSuggestion, useGroupingMutations, useMlStatus, useModelSuggestions} from '@/hooks/useGrouping'
-import {useWriteTagMetaNow, useTagTree} from '@/hooks/useTags'
+import {useEditTagMeta, useTagTree} from '@/hooks/useTags'
 import {useSelectionStore} from '@/stores/selection'
 import {type PeopleSort, useUIStore} from '@/stores/ui'
 import {sortRanked} from '@/lib/tagTree'
@@ -339,7 +340,7 @@ function GroupActions({modelId, group, kind, onDialog}: {
     onDialog: (d: BoardDialog | 'merge') => void
 }) {
     const {updateGroup} = useGroupingMutations()
-    const setCover = useWriteTagMetaNow()
+    const editMeta = useEditTagMeta()
     const includeIds = useSelectionStore((s) => s.includeIds)
     const query = useSelectionStore((s) => s.query)
     const single = query === null && includeIds.length === 1 ? includeIds[0] : null
@@ -376,10 +377,9 @@ function GroupActions({modelId, group, kind, onDialog}: {
                         {group.hidden ? 'Show in views' : 'Hide from views'}
                     </DropdownMenuItem>
                     {group.path && single && (
-                        <DropdownMenuItem onSelect={() => setCover.mutate({tag_path: group.path!, cover_picture_id: single}, {
-                            onSuccess: () => toast.success(`Cover set for ${groupName(group)}`),
-                            onError: (e) => toast.error('Could not set the cover', {description: apiErrorMessage(e)}),
-                        })}>
+                        <DropdownMenuItem onSelect={() => editMeta(
+                            `Cover set for ${groupName(group)}`, [{tag_path: group.path!, cover_picture_id: single}], {now: true},
+                        )}>
                             <ImageIcon className="mr-2 h-4 w-4"/> Use selected photo as cover
                         </DropdownMenuItem>
                     )}
@@ -388,11 +388,9 @@ function GroupActions({modelId, group, kind, onDialog}: {
                         <DropdownMenuItem key={correction} onSelect={() => updateGroup.mutate(
                             {modelId, groupId: group.id, body: {correction}},
                             {
-                                onSuccess: () => toast.success(label, {
-                                    description: correction === 'detach' || correction === 'reattach'
-                                        ? 'The smart group updates shortly.'
-                                        : 'The smart group updates shortly. Undo it under Place corrections.',
-                                }),
+                                onSuccess: () => notify(correction === 'detach' || correction === 'reattach'
+                                    ? `${label}: the smart group updates shortly`
+                                    : `${label}: the smart group updates shortly. Undo it under Place corrections.`),
                                 onError: (e) => toast.error(apiErrorMessage(e)),
                             },
                         )}>

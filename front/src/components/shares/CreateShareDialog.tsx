@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useState} from 'react'
 import {AlertCircle, Check, Loader2, Plus, Reply, RotateCw, X} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {useQueryClient} from '@tanstack/react-query'
 import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger} from '@/components/ui/dialog'
 import {Button} from '@/components/ui/button'
@@ -224,7 +225,7 @@ export function CreateShareDialog({
         setSubmitting(false)
 
         if (failed === 0 && succeeded > 0) {
-            toast.success(`Share created for ${succeeded} recipient${succeeded !== 1 ? 's' : ''}`)
+            notify(`Share created for ${succeeded} recipient${succeeded !== 1 ? 's' : ''}`)
         } else if (failed > 0) {
             toast.error(`${failed} share${failed !== 1 ? 's' : ''} failed — edit and retry`)
         }

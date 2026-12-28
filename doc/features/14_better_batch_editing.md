@@ -315,13 +315,14 @@ big trash/edit does not double-apply.
   by `/aggregate` with per-section lazy fetch. EXIF rows show the common value or a "Mixed"
   affordance opening the distinct-values / min-max-avg detail; GPS renders the bbox/centroid on
   `MapView`.
-- **Confirmation popups** are mandatory for every batch action and host the dry-run loader/result.
+- **Confirmation popups** host the dry-run loader/result. Mandatory for EXIF and creator edits and for any
+  select-all; a hand-picked trash, restore or tag edit applies at once and can be undone (feature 47).
 
 ---
 
 ## 8. Out of scope
 
-- **Undo of batch operations** — folded into the separate "EXIF edit history" v1.0 item.
+- **Undo of batch EXIF edits** — folded into the separate "EXIF edit history" item (trash and tags: feature 47).
 - **Async bulk-operation jobs** — the deferred-job drain (§5) covers EXIF; other writes are set-based.
   A confirmation threshold + internal chunking guards very large destructive batches; a full bulk-job
   framework is deferred until a real need appears.

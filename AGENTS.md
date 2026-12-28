@@ -134,3 +134,5 @@ What each one is, since that is not derivable from its headings. Use the grep ab
   `incomplete` filter, the admin's scan of older photos, the WebDAV guard.
 - **46_batch_download** — zips of originals built in the browser from presigned URLs: file list + URL endpoints,
   the service worker relay (`download/<key>`), retries and resumes, the missing-files list.
+- **47_undo_and_status_messages** — undo/redo of trash, tags, single-photo edits and tag metadata; status bar
+  messages vs toasts, the history menu, exact tag changes (`POST /tags/changes`).

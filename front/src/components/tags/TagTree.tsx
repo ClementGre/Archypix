@@ -33,10 +33,11 @@ import {
     DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {useBatchEditTags, useTagTree, useWriteTagMeta} from '@/hooks/useTags'
+import {useEditTagMeta, useTagTree, useWriteTagMeta} from '@/hooks/useTags'
 import {EditTagDialog} from '@/components/tags/EditTagDialog'
 import {NewTagDialog} from '@/components/tags/NewTagDialog'
-import {TagDropDialog, type TagDrop, undoAction} from '@/components/tags/TagDropDialog'
+import {TagDropDialog} from '@/components/tags/TagDropDialog'
+import {useTagDrop} from '@/hooks/useTagDrop'
 import {TagShareBadge, useTagShareIndex} from '@/components/tags/TagShareBadge'
 import {CreateShareDialog} from '@/components/shares/CreateShareDialog'
 import {PublicShareDialog} from '@/components/shares/PublicShareDialog'
@@ -46,17 +47,16 @@ import {type GalleryParamsPatch, useGalleryParams} from '@/hooks/useGalleryParam
 import {apiErrorMessage} from '@/api/client'
 import {queryKeys} from '@/lib/constants'
 import {collidingNames, countsFor, display, initialOrderWrites, reorderWrites, type TagNode, TILE_WIDTH, type TrashView} from '@/lib/tagTree'
-import type {TagMeta, TagOrder} from '@/lib/types'
+import type {TagMeta, TagMetaPatch, TagOrder} from '@/lib/types'
 import {SubtagDisplayChoices, SubtagDisplaySubmenu} from '@/components/tags/SubtagDisplayMenu'
 import {ShapedCover} from '@/components/photos/CoverThumb'
 import {flushTagMetaFor} from '@/lib/tagMetaQueue'
-import {areSiblings, useTagDragStore} from '@/stores/tagDrag'
+import {useTagDragStore} from '@/stores/tagDrag'
 import {useDownloadStore} from '@/stores/download'
 import {selectionDownload} from '@/api/pictures'
 import {useSensitiveFilterOf} from '@/hooks/useSensitive'
 import {cn, TagPath} from '@/lib/utils'
 import {useExpanded, useTreeExpansion} from '@/stores/treeExpansion'
-import {toast} from 'sonner'
 
 /** Membership of a tag in the current compound filter. */
 interface TagState {
@@ -464,17 +464,18 @@ export function TagTree() {
     const queryClient = useQueryClient()
     const write = useWriteTagMeta()
     const shareIndex = useTagShareIndex()
-    const edit = useBatchEditTags()
-    const drag = useTagDragStore()
+    const editMeta = useEditTagMeta()
+    const {drop, closeDrop, onDrop} = useTagDrop()
 
     const [editTarget, setEditTarget] = useState<string | null>(null)
     const [newTagParent, setNewTagParent] = useState<string | null | undefined>(undefined)
     const [reorderUnder, setReorderUnder] = useState<string | null>(null)
     const [shareTag, setShareTag] = useState<string | null>(null)
     const [publicShareTag, setPublicShareTag] = useState<string | null>(null)
-    const [drop, setDrop] = useState<TagDrop | null>(null)
 
     const nameOf = (path: string) => display(path, names)
+    const sorted = (key: string, how: string, meta: Partial<TagMeta>, more: TagMetaPatch[] = []) =>
+        editMeta(`${key ? `Subtags of ${nameOf(key)}` : 'Tags'} sorted ${how}`, [{...meta, tag_path: key}, ...more])
 
     /** The sibling set under a parent path; `''` is the root level. */
     const childrenOf = (parent: string): TagNode[] => {
@@ -584,12 +585,13 @@ export function TagTree() {
             // Most pictures first is the natural read of a count; leaving it goes back to ascending.
             const flip = order === prev ? {} : order === 'count' ? {children_order_desc: true}
                 : prev === 'count' ? {children_order_desc: false} : {}
-            write({tag_path: key, children_order: order, ...flip})
+            const by = ORDERS.find((o) => o.value === order)!.label.toLowerCase()
+            sorted(key, order === 'manual' ? 'manually' : `by ${by}`, {children_order: order, ...flip})
             if (order !== 'manual' && reorderUnder === key) setReorderUnder(null)
         },
         setOrderDesc: (path, desc) => {
             const key = path ?? ''
-            write({tag_path: key, children_order_desc: desc})
+            sorted(key, desc ? 'in descending order' : 'in ascending order', {children_order_desc: desc})
             // Dragging along a list that just reversed would move rows the wrong way.
             if (reorderUnder === key) setReorderUnder(null)
         },
@@ -601,13 +603,11 @@ export function TagTree() {
             const meta = metaByPath.get(key)
             const order = meta?.children_order ?? 'manual'
             const desc = meta?.children_order_desc ?? false
-            if (order !== 'manual' || desc) {
-                write({tag_path: key, children_order: 'manual', children_order_desc: false})
-                toast.info('Subtags now sort manually')
-            }
             // Start from an explicitly numbered list, or the first move down is a no-op — an unset
             // `sort_index` sorts last, so the one row that gains an index jumps to the front.
-            for (const w of initialOrderWrites(childrenOf(key), desc)) write(w)
+            const numbered = initialOrderWrites(childrenOf(key), desc)
+            if (order === 'manual' && !desc) numbered.forEach((w) => write(w))
+            else sorted(key, 'manually', {children_order: 'manual', children_order_desc: false}, numbered)
             setReorderUnder(key)
         },
         share: (path) => setShareTag(path),
@@ -615,33 +615,9 @@ export function TagTree() {
         move: (siblings, index, delta) => {
             const to = index + delta
             if (to < 0 || to >= siblings.length) return
-            for (const w of reorderWrites(siblings, index, to)) write(w)
+            editMeta(`${siblings[index].name} moved ${delta < 0 ? 'up' : 'down'}`, reorderWrites(siblings, index, to))
         },
-        drop: (target) => {
-            if (!drag.selection) return
-            const payload: TagDrop = {
-                selection: drag.selection,
-                count: drag.count,
-                sourceTag: drag.sourceTag,
-                targetTag: target.path,
-                targetName: target.name,
-                sourceName: drag.sourceTag ? nameOf(drag.sourceTag) : null,
-            }
-            drag.end()
-            // A single photo onto a non-sibling tag is assigned silently; everything else confirms.
-            const silent =
-                payload.count === 1 &&
-                !(payload.sourceTag && areSiblings(payload.sourceTag, payload.targetTag))
-            if (!silent) return setDrop(payload)
-            edit.mutate(
-                {selection: payload.selection, add_tags: [payload.targetTag]},
-                {
-                    onSuccess: () =>
-                        toast.success(`Added to ${payload.targetName}`, undoAction(payload, null, edit)),
-                    onError: (e) => toast.error(apiErrorMessage(e)),
-                },
-            )
-        },
+        drop: onDrop,
     }
 
     const rootCollisions = useMemo(() => collidingNames(tree), [tree])
@@ -752,7 +728,7 @@ export function TagTree() {
                 />
             )}
 
-            <TagDropDialog drop={drop} onClose={() => setDrop(null)}/>
+            <TagDropDialog drop={drop} onClose={closeDrop}/>
 
             {/* Share a tag straight from its row menu — pre-fills the create-share tag. */}
             <CreateShareDialog

@@ -3,6 +3,7 @@ import {Link, useLocation, useSearchParams} from 'react-router-dom'
 import {useQuery} from '@tanstack/react-query'
 import {Copy, Download, ImageIcon, Loader2, LogIn} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import type {PublicPictureDetail} from '@/api/publicShares'
 import {downloadPublicOriginal, getPublicPictureDetail, getPublicPictureUrl, publicAggregate} from '@/api/publicShares'
 import {apiErrorMessage} from '@/api/client'
@@ -15,6 +16,7 @@ import {Button} from '@/components/ui/button'
 import {displayDimensions, OrientedContainImage} from '@/components/photos/OrientedImage'
 import {FileTypeIcon} from '@/components/photos/FileTypeIcon'
 import {PlayBadge} from '@/components/photos/PlayBadge'
+import {DownloadSelectionButton} from '@/components/photos/batch/DownloadSelectionButton'
 import {Section} from '@/components/photos/detail/Section'
 import {RevealToggle, SensitiveBadge, VeilFill} from '@/components/photos/SensitiveVeil'
 import {useVeil} from '@/hooks/useSensitive'
@@ -93,7 +95,7 @@ function SingleDetail({id}: { id: string }) {
         setBusy(true)
         try {
             await convert.saveCopy(id)
-            toast.success('Saved a copy to your library.')
+            notify('Saved a copy to your library')
         } catch (e) {
             toast.error(apiErrorMessage(e))
         } finally {
@@ -281,7 +283,10 @@ function BatchDetail({ids}: { ids: string[] }) {
 
     return (
         <div className="p-3 text-sm">
-            <div className="px-1 pb-2 font-medium">{ids.length} photos selected</div>
+            <div className="flex items-center px-1 pb-2 font-medium">
+                {ids.length} photos selected
+                <DownloadSelectionButton/>
+            </div>
             {aggQ.isPending ? (
                 <PanelLoader/>
             ) : aggQ.isError || !aggQ.data ? (

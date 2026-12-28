@@ -1,5 +1,5 @@
 import {type ReactNode, useMemo, useRef, useState} from 'react'
-import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Info, Loader2, RotateCcw, Save} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Badge} from '@/components/ui/badge'
@@ -14,7 +14,7 @@ import {BatchConfirmDialog} from './BatchConfirmDialog'
 import {batchEditExif} from '@/api/pictures'
 import {useBatchMutations} from '@/hooks/useBatch'
 import {formatAccuracy} from '@/lib/gpsInterpolation'
-import {cn, formatBytes} from '@/lib/utils'
+import {cn, formatBytes, photoCount} from '@/lib/utils'
 import type {BatchDryRun, BatchExifMode, ExifField, ExifOverrides, FieldAggregate, PictureSelection} from '@/lib/types'
 
 // ── value formatting ──────────────────────────────────────────────────────────
@@ -360,7 +360,7 @@ export function BatchExifSection({exif, total, selection, hasReceived, open, onO
             {selection, set, empty, mode},
             {
                 onSuccess: (res) => {
-                    if ('affected' in res) toast.success(`Edited EXIF on ${res.affected} ${res.affected === 1 ? 'photo' : 'photos'}`)
+                    if ('affected' in res) notify(`Details changed on ${photoCount(res.affected)}`)
                     resetAll()
                 },
             },

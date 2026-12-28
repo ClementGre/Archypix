@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react'
 import {ChevronRight, Plus, RotateCcw} from 'lucide-react'
-import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {
     Dialog,
     DialogContent,
@@ -80,7 +80,7 @@ export function NewTagDialog({
     const submit = () => {
         if (invalid) return
         write(draftToPatch(path, draft), {now: draft.sensitive})
-        toast.success(`Created ${TagPath.toDisplay(path)}`)
+        notify(`Created ${TagPath.toDisplay(path)}`)
         onCreated?.(path)
         onOpenChange(false)
     }

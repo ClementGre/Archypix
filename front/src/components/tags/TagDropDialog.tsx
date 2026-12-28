@@ -1,5 +1,4 @@
 import {useEffect, useState} from 'react'
-import {toast} from 'sonner'
 import {
     AlertDialog,
     AlertDialogAction,
@@ -12,8 +11,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import {Button} from '@/components/ui/button'
 import {batchEditTags} from '@/api/tags'
-import {useBatchEditTags} from '@/hooks/useTags'
-import {apiErrorMessage} from '@/api/client'
+import {useEditTags} from '@/hooks/useTags'
 import {areSiblings} from '@/stores/tagDrag'
 import type {BatchDryRun, PictureSelection} from '@/lib/types'
 
@@ -29,12 +27,11 @@ export interface TagDrop {
 }
 
 /**
- * The drop confirmation (feature 34 §9). A single photo onto a non-sibling tag is assigned
- * silently by the caller; everything else lands here, with real figures from
- * `batchEditTags({dry_run: true})` rather than a raw count.
+ * The drop confirmation (feature 34 §9), for a select-all or a drop on a sibling tag (`useTagDrop`),
+ * with real figures from `batchEditTags({dry_run: true})` rather than a raw count.
  */
 export function TagDropDialog({drop, onClose}: { drop: TagDrop | null; onClose: () => void }) {
-    const edit = useBatchEditTags()
+    const edit = useEditTags()
     const [dry, setDry] = useState<BatchDryRun | null>(null)
 
     useEffect(() => {
@@ -54,13 +51,7 @@ export function TagDropDialog({drop, onClose}: { drop: TagDrop | null; onClose: 
 
     const apply = (alsoRemoveSource: boolean) => {
         const remove = alsoRemoveSource && drop.sourceTag ? [drop.sourceTag] : []
-        edit.mutate(
-            {selection: drop.selection, add_tags: [drop.targetTag], remove_tags: remove},
-            {
-                onSuccess: () => toast.success(`Added to ${drop.targetName}`, undoAction(drop, dry, edit)),
-                onError: (e) => toast.error(apiErrorMessage(e)),
-            },
-        )
+        edit.mutate({selection: drop.selection, add_tags: [drop.targetTag], remove_tags: remove})
         onClose()
     }
 
@@ -98,29 +89,4 @@ export function TagDropDialog({drop, onClose}: { drop: TagDrop | null; onClose: 
             </AlertDialogContent>
         </AlertDialog>
     )
-}
-
-/**
- * Undo is scoped to the pictures that actually **gained** the tag (§9) — stripping it from ones
- * that already carried it would be destructive. The dry run reports how many gained it, not which,
- * so the undo is offered only when every selected picture gained it; otherwise the toast says what
- * happened and leaves the removal to the batch panel.
- */
-export function undoAction(
-    drop: TagDrop,
-    dry: BatchDryRun | null,
-    edit: ReturnType<typeof useBatchEditTags>,
-) {
-    const added = dry?.added
-    const total = dry?.affected ?? drop.count
-    if (added != null && added < total) {
-        return {description: `${added} of ${total} gained the tag; the rest already had it.`}
-    }
-    return {
-        action: {
-            label: 'Undo',
-            onClick: () =>
-                edit.mutate({selection: drop.selection, remove_tags: [drop.targetTag]}),
-        },
-    }
 }

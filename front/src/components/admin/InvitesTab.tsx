@@ -1,5 +1,6 @@
 import {Network, Ticket, UserCircle} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {InvitesManager} from '@/components/admin/InvitesManager'
 import {AppLink} from '@/components/common/AppLink'
 import {Button} from '@/components/ui/button'
@@ -80,7 +81,7 @@ function LocalInvites() {
                 onRevoke={async (code) => {
                     try {
                         await revoke.mutateAsync(code)
-                        toast.success('Invite revoked')
+                        notify('Invite revoked')
                     } catch (e) {
                         toast.error('Could not revoke invite', {description: apiErrorMessage(e)})
                     }

@@ -6,20 +6,20 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {Section} from '@/components/photos/detail/Section'
 import {TagPicker} from '@/components/tags/TagPicker'
 import {BatchConfirmDialog} from './BatchConfirmDialog'
-import {BatchTrashDialog} from './BatchTrashDialog'
+import {BatchTrashDialog, type TrashAction} from './BatchTrashDialog'
+import {DownloadSelectionButton} from './DownloadSelectionButton'
 import {BatchExifSection, BatchMetadataSection} from './BatchExifSection'
 import {BatchCreatorControl} from './BatchCreatorControl'
 import {FixBulkSection} from '@/components/photos/fix/FixBulkSection'
-import {batchRestore} from '@/api/pictures'
 import {batchEditTags} from '@/api/tags'
 import {useAggregate} from '@/hooks/useAggregate'
-import {useBatchMutations} from '@/hooks/useBatch'
+import {useTrashMutations} from '@/hooks/usePictureEdit'
 import {toApiSelection, useSelectionStore} from '@/stores/selection'
 import {useUIStore} from '@/stores/ui'
 import {usePersistentBool} from '@/hooks/usePersistentBool'
 import {cn, formatBytes, TagPath} from '@/lib/utils'
 import {SOURCE_COLOR, SOURCE_LABEL} from '@/lib/tagSources'
-import {useTagNames} from '@/hooks/useTags'
+import {useEditTags, useTagNames} from '@/hooks/useTags'
 import {displayPath, type TagNames} from '@/lib/tagTree'
 import type {AggregateSection, TagAggregate} from '@/lib/types'
 
@@ -47,7 +47,7 @@ function TagProvenanceRow({tag, names, total, selection, onRemove}: {
                         {!onAll && <span className="shrink-0 text-[10px] tabular-nums">{tag.count}/{total}</span>}
                         {removable && (
                             <button
-                                onClick={() => setOpen(true)}
+                                onClick={() => (selection.query ? setOpen(true) : onRemove())}
                                 aria-label={`Remove ${tag.path}`}
                                 className="-mr-0.5 ml-0.5 shrink-0 rounded p-0.5 hover:bg-foreground/20"
                             >
@@ -100,7 +100,12 @@ export function MultiSelectionPanel() {
 
     const selection = useMemo(() => toApiSelection({query, includeIds, excludeIds}), [query, includeIds, excludeIds])
 
-    const {restore, tags: tagsMutation} = useBatchMutations()
+    // Photos picked by hand are changed at once; a select-all reaches ones not on screen, so it asks (feature 47 §6).
+    const editTags = useEditTags()
+    const trashing = useTrashMutations()
+    const [confirming, setConfirming] = useState<TrashAction | null>(null)
+    const trashOrRestore = (action: TrashAction) =>
+        query ? setConfirming(action) : trashing[action].mutate(selection, {onSuccess: clear})
 
     // Per-section laziness (§4): only request `tags`/`exif` when their panel is open. The Info and
     // EXIF sections both read the `exif` aggregate.
@@ -128,6 +133,9 @@ export function MultiSelectionPanel() {
 
     const total = agg?.count ?? 0
     const trashedCount = agg?.trashed_count ?? 0
+    const liveCount = total - trashedCount
+    // Two buttons run out of room sooner than one.
+    const actionLabel = liveCount > 0 && trashedCount > 0 ? '@max-[22rem]:sr-only' : '@max-[12rem]:sr-only'
     const inFlight = (agg?.exif_sync.pending ?? 0) + (agg?.exif_sync.pending_job_creation ?? 0)
     const writeFailed = agg?.exif_sync.write_failed ?? 0
     // Feature 33 §11: the old single `unsupported` bucket splits, and `extracting` is now visible.
@@ -156,36 +164,24 @@ export function MultiSelectionPanel() {
                 </Button>
             </div>
 
-            {/* Batch trash / restore — same line (wrap if tight). Disabled when nothing would change. */}
-            <div className="flex flex-wrap gap-2 pb-2">
-                <BatchTrashDialog
-                    selection={selection}
-                    trigger={
-                        <Button
-                            variant="outline"
-                            className="min-w-[8rem] flex-1 justify-center gap-2 text-destructive"
-                            disabled={total - trashedCount === 0}
-                        >
-                            <Trash2 className="h-4 w-4"/> Trash
+            {/* Trash / Restore only show when they would change something; just icon + count when narrow. */}
+            <div className="@container pb-2">
+                <div className="flex flex-wrap gap-2">
+                    {liveCount > 0 && (
+                        <Button variant="outline" className="flex-1 gap-1.5 px-2 text-destructive" title="Trash"
+                                disabled={trashing.trash.isPending} onClick={() => trashOrRestore('trash')}>
+                            <Trash2 className="h-4 w-4"/> <span className={actionLabel}>Trash</span> <span className="tabular-nums">({liveCount})</span>
                         </Button>
-                    }
-                />
-                <BatchConfirmDialog
-                    trigger={
-                        <Button
-                            variant="outline"
-                            className="min-w-[8rem] flex-1 justify-center gap-2"
-                            disabled={restore.isPending || trashedCount === 0}
-                        >
-                            <ArchiveRestore className="h-4 w-4"/> Restore
+                    )}
+                    {trashedCount > 0 && (
+                        <Button variant="outline" className="flex-1 gap-1.5 px-2" title="Restore"
+                                disabled={trashing.restore.isPending} onClick={() => trashOrRestore('restore')}>
+                            <ArchiveRestore className="h-4 w-4"/> <span className={actionLabel}>Restore</span> <span className="tabular-nums">({trashedCount})</span>
                         </Button>
-                    }
-                    title="Restore selection?"
-                    description="Clears the trash flag on every selected photo that is currently trashed."
-                    confirmLabel="Restore"
-                    dryRun={() => batchRestore(selection, true)}
-                    onConfirm={() => restore.mutate(selection, {onSuccess: clear})}
-                />
+                    )}
+                    <BatchTrashDialog selection={selection} action={confirming} onClose={() => setConfirming(null)}/>
+                    <DownloadSelectionButton/>
+                </div>
             </div>
 
             {/* Summary */}
@@ -254,7 +250,7 @@ export function MultiSelectionPanel() {
                     <TagPicker
                         open={tagging}
                         onOpenChange={setTagging}
-                        onSelect={(wire) => setPendingAdd(wire)}
+                        onSelect={(wire) => (query ? setPendingAdd(wire) : editTags.mutate({selection, add_tags: [wire]}))}
                         trigger={
                             <Button variant="ghost" size="icon" className="h-7 w-7" title="Add tag to all">
                                 <Plus className="h-3.5 w-3.5"/>
@@ -278,7 +274,7 @@ export function MultiSelectionPanel() {
                                     names={names}
                                     total={total}
                                     selection={selection}
-                                    onRemove={() => tagsMutation.mutate({selection, remove_tags: [t.path]})}
+                                    onRemove={() => editTags.mutate({selection, remove_tags: [t.path]})}
                                 />
                             ))}
                     </div>
@@ -307,7 +303,7 @@ export function MultiSelectionPanel() {
                         </span>
                     )}
                     onConfirm={() => {
-                        tagsMutation.mutate({selection, add_tags: [pendingAdd]})
+                        editTags.mutate({selection, add_tags: [pendingAdd]})
                         setPendingAdd(null)
                     }}
                 />

@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {HardDrive, Info, Loader2, MoreHorizontal, Plus, RefreshCw, Shield, ShieldOff, Trash2, User,} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
 import {z} from 'zod'
@@ -55,7 +56,7 @@ function CreateUserDialog() {
     const onSubmit = async (values: CreateForm) => {
         try {
             await create.mutateAsync(values)
-            toast.success(`User @${values.username} created`)
+            notify(`User @${values.username} created`)
             reset()
             setOpen(false)
         } catch (e) {
@@ -157,7 +158,7 @@ function EditUserDialog({user, children}: { user: AdminUserResponse; children: R
                     ...(values.password && {password: values.password}),
                 },
             })
-            toast.success('User updated')
+            notify('User updated')
             setOpen(false)
         } catch (e) {
             toast.error('Failed to update user', {description: apiErrorMessage(e)})
@@ -455,7 +456,7 @@ function UserActionsMenu({user}: { user: AdminUserResponse }) {
     const toggleAdmin = async () => {
         try {
             await update.mutateAsync({id: user.id, body: {is_admin: !user.is_admin}})
-            toast.success(user.is_admin ? 'Admin role removed' : 'Admin role granted')
+            notify(user.is_admin ? 'Admin role removed' : 'Admin role granted')
         } catch (e) {
             toast.error('Failed to update role', {description: apiErrorMessage(e)})
         }
@@ -464,7 +465,7 @@ function UserActionsMenu({user}: { user: AdminUserResponse }) {
     const handleWake = async () => {
         try {
             await wake.mutateAsync(user.id)
-            toast.success('Pipeline woken')
+            notify('Pipeline woken')
         } catch (e) {
             toast.error('Failed to wake pipeline', {description: apiErrorMessage(e)})
         }
@@ -473,7 +474,7 @@ function UserActionsMenu({user}: { user: AdminUserResponse }) {
     const handleDelete = async () => {
         try {
             await remove.mutateAsync(user.id)
-            toast.success(`@${user.username} deleted`)
+            notify(`@${user.username} deleted`)
         } catch (e) {
             toast.error('Failed to delete user', {description: apiErrorMessage(e)})
         }

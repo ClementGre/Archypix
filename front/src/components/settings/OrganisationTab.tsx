@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {ScanFace, Sparkles} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {useQueryClient} from '@tanstack/react-query'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
@@ -47,7 +48,7 @@ function FacesSection() {
                 if (!faces_enabled) qc.removeQueries({queryKey: ['grouping']})
                 void qc.invalidateQueries({queryKey: ['tagging']})
                 invalidatePicturesAndTags(qc)
-                toast.success(faces_enabled ? 'Face recognition is on' : 'Face recognition is off')
+                notify(faces_enabled ? 'Face recognition is on' : 'Face recognition is off')
             },
             onError: (e) => toast.error('Could not change face recognition', {description: apiErrorMessage(e)}),
         })
@@ -90,7 +91,7 @@ function StarterSection() {
     const edit = useEditStarter()
     const add = (id: StarterPiece) =>
         edit.mutate({add: [id]}, {
-            onSuccess: () => toast.success(`${PIECES[id].label} added`),
+            onSuccess: () => notify(`${PIECES[id].label} added`),
             onError: (e) => toast.error(apiErrorMessage(e)),
         })
     return (

@@ -382,7 +382,7 @@ async fn batch_tags_apply_and_dry_run(db: PgPool) {
     )
     .await
     .unwrap();
-    assert!(matches!(outcome, TagBatchOutcome::Applied { affected: 2 }));
+    assert!(matches!(outcome, TagBatchOutcome::Applied { affected: 2, .. }));
     assert!(
         TagRepository::list_for_picture(&db, user, p1)
             .await
@@ -412,6 +412,67 @@ async fn batch_tags_remove_only_affects_manual(db: PgPool) {
     }
 }
 
+/// Undo removes the tag from the pictures that gained it only, and brings back what the edit
+/// dropped; the redo is the undo of the undo (feature 47 §5).
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn tag_changes_undo_and_redo_exactly(db: PgPool) {
+    let waker = RoutineHandle::<Uuid>::disconnected();
+    let cache = common::InMemoryCache::new();
+    let user = common::seed_user(&db, "alice", "pass").await;
+    let parent = common::seed_picture_with_tag(&db, user, "Trip").await;
+    let had_it = common::seed_picture_with_tag(&db, user, "Trip.Rome").await;
+    let bare = common::seed_picture(&db, user).await;
+    let all = [parent, had_it, bare];
+    let sel = ResolvedSelection::explicit(all.to_vec());
+    let paths = async || {
+        let mut out = vec![];
+        for id in all {
+            let tags = TagRepository::list_for_picture(&db, user, id).await.unwrap();
+            let mut tags: Vec<String> = tags.into_iter().map(|t| t.tag_path).collect();
+            tags.sort();
+            out.push(tags.join(","));
+        }
+        out
+    };
+    let edit = async |add: &[String], remove: &[String], dry: bool| {
+        tags::batch_edit_tags(&db, &cache, &waker, user, &sel, add, remove, dry).await.unwrap()
+    };
+    let undo = async |c: tags::TagChanges| {
+        let inverse = tags::TagChanges { added: c.removed, removed: c.added };
+        tags::apply_changes(&db, &cache, &waker, user, &inverse).await.unwrap()
+    };
+
+    let rome = ["Trip.Rome".to_string()];
+    let TagBatchOutcome::DryRun(dry) = edit(&rome, &[], true).await else { panic!() };
+    assert_eq!((dry.affected, dry.added), (3, Some(2)), "one already had it");
+
+    let before = paths().await;
+    let TagBatchOutcome::Applied { changes, .. } = edit(&rome, &[], false).await else { panic!() };
+    let undone = undo(changes).await;
+    assert_eq!(paths().await, before);
+    let redone = undo(undone).await;
+    assert_eq!(paths().await, ["Trip.Rome", "Trip.Rome", "Trip.Rome"]);
+    undo(redone).await;
+    assert_eq!(paths().await, before);
+
+    // Removing a tag takes its subtags along; the undo brings each back where it was.
+    let trip = ["Trip".to_string()];
+    let TagBatchOutcome::Applied { changes, .. } = edit(&[], &trip, false).await else { panic!() };
+    assert_eq!(paths().await, ["", "", ""]);
+    undo(changes).await;
+    assert_eq!(paths().await, before);
+
+    // Someone else's pictures are out of reach.
+    let bob = common::seed_user(&db, "bob", "pass").await;
+    let theirs = tags::TagChanges {
+        added: vec![tags::TagPictures { tag: "Mine".into(), picture_ids: vec![bare] }],
+        removed: vec![tags::TagPictures { tag: "Trip".into(), picture_ids: vec![parent] }],
+    };
+    let none = tags::apply_changes(&db, &cache, &waker, bob, &theirs).await.unwrap();
+    assert_eq!(none, tags::TagChanges::default());
+    assert_eq!(paths().await, before);
+}
+
 // ── Batch trash / restore ─────────────────────────────────────────────────────
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -422,11 +483,13 @@ async fn batch_trash_then_restore(db: PgPool) {
     let p1 = common::seed_picture(&db, user).await;
     let p2 = common::seed_picture(&db, user).await;
     let sel = ResolvedSelection::explicit(vec![p1, p2]);
+    PictureRepository::set_deleted(&db, user, p2, true).await.unwrap();
 
+    // Only what moves is reported: an undo must not restore what was in the trash before.
     let out = pictures::batch_set_trashed_selection(&db, &common::InMemoryCache::new(), &waker, user, &sel, true, false)
         .await
         .unwrap();
-    assert!(matches!(out, TrashBatchOutcome::Applied { affected: 2 }));
+    assert!(matches!(out, TrashBatchOutcome::Applied { picture_ids } if picture_ids == [p1]));
     let pic = PictureRepository::find_by_id(&db, p1)
         .await
         .unwrap()
@@ -437,7 +500,7 @@ async fn batch_trash_then_restore(db: PgPool) {
     let out = pictures::batch_set_trashed_selection(&db, &common::InMemoryCache::new(), &waker, user, &sel, false, false)
         .await
         .unwrap();
-    assert!(matches!(out, TrashBatchOutcome::Applied { affected: 2 }));
+    assert!(matches!(out, TrashBatchOutcome::Applied { picture_ids } if picture_ids.len() == 2));
     let pic = PictureRepository::find_by_id(&db, p1)
         .await
         .unwrap()

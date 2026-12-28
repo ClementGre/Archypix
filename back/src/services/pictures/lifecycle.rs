@@ -93,10 +93,10 @@ pub async fn restore_picture(
     set_trashed(db, cache, waker, user_id, picture_id, false).await
 }
 
-/// Result of a batch trash/restore: the dry-run count, or the applied count.
+/// Result of a batch trash/restore: the dry-run count, or the pictures that changed state.
 pub enum TrashBatchOutcome {
     DryRun(crate::services::aggregate::DryRun),
-    Applied { affected: i64 },
+    Applied { picture_ids: Vec<Uuid> },
 }
 
 /// Batch soft-delete / restore over a [`ResolvedSelection`] (feature 14 §6) — a single set-based
@@ -113,7 +113,8 @@ pub async fn batch_set_trashed_selection(
     dry_run: bool,
 ) -> Result<TrashBatchOutcome, AppError> {
     if dry_run {
-        let affected = PictureRepository::count_selection(db, user_id, sel).await?;
+        let affected =
+            PictureRepository::count_trashed_in_selection(db, user_id, sel, !deleted).await?;
         return Ok(TrashBatchOutcome::DryRun(
             crate::services::aggregate::DryRun {
                 affected,
@@ -125,22 +126,20 @@ pub async fn batch_set_trashed_selection(
         .begin()
         .await
         .map_err(|e| AppError::InternalServerError(e.to_string()))?;
-    let affected =
+    let picture_ids =
         PictureRepository::batch_set_trashed_selection(&mut *tx, user_id, sel, deleted).await?;
     if deleted {
         // Reject the touched groups; the reconcile picks each representative (feature 11 §5.3).
         DedupRepository::boomerang_dedupe_in_manual_groups(&mut *tx, user_id).await?;
     } else {
-        // Restore lifts the rejection (boomerang → content_dedupe), before the reconcile runs.
-        DedupRepository::dedupe_boomerang_in_live_groups(&mut *tx, user_id).await?;
+        // Before the reconcile runs, or it would trash the restored rows again.
+        DedupRepository::lift_rejection(&mut *tx, user_id, &picture_ids).await?;
     }
     tx.commit().await.map_err(map_sqlx_error)?;
     // The trashed half of the tag tree is a separate set of counts and dates (feature 34 §4).
     crate::services::tag_metadata::bust_cache(cache, user_id).await;
     waker.trigger(user_id);
-    Ok(TrashBatchOutcome::Applied {
-        affected: affected as i64,
-    })
+    Ok(TrashBatchOutcome::Applied { picture_ids })
 }
 
 #[tracing::instrument(skip(db, cache, waker), fields(user_id = %user_id, picture_id = %picture_id, deleted))]
@@ -162,11 +161,11 @@ async fn set_trashed(
         return Err(AppError::NotFound);
     }
     // Content-dedup rejection lifecycle (feature 11 §5.3): delete rejects the whole group (priority
-    // copy → manual representative, rest → boomerang); restore lifts it (boomerangs → content_dedupe).
+    // copy → manual representative, rest → boomerang); restore lifts it (all → content_dedupe).
     if deleted {
         DedupRepository::reject_content_group(&mut *tx, user_id, picture_id).await?;
     } else {
-        DedupRepository::dedupe_boomerang_siblings(&mut *tx, user_id, picture_id).await?;
+        DedupRepository::lift_rejection(&mut *tx, user_id, &[picture_id]).await?;
     }
     // Re-dirty so the announcement reconcile re-delivers the lifecycle change (owned) and tagging
     // re-evaluates; harmless for received rows.

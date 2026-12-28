@@ -85,7 +85,7 @@ export function GpsFixPanel({target, allowExifEdit}: { target: PictureDetail; al
     const owned = target.owner_username == null
     const refActive = useFixReference((s) => s.active && s.field === 'gps')
     const {begin, exit} = useReferencePhase()
-    const {applyOne, invalidate} = useFixApply()
+    const {applyTo} = useFixApply()
     const setAnchorIds = useFixHighlight((s) => s.setAnchorIds)
     const queueLand = useSelectionStore((s) => s.queueLand)
 
@@ -160,14 +160,11 @@ export function GpsFixPanel({target, allowExifEdit}: { target: PictureDetail; al
         if (!hasValue) return
         setSaving(true)
         try {
-            await applyOne(
-                target.id,
-                owned,
+            await applyTo(
+                target,
                 {gps_lat: draft.lat!, gps_lng: draft.lng!, gps_alt: draft.alt, gps_accuracy_m: accuracy},
                 receivedMode,
             )
-            invalidate()
-            toast.success('Location applied')
             finish(advance)
         } catch (e) {
             toast.error('Could not apply location', {description: apiErrorMessage(e)})

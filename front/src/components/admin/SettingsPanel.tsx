@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {Check, ChevronDown, ChevronRight, Lock, RotateCcw, X} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {NumberInput} from '@/components/ui/number-input'
@@ -100,7 +101,7 @@ function FieldRow({field, onPatch, onReset}: {
         setBusy(true)
         try {
             await onPatch(field.key, value)
-            toast.success(`${field.key} saved`)
+            notify(`${field.key} saved`)
         } catch (e) {
             toast.error('Could not save setting', {description: apiErrorMessage(e)})
             setDraft(serverText)
@@ -113,7 +114,7 @@ function FieldRow({field, onPatch, onReset}: {
         setBusy(true)
         try {
             await onReset(field.key)
-            toast.success(`${field.key} reset to default`)
+            notify(`${field.key} reset to default`)
         } catch (e) {
             toast.error('Could not reset setting', {description: apiErrorMessage(e)})
         } finally {

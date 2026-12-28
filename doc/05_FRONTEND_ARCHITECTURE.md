@@ -167,6 +167,7 @@ session exists.
 
 | `unsavedChanges.ts` | the editors' unsaved-changes guard (feature 39 review): `owner` (`hierarchy:<id>` / `service:<id>`), `save`, `pending` + `register`/`guard`/`settle`. An editor registers through `useRegisterUnsaved(owner, dirty, save)` (which also warns on tab close and binds ⌘/Ctrl+S); a navigation that would close it calls `guard(go)`, held until `UnsavedChangesDialog` (mounted in `AppShell`) gets Save / Discard / Cancel. | none (session only) |
 | `treeExpansion.ts` | open rows per sidebar tree (`tags`, `hierarchy:<id>`) + `toggle`/`expand`; `useExpanded(tree)`. Survives leaving the gallery and coming back. | `sessionStorage` `archypix_tree_expansion` |
+| `history.ts` | the status messages and their undo steps (feature 47): `entries` + `notify(text, step?)`, `undoLast`/`redoLast`/`travelTo`; cleared on logout. | none (session only) |
 | `tour.ts` | the guided tour's `step` (feature 41 §3.2) + `start`/`go`/`stop`; `components/onboarding/Tour` renders it. | none (session only) |
 
 `hooks/usePersistentBool.ts` persists individual booleans (used for foldable detail-section collapse under `archypix_ui_section_<id>`).
@@ -218,8 +219,8 @@ One file per domain under `src/api/` (typed axios wrappers using `apiClient`), w
 | Domain        | `api/*`                                                                                                                                                                                                                                                                                                                                                                                  | `hooks/*`                                                                                                                                                                                                                                                                                |
 |---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | auth          | `auth.ts` — `login, logout, register, fetchMe`                                                                                                                                                                                                                                                                                                                                           | (imperative; not query-backed)                                                                                                                                                                                                                                                           |
-| pictures      | `pictures.ts` — `listPictures, getPicture, getPictureUrl, editPicture, overrideExif, setCreator, trashPicture, restorePicture, getJob, beginUploadBatch, completeUpload`; **batch (feature 14)** `aggregatePictures, batchEditExif, batchTrash, batchRestore` (all over a `PictureSelection`, `dry_run`-aware)                                                                           | `usePictures` (infinite, `thumbnail:'medium'`, page 50), `usePictureEdit.{useEditExif, useOverrideExif, useSetCreator, useTrashMutations}`; `useAggregate(selection, sections)` (debounced, lazy sections) + `useSelectionCount`; `useBatch.useBatchMutations` (trash/restore/tags/exif) |
-| tags          | `tags.ts` — `listAllTags, listPictureTags, listPictureTagsWithSources, batchEditTags` (selection + `dry_run`-aware)                                                                                                                                                                                                                                                                      | `useTags` — `useAllTags, usePictureTags, useBatchEditTags`                                                                                                                                                                                                                               |
+| pictures      | `pictures.ts` — `listPictures, getPicture, getPictureUrl, editPicture, overrideExif, setCreator, restorePicture, getJob, beginUploadBatch, completeUpload`; **batch (feature 14)** `aggregatePictures, batchEditExif, batchTrash, batchRestore` (all over a `PictureSelection`, `dry_run`-aware)                                                                           | `usePictures` (infinite, `thumbnail:'medium'`, page 50), `usePictureEdit.{useEditExif, useOverrideExif, useSetCreator, useTrashMutations}`; `useAggregate(selection, sections)` (debounced, lazy sections) + `useSelectionCount`; `useBatch.useBatchMutations` (exif/creator) |
+| tags          | `tags.ts` — `listAllTags, listPictureTags, listPictureTagsWithSources, batchEditTags` (selection + `dry_run`-aware), `applyTagChanges`                                                                                                                                                                                                                                                                      | `useTags` — `useAllTags, usePictureTags, useEditTags, useEditTagMeta`                                                                                                                                                                                                                               |
 | shares        | `shares.ts` — `list/accept/reject/revoke/createOutgoing`                                                                                                                                                                                                                                                                                                                                 | `useShares` — `useIncomingShares, useOutgoingShares, useShareMutations`; `useShareMappings`                                                                                                                                                                                              |
 | public shares | `publicShares.ts` (feature 27) — public (no-auth) `resolvePublicBackend/getPublicMeta/unlockPublicShare/listPublicPictures/getPublicPictureUrl/getPublicPictureDetail/publicAggregate/publicUploadBatch/publicCompleteUpload` (own axios instance, no interceptors) + authed `saveCopyFromPublic/subscribeToPublic` + owner `list/create/update/revoke/trashContributions` (`apiClient`) | `usePublicShares` (owner: `usePublicShares/usePublicShareMutations`); the public page uses inline `useInfiniteQuery`/`useQuery`                                                                                                                                                          |
 | tagging       | `tagging.ts` — service + rule/segment/mapping CRUD, `reorderServices`                                                                                                                                                                                                                                                                                                                    | `useTaggingServices` — `useTaggingServices, useTaggingService, useTaggingMutations`                                                                                                                                                                                                      |
@@ -254,7 +255,7 @@ moves into the user dropdown and the **right-panel (details) toggle is dropped**
 floating bar (§8/§9) — so the bar stays minimal), `StatusBar` (thin footer: placeholder
 storage gauge, tagging-services count, `ActivityStatus` (below), and — on the gallery — current view, selection count (desktop), and the thumbnail-size slider; floating bars clear it below md, `FloatingBar` + `--statusbar-height`), `SidePanel` (resizable
 workspace panel: inline + drag-handle on desktop, overlay drawer + backdrop on mobile; width persisted by the caller), `ActivityStatus` (the user's waiting background work from `GET /activity` through
-`useActivity`: one button with an icon and a count per kind, or just the first when the row has no room for all (`useFits`), opening a popover that names them, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `Downloads` (batch download dialog and progress, §9; also in `PublicStatusBar`), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
+`useActivity`: one button with an icon and a count per kind, or just the first when the row has no room for all (`useFits`), opening a popover that names them, *Up to date* when nothing waits, nothing on a backend without the endpoint; §9), `Downloads` (batch download dialog and progress, §9; also in `PublicStatusBar`), `StatusMessage` (the latest message with its *Undo*, §9) and `HistoryMenu` (the last messages, undo/redo), `ShortcutsDialog` (`?` or the user menu, §9), `LeftPanel` (shadcn `Tabs`:
 Tags /
 Incoming / Outgoing / Hierarchies, synced to the `panel` URL param — chrome-less content, wrapped by `SidePanel`), `ProtectedRoute`,
 `PagePlaceholder`.
@@ -312,10 +313,9 @@ overflow menu and the `Lightbox` top bar (not on trashed pictures or the public 
 chips, each tinted with the tag's own colour and removable, plus Clear; occupies the toolbar's left, the hierarchy
 breadcrumb replacing it when browsing), `Lightbox` (full-screen viewer driven by the `view` param;
 keyboard shortcuts in §9; **Delete/⌘·Ctrl+Backspace trashes the picture in view immediately, no confirm dialog** — both that shortcut
-and the header's trash button (via `ConfirmDialog`) then **advance to the next picture (or previous if it was last)
+and the header's trash button then **advance to the next picture (or previous if it was last)
 instead of closing**, only closing when no picture remains;
-**portaled to `document.body`** so it paints above the mobile sidebar drawer while the trash confirm dialog still stacks
-on
+**portaled to `document.body`** so it paints above the mobile sidebar drawer while dialogs still stack on
 top; **click the backdrop outside the image to close** — and closing **selects the viewed picture** (opening the right drawer on mobile) so the user
 lands on its specs. The top bar sits **in flow when pinned** (the image never goes under it) and becomes a slide-in **overlay** only when hidden (
 revealed on a
@@ -360,10 +360,11 @@ source's `removable` / an aggregate's `removable_count` (manual or primary group
 more than one picture is selected; the full-width container is `pointer-events-none` so only the pill catches clicks:
 resolved count via `useSelectionCount`, **Select-all** over its `scope` (adopts the view's `PictureFilter`; on a search or a public album, the
 loaded ids, explicitly: a ranking is no set, and the button says "(N loaded)" while more pages exist; `⌘/Ctrl+A` does the same),
-**Invert** (`swap(include, exclude)` — adopts the view query when none was set), **Download** (a zip, through the `PictureSource`), **Clear**, and **Batch actions** which
+**Invert** (`swap(include, exclude)` — adopts the view query when none was set), **Clear**, and **Batch actions** which
 surfaces the right panel — hidden on desktop when the panel is already docked open), `MultiSelectionPanel` (the right
-panel for a multi-selection: header count + Clear, then a **Trash / Restore** button row (same line, wrapping; each
-disabled when it would change nothing) and foldable **Summary** / **Tags** / **Info** / **EXIF** sections fed by
+panel for a multi-selection: header count + Clear, then a **Trash (n) / Restore (n)** button row (each
+hidden when it would change nothing, reduced to icon + count in a narrow panel) ending with the `DownloadSelectionButton` icon (a zip, through the `PictureSource`; also in
+the public share's panel), and foldable **Summary** / **Tags** / **Info** / **EXIF** sections fed by
 `useAggregate` with per-section lazy fetch; an EXIF-sync convergence line ticks while a deferred batch edit drains,
 §6.3; every section shows "No …" when the selection resolves to 0). **Tags** are shown one-per-line with `tag_provenance`
 always on, wrapping the per-source mini-tags (carrying each source's cardinality) under the path chip; the chip is a
@@ -376,9 +377,9 @@ common value or amber **Mixed**, a stats sub-row carries the range · avg · `n/
 distinct values with an **(i)** popover for the rest. Editable fields are click-to-edit into a draft (empty ⇒ clear); a
 **Save** in the section header opens `BatchConfirmDialog` which computes the `dry_run` **only on open** (with a
 local/suggest mode toggle re-running it when received pictures are present); the GPS aggregate renders its bbox on a
-read-only `MapView`. `BatchConfirmDialog` is the mandatory confirmation gate: runs the endpoint's `dry_run` on open
+read-only `MapView`. `BatchConfirmDialog` confirms what undo does not cover, and any select-all (feature 47 §6): runs the endpoint's `dry_run` on open
 (re-running when `dryRunKey` changes) before enabling Confirm; trigger-based or programmatically-controlled.
-`BatchTrashDialog` is its trash preset (the panel's Trash button and `GalleryShortcuts`, §9).
+`BatchTrashDialog` is its trash/restore preset (the panel's buttons and `GalleryShortcuts`, §9).
 **`photos/fix/`** (feature 30 photos-fix tools) — enabled from the grid-header **`IssuesFilter`** (a *Fix tools*
 Off/GPS/Date line under the presence filters), setting the `fix` URL param. `PhotoCard` highlights pictures missing the
 active field (amber ring + `MapPinOff`/`CalendarOff` badge, non-trashed only) and the GPS before/after anchors (sky
@@ -600,8 +601,8 @@ single row of two equal-width compact buttons — **Share tag** (`CreateShareDia
 (`PublicShareDialog`), both driven controlled from the header (no "Outgoing" label). `PublicShareDialog` is **create-or-edit** (`share` prop
 prefills + switches to
 `update`; the tag is immutable on edit; a "Change/Keep current" password control), `initialTag`-driven
-(also from the tag tree `…` menu); creating copies the new link to the clipboard and shows it in the toast (with a **Copy** action when the
-clipboard refuses). The link URL comes from `usePublicShareUrl`. `PublicLinksManager` is a collapsed-by-default `Section` listing the
+(also from the tag tree `…` menu); creating copies the new link to the clipboard, or shows it in a toast with a **Copy** action when the
+clipboard refuses. The link URL comes from `usePublicShareUrl`. `PublicLinksManager` is a collapsed-by-default `Section` listing the
 active links, each row with copy-link / **edit** / revoke and a `PublicShareInfoPopover` (reuses
 `ShareInfoPopover`'s `FlagChip`/`DetailRow` — permissions, tag, password, counts, timestamps, message).
 
@@ -890,9 +891,11 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   Writes carry only the fields that changed, so a stale flush can never clobber a concurrent change from another device; a failed flush re-queues once
   then toasts.
 - **Drag-to-tag (feature 34 §9):** a dragged `PhotoCard` in the current selection drags the whole selection, otherwise it is selected and dragged
-  alone. Tag rows are the drop targets; `SharedToMe.*` is refused. A single photo onto a non-sibling tag is assigned silently, everything else confirms
-  through `TagDropDialog`. The undo is offered only when *every* selected picture gained the tag — the dry run reports how many gained it, not which, so
-  a blanket removal would otherwise strip the tag from pictures that already carried it.
+  alone. Tag rows are the drop targets; `SharedToMe.*` is refused. `useTagDrop` applies a drop at once, except onto a sibling tag (add or move?) or of a
+  select-all, which go through `TagDropDialog`.
+- **Messages and undo (feature 47):** a routine confirmation is `notify(text, step?)` (`stores/history.ts`), shown in the status bar and kept in the
+  history (**H**); a `step` makes it undoable (⌘/Ctrl+Z). The writing hooks (`useTrashMutations`, `useEditTags`, `useEditTagMeta`, `useEditExif`,
+  `useOverrideExif`, `useSetCreator`, `useFixApply.applyTo`) record it themselves. Toasts are for errors and for what must be read or acted on.
 - **EXIF editing:** owned pictures (`picture.owner_username == null`) edit through `useEditExif`, which POSTs the diff (`set`/`clear`) then polls
   `getJob` (1/2/4/8/15 s) while `exif_sync_status === 'pending'`. A permanent failure (`'write_failed'`) stops the polling and shows the retry/revert
   actions; `useRetryExifSync` re-enqueues the job and `useRevertExifToFile` resets the row to the file. **Received pictures** edit through `useOverrideExif` →
@@ -900,7 +903,7 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   (DB-only, no job poll): `set` claims a sticky per-field override, `clear` (via `removeOverride`) drops it so the owner's value flows through again.
   Overridden fields are derived from `picture.local_exif_overrides` (a sparse `FullExif`, snake-case keys) and tagged with `OverwrittenBadge`. The
   override never touches the owner's file, so it is invisible over WebDAV — that caveat is the badge's tooltip.
-- **Trash & restore:** `useTrashMutations` (`trash`/`restore`) POSTs `/pictures/{id}/trash` | `/restore` and invalidates `['pictures']` + the detail.
+- **Trash & restore:** `useTrashMutations` (`trash`/`restore`) POSTs a selection to `/pictures/trash` | `/restore` and invalidates `['pictures']`.
   Trashing also **optimistically drops the id from every cached grid list** (`removePicturesFromLists` in `lib/invalidation.ts`,
   page/offset-agnostic —
   it filters the infinite-query pages directly rather than relying on a refetch, so a delete from the Lightbox or sidebar disappears instantly;
@@ -957,12 +960,9 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
   once the thumbnail loads** (`PhotoCard` `loaded` state) — otherwise transparent areas would show the (opaque) blurhash instead of the checkerboard.
   `OrientedContainImage` paints the checkerboard on the exact image box (so the lightbox keeps a black letterbox around it).
 - **Sensitive actions** (revoke / reject / delete) are gated by `ConfirmDialog`, which also accepts **Enter to confirm**
-  regardless of which footer button has focus (Radix defaults focus to Cancel). The single exception is the keyboard
-  trash shortcut: **Delete/⌘·Ctrl+Backspace** on a single selected picture (`GalleryShortcuts`, mounted by `PhotoGrid`) or
-  the picture open in the `Lightbox` trashes it directly, skipping the dialog — a deliberate keystroke doesn't need the
-  mouse-click confirm gate. Both ignore the keypress while focus is in a text input and no-op on an already-trashed
-  picture. On a multi-selection the same shortcut opens the batch trash confirm (`BatchTrashDialog`, shared with the
-  multi-selection panel's Trash button) — its dry run still gates the write.
+  regardless of which footer button has focus (Radix defaults focus to Cancel). What can be undone skips it: trash,
+  restore and tag edits apply at once, from a button or **Delete/⌘·Ctrl+Backspace** (`GalleryShortcuts`, mounted by
+  `PhotoGrid`, or the `Lightbox`), except on a select-all, whose dry run gates the write (`BatchTrashDialog`).
 - **Keyboard shortcuts:** `lib/shortcuts.ts` is the one registry (id, scope, label, keys), read by `useShortcuts({id: handler})`, which binds them while a component is
   mounted, and by `ShortcutsDialog`, which lists them. Keys match `event.key`, so letters follow the layout; `mod+a` is ⌘ or Ctrl, `g p` a sequence. One window listener
   skips them while typing, composing, or under an open dialog, menu or popover, and rests the `gallery` scope while a `viewer` one is bound. A handler returning
@@ -1011,7 +1011,7 @@ without one, or with a derived sensitive one, taking its first non-sensitive chi
 
 - **Adding an API call:** add the typed wrapper to the right `api/*.ts` (use `apiClient`, `import type` for types), a hook in `hooks/`, and a key in
   `queryKeys` (`lib/constants.ts`). Mutations invalidate the relevant key prefixes on success.
-- **Errors:** surface with `toast.error(apiErrorMessage(e))` (sonner).
+- **Errors:** surface with `toast.error(apiErrorMessage(e))` (sonner). **Confirmations:** `notify(…)`, not a toast (§9).
 - **Tags on the wire are wire form**; convert at the UI boundary with `TagPath`.
 - **View state belongs in the URL** (`useGalleryParams`); UI preferences belong in the `ui`/`theme` stores.
 - **Strict TS:** type-only imports must use `import type`; avoid `any` (prefer `unknown`/`Record<string, unknown>`). `npm run build` (= `tsc -b` +

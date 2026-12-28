@@ -1,6 +1,7 @@
 import {useMemo} from 'react'
 import {KeyRound, Loader2, UserCog} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import axios from 'axios'
 import {useForm} from 'react-hook-form'
 import {zodResolver} from '@hookform/resolvers/zod'
@@ -28,7 +29,7 @@ export function AccountTab() {
         if (!draft.display_name.trim()) return void toast.error('Display name is required')
         if (!/.+@.+\..+/.test(draft.email)) return void toast.error('A valid email is required')
         updateProfile.mutate({display_name: draft.display_name.trim(), email: draft.email.trim()}, {
-            onSuccess: () => toast.success('Changes saved'),
+            onSuccess: () => notify('Changes saved'),
             onError: (e) => toast.error('Could not save changes', {description: apiErrorMessage(e)}),
         })
     }
@@ -73,7 +74,7 @@ function ChangePasswordSection() {
         try {
             await changePassword({current_password, new_password})
             reset()
-            toast.success('Password changed', {description: 'Your other sessions have been signed out.'})
+            notify('Password changed; your other sessions are signed out')
         } catch (e) {
             const status = axios.isAxiosError(e) ? e.response?.status : undefined
             const field = status === 400 ? 'new_password' : status === 403 ? 'current_password' : 'root'

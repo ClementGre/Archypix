@@ -24,7 +24,8 @@ export function GalleryShortcuts({scope}: { scope: SelectionScope }) {
     const {download} = useDownload()
     const startTagging = useUIStore((s) => s.startTagging)
     const isMobile = useIsMobile()
-    const [confirmOpen, setConfirmOpen] = useState(false)
+    const [confirming, setConfirming] = useState(false)
+    const clear = useSelectionStore((s) => s.clear)
     const selection = useMemo(() => toApiSelection({query, includeIds, excludeIds}), [query, includeIds, excludeIds])
     const itemOf = (id: string) => useGridItems.getState().items.find((i) => i.id === id)
 
@@ -37,13 +38,12 @@ export function GalleryShortcuts({scope}: { scope: SelectionScope }) {
         })),
         tagSelection: any && (() => startTagging(isMobile)),
         downloadSelected: !!single && (() => void download(single, itemOf(single)?.filename ?? null)),
-        // One photo goes straight to the trash: a deliberate shortcut needs no confirmation.
         trashSelection: any && (() => {
-            if (!single) return setConfirmOpen(true)
-            if (itemOf(single)?.deleted_at) return false
-            trash.mutate(single)
+            if (query) return setConfirming(true)
+            if (single && itemOf(single)?.deleted_at) return false
+            trash.mutate(selection, {onSuccess: () => !single && clear()})
         }),
     })
 
-    return <BatchTrashDialog selection={selection} open={confirmOpen} onOpenChange={setConfirmOpen}/>
+    return <BatchTrashDialog selection={selection} action={confirming ? 'trash' : null} onClose={() => setConfirming(false)}/>
 }

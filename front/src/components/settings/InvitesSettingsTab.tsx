@@ -1,5 +1,6 @@
 import {Ticket, Users} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {InvitesManager} from '@/components/admin/InvitesManager'
 import {useAuthStore} from '@/stores/auth'
 import {apiErrorMessage} from '@/api/client'
@@ -27,7 +28,7 @@ export function InvitesSettingsTab() {
                     onRevoke={async (code) => {
                         try {
                             await revoke.mutateAsync(code)
-                            toast.success('Revoked')
+                            notify('Invite revoked')
                         } catch (e) {
                             toast.error('Could not revoke', {description: apiErrorMessage(e)})
                         }

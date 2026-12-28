@@ -16,7 +16,11 @@ mod users;
 
 use crate::state::AppState;
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, patch, post, put};
+
+/// Undoing a large batch sends back every id it changed (feature 47): about 400 000 of them.
+const ID_LIST_LIMIT: usize = 16 << 20;
 
 pub fn auth_routes() -> Router<AppState> {
     Router::new()
@@ -122,8 +126,14 @@ pub fn authenticated_routes() -> Router<AppState> {
         .route("/pictures/aggregate", post(pictures::aggregate))
         .route("/pictures/download", post(pictures::download))
         .route("/pictures/download/urls", post(pictures::download_urls))
-        .route("/pictures/trash", post(pictures::batch_trash))
-        .route("/pictures/restore", post(pictures::batch_restore))
+        .route(
+            "/pictures/trash",
+            post(pictures::batch_trash).layer(DefaultBodyLimit::max(ID_LIST_LIMIT)),
+        )
+        .route(
+            "/pictures/restore",
+            post(pictures::batch_restore).layer(DefaultBodyLimit::max(ID_LIST_LIMIT)),
+        )
         .route("/pictures/{id}", get(pictures::details))
         .route("/pictures/{id}/url", get(pictures::picture_url))
         .route("/pictures/{id}/trash", post(pictures::trash))
@@ -140,6 +150,10 @@ pub fn authenticated_routes() -> Router<AppState> {
         .route(
             "/tags/meta",
             put(tags::upsert_meta).delete(tags::delete_meta),
+        )
+        .route(
+            "/tags/changes",
+            post(tags::apply_changes).layer(DefaultBodyLimit::max(ID_LIST_LIMIT)),
         )
         .route("/tags/rename", post(tags::rename))
         .route(

@@ -1270,6 +1270,9 @@ loop). See [§6.11](#611-batch-operations-feature-14) for the request/response s
 target a selection that includes the trashed rows (e.g. the trash view's `trash: "only"` query, or
 explicit ids).
 
+**Response `200`** (apply): `{ affected: number; picture_ids: string[] }` — the pictures that changed
+state; those already in the target state are left alone and not counted.
+
 #### `POST /api/authenticated/pictures/{id}/copy`
 
 Copy ("rescue") a received (or owned) picture into the caller's library as a **new, independent owned
@@ -1504,13 +1507,30 @@ share, read-only grouping trees, an `unmatched` bucket) stays.
 
 Tag paths must not start with `SharedToMe` (protected prefix).
 
-**Response `200` (apply):** `{ ok: true; affected: number }`
+**Response `200` (apply):** `{ ok: true; affected: number; changes: TagChanges }`
+
+```ts
+interface TagChanges {   // the rows really written, by tag
+    added: Array<{ tag: string; picture_ids: string[] }>;    // manual rows
+    removed: Array<{ tag: string; picture_ids: string[] }>;  // manual and primary grouping rows
+}
+```
 
 **Response `200` (dry-run):** the [§6.11 dry-run breakdown](#611-batch-operations-feature-14)
 (`added` = pictures that gain a tag; `removed` = pictures holding a manual row under a removed path).
 
 **Side-effects:** Pipeline is invalidated for all affected pictures and woken; the cached tag tree is
 busted.
+
+#### `POST /api/authenticated/tags/changes`
+
+Apply an exact set of tag rows: the `changes` of an edit with `added` and `removed` swapped undo it
+(feature 47 §5). Unlike `PATCH /tags`, a removal leaves the subtags alone and records no rejection.
+
+**Request:** `TagChanges`; `SharedToMe` is refused, pictures the caller does not hold are ignored.
+
+**Response `200`:** `{ changes: TagChanges }` — what was written, to redo it. Same side-effects as
+`PATCH /tags`.
 
 #### `PUT /api/authenticated/tags/meta`
 
@@ -3530,7 +3550,7 @@ normal EXIF edit (`set: { orientation }`).
 **Presigned URLs** — valid ~15 minutes; cache with `staleTime ≤ 10 min`. Use the `thumbnail` query param on `GET /pictures` to embed URLs in list
 items and avoid per-card round-trips.
 
-**Pipeline wakeup** — these mutations wake the tagging pipeline asynchronously: `POST /uploads/{id}/complete`, `PATCH /tags`,
+**Pipeline wakeup** — these mutations wake the tagging pipeline asynchronously: `POST /uploads/{id}/complete`, `PATCH /tags`, `POST /tags/changes`,
 `POST /tags/rename`, `PATCH /tagging-services/{id}`, `POST /tagging-services`, `DELETE /tagging-services/{id}`. Tags converge in the background; the
 frontend does not need to poll.
 

@@ -4,7 +4,7 @@ use crate::domain::tag_metadata::TagMetadataPatch;
 use crate::repository::tag::TagRepository;
 use crate::services;
 use crate::services::selection::{self, PictureSelection};
-use crate::services::tags::TagBatchOutcome;
+use crate::services::tags::{TagBatchOutcome, TagChanges};
 use crate::state::AppState;
 use archypix_common::error::AppError;
 use axum::Json;
@@ -184,10 +184,34 @@ pub async fn edit(
         TagBatchOutcome::DryRun(dry) => {
             serde_json::to_value(dry).map_err(|e| AppError::InternalServerError(e.to_string()))?
         }
-        TagBatchOutcome::Applied { affected } => {
-            serde_json::json!({ "ok": true, "affected": affected })
+        TagBatchOutcome::Applied { affected, changes } => {
+            serde_json::json!({ "ok": true, "affected": affected, "changes": changes })
         }
     }))
+}
+
+/// `POST /api/authenticated/tags/changes` — apply an exact set of tag rows: an edit's `changes`
+/// swapped to undo it, or as they are to redo it (feature 47 §5).
+#[tracing::instrument(skip(auth, state, wanted), fields(user = %auth.claims.sub, user_id = %auth.claims.uid.unwrap_or_default()))]
+pub async fn apply_changes(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(mut wanted): Json<TagChanges>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let user_id = auth.user_id()?;
+    for t in wanted.added.iter_mut().chain(&mut wanted.removed) {
+        let path = TagPath::parse(&t.tag, false).map_err(AppError::BadRequest)?;
+        t.tag = path.as_ltree().to_string();
+    }
+    let changes = services::tags::apply_changes(
+        &state.db,
+        state.cache.as_ref(),
+        &state.routines.pipeline,
+        user_id,
+        &wanted,
+    )
+    .await?;
+    Ok(Json(serde_json::json!({ "changes": changes })))
 }
 
 /// `POST /api/authenticated/tags/rename` — rename a tag subtree everywhere the user references it

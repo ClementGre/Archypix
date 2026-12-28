@@ -1,6 +1,7 @@
 import {useMemo, useState} from 'react'
 import {AlertTriangle, KeyRound, Save} from 'lucide-react'
 import {toast} from 'sonner'
+import {notify} from '@/stores/history'
 import {useSaveShortcut} from '@/hooks/useShortcuts'
 import {Button} from '@/components/ui/button'
 import {Label} from '@/components/ui/label'
@@ -28,7 +29,7 @@ function CapacityEditor({b}: { b: ResolverBackend }) {
                 backDomain: b.back_domain,
                 body: {accepting_registrations: accepting, max_users: maxUsers.trim() === '' ? null : Math.max(0, Math.round(Number(maxUsers)))},
             })
-            toast.success('Capacity updated')
+            notify('Capacity updated')
         } catch (e) {
             toast.error('Could not update capacity', {description: apiErrorMessage(e)})
         }
