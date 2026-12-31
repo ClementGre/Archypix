@@ -1,7 +1,8 @@
 # Upgrading from 0.3.0 to 1.0.0
 
-For existing installs. Coming from an older release, first give Postgres the pgvector extension (see
-*Self-Hosting* in the [README](../README.md#self-hosting)).
+For existing installs. Coming from an older release, first give Postgres the pgvector extension: swap a `postgres:18` or
+`18-trixie` image for `pgvector/pgvector:0.8.2-pg18-trixie` and restart. From `postgres:18-alpine`, also run
+`REINDEX DATABASE <db>;` once per database (the text collation changes from musl to glibc).
 
 ## 1. Before you start
 
@@ -37,6 +38,9 @@ Update `docker-compose.yml` (`git pull`), or add these to the `backend` service 
 | `FRONT_URL`                           | Optional. Address of the web app, for the setup link of a new administrator.                                                                                                                                                             |
 
 Requests to other instances also ignore `HTTP_PROXY` and `HTTPS_PROXY`.
+
+MinIO no longer publishes `minio/minio`, so pulling it fails. In your own compose file, replace it with
+`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`, a maintained fork that keeps the same settings and data folder. Back up the MinIO volume first.
 
 ## 3. Upgrade
 

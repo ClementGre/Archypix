@@ -510,7 +510,7 @@ services:
       retries: 2
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: archypix-minio
     labels:
       - "traefik.enable=true"

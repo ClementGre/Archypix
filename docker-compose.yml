@@ -73,7 +73,8 @@ services:
   #   3. Most providers require globally unique bucket names: choose your own S3_BUCKET and
   #      S3_BUCKET_STAGING in `.env`, before the first upload.
   minio:
-    image: minio/minio:latest
+    # Maintained fork: MinIO no longer publishes its own images.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: archypix-minio
     restart: unless-stopped
     command: server /data --address :9000 --console-address :9001

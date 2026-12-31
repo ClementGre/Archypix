@@ -164,7 +164,7 @@ services:
       - traefik
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: archypix-minio
     restart: unless-stopped
     command: server /data --address :9000 --console-address :9001
