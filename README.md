@@ -46,107 +46,33 @@ rules you write, or by smart groups that recognize people, trips and kinds of pi
   pictures stay on their owner's server.
 - **Private by design.** Image recognition runs on your own server, on CPU. No picture is sent to an outside service.
 
-> **Status:** Everything listed under [Features](#features) works in 1.0.0, and what does not exist yet is in the
-> [Roadmap](#roadmap). Pin a tagged release, and keep your own backups of Postgres and the object store: Archypix does not make them for
-> you. The full specification is in [doc/01_GENERAL_SPECIFICATIONS.md](doc/01_GENERAL_SPECIFICATIONS.md).
+> Pin a tagged release, and keep your own backups of Postgres and the object store: Archypix does not make them for you.
 
 ## Features
 
-### Ready from the first upload
+A new account starts with a ready-made setup (calendar, trips and places, people, kinds of pictures, a folder tree to sync) that you can change
+or remove piece by piece.
 
-- A new account comes with a starter setup: a calendar by year, trips and places, people, kinds of pictures (screenshots, documents, receipts…)
-  and a folder tree to sync. Every piece can be changed, removed or added back.
-- A welcome screen and an optional guided tour; an **Advanced mode** switch reveals the finer settings.
-- **Installable web app** (PWA) with a mobile layout and swipe navigation. On Android, photos can be sent to it from the system share sheet.
+- **Tags**: hierarchical paths with names, colours and covers. Renaming one updates every picture, share and automation that uses it. Sensitive
+  tags stay blurred or hidden until revealed.
+- **Automations**: rules on date, place, camera, people or content, calendar tags, and filing of received pictures under your own tags.
+- **Smart groups**: people (face recognition), trips, places, and concepts you describe in words. They learn from your corrections.
+- **Search**: by description ("dog on a beach", in many languages), by similarity, or with filters.
+- **Browsing and editing**: timeline view, batch edits, metadata written back into the image file, tools to fill in missing dates and locations,
+  undo and trash.
+- **Folders over WebDAV**: build folder trees from your tags, mount them anywhere, and back up your phone with any WebDAV sync app.
+- **Sharing**: share a tag with any `@user:domain`, with new pictures sent automatically, or through a public link with an optional password,
+  expiry date and contributions.
+- **Web app**: installable, with a mobile layout, and an Android share target.
+- **Administration**: any S3-compatible storage, quotas, invitations, an admin dashboard and OpenTelemetry tracing.
 
-### Tags
-
-Hierarchical paths (`/Photos/Travel/Alps`), set by hand or automatically. A tag implies its parents.
-
-- Display names, colours, covers and custom ordering.
-- Drag pictures onto a tag to assign it.
-- Renaming a tag updates every picture, share, automation and folder tree that uses it.
-- **Sensitive** tags blur, redact or hide their pictures on screen until revealed (a curtain against prying eyes, not access control).
-
-### Automations
-
-Services that tag for you, re-run only on the affected pictures at every upload, edit or received share.
-
-- **Rules**: AND/OR/NOT conditions on date, map zone, country or city, camera, file, people (optionally only those large enough in the picture), and what the picture shows.
-- **Calendar**: one date tag per picture (year, season, month…), with custom periods on top.
-- **Shared-album filing**: put received pictures under your own tags.
-
-### Smart groups and search
-
-Groups learned from the pictures themselves. They produce ordinary tags, and correcting a tag teaches the group.
-
-- **People**: faces are grouped into people for you to name, merge, or link to an `@user:domain`. A view can leave out people who are
-  tiny in the background. Can be turned off per user or for the whole
-  instance.
-- **Kinds**: describe a concept in words (screenshot, receipt, mountains…) and matching pictures are tagged; it learns from your corrections.
-- **Trips and places**: trips and frequent places are detected from dates and GPS, and named with an offline gazetteer (GeoNames).
-- **Search by description** ("dog on a beach", in many languages), and *More like this* from any picture.
-
-### Browsing and editing
-
-- **Timeline view**: any tag, grouped by date, with its subtags as expandable blocks.
-- **Filters and sorts**: pictures missing GPS or a date, pictures nearest to another in time or place.
-- **Metadata editing**, written back into the image file itself, including camera raw files and HEIC orientation. Edits to videos stay in Archypix.
-- **Batch editing** of tags, metadata and trash, with a preview before applying.
-- **Fix tools** for missing locations and dates, with suggestions interpolated from neighbouring pictures and an accuracy radius for approximate
-  locations.
-- Inline video and audio playback, for the formats your browser can play.
-- Trash with configurable retention.
-
-Camera raw files are stored with their metadata, but have no preview yet.
-
-### Folder hierarchies and WebDAV
-
-Virtual folder trees built from your tags, mountable in any WebDAV client or file manager.
-
-- Mirror a tag and its subtags, add folders filtered by tags, collapse or exclude branches, use inbox folders that tag whatever is dropped in.
-- Uploads, moves and deletes become tag changes; a safe-delete mode protects against overzealous sync clients.
-- **Phone backup** with any WebDAV sync app. The starter *Library* tree lists each picture once, so a sync never downloads duplicates.
-- Each tree has its own address and password, and can be read-only as a whole or folder by folder.
-
-### Sharing
-
-Federated: every instance is a peer, no central server required.
-
-- Share a tag with any `@user:domain`; files stay on the owner's server.
-- New pictures are sent automatically; shares can be re-shared, shared back, and revoked anytime.
-- Recipients are warned before the owner deletes a picture and can keep their own copy; duplicates across shares show once.
-- Recipients can override metadata for themselves or, if allowed, edit it for everyone.
-- A **creator** credit, distinct from the owner, follows pictures across shares.
-- **Public links**: view-only or full-quality, with an optional password, expiry date and anonymous contributions. Visitors with an account can
-  turn a full-quality link into a regular share.
-
-### Storage and administration
-
-- Any S3-compatible store, with direct browser uploads/downloads; files you already have are detected before uploading.
-- Storage quotas per user.
-- Optional versioning: keep the original of an edited picture, or also every file overwritten over WebDAV.
-- Registration by administrator invitation by default; it can be opened to invitations from any user, or to everyone.
-- Limits on failed logins, registrations and public uploads.
-- Admin dashboard: users, jobs, background routines, rate limits, and most settings editable without a restart.
-- Fleet dashboard for multi-backend deployments.
-- OpenTelemetry tracing.
+Current limits: camera raw files have no preview, metadata edits to videos stay in Archypix, and videos play only in the formats your browser
+supports.
 
 ### Roadmap
 
-Not yet implemented, full detail in [doc/99_ROADMAP.md](doc/99_ROADMAP.md):
-
-- **Bulk library import** — Google Takeout and local folders.
-- **External shared-album import** — one-time import from Google Photos and iCloud shared albums.
-- **iOS background uploader** — reliable camera-roll backup on iPhone.
-- **Backup & recovery** — object replication, Postgres point-in-time recovery.
-- **Managed hosting** — an instance run for you, if you don't want to host your own.
-- **Versions UI** — browsing and restoring previous versions of a picture.
-- **Metadata edit history** — a per-picture revision log for review and undo.
-- **Advanced WebDAV** — directory-level move/copy, real locking, hiding sensitive pictures.
-- **Visual picture editing** — crop, brightness/contrast, resize.
-- **Video transcoding & HLS** — adaptive streaming beyond today's direct playback.
-- **Time zones & GPX import** — know each photo's capture time zone, and geotag photos from a recorded GPS track.
+Planned: bulk import (Google Takeout, local folders, shared albums), an iOS background uploader, backup and recovery, managed hosting,
+picture editing and video transcoding. The full list is in [doc/99_ROADMAP.md](doc/99_ROADMAP.md).
 
 ## Architecture
 
@@ -200,87 +126,40 @@ A lone backend answers the resolution endpoints itself, so the Resolver is only 
 
 ## Self-Hosting
 
-Archypix is deployed with Docker Compose, using the images CI publishes to `ghcr.io/clementgre/archypix-{back,worker,resolver,front}`. Every
-instance needs Postgres, Redis and an S3-compatible object store, plus a reverse proxy for TLS and routing (Traefik in the examples).
-
-Postgres must be version 18 or later, with the [pgvector](https://github.com/pgvector/pgvector) extension (the Resolver's needs no
-extension): the composes use `pgvector/pgvector:0.8.2-pg18-trixie`
-(`postgres:18-trixie` + pgvector). An existing `postgres:18`/`18-trixie` server can swap to it and restart; one coming from `postgres:18-alpine`
-must run `REINDEX DATABASE <db>;` once per database (the text collation changes from musl to glibc).
+The full guide is at [archypix.com/docs](https://archypix.com/docs). Upgrading an existing install? Read
+[doc/UPGRADING.md](doc/UPGRADING.md) first.
 
 ### Single backend (recommended)
 
-The simplest setup, and the right starting point for almost everyone: [`docker-compose.yml`](docker-compose.yml) at the repo root bundles
-Postgres, Redis, MinIO, one backend, one worker and the frontend into a single stack. No Resolver is needed.
+[`docker-compose.yml`](docker-compose.yml) bundles Postgres (18+, with pgvector), Redis, MinIO, one backend, one worker and the web app. It
+expects a Traefik reverse proxy on an external `traefik` Docker network, and four DNS records pointing at your host:
 
-Upgrading an existing install? Read [doc/UPGRADING.md](doc/UPGRADING.md) first.
-
-It expects an existing Traefik reverse proxy on an external `traefik` Docker network, and four DNS records pointing at your host:
-
-| Variable        | Serves                                                                                                                                                                                                  |
-|-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `GLOBAL_DOMAIN` | Your identity domain: users are `@username:GLOBAL_DOMAIN`. Only the `/archypix-resolver` path is forwarded to the backend, so the rest of the domain stays free for a website.                          |
-| `FRONT_DOMAIN`  | The web app.                                                                                                                                                                                            |
-| `BACK_DOMAIN`   | The backend API and WebDAV. Can equal `GLOBAL_DOMAIN`, but a separate subdomain keeps your identity domain clean.                                                                                       |
-| `S3_DOMAIN`     | MinIO. Browsers upload and download files directly from object storage, so it must be publicly reachable.                                                                                              |
+| Variable        | Serves                                                                                              |
+|-----------------|-----------------------------------------------------------------------------------------------------|
+| `GLOBAL_DOMAIN` | Your identity domain (`@username:GLOBAL_DOMAIN`). Only its `/archypix-resolver` path is used.       |
+| `FRONT_DOMAIN`  | The web app.                                                                                        |
+| `BACK_DOMAIN`   | The backend API and WebDAV.                                                                         |
+| `S3_DOMAIN`     | The object store, which browsers reach directly.                                                    |
 
 ```bash
 git clone https://github.com/ClementGre/Archypix.git
 cd Archypix
 cp .env.example .env   # fill in domains, passwords and secrets
 docker compose up -d
+docker compose logs backend   # prints the link to create your administrator
 ```
 
-In `.env`, also check:
+[`.env.example`](.env.example) explains every variable. Set `TRUSTED_PROXIES` to your proxy's address: without it, all visitors share the
+same rate limits. Registration starts closed; invite people or open it from the admin dashboard.
 
-- **Secrets**: generate each with `openssl rand -hex 32`. The backend refuses to start with one shorter than 24 characters.
-- **`TRUSTED_PROXIES`**: the address or network of your reverse proxy (`docker network inspect traefik`). Without it, all visitors share the
-  same limits, such as 5 registrations per hour.
-- **`FEDERATION_ALLOWED_PRIVATE_NETWORKS`**: only if another instance, or your own domain, resolves to a private address (LAN, split DNS).
-  Those are refused by default.
-- **`S3_BUCKET` and `S3_BUCKET_STAGING`**: the bucket of all files, and the one of uploads in progress, both created at the first start.
-  Choose the names before the first upload.
-
-Set `TAG` to a release (e.g. `1.0.0`) rather than `main` for reproducible deployments. To use an external S3 provider instead of the
-bundled MinIO, follow the comments on the `minio` service in `docker-compose.yml`.
-
-**First administrator.** While it has no account, the backend prints a setup link in its logs at each start. Open it to create your administrator:
-
-```bash
-docker compose logs backend
-```
-
-Registration is then **closed**: invite people from the admin dashboard, or open registration there. If you lose your administrator, set
-`ADMIN_SETUP: force` on the `backend` service and restart it for a new link, then remove the variable.
-
-**Image recognition.** The worker (on first start) and the backend (on first use) download their models from Hugging Face into the `ml_models`
-volume, about 1.8 GB in total. To run without it, set `ML_ENABLED: "false"` on the `worker` service and turn `ml_enabled` off in the admin
-dashboard: people and kinds are then not recognized, and search by description finds nothing.
-
-**Using another web app.** Your server does not depend on `archypix.com`, which is an instance like any other. The web app is only a client:
-any copy of it can open your server, once its origin is in `CORS_ORIGINS`. To use the one at <https://archypix.com/app> instead of running yours:
-
-1. Remove the `front` service, and set `CORS_ORIGINS=https://archypix.com` in `.env` (an origin has no path).
-2. On the `backend` service, set `FRONT_URL: https://archypix.com/app`, so that the setup link opens there.
-3. On its login page, click the instance next to your username and enter your `GLOBAL_DOMAIN`.
-
-See [`.env.example`](.env.example) for every variable, and [doc/02_INFRASTRUCTURE_DESIGN.md](doc/02_INFRASTRUCTURE_DESIGN.md) for what each
-component does.
+Image recognition runs on CPU and downloads about 1.8 GB of models. You can
+[turn it off](https://archypix.com/docs/self-hosting/workers-and-ml).
 
 ### Multiple backends behind one domain
 
-Once a single backend's resources become the limit, put a Resolver in front of several backends sharing one public domain
-(`@user:example.com` resolves to whichever backend owns that user). [`docker/docker-compose.prod.yml`](docker/docker-compose.prod.yml) is a
-worked example, used by the `archypix.com` instance: a resolver, two backends, a shared worker and a frontend behind Traefik, with external
-Postgres/Redis/Traefik networks and MinIO. Adapt its environment variables and Traefik labels to your own domains and secrets.
-
-- **Secrets**: `RESOLVER_JWT_SECRET` is the same on the resolver and all backends; give each backend its own `JWT_SECRET`.
-- **Buckets**: each backend has its own `S3_BUCKET` and `S3_BUCKET_STAGING`. The example has six buckets per backend because it is older than
-  `S3_BUCKET`; don't copy them.
-- **Administrator**: open the setup link of any one backend. Its account administers that backend only.
-- **Fleet dashboard**: `/admin/resolver` in the web app, opened with the operator token the resolver prints once, at its first start. You can
-  replace it there. If you lose it, run `docker compose exec resolver archypix-resolver reset-operator-token`.
-- **Adding a backend**: it gets no new accounts until you turn on *Accepting registrations* for it on the fleet dashboard.
+When one backend is no longer enough, a Resolver can spread users over several of them.
+[`docker/docker-compose.prod.yml`](docker/docker-compose.prod.yml) is the setup of `archypix.com`, and the
+[multi-backend guide](https://archypix.com/docs/self-hosting/multi-backend) explains how to adapt it.
 
 ## Development
 
